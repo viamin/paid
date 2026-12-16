@@ -15,6 +15,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   let(:sha) { fixture_state.fetch(:sha) }
   let(:recipe) { Paid::RspecImpact.recipe(root, sha) }
   let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb spec/d_spec.rb spec/config/structure_spec.rb] }
+  let(:map_dependencies) { {} }
   let(:policy) do
     Paid::RspecImpact::Policy.new("mode" => "shadow", "max_age_seconds" => 604_800,
       "required_workflows" => { ".github/workflows/ci.yml" => [ "test" ], ".github/workflows/system_tests.yml" => [ "system" ] },
@@ -27,7 +28,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
           "event" => "push", "repository" => { "full_name" => "viamin/paid" }, "status" => "completed", "conclusion" => "success" }
       end
       artifacts = scope.each_with_index.map do |file, index|
-        map = Crystalball::ExecutionMap.new(metadata: { commit: source_sha }, example_groups: { "#{file}[1:1]" => [ "app/#{index.zero? ? 'a' : 'b'}.rb" ] })
+        map = Crystalball::ExecutionMap.new(metadata: { commit: source_sha }, example_groups: { "#{file}[1:1]" => map_dependencies.fetch(file, [ "app/#{index.zero? ? 'a' : 'b'}.rb" ]) })
         collection = { source_sha: source_sha, recipe: recipe, collection_id: "41:1", shard_index: index, shard_count: 5, expected_spec_files: scope.sort, passed_example_ids: [ "#{file}[1:1]" ] }
         json_path = File.join(directory, "source-#{index}.json")
         Crystalball::CI::MapArtifact.write(path: json_path, map: map, collection: collection, executed_spec_files: [ file ])
@@ -552,7 +553,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
 
     expect(plan).to include("status" => "selected", "spec_files" => %w[spec/a_spec.rb spec/config/structure_spec.rb])
     expect(plan.fetch("changed_paths")).to include("docs/intent/example/example-specs.md")
-    expect(plan.fetch("known_document_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
+    expect(plan.fetch("known_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
   end
 
   { "an intent-only change" => "# Design\n", "an empty intent document" => "" }.each do |description, content|
@@ -578,7 +579,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
       plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
 
       expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ],
-        "known_document_inputs" => [ path ])
+        "known_inputs" => [ path ])
     end
   end
 
@@ -606,7 +607,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
       plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
 
       expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ],
-        "known_document_inputs" => [ path ])
+        "known_inputs" => [ path ])
     end
   end
 
@@ -621,6 +622,67 @@ RSpec.describe Paid::RspecImpact::Baseline do
 
       expect(plan).to include("status" => "fallback", "execution_scope" => "full", "reasons" => [ "conservative_input" ])
     end
+  end
+
+  %w[.devcontainer/devcontainer.json .github/workflows/codeql.yml .github/workflows/release-please.yaml package.json yarn.lock].each do |path|
+    # @spec TEST-SUITE-057
+    it "keeps always-run readers for an audited non-code input: #{path}" do
+      api = published_client
+      write(path, "{}\n")
+      git("add", "--", path)
+      git("commit", "-qm", "audited non-code change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ], "known_inputs" => [ path ])
+    end
+  end
+
+  # @spec TEST-SUITE-057
+  it "keeps an executable development-container script as an audited input" do
+    api = published_client
+    write(".devcontainer/post-create.sh", "#!/bin/sh\necho ready\n")
+    git("add", "--", ".devcontainer/post-create.sh")
+    git("update-index", "--chmod=+x", ".devcontainer/post-create.sh")
+    git("commit", "-qm", "devcontainer script")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "selected", "known_inputs" => [ ".devcontainer/post-create.sh" ])
+  end
+
+  {
+    "a required verification workflow" => { ".github/workflows/system_tests.yml" => "name: system\n" },
+    "a workflow called by a required workflow" => { ".github/workflows/system_tests.yml" => "jobs:\n  system:\n    uses: ./.github/workflows/reusable-setup.yml\n",
+                                                    ".github/workflows/reusable-setup.yml" => "on: workflow_call\n" },
+    "a composite action" => { ".github/actions/setup/action.yml" => "runs:\n  using: composite\n" },
+    "a nested workflow path" => { ".github/workflows/archive/old.yml" => "name: old\n" }
+  }.each do |description, files|
+    # @spec TEST-SUITE-057
+    it "retains full scope for #{description}" do
+      files.each { |path, content| write(path, content) }
+      git("add", "--", *files.keys)
+      git("commit", "-qm", "workflow baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      changed = files.keys.last
+      write(changed, "#{files.fetch(changed)}# changed\n")
+      git("add", "--", changed)
+      git("commit", "-qm", "workflow change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "execution_scope" => "full", "reasons" => [ "conservative_input" ])
+    end
+  end
+
+  # @spec TEST-SUITE-057
+  it "retains full scope for a symlinked development-container file" do
+    api = published_client
+    FileUtils.mkdir_p(File.join(root, ".devcontainer"))
+    File.symlink("../app/a.rb", File.join(root, ".devcontainer/linked.rb"))
+    git("add", "--", ".devcontainer/linked.rb")
+    git("commit", "-qm", "symlinked devcontainer file")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "fallback", "execution_scope" => "full")
   end
 
   %w[executable oversized binary nul symlink].each do |kind|
@@ -883,6 +945,126 @@ RSpec.describe Paid::RspecImpact::Baseline do
       plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
 
       expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+    end
+  end
+
+  describe "mapped templates, test support and routing" do
+    let(:map_dependencies) do
+      { "spec/b_spec.rb" => [ "app/b.rb", "app/views/items/show.html.erb" ],
+        "spec/c_spec.rb" => [ "app/b.rb", "spec/support/item_helpers.rb", "app/services/link_builder.rb" ] }
+    end
+    let(:support) do
+      <<~RUBY
+        module ItemHelpers
+          def item_label(item) = item.name
+        end
+
+        RSpec.configure { |config| config.include ItemHelpers }
+      RUBY
+    end
+
+    def commit_baseline(files)
+      files.each { |path, content| write(path, content) }
+      git("add", "--", *files.keys)
+      git("commit", "-qm", "mapped input baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      published_client
+    end
+
+    def plan_after(api, files)
+      files.each { |path, content| write(path, content) }
+      git("add", "--", *files.keys)
+      git("commit", "-qm", "mapped input change")
+      Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+    end
+
+    # @spec TEST-SUITE-060
+    it "selects the specs that rendered a changed ERB template" do
+      api = commit_baseline("app/views/items/show.html.erb" => "<p><%= item.name %></p>\n")
+      plan = plan_after(api, "app/views/items/show.html.erb" => "<p><%= item.title %></p>\n")
+
+      expect(plan).to include("status" => "selected", "spec_files" => %w[spec/b_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-060
+    it "falls back for a template without recorded dependencies" do
+      api = published_client
+      plan = plan_after(api, "app/views/items/new_panel.html.erb" => "<p>New</p>\n")
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "unknown_inputs" ])
+    end
+
+    # @spec TEST-SUITE-060 TEST-SUITE-035
+    it "selects the specs that called a changed test-support helper method" do
+      api = commit_baseline("spec/support/item_helpers.rb" => support)
+      plan = plan_after(api, "spec/support/item_helpers.rb" => support.sub("item.name", "item.title"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => %w[spec/c_spec.rb spec/config/structure_spec.rb])
+    end
+
+    {
+      "changed configuration" => [ "config.include ItemHelpers", "config.include ItemHelpers, type: :request" ],
+      "changed shared example registration" => [ "RSpec.configure", "RSpec.shared_examples(\"an item\") { it { is_expected.to be_valid } }\nRSpec.configure" ]
+    }.each do |description, (before, after)|
+      # @spec TEST-SUITE-060 TEST-SUITE-035
+      it "retains full scope for a load-time test-support change: #{description}" do
+        api = commit_baseline("spec/support/item_helpers.rb" => support)
+        plan = plan_after(api, "spec/support/item_helpers.rb" => support.sub(before, after))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope for a changed top-level call in application Ruby" do
+      api = commit_baseline("app/b.rb" => "require \"json\"\n\nclass B\n  def value = 1\nend\n")
+      plan = plan_after(api, "app/b.rb" => "require \"set\"\n\nclass B\n  def value = 1\nend\n")
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps changed spec files with top-level calls eligible" do
+      api = commit_baseline("spec/a_spec.rb" => "RSpec.describe A do\n  it { expect(1).to eq(1) }\nend\n")
+      plan = plan_after(api, "spec/a_spec.rb" => "RSpec.describe A do\n  it { expect(2).to eq(2) }\nend\n")
+
+      expect(plan).to include("status" => "selected", "spec_files" => %w[spec/a_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-060
+    it "retains full scope for factories and other non-support test files" do
+      api = published_client
+      plan = plan_after(api, "spec/fixtures/items.json" => "{}\n")
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "conservative_input" ])
+    end
+
+    context "with routing consumers" do
+      let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb spec/requests/items_spec.rb spec/config/structure_spec.rb] }
+
+      def routes = "Rails.application.routes.draw do\n  resources :items\nend\n"
+
+      def link_builder = "class LinkBuilder\n  include Rails.application.routes.url_helpers\n\n  def call(item) = item_path(item)\nend\n"
+
+      { "config/routes.rb" => "config/routes.rb", "a drawn route file" => "config/routes/admin.rb" }.each do |description, path|
+        # @spec TEST-SUITE-061
+        it "selects web specs and url-helper consumers for #{description}" do
+          api = commit_baseline(path => routes, "app/services/link_builder.rb" => link_builder)
+          plan = plan_after(api, path => routes.sub("resources :items", "resources :items, only: :show"))
+
+          expect(plan).to include("status" => "selected", "routing_inputs" => [ path ],
+            "spec_files" => %w[spec/c_spec.rb spec/config/structure_spec.rb spec/requests/items_spec.rb])
+        end
+      end
+
+      # @spec TEST-SUITE-061
+      it "keeps prediction for other changes alongside a routing change" do
+        api = commit_baseline("config/routes.rb" => routes, "app/services/link_builder.rb" => link_builder)
+        plan = plan_after(api, "config/routes.rb" => routes.sub("items", "products"), "app/a.rb" => "# implementation change\n")
+
+        expect(plan).to include("status" => "selected",
+          "spec_files" => %w[spec/a_spec.rb spec/c_spec.rb spec/config/structure_spec.rb spec/requests/items_spec.rb])
+      end
     end
   end
 
