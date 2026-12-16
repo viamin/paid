@@ -80,6 +80,8 @@ RSpec.describe AddAccountToServiceContainers, :aggregate_failures do
 
   after do
     truncate_migration_test_data
+    # Flush deferred reference checks before restoring policies with ALTER TABLE.
+    ActiveRecord::Base.connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
     restore_service_container_account_reference unless service_containers_have_account_reference?
     restore_tenant_schema!
