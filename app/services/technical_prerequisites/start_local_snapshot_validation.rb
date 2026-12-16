@@ -139,7 +139,8 @@ module TechnicalPrerequisites
 
         path = parts[2].delete_prefix("a/")
         return unless path == parts[3].delete_prefix("b/")
-        return unless valid_headers(path).include?(file_headers(section))
+        headers = file_headers(section)
+        return unless headers && (headers.empty? || valid_headers(path).include?(headers))
 
         path
       end

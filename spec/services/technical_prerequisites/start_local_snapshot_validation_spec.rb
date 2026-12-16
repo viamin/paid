@@ -314,6 +314,28 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "accepts headerless regular-file changes" do
+    patches = {
+      "bin/tool" => "diff --git a/bin/tool b/bin/tool\nold mode 100644\nnew mode 100755\n",
+      "tmp/empty" => "diff --git a/tmp/empty b/tmp/empty\ndeleted file mode 100644\nindex e69de29..0000000\n"
+    }
+
+    patches.each do |path, headerless_patch|
+      result = nil
+      snapshot_issue = create(:issue, project:)
+      expect {
+        result = submit(issue: snapshot_issue, patch: headerless_patch,
+          patch_sha256: Digest::SHA256.hexdigest(headerless_patch))
+      }
+        .to change(AgentRun, :count).by(1)
+
+      expect(result).to be_success
+      recipe = result.agent_run.external_metadata.fetch(TechnicalPrerequisites::RECIPE_KEY)
+      expect(recipe.fetch("tested_files")).to eq([ path ])
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "accepts a multi-hunk patch for the declared path" do
     multi_hunk = <<~PATCH
       diff --git a/lib/example.rb b/lib/example.rb
