@@ -87,8 +87,9 @@ module PartialCloseouts
             next unless attempt.is_a?(Hash)
 
             attempt.stringify_keys.slice(*ATTEMPT_TRACE_KEYS).compact
+              .transform_values { |value| bounded_diagnostic_value(value) }
               .merge("phase_elapsed_ms" => safe_phase_elapsed_ms(attempt["phase_elapsed_ms"] || attempt[:phase_elapsed_ms]))
-              .compact.transform_values { |value| bounded_diagnostic_value(value) }
+              .compact
           end
         }
         selected_attempt_ordinal = source["selected_attempt_ordinal"]
