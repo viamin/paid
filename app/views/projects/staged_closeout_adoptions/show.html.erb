@@ -33,7 +33,7 @@
       <p>Saving a check records your review. Saving another check for the same criterion replaces its current revision and preserves history.</p>
       <%= form_with url: mappings_project_staged_closeout_adoption_path(@project), class: "space-y-3" do |form| %>
         <%= form.hidden_field :issue_id, value: @review_issue.id %>
-        <%= form.fields_for :mapping do |mapping| %>
+        <%= fields_for :mapping do |mapping| %>
           <div><%= mapping.label :criterion_key, "Acceptance criterion" %><%= mapping.select :criterion_key, @review_criteria, {}, class: "block w-full rounded border-gray-300" %></div>
           <div><%= mapping.label :target_reference, "Existing check" %><%= mapping.select :target_reference, @review_targets, {}, class: "block w-full rounded border-gray-300" %></div>
           <div>
