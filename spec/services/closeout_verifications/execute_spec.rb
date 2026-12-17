@@ -76,6 +76,20 @@ RSpec.describe CloseoutVerifications::Execute do
       expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include("current" => true)
     end
 
+    it "refuses a queued version-bound check after enrollment withdrawal before invoking the native verifier" do
+      queued = agent_run
+      reviewed = mapping.attributes
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: maintainer, enabled: false)
+
+      expect { described_class.call(agent_run: queued) }.not_to change(AgentRun, :count)
+
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+      expect(queued.reload).to have_attributes(status: "failed", closeout_verification_generation: 0)
+      expect(queued.verification_result.fetch("closeout_verification"))
+        .to include("outcome" => "stale", "error" => include("project_not_enrolled"))
+      expect(mapping.reload.attributes).to eq(reviewed)
+    end
+
     it "invalidates a terminal receipt when retained native output changes" do
       execute_verification(agent_run:)
       result = agent_run.reload.verification_result.deep_dup
