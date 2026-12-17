@@ -299,5 +299,40 @@ RSpec.describe CloseoutVerifications::Admit do
         .not_to change { AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count }
       expect(run.reload.external_metadata).to eq(original)
     end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "reserves the configured control-plane host with normal resources and no remote fallback" do
+      local = Containers::Backends::LocalDocker.new(identifier: "control-plane")
+      remote = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      registry = Containers::HostRegistry::Registry.new(default_host: "remote", fallback_policy: "capacity_aware", hosts: [
+        Containers::HostRegistry::HostDefinition.new(identifier: "remote", backend: remote, max_concurrent_runs: 2, fallback_enabled: true),
+        Containers::HostRegistry::HostDefinition.new(identifier: "control-plane", backend: local, max_concurrent_runs: 2, fallback_enabled: true)
+      ])
+      allow(Containers).to receive(:host_registry).and_return(registry)
+      approve_hosted_mapping
+
+      run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+
+      expect(run.external_metadata.fetch("container_host_selection")).to eq(
+        "explicit_host" => "control-plane", "fallback" => "disabled", "source" => "hosted_ci_collector")
+      expect(Capacity::RequestedResources.for_agent_run(run)).to eq(
+        Capacity::RequestedResources.for_context(user: project.effective_owner, project:))
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "does not spend a generation when no control-plane capacity host is configured" do
+      remote = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      registry = Containers::HostRegistry::Registry.new(default_host: "remote", fallback_policy: "disabled", hosts: [
+        Containers::HostRegistry::HostDefinition.new(identifier: "remote", backend: remote, max_concurrent_runs: 2, fallback_enabled: true)
+      ])
+      allow(Containers).to receive(:host_registry).and_return(registry)
+      approve_hosted_mapping
+      expect(client).not_to receive(:full_verification_runs)
+
+      outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+      expect(outcome).not_to be_admitted
+      expect(outcome.reason).to eq("hosted_collector_host_unavailable")
+    end
   end
 end
