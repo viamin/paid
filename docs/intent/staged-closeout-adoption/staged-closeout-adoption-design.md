@@ -25,7 +25,61 @@ adoption graph. Deleting a measurement first nullifies optional run links, retai
 A reviewed mapping is an append-only revision for one source issue and stable
 criterion string. It pins its stage, target shape, existing execution-path
 key, version and digest, optional environment class, freshness, retry policy,
-reviewer, and review time. Replacing or revoking a mapping retires the old
+reviewer, review time, and bounded evidence policy. A policy may make an
+immutable merged-revision technical claim version-bound: the source revision,
+reviewed criterion, recipe version and digest, environment identity, and
+retained receipt integrity must all still match, but elapsed wall time alone
+does not invalidate it. Approval requires a recorded environment identity.
+Native terminal persistence retains a canonical digest beside the receipt;
+missing or changed receipt integrity prevents version-bound currentness. A
+terminal envelope without a retained native result and numeric exit status is
+not a version-bound artifact. This
+checksum detects changes to retained content, not an independent provider
+attestation. Version-bound claims also require a trusted immutable-input record:
+the actual runtime image, toolchain/dependency manifest, verified native
+capability, source/run/mapping lineage, and tenant/project-owned build provenance.
+The existing prepared dependency manifest/verifier supplies that protocol;
+an environment label or a self-consistent checksum alone cannot supply it.
+Missing inputs, changed manifest/image identity, revoked provenance, or another
+project's build leave the claim unavailable. Projection revalidates retained
+provenance without running a container or provider call. Required service,
+browser, tool, or other mutable inputs must also be recorded and verified;
+an unsupported input remains unavailable rather than becoming an implicit
+immutable input. This is not authorization to activate a prepared environment.
+Live observations remain time-bound. A policy may also
+separately bound successful-observation renewals and failed-check attempts;
+failed renewals consume only the failed-check allowance. Existing mappings
+retain their original combined attempt allowance until explicitly replaced.
+New failure recovery is explicitly reviewed separately from successful
+renewal. Its bounded retryable-outcome list defaults to empty and admits only
+typed setup, unavailable-environment, timeout or read-only-measurement failures.
+A nonzero native command result requires diagnosis rather than semantic
+classification from its text or exit code. A recorded setup action requires
+responsible repair and verified release before further work; remaining budget
+alone does not release that stop. Version-bound and explicitly declared
+failure-recovery policies use the separate counters even without renewals.
+Legacy policies with only a total attempt limit keep their existing behavior.
+Native admission may release a reviewed setup retry only after the existing
+capability inspector confirms current readiness. It records that observation
+on the new generation, preserves the failed receipt, and still uses ordinary
+queue/capacity/authority gates. The policy/progress projection itself performs
+no backend probe. A trusted pre-provision failure with no container/worktree
+needs no invented cleanup verdict; unknown or actually owned resources remain
+blocked until cleanup is verified.
+The existing three-generation admission ceiling remains required: separate
+failure and renewal allowances must fit within it, and a policy exceeding
+that capacity is rejected. Terminal timeouts count as failed checks. Unknown
+native cleanup prevents renewal. Trusted read-only measurements have no native
+container cleanup; their recorded terminal measurement-attempt binding is
+required instead, and an explicit cleanup failure still prevents renewal.
+Only elapsed freshness can renew a successful observation: missing, mutated,
+truncated or otherwise stale bindings stop renewal with responsible repair;
+renewal is not a way to repair provenance by silently replacing evidence.
+New separate-policy native receipts retain and revalidate their terminal
+checksum, while legacy mapping revisions keep their original behavior.
+A partial receipt history cannot erase a
+persisted generation. This change grants no renewal to an existing mapping.
+Replacing or revoking a mapping retires the old
 revision; future admission must select only the latest approved, current
 revision. Review never creates a run. After an authoritative source-PR merge
 observation, closeout verification admission selects each current
@@ -156,6 +210,7 @@ enrollment change as skipped and applies every other profile target.
 | Registry references only | Prevents this feature from becoming a command or deployment executor. | Accepting arbitrary commands or targets would bypass existing authorization. |
 | Merge identity stored on the source PR and run | Lets a bounded sweep recover missed delivery without treating merge as deployment, while preserving exact evidence provenance. | Re-fetching GitHub for every sweep would make recovery depend on a live provider read and obscure the observed target. |
 | Explicit profile target for Fully Automatic | Enrollment flows through the reviewed planner/applier with the same per-level authorization and rollback as every other posture lever. | Deriving enrollment silently from merge/release settings would hide the adoption decision. |
+| Separate renewal and failure budgets | A successful observation awaiting report-only assessment is not a failed check, while both paths remain finite and reviewed. | Reusing one generation count would exhaust renewal after success or hide failed reruns. |
 
 ### Required-stage closure boundary
 

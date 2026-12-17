@@ -77,8 +77,12 @@ module CloseoutVerifications
     end
 
     def admit(mapping)
-      existing = existing_run(mapping)
-      retry_state = RetryPolicy.for(mapping:, run: existing)
+      history = identity_scope(mapping).order(:closeout_verification_generation).to_a
+      existing = existing_run(mapping, history:)
+      retry_state = RetryPolicy.for(mapping:, run: existing, history:)
+      recovery_check = repair_check(existing) if retry_state.reason == "failure_repair_required" &&
+        mapping.execution_path == "technical_prerequisite"
+      retry_state = RetryPolicy.for(mapping:, run: existing, history:, repair_ready: true) if recovery_check
       unless retry_state.generation
         @existing_reason = case retry_state.reason
         when "verification_in_progress" then "already_admitted"
@@ -88,7 +92,7 @@ module CloseoutVerifications
         return
       end
 
-      persist_admission(mapping, retry_state.generation)
+      persist_admission(mapping, retry_state.generation, recovery_check:)
     rescue ActiveRecord::RecordNotUnique => error
       raise error unless identity_collision?(error)
 
@@ -99,12 +103,27 @@ module CloseoutVerifications
     # The run row and its GoodJob row commit together: an enqueue failure
     # rolls the admission back instead of stranding a queued identity that
     # every later observation would refuse to re-enqueue.
-    def persist_admission(mapping, generation)
+    def persist_admission(mapping, generation, recovery_check: nil)
       AgentRun.transaction do
-        run = AgentRun.create!(run_attributes(mapping).merge(closeout_verification_generation: generation))
+        attributes = run_attributes(mapping).merge(closeout_verification_generation: generation)
+        if recovery_check
+          attributes[:external_metadata] = attributes.fetch(:external_metadata).merge("closeout_recovery" => recovery_check)
+        end
+        run = AgentRun.create!(attributes)
         ProcessRunQueueJob.perform_later
         run
       end
+    end
+
+    # Uses the same rollout/placement inspection as execution. This is a
+    # prerequisite recheck, never a capacity reservation or new authorization.
+    def repair_check(run)
+      inspection = TechnicalPrerequisites::CapabilityInspection.call(agent_run: run,
+        performance_recipe: run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "performance_measurement"))
+      return unless inspection.runnable?
+
+      { "from_run_id" => run.id, "checked_at" => Time.current.utc.iso8601(6),
+        "capability" => "runnable", "host" => inspection.host }
     end
 
     # Only the admission identity's unique index converges to the winning
@@ -113,8 +132,8 @@ module CloseoutVerifications
       error.message.include?(IDENTITY_INDEX)
     end
 
-    def existing_run(mapping)
-      run = identity_scope(mapping).order(closeout_verification_generation: :desc).first
+    def existing_run(mapping, history: nil)
+      run = history&.last || identity_scope(mapping).order(closeout_verification_generation: :desc).first
       return unless run
 
       ProcessRunQueueJob.perform_later if run.status == "queued"

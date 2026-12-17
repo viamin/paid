@@ -90,6 +90,183 @@ RSpec.describe CloseoutVerifications::Evidence do
       }.compact })
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with reviewed version-bound evidence" do
+    let(:prepared_build) do
+      build = create(:review_dependency_build, project:, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+      build.update!(dependency_key: ReviewDependencyImages::Manifest.new(build.manifest).key)
+      build
+    end
+    let(:prepared_image) do
+      image = create(:agent_image, account: project.account, architecture: prepared_build.manifest.fetch("architecture"),
+        provenance: { "review_dependencies" => prepared_build.manifest })
+      prepared_build.update!(agent_image: image)
+      image
+    end
+
+    def approve_version_mapping(environment_class: Rails.env.to_s, stage: "merged_revision")
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
+        criterion_key: "Merged evidence", stage:, phase: "release_deployment",
+        target_shape: stage == "merged_revision" ? "source_pr_merged_revision" : "live_signal",
+        execution_path: "technical_prerequisite", target_key: recipe.id, freshness_seconds: 60,
+        environment_class:, retry_policy: { "max_attempts" => 1, "evidence_validity" => "version_bound" }
+      })
+    end
+
+    def version_receipt(mapping)
+      run = create_verification_run(mapping:)
+      receipt = run.verification_result.fetch("closeout_verification").merge(
+        "environment" => { "mapping_environment_class" => mapping.environment_class },
+        "technical_evidence" => { "checkout" => source_pr.merged_commit_sha,
+                                  "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
+                                  "cleanup" => { "completed" => true } })
+      receipt["immutable_inputs"] = {
+        "version" => 1, "contract" => "prepared_dependencies_v1",
+        "run_id" => run.id, "mapping_id" => mapping.id, "mapping_revision" => mapping.revision,
+        "recipe_digest" => mapping.target_digest, "target_revision" => source_pr.merged_commit_sha,
+        "agent_image_id" => prepared_image.id, "build_id" => prepared_build.id,
+        "dependency_key" => prepared_build.dependency_key, "manifest" => prepared_build.manifest.deep_dup,
+        "image" => prepared_image.digest_reference, "local_image_id" => prepared_build.receipt.fetch("local_image_id"),
+        "capability" => { "status" => "available", "bundle_exit_code" => 0, "native_load_exit_code" => 0,
+                          "exit_code" => 0, "checked_at" => Time.current.utc.iso8601(6) }
+      }
+      receipt["recorded_at"] = Time.current.iso8601(6)
+      run.update!(completed_at: Time.current, closeout_environment: mapping.environment_class)
+      store_version_receipt(run, receipt)
+      run
+    end
+
+    def store_version_receipt(run, receipt)
+      run.update!(verification_result: { "closeout_verification" => receipt,
+        "closeout_verification_digest" => described_class.receipt_digest_for(receipt) })
+    end
+
+    def aged_record
+      travel(2.days) { described_class.records_for(source_issue).sole }
+    end
+
+    before { persist_assessment! }
+
+    it "keeps unchanged revision-bound evidence current after wall-time expiry" do
+      version_receipt(approve_version_mapping)
+
+      expect(aged_record).to include("current" => true, "expires_at" => nil)
+    end
+
+    it "rejects version-bound approval without a reviewed environment identity" do
+      expect { approve_version_mapping(environment_class: nil) }
+        .to raise_error(StagedCloseoutAdoption::Error, /environment/)
+    end
+
+    it "keeps live observations time-bound" do
+      expect { approve_version_mapping(stage: "live_environment") }
+        .to raise_error(StagedCloseoutAdoption::Error, /merged revision/)
+    end
+
+    it "invalidates an aged receipt when its target changes" do
+      version_receipt(approve_version_mapping)
+      source_pr.update!(merged_commit_sha: "b" * 40)
+
+      expect(aged_record).to include(
+        "current" => false, "stale_reasons" => include("target_changed"))
+    end
+
+    it "invalidates an aged receipt when its reviewed recipe changes" do
+      version_receipt(approve_version_mapping)
+      recipe.update!(command: "bin/replaced-version-check")
+
+      expect(aged_record).to include(
+        "current" => false, "stale_reasons" => include("recipe_changed"))
+    end
+
+    it "invalidates an aged receipt with a missing environment binding" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").except("environment")
+      run.update!(verification_result: { "closeout_verification" => receipt })
+
+      expect(aged_record).to include(
+        "current" => false, "stale_reasons" => include("environment_changed"))
+    end
+
+    it "refuses an aged sealed result without recorded immutable inputs" do
+      run = version_receipt(approve_version_mapping)
+      store_version_receipt(run, run.verification_result.fetch("closeout_verification").except("immutable_inputs"))
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "invalidates an aged result when its recorded toolchain provenance changes" do
+      version_receipt(approve_version_mapping)
+      prepared_build.update!(manifest: prepared_build.manifest.merge("ruby_version" => "0.0.0"))
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "invalidates an aged result when the dependency manifest is replaced" do
+      version_receipt(approve_version_mapping)
+      manifest = prepared_build.manifest.deep_dup
+      manifest.fetch("inputs")["Gemfile.lock"] = "e" * 64
+      prepared_build.update!(manifest:, dependency_key: ReviewDependencyImages::Manifest.new(manifest).key)
+      prepared_image.update!(provenance: { "review_dependencies" => manifest })
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses a runtime image identity different from the verified build" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("immutable_inputs")["local_image_id"] = "sha256:#{'f' * 64}"
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "invalidates an aged result after its image provenance is revoked" do
+      version_receipt(approve_version_mapping)
+      prepared_image.block!(reason: "Prepared provenance revoked")
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses an observed checkout that differs from the immutable target" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence")["checkout"] = "b" * 40
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses immutable provenance belonging to another project" do
+      run = version_receipt(approve_version_mapping)
+      other = create(:project, account: project.account)
+      other_build = create(:review_dependency_build, project: other, status: "succeeded")
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("immutable_inputs")["build_id"] = other_build.id
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "keeps unrecorded auxiliary service inputs unavailable" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence")["services"] = { "container_ids" => { "database" => "fixture-container" } }
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+  end
+
   it "includes a passing terminal record keyed by criterion, PR, target SHA, and recipe version" do
     persist_assessment!
     mapping = approve_mapping
