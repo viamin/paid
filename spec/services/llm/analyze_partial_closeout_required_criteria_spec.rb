@@ -228,6 +228,27 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       end
 
       # @spec PARTIAL-CLOSEOUT-066
+      it "gives a bounded refresh its recorded scope and rejects same-size substitutions" do
+        historical = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        historical.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(source_criteria),
+          "criteria" => response(source_criteria).fetch("criteria"), "gaps" => []
+        } })
+        substitutions = source_criteria.map.with_index { |_criterion, index| "Substituted requirement #{index + 1}" }
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => substitutions }.to_json)
+        )
+
+        expect(service.send(:inventory_prompt)).to include(
+          "at least #{source_criteria.size}",
+          '"minItems":' + source_criteria.size.to_s,
+          source_criteria.to_json
+        )
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
       it "rejects a fresh extraction smaller than a recorded scope without an inventory" do
         legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
         legacy.update!(reconciliation: { "assessment" => {

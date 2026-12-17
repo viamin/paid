@@ -103,30 +103,44 @@ module PartialCloseouts
     # recorded scope. The recorded scope is the recorded inventory when one
     # exists and the distinct recorded criteria otherwise: legacy records kept
     # their scope in `criteria` alone, and must still bound the next
-    # extraction. The bound is a size, not an identity set; identity binding
-    # belongs to the current inventory, which the verdict must reproduce
-    # exactly once per entry.
+    # extraction. The widest recorded scope supplies an identity set to the
+    # extractor, so a same-size substitution cannot discard a requirement;
+    # the verdict must reproduce the resulting current inventory exactly once
+    # per entry.
     # @spec PARTIAL-CLOSEOUT-066
     def self.inventory_size_floor_for(issue)
+      recorded_scope_for(issue).size
+    end
+
+    # The widest recorded scope supplies the deterministic refresh baseline.
+    # Ties use the newer record because both describe the same intent revision.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.recorded_scope_for(issue)
       intent_revision = intent_revision_for(issue)
-      AgentRun.where(issue:).where("reconciliation ? 'assessment'").pluck(:reconciliation).filter_map do |reconciliation|
+      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(:id).filter_map do |run|
+        reconciliation = run.reconciliation
         assessment = reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        recorded_scope_size(assessment) if assessment["intent_revision"] == intent_revision
-      end.max.to_i
+        next unless assessment["intent_revision"] == intent_revision
+
+        scope = recorded_scope(assessment)
+        { criteria: scope, run_id: run.id } if scope.present?
+      end.max_by { |record| [ record.fetch(:criteria).size, record.fetch(:run_id) ] }
+        &.fetch(:criteria) || []
     end
 
-    def self.recorded_scope_size(assessment)
-      inventory = assessment["criterion_inventory"]
-      inventory_size = valid_inventory?(inventory) ? inventory.size : 0
+    def self.recorded_scope(assessment)
+      inventory = valid_inventory?(assessment["criterion_inventory"]) ?
+        assessment["criterion_inventory"].pluck("criterion") : []
+      criteria = recorded_criteria(assessment)
 
-      [ inventory_size, recorded_criterion_size(assessment) ].max
+      inventory.size >= criteria.size ? inventory : criteria
     end
 
-    def self.recorded_criterion_size(assessment)
+    def self.recorded_criteria(assessment)
       Array(assessment["criteria"]).filter_map { |criterion|
         text = criterion["criterion"].to_s.strip if criterion.is_a?(Hash)
         text if text.present?
-      }.uniq.size
+      }.uniq
     end
 
     # An inventory is authoritative only after the separate source-intent
