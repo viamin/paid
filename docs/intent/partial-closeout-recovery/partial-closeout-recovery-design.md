@@ -1242,8 +1242,8 @@ verdict states to choose its scope. A first or revised-intent verdict cannot est
 its own inventory. Both requests share the existing bounded assessment timeout.
 An empty inventory or source intent beyond the existing evidence bound cannot
 authorize closure. For an unchanged intent revision, deterministic code gives a
-fresh extraction the widest recorded scope — the recorded inventory, or the
-distinct recorded criteria when no inventory was recorded — and rejects an
+fresh extraction the union of recorded inventories and distinct recorded
+criteria across every assessment for that revision, and rejects an
 extraction that omits or substitutes any of those criteria. It requires every
 current identity exactly once in the verdict. This prevents
 a successful scoped native check from erasing a release, adoption, human, or

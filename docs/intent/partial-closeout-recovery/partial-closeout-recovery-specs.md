@@ -64,9 +64,9 @@
   or provenance-mismatched assessment is incomplete for automatic or owner
   closeout, is not an accepted projection, and its recorded inventory SHALL
   remain eligible for a bounded inventory refresh. For an unchanged intent
-  revision, a fresh extraction SHALL receive and retain the widest recorded
-  scope — the recorded inventory, or the distinct recorded criteria when no
-  inventory was recorded — and SHALL be rejected when it omits or substitutes
+  revision, a fresh extraction SHALL receive and retain the union of recorded
+  inventories and distinct criteria across every assessment for that revision,
+  and SHALL be rejected when it omits or substitutes
   any criterion from that scope. Deterministic code validates inventory
   identity and completeness;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
