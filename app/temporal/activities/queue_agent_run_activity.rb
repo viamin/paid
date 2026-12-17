@@ -23,6 +23,7 @@ module Activities
       expected_draft_review_count = input[:expected_draft_review_count]
       action_evidence = normalized_action_evidence(input[:action_evidence])
       tdd_review_purpose = input[:tdd_review_purpose]
+      ci_validation_context = input[:ci_validation_context].deep_stringify_keys if input[:ci_validation_context].is_a?(Hash)
       focus_evidence = input[:focus_evidence].is_a?(Hash) ? input[:focus_evidence].deep_stringify_keys : {}
       technical_followup_requested = focus_evidence.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
       technical_followup = focus_evidence[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
@@ -123,6 +124,13 @@ module Activities
             [ nil, false, false, true, nil ]
           elsif (existing = find_existing_run(project, issue, source_pull_request_number))
             [ existing, true, false, false, nil ]
+          elsif automatic_authorization && goal == "review" && input.key?(:ci_validation_context) &&
+              !(issue&.is_pull_request? && issue.project_id == project.id && issue.github_number == source_pull_request_number &&
+                Reviews::CurrentHeadCiRecovery.valid_context?(context: ci_validation_context, head_sha: issue.last_scanned_head_sha))
+            return { queued: false, skipped: true, reason: "ci_validation_context_changed" }
+          elsif automatic_authorization && goal == "review" && source_pull_request_number.present? && ci_validation_context.present? &&
+              Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: source_pull_request_number, context: ci_validation_context)
+            return { queued: false, skipped: true, reason: "ci_validation_already_claimed" }
           elsif enhancement_round_limit_reached?(project, issue, goal, trigger_type)
             [ nil, false, true, false, nil ]
           else
@@ -144,7 +152,11 @@ module Activities
                 automatic_authorization: automatic_authorization,
                 action_evidence: action_evidence,
                 tdd_review_purpose: tdd_review_purpose,
-                technical_followup: technical_followup
+                technical_followup: technical_followup,
+                goal: goal,
+                source_pull_request_number: source_pull_request_number,
+                tdd_approval: focus_evidence["tdd_approval"],
+                ci_validation_context: ci_validation_context
               ),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
@@ -284,11 +296,15 @@ module Activities
       evidence.is_a?(Hash) ? evidence.stringify_keys : {}
     end
 
-    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:, technical_followup:)
+    def run_external_metadata(automatic_authorization:, action_evidence:, tdd_review_purpose:, technical_followup:, goal:,
+      source_pull_request_number:, tdd_approval:, ci_validation_context:)
       metadata = automatic_authorization ? { "automatic_authorization" => true } : {}
       metadata["action_evidence"] = action_evidence if action_evidence.present?
       metadata["tdd_review_purpose"] = tdd_review_purpose if tdd_review_purpose.present?
       metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY] = technical_followup if technical_followup.present?
+      # @spec TDD-PR-009
+      metadata["tdd_approval"] = tdd_approval if goal == "create_pr" && source_pull_request_number.present? && tdd_approval.is_a?(Hash)
+      metadata[Reviews::CurrentHeadCiRecovery::METADATA_KEY] = ci_validation_context if goal == "review" && ci_validation_context.is_a?(Hash)
       metadata
     end
 

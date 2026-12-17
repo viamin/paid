@@ -92,6 +92,7 @@ module Containers
     end
 
     def api_runner_default_host
+      return if AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal)
       return unless agent_run.runner&.api_key?
 
       Containers::ApiRunnerHost.for(project: agent_run.project, registry: registry)
@@ -161,6 +162,10 @@ module Containers
     def backend_compatibility_for(host, requirements:)
       host_definition = registry.host(host)
       return { compatible: false, error: "Host #{host} is not configured" } unless host_definition
+      if AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal) &&
+          host_definition.backend.identifier != registry.host(registry.default_host).backend.identifier
+        return { compatible: false, error: "Isolated text execution uses the default backend #{registry.default_host}" }
+      end
 
       compatibility = Containers::Provision.compatibility_for(
         agent_run: agent_run,

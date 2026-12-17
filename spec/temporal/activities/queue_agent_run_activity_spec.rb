@@ -27,6 +27,24 @@ RSpec.describe Activities::QueueAgentRunActivity do
       ActiveJob::Base.queue_adapter = original_adapter
     end
 
+    it "retains the approval and test revision on a newly queued PR run" do # @spec TDD-PR-009
+      approval = { approved_at: "2026-12-11T07:45:21Z", test_revision_sha: "approved-tests" }
+      result = activity.execute(project_id: project.id, issue_id: issue.id, source_pull_request_number: 42,
+        goal: "create_pr", focus_evidence: { tdd_approval: approval })
+      expect(result[:queued]).to be(true)
+      expect(AgentRun.find(result[:agent_run_id]).external_metadata["tdd_approval"]).to eq(approval.stringify_keys)
+    end
+
+    it "does not replace an active owner's approval snapshot on duplicate admission" do # @spec TDD-PR-009
+      original = { "approved_at" => "2026-12-11T07:45:21Z", "test_revision_sha" => "approved-tests" }
+      existing = create(:agent_run, project:, issue:, source_pull_request_number: 42, goal: "create_pr",
+        status: "running", external_metadata: { "tdd_approval" => original })
+      result = activity.execute(project_id: project.id, issue_id: issue.id, source_pull_request_number: 42,
+        goal: "create_pr", focus_evidence: { tdd_approval: { approved_at: "later" } })
+      expect(result).to include(duplicate: true, agent_run_id: existing.id)
+      expect(existing.reload.external_metadata["tdd_approval"]).to eq(original)
+    end
+
     context "with a technical acceptance snapshot" do # @spec AUTO-MERGE-012
       let(:pr_issue) { create(:issue, :pull_request, project:) }
       let(:acceptance_owner) { create(:issue, project:) }
@@ -120,6 +138,64 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
       expect(AgentRun.find(result[:agent_run_id]).external_metadata)
         .to include("tdd_review_purpose" => "test_contract")
+    end
+
+    it "durably claims queued CI recovery across serialization and dependency fallback" do # @spec CONTAINER-RUNTIME-081
+      issue, context = ci_recovery_fixture
+      input = JSON.parse(JSON.generate(project_id: project.id, issue_id: issue.id,
+        source_pull_request_number: 42, goal: "review", trigger_type: "automatic", ci_validation_context: context))
+
+      result = activity.execute(input)
+      expect(result).to include(queued: true)
+      run = AgentRun.find(result.fetch(:agent_run_id))
+      expect(run.external_metadata.fetch(Reviews::CurrentHeadCiRecovery::METADATA_KEY)).to eq(context)
+      ReviewDependencyImages::AutomaticSelection.record_fallback!(run, reason: "compatible_image_unavailable")
+
+      expect(run.reload.external_metadata.fetch(Reviews::CurrentHeadCiRecovery::METADATA_KEY)).to eq(context)
+      expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 42, context:)).to be(true)
+      expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 43, context:)).to be(false)
+
+      # A delayed decision may arrive after the first review has completed.
+      run.update!(status: "completed", completed_at: Time.current)
+      expect { expect(activity.execute(input)).to include(queued: false, reason: "ci_validation_already_claimed") }
+        .not_to change(AgentRun, :count)
+
+      next_context = Reviews::CurrentHeadCiRecovery.context(
+        checks: [ { id: 124, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
+      )
+      expect(activity.execute(input.merge("ci_validation_context" => next_context))).to include(queued: true)
+    end
+
+    {
+      "a newer scanned head" => :new_head,
+      "a different pull request" => :different_pr,
+      "a missing fingerprint" => :missing_fingerprint,
+      "a forged fingerprint" => :forged_fingerprint,
+      "malformed successful attempts" => :malformed_attempts,
+      "an explicit nil context" => :nil_context,
+      "an unavailable scanned head" => :missing_head
+    }.each do |description, variant|
+      it "rejects CI recovery with #{description} before admission" do # @spec CONTAINER-RUNTIME-081
+        issue, context = ci_recovery_fixture
+        number = 42
+        case variant
+        when :new_head then issue.update!(last_scanned_head_sha: "b" * 40)
+        when :different_pr then number = 43
+        when :missing_fingerprint then context.delete("fingerprint")
+        when :forged_fingerprint then context["fingerprint"] = "0" * 64
+        when :malformed_attempts then context["attempts"] = [ nil ]
+        when :nil_context then context = nil
+        when :missing_head then issue.update!(last_scanned_head_sha: nil)
+        end
+
+        expect do
+          expect(activity.execute(project_id: project.id, issue_id: issue.id,
+            source_pull_request_number: number, goal: "review", trigger_type: "automatic",
+            ci_validation_context: context)).to include(queued: false, skipped: true,
+              reason: "ci_validation_context_changed")
+        end.not_to change(AgentRun, :count)
+        expect(ProcessRunQueueJob).not_to have_been_enqueued
+      end
     end
 
     # @spec TEMPORAL-ORCHESTRATION-022
@@ -1080,5 +1156,13 @@ RSpec.describe Activities::QueueAgentRunActivity do
         expect(notification.metadata).to include("boundary" => "follow_up")
       end
     end
+  end
+
+  def ci_recovery_fixture
+    pr_issue = create(:issue, project:, is_pull_request: true, github_number: 42, last_scanned_head_sha: "a" * 40)
+    context = Reviews::CurrentHeadCiRecovery.context(
+      checks: [ { id: 123, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
+    )
+    [ pr_issue, context ]
   end
 end

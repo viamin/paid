@@ -261,7 +261,10 @@ class ProcessRunQueueJob < ApplicationJob
 
         # Auth-dependent placement must use the runner actually selected for
         # this attempt, including a runner resolved by an earlier reroute.
-        # @spec CONTAINER-RUNTIME-089
+        # Every goal binds here so placement sees the resolved runner's auth
+        # type; only the API-default pin below is skipped for lightweight
+        # goals, which keep their automatic runner and host fallback.
+        # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
         if !next_run.native_queue_run? && Containers::ApiRunnerHost.for(project: next_run.project).present?
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
@@ -1633,8 +1636,12 @@ class ProcessRunQueueJob < ApplicationJob
     false
   end
 
-  # @spec CONTAINER-RUNTIME-089
+  # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
   def pin_api_default_runner(agent_run)
+    # Lightweight goals keep automatic runner and host fallback: snapshotting
+    # the run as selected-only with fallback disabled would suppress both.
+    return true if AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal)
+
     agent_run.with_lock do
       next false unless agent_run.queued? && !agent_run.claimed?
       next true if agent_run.container_id.present? || agent_run.runner&.auth_type != "api_key"
@@ -1762,12 +1769,17 @@ class ProcessRunQueueJob < ApplicationJob
       host_selection = "agent_runs.external_metadata->'container_host_selection'"
       explicit = "NULLIF(#{host_selection}->>'explicit_host', '')"
       preferred = "NULLIF(#{host_selection}->>'preferred_host', '')"
-      selected = "COALESCE(#{explicit}, #{preferred}, :default_host)"
-      bound = "(#{explicit} IS NOT NULL OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
+      selected = "CASE WHEN agent_runs.goal IN (:text_only_goals) THEN :default_host ELSE COALESCE(#{explicit}, #{preferred}, :default_host) END"
+      # Only text_only_goals are actually forced onto :default_host with no
+      # real fallback (BackendScheduler#backend_compatibility_for rejects any
+      # other backend for them). Other lightweight goals keep automatic
+      # fallback, so they must not be treated as bound to :default_host here.
+      bound = "(#{explicit} IS NOT NULL OR agent_runs.goal IN (:text_only_goals) OR COALESCE(NULLIF(#{host_selection}->>'fallback', ''), :default_fallback) = 'disabled')"
       backend = Containers.backend_for(host)
       scope = scope.where.not([
         "#{bound} AND #{owner_condition} AND #{selected} IN (:host_identifiers)",
         { subject_id: subject_id, host_identifiers: backend.all_host_identifiers,
+          text_only_goals: AgentRun::TEXT_ONLY_GOALS,
           default_host: Containers.host_registry.default_host,
           default_fallback: Containers.host_registry.fallback_policy }
       ])

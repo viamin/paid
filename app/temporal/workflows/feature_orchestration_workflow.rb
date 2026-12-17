@@ -66,6 +66,7 @@ module Workflows
     def execute(input)
       project_id = input[:project_id]
       issue_id = input[:issue_id]
+      container_host = input[:container_host]
       timeout_seconds = input.fetch(:timeout_seconds, DEFAULT_TIMEOUT_SECONDS)
       workflow_id = Temporalio::Workflow.info.workflow_id
       workflow_started_at = Temporalio::Workflow.now
@@ -264,6 +265,7 @@ module Workflows
         sub_tasks: sub_tasks,
         timeout_seconds: timeout_seconds,
         aggregate_pr: input[:aggregate_pr],
+        container_host: container_host,
         coordination_policy:
       )
 
@@ -507,7 +509,8 @@ module Workflows
       end
     end
 
-    def run_parallel_execution(project_id:, issue_id:, sub_tasks:, timeout_seconds:, aggregate_pr:, coordination_policy:)
+    # @spec CONTAINER-RUNTIME-073
+    def run_parallel_execution(project_id:, issue_id:, sub_tasks:, timeout_seconds:, aggregate_pr:, container_host:, coordination_policy:)
       parent_wf_id = Temporalio::Workflow.info.workflow_id
 
       child_input = {
@@ -518,6 +521,7 @@ module Workflows
         timeout_seconds: timeout_seconds
       }
       child_input[:aggregate_pr] = aggregate_pr unless aggregate_pr.nil?
+      child_input[:container_host] = container_host if container_host.present?
       child_input[:coordination_policy] = coordination_policy if coordination_policy.present?
 
       workflow_id = "parallel-#{parent_wf_id}-#{Temporalio::Workflow.now.to_i}"

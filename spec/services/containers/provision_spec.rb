@@ -1296,8 +1296,6 @@ RSpec.describe Containers::Provision do
       # mkmf's File.executable? check fail when bundle install builds native
       # gem extensions in /tmp — surfacing as a misleading "compiler failed
       # to generate an executable file" error (e.g. bigdecimal extconf).
-      # Agent containers default Bundler to /tmp/bundle and the
-      # coding/review/rebase flows all run bundle install early.
       it "mounts /tmp tmpfs with exec so bundle install can build native gems" do
         expect(Docker::Container).to receive(:create) do |config|
           tmp_options = config.dig("HostConfig", "Tmpfs", "/tmp")
@@ -1622,16 +1620,48 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "sets writable Bundler and Yarn cache paths for all agent containers" do
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps native dependency installation on the disk-backed workspace" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
-          expect(env).to include("BUNDLE_PATH=/tmp/bundle")
+          expect(env).to include("BUNDLE_PATH=/workspace/.bundle/gems")
+          expect(env).to include("CARGO_HOME=/workspace/.bundle/cargo")
           expect(env).to include("BUNDLE_APP_CONFIG=/tmp/bundle-config")
           expect(env).to include("YARN_CACHE_FOLDER=/workspace/.yarn-cache")
+          expect(Containers::GitOperations::CONTAINER_ARTIFACT_EXCLUDES.lines.map(&:strip)).to include(".bundle/")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "Tmpfs")).not_to have_key("/workspace")
           mock_container
         end
 
         service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "uses the configured workspace mount for native dependency storage" do
+        provision = described_class.new(agent_run: agent_run, worktree_path: worktree_path, workspace_mount: "/checkout")
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config["Env"]).to include("BUNDLE_PATH=/checkout/.bundle/gems", "CARGO_HOME=/checkout/.bundle/cargo")
+          expect(config.dig("HostConfig", "Binds")).to include("#{worktree_path}:/checkout:rw")
+          mock_container
+        end
+
+        provision.provision
+      end
+
+      %w[maintenance layered_verification_audit].each do |goal|
+        # @spec CONTAINER-RUNTIME-088
+        # @spec LAYERED-VERIFY-010
+        it "keeps dependency state outside the sealed #{goal} checkout" do
+          agent_run.assign_attributes(goal: goal)
+          expect(Docker::Container).to receive(:create) do |config|
+            expect(config["Env"]).to include("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")
+            expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+            mock_container
+          end
+
+          service.provision
+        end
       end
 
       it "writes preview tunnel client config when preview metadata is provided" do
@@ -3548,6 +3578,43 @@ RSpec.describe Containers::Provision do
           "container.execute.start",
           metadata: hash_including(command: satisfy { |command| !command.include?("super-secret") })
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "preserves installed dependency paths when executing in an existing container" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo")))
+
+        service.execute([ "bundle", "check" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "lets explicit command overrides replace configured dependency paths" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/explicit-bundle")))
+
+        service.execute([ "bundle", "check" ], env: { "BUNDLE_PATH" => "/tmp/explicit-bundle" })
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps sealed-run caches writable when claiming an ordinary warm container" do
+        agent_run.assign_attributes(goal: "layered_verification_audit")
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/workspace/.bundle/gems", "CARGO_HOME=/workspace/.bundle/cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")))
+
+        service.execute([ "bundle", "check" ])
       end
 
       # @spec CONTAINER-RUNTIME-019
@@ -5971,6 +6038,89 @@ RSpec.describe Containers::Provision do
     end
   end
 
+  describe "#keep_warm_claude_credentials!" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    let(:credential_directory) { Dir.mktmpdir("claude-maintenance") }
+    let(:maintenance_service) { described_class.new(credential_maintenance: true) }
+    let(:maintenance_logs) { [] }
+
+    before do
+      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(credential_directory)
+      allow(Rails.logger).to receive(:info) { |entry| maintenance_logs << entry }
+      allow(Rails.logger).to receive(:warn)
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_BASE_PATH", File.join(credential_directory, "auth"))
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude).and_return(success: true)
+      File.write(File.join(credential_directory, ".credentials.json"), JSON.generate(
+        "claudeAiOauth" => { "accessToken" => "synthetic-access", "expiresAt" => 5.minutes.from_now.to_i * 1000 }
+      ))
+    end
+
+    after { FileUtils.rm_rf(credential_directory) }
+
+    it "refreshes projectless host credentials through the real logging and lock path" do
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token).with(:claude)
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired", project_id: nil, agent_run_id: nil
+      ))
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.released"
+      ))
+    end
+
+    it "retains project and run correlation in application and per-run logs" do
+      expect(service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired",
+        project_id: project.id, agent_run_id: agent_run.id
+      ))
+      expect(agent_run.agent_run_logs.where(content: "container.claude_auth_lock.acquired")).to exist
+    end
+
+    it "does not attempt account-bound telemetry without an owning project or run" do
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(Rails.logger).not_to have_received(:warn).with(hash_including(
+        message: "runners.auth_attempt.record_failed"
+      ))
+    end
+
+    it "reports provider rejection as a failed refresh" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+    end
+
+    it "keeps provider exception contents out of maintenance logs" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(maintenance_logs.to_json).not_to include("synthetic-refresh-secret")
+      expect(maintenance_logs).to include(hash_including(
+        message: "container_manager.container.claude_auth_refresh_failed",
+        error_class: "AgentHarness::AuthenticationError"
+      ))
+    end
+
+    it "does not exchange credentials while another lease owner holds the real file lock" do
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_TIMEOUT", 0)
+      lockfile = maintenance_service.send(:claude_auth_lockfile_path)
+
+      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+        owner.flock(File::LOCK_EX)
+        expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+      end
+
+      expect(AgentHarness::Authentication).not_to have_received(:exchange_refresh_token)
+    end
+  end
+
   describe "Claude credential keep-warm (RDR-041 Phase 3)" do
     let(:claude_config_dir) { Dir.mktmpdir("claude-config") }
     let(:service) { described_class.new(agent_run: agent_run, project: project) }
@@ -6200,13 +6350,13 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      it "still yields when lock times out" do
+      it "does not yield when lock times out" do
         allow(service).to receive(:acquire_lock_with_timeout).and_return(false)
 
         yielded = false
         service.send(:with_claude_auth_lock) { yielded = true }
 
-        expect(yielded).to be true
+        expect(yielded).to be false
         expect(service).to have_received(:log_system).with(
           "container.claude_auth_lock.timeout", anything
         )
@@ -6265,7 +6415,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::AuthenticationError")
           )
         end
 
@@ -6277,7 +6427,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::Error")
           )
         end
       end

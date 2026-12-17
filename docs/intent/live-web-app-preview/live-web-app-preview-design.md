@@ -56,6 +56,29 @@ metadata so review flows can distinguish what the agent verified from merely
 having provisioned a browser sidecar. This runs for both successful and
 non-zero runner exits, preserving verification evidence when the run fails.
 
+Container runs collect receipts, commit identity, repository-input digests and
+app logs through their run-owned execution environment before cleanup. A
+worker path with the same name is never a substitute for the container's
+workspace. Reads are bounded and reject symlink escapes and nonregular files;
+missing, changing and unavailable evidence remain explicit. Local worktree
+callers retain their descriptor-based reads. Collection does not attest to
+agent-reported test outcomes or grant merge authority.
+New receipts name their agent run; an explicit mismatch is rejected. Legacy
+receipts remain reported evidence with an unbound-run limitation. Missing
+container revision or runtime-configuration observations stay unavailable
+rather than inheriting worker-side assumptions.
+Transient files are removed once the recording finished, including recordings
+that persist nothing and recordings that fail before persisting. Only a
+persistence failure that observed a receipt retains that receipt for retry.
+Retained log artifacts are redacted and bounded, and keep their original
+revision when post-push recording reuses them after transient cleanup.
+Receipt run identity survives fallback recording as recorder-owned evidence;
+it does not bind a newly supplied legacy receipt. Git observations disable
+network fetching and enforce their deadline while reading, including stalled
+stdout. A Git timeout stops further Git probes in the same recording.
+The three reserved verification transient paths are also Git-excluded and
+rejected by the auto-commit staging guard, independently of cleanup success.
+
 ### Reported outcome versus observed evidence
 
 Interactive JSON is agent-authored reporting, not an execution attestation.

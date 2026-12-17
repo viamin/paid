@@ -18,10 +18,38 @@ class PromptAssembly::Sections::SafetyRules
     - Record the exact validation commands, results and missing capabilities. A successful commit or skipped check is not evidence that tests passed.
   RULES
 
+  # @spec PROMPT-ASSEMBLY-033
+  GITHUB_ACCESS_RULES = <<~'RULES'.strip.freeze
+    # GitHub Access
+
+    Use Paid's authenticated GitHub API proxy for repository metadata, checks,
+    comments and labels. Do not assume `gh` is installed. Substitute the
+    repository and PR number from your task in this bounded read:
+
+    ```bash
+    curl --fail-with-body --connect-timeout 10 --max-time 30 \
+      "$GITHUB_API_URL/repos/<owner>/<repo>/pulls/<number>" \
+      -H "X-Agent-Run-Id: $AGENT_RUN_ID" \
+      -H "X-Proxy-Token: $PROXY_TOKEN"
+    ```
+
+    Both authentication headers are required on every proxy request, including
+    reads. Use the same headers for authorized writes; the task and proxy policy
+    still determine which operations are permitted. Git fetch and commit use
+    the configured Git integration; Paid publishes your committed changes.
+
+    Do not print credentials or inspect credential-helper scripts to discover
+    authentication. If a required operation is denied or unavailable, report
+    the blocked operation and error in your final response. Do not describe
+    a permission refusal as human feedback or claim the task is complete.
+  RULES
+
   SAFETY_RULES = <<~RULES.strip
     # Rules — you MUST follow these
 
     #{LOCAL_VERIFICATION_RULES}
+
+    #{GITHUB_ACCESS_RULES}
 
     - **Lint and tests MUST pass before every commit.** Do not commit code that fails lint or tests.
     - **Never use `--no-verify`** or any flag that skips git hooks.
@@ -38,6 +66,8 @@ class PromptAssembly::Sections::SafetyRules
     # Rules — you MUST follow these
 
     #{LOCAL_VERIFICATION_RULES}
+
+    #{GITHUB_ACCESS_RULES}
 
     - **Lint MUST pass before every commit.** Do not bypass hooks or disable linters.
     - In this test-writing run, expected assertion failures that demonstrate missing behavior are permitted. Resolve or clearly report infrastructure, syntax, and unrelated failures; do not treat them as red-phase evidence.
@@ -62,6 +92,8 @@ class PromptAssembly::Sections::SafetyRules
     # Rules — you MUST follow these
 
     #{LOCAL_VERIFICATION_RULES}
+
+    #{GITHUB_ACCESS_RULES}
 
     - **Lint MUST pass before every commit.** Do not bypass hooks or disable linters.
     - **Runnable tests MUST pass before every commit.** Run only focused tests you can execute in this environment, and fix every real failure in those. Do NOT mark skipped or infrastructure-blocked suites as passing.
@@ -132,9 +164,9 @@ class PromptAssembly::Sections::SafetyRules
   # no-op'd that command and the prompt's instruction step would otherwise
   # tell the agent contradictory things (#4305, POLYGLOT-TEST-011).
   def database_unavailable?
-    !Prompts::ServiceContainerSections.has_database_container?(
+    Prompts::ServiceContainerSections.database_capability(
       project: project,
       agent_run: agent_run
-    )
+    ).unavailable?
   end
 end

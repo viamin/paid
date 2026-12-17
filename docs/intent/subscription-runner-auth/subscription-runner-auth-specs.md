@@ -286,3 +286,15 @@
   revised whenever a provider's verified harness capability changes.
   *Tests:* `spec/services/runners/managed_credential_lifecycle_spec.rb`.
   *Code:* `Runners::ManagedCredentialLifecycle`, `AgentHarness::Authentication`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-019** — Scheduled host-forwarded Claude
+  maintenance SHALL support an absent project and agent run without aborting
+  diagnostic logging. Project-bound execution SHALL retain its correlation IDs
+  and per-run logs. Projectless maintenance SHALL NOT attempt account-scoped
+  auth telemetry writes. Refresh success SHALL reflect the provider exchange
+  outcome independently of telemetry. Exchange SHALL require exclusive source
+  lease ownership; contention SHALL defer it. Provider exception contents SHALL
+  NOT appear in refresh failure logs.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.

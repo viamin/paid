@@ -24,6 +24,7 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   before do
+    allow(AgentRuns::VerificationResultRecorder).to receive(:call)
     # The run's admission guard locks and reloads the project, which reloads
     # its token association too. Stub the external boundary rather than the
     # discarded cached association.
@@ -799,7 +800,19 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command.last).to eq("-")
       expect(command.sum(&:bytesize)).to be < 4_096
       expect(options).to eq(stdin_data: prompt)
-      expect(command[2]).to include("--disable apps", "--add-dir")
+      expect(command[2]).to include("--disable apps")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "keeps large OpenCode coding input out of every shell argument" do
+      context = described_class::CommandContext.new(runner_candidate: "opencode", runner: "opencode", user: nil)
+      prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+
+      command = activity.send(:build_command, context, prompt)
+      options = activity.send(:command_stdin_options, context, prompt)
+
+      expect(command.sum(&:bytesize)).to be < 4_096
+      expect(options).to eq(stdin_data: prompt)
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -815,8 +828,6 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(script).to include("--disable")
       expect(script).to include("apps")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
       expect(command.last).to eq("-")
     end
 
@@ -832,11 +843,10 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(script).not_to include("--disable")
       expect(script).not_to include("apps")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
     end
 
-    it "allows Codex to inspect the container Bundler path" do
+    # @spec CONTAINER-RUNTIME-088
+    it "uses workspace dependency access without a separate Codex sandbox allowance" do
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
         runner: "codex",
@@ -847,12 +857,11 @@ RSpec.describe Activities::RunAgentActivity do
       script = command[2]
 
       expect(script).to include("codex")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
+      expect(script).not_to include("--add-dir", "/tmp/bundle")
       expect(command.last).to eq("-")
     end
 
-    it "preserves trailing Codex harness args when adding bundle access and review disables" do
+    it "preserves trailing Codex harness args when disabling review connectors" do
       plan = Runners::HarnessExecutionPlan::Result.new(
         command: [ "codex", "exec", "--json", "review prompt", "--extra-output" ],
         env: {},
@@ -865,13 +874,13 @@ RSpec.describe Activities::RunAgentActivity do
       result = activity.send(:harness_execution_plan_for, "codex", "review prompt", agent_run: review_run)
 
       expect(result.command).to eq(
-        [ "codex", "exec", "--disable", "apps", "--add-dir", "/tmp/bundle", "--json", "review prompt", "--extra-output" ]
+        [ "codex", "exec", "--disable", "apps", "--json", "review prompt", "--extra-output" ]
       )
     end
 
-    it "does not duplicate existing Codex bundle access or review disables" do
+    it "preserves explicit harness writable paths and existing review disables" do
       plan = Runners::HarnessExecutionPlan::Result.new(
-        command: [ "codex", "exec", "--disable", "apps", "--add-dir", "/tmp/bundle", "review prompt" ],
+        command: [ "codex", "exec", "--disable", "apps", "--add-dir", "/extra-cache", "review prompt" ],
         env: {},
         preparation: AgentHarness::ExecutionPreparation.new(file_writes: [])
       )
@@ -1116,18 +1125,25 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     context "with a direct-outbound OpenCode runner" do
+      # @spec AGENT-HARNESS-009
       it "builds the command through agent-harness runtime preparation" do
         opencode_context = build_opencode_context(user)
         command = activity.send(:build_command, opencode_context, "ping")
         env = activity.send(:command_env_for, opencode_context, "ping")
         preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run" ])
+        expect(activity.send(:command_stdin_options, opencode_context, "ping")).to eq(stdin_data: "ping")
         expect(env).to include("OPENROUTER_API_KEY" => "sk-openrouter-secret", "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1")
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
         expect(config["model"]).to eq("openrouter/moonshotai/kimi-k2-0905")
-        expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+        # Unattended runs inside the container sandbox approve every tool, so a
+        # write outside the working directory no longer stalls on an approval
+        # request the run cannot answer.
+        expect(config["permission"]).to eq("*" => "allow")
+        expect(config.dig("permission", "external_directory")).to be_nil
+        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq(config["permission"])
       end
 
       it "preserves multi-line prompts when wrapping the harness runtime command" do
@@ -1136,7 +1152,8 @@ RSpec.describe Activities::RunAgentActivity do
 
         command = activity.send(:build_command, opencode_context, prompt)
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", prompt ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run" ])
+        expect(activity.send(:command_stdin_options, opencode_context, prompt)).to eq(stdin_data: prompt)
       end
     end
 
@@ -1244,7 +1261,8 @@ RSpec.describe Activities::RunAgentActivity do
       command = activity.send(:build_command, opencode_context, "ping", agent_run: agent_run)
       preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
+      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run" ])
+      expect(activity.send(:command_stdin_options, opencode_context, "ping", agent_run: agent_run)).to eq(stdin_data: "ping")
       expect(preparation.file_writes.first.content).to include("\"model\": \"openrouter/moonshotai/kimi-k2-0905\"")
     end
   end
@@ -3030,6 +3048,14 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   def prepare_verification_fixture(repo_path)
+    allow(AgentRuns::VerificationResultRecorder).to receive(:call).and_call_original
+    allow(container_service).to receive(:execute).with(
+      [ "/usr/bin/python3", "-I", "-c", AgentRuns::VerificationWorkspace::SCRIPT, anything, anything, anything, anything, anything ],
+      timeout: 15, stream: false
+    ) do |command, **_options|
+      stdout, stderr, status = Open3.capture3(*command)
+      Containers::Provision::Result.new(success: status.success?, data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus })
+    end
     FileUtils.mkdir_p(File.join(repo_path, ".paid"))
     FileUtils.mkdir_p(File.join(repo_path, "bin"))
     FileUtils.mkdir_p(File.join(repo_path, "tmp"))
@@ -4060,11 +4086,14 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "persists the agent-recorded verification result before auto-commit" do
+        # @spec LIVE-PREVIEW-010
         repo_path = Dir.mktmpdir("run-agent-verification-spec")
         project.update!(screenshot_settings: { "verification_enabled" => true })
         agent_run.update!(worktree_path: repo_path)
         prepare_verification_fixture(repo_path)
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
+        expect(AgentRuns::VerificationResultRecorder).to receive(:call)
+          .with(hash_including(agent_run: agent_run, execution_environment: container_service)).and_call_original
 
         activity.execute(agent_run_id: agent_run.id)
 
@@ -4082,6 +4111,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       it "records a binding Apple gate decision even when interactive verification is disabled" do
         # @spec APPLE-ATTEMPT-011
+        allow(AgentRuns::VerificationResultRecorder).to receive(:call).and_call_original
         repo_path = Dir.mktmpdir("run-agent-verification-apple-spec")
         enable_binding_apple_pr_gate(project:)
         agent_run.update!(worktree_path: repo_path)
@@ -4141,7 +4171,8 @@ RSpec.describe Activities::RunAgentActivity do
           agent_run:,
           repo_path:,
           fallback_result:,
-          record_missing: true
+          record_missing: true,
+          execution_environment: container_service
         )
       ensure
         FileUtils.rm_rf(repo_path) if repo_path
