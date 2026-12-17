@@ -67,7 +67,9 @@
   revision, a fresh extraction SHALL receive and retain the union of recorded
   inventories and distinct criteria across every assessment for that revision,
   and SHALL be rejected when it omits or substitutes
-  any criterion from that scope. Deterministic code validates inventory
+  any criterion from that scope. Scope beyond the supported extraction bound
+  SHALL remain unresolved, preserve every obligation, and report unavailable
+  scope capacity before issuing a semantic request. Deterministic code validates inventory
   identity and completeness;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
