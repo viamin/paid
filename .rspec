@@ -1,4 +1,6 @@
 --require spec_helper
+--pattern spec/jobs/process_run_queue_job_spec.rb,spec/models/tenant_setting_spec.rb,spec/requests/account_docker_host_preferences_spec.rb,spec/services/containers/backend_scheduler_spec.rb,spec/services/containers/host_registry_spec.rb,spec/temporal/activities/create_agent_run_activity_spec.rb
+--seed 63301
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/integration.json
