@@ -111,8 +111,9 @@
   cached project associations.
   The prepared verification producer and terminal receipt consumer SHALL
   preserve the same verified immutable-input contract through execution,
-  cleanup and aged projection. Empty typed tool collections SHALL represent
-  no auxiliary input; malformed scalars and unrecorded nonempty inputs SHALL
+  cleanup and aged projection. Explicit empty typed tool identity, endpoint
+  and container collections SHALL represent no auxiliary input; a missing
+  collection, malformed scalar or unrecorded nonempty input SHALL
   remain unavailable.
   *Test:* `spec/integration/closeout_verifications/execute_prepared_input_handoff_spec.rb`.
   This contract SHALL NOT authorize automatic runtime rollback or cancellation.
