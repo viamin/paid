@@ -1108,6 +1108,19 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           timeout: 30)
     end
 
+    it "includes the CI recovery claim in the review activity payload" do # @spec CONTAINER-RUNTIME-081
+      context = { "head_sha" => "a" * 40, "fingerprint" => "b" * 64 }
+      execute_initial_sync(trigger_result: {
+        automation_results: [ { decisions: [ { type: "queue_review_run", issue_id: 10,
+          source_pull_request_number: 42, focus: "general", ci_validation_context: context } ] } ]
+      })
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general", ci_validation_context: context.deep_symbolize_keys }, timeout: 30)
+    end
+
     it "includes the TDD purpose in a test-contract review activity payload" do # @spec TDD-PR-008
       execute_initial_sync(trigger_result: {
         automation_results: [
