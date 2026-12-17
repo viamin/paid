@@ -305,6 +305,29 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
       expect(ProjectWorkflowManager).to have_received(:restart_polling)
         .with(project, reason: "health check: was #{Temporalio::Client::WorkflowExecutionStatus::FAILED}")
     end
+
+    # @spec TEMPORAL-ORCHESTRATION-037
+    it "records a verified stalled poll worker with its bounded recovery" do
+      create(:project, poll_interval_seconds: 60, last_polled_at: 10.minutes.ago)
+      workflow_handle = double("workflow_handle") # rubocop:disable RSpec/VerifiedDoubles
+      desc = double("description", # rubocop:disable RSpec/VerifiedDoubles
+        status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:)
+      allow(temporal_client).to receive(:workflow_handle).and_return(workflow_handle)
+      allow(workflow_handle).to receive(:describe).and_return(desc)
+      allow(workflow_handle).to receive(:terminate)
+      WorkerReadinessObservation.record!(role: "poll", pid: 4242, ready_at: 1.hour.ago,
+        heartbeat_at: 30.seconds.ago, revision: "0" * 40, deployment_revision: "0" * 40,
+        environment: Rails.env)
+      allow(Rails.logger).to receive(:warn)
+
+      described_class.perform_now
+
+      expect(Rails.logger).to have_received(:warn).with(hash_including(
+        message: "temporal_worker.poll_progress_classified", state: :stalled,
+        recovery_role: "poll", recovery_action: :admission_aware_restart,
+        recovery_attempt_limit: 1, recovery_target_pids: [ 4242 ]
+      ))
+    end
   end
 
   private

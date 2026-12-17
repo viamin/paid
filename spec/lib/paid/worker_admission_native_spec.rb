@@ -22,6 +22,17 @@ RSpec.describe "Native Temporal slot lifecycle" do # rubocop:disable RSpec/Descr
     expect(output).to include('"workflows_completed":32', '"cancellation":true', '"admission_released":true')
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-036
+  it "keeps polling through heartbeat and slot-used notification overlap at the poll operating profile" do
+    profile_script = File.expand_path("../../fixtures/worker_admission_operating_profile.rb", __dir__)
+    output, status = native_result(profile_script, timeout: 240)
+
+    expect(status.success?).to be(true), output
+    expect(output).to include('"role":"poll"', '"workflow_slots":4', '"activity_slots":2',
+      '"workflow_task_polls":4', '"activity_task_polls":2', '"workflows_completed":24',
+      '"post_overlap_completed":8', '"admission_released":true')
+  end
+
   # @spec TEMPORAL-ORCHESTRATION-021
   it "acknowledges both live idle roles before shutting down either worker" do
     idle_script = File.expand_path("../../fixtures/worker_admission_idle.rb", __dir__)

@@ -95,3 +95,60 @@ lifecycle acceptance covers the SDK boundary, not arbitrary agent task quality.
 The source pin remains temporary pending an upstream release containing the
 heartbeat correction. Replace it with a released native gem and remove the
 source-build bootstrap when that release is adopted.
+
+## 2026-12-17 re-verification
+
+### Upstream released-fix status
+
+No released fix exists as of 2026-12-17. Ruby SDK v1.13.0 (2026-12-08, Core
+0.14.0) contains no heartbeat/custom-slot correction: its release notes list
+none, [PR #699](https://github.com/temporalio/sdk-ruby/pull/699) remains
+closed without review or merge, no upstream issue tracks the lock inversion,
+and targeted source inspection of sdk-ruby main (`bf0a336a`, 2026-12-16)
+still records heartbeats synchronously under the GVL while Core main still
+evaluates `permit.into_used` under the outstanding-activity map lock. The
+source pin therefore remains the dependency path; adopting v1.13.0 would
+reintroduce the cycle.
+
+### Operating-profile reproduction at the exact poll profile
+
+`spec/fixtures/worker_admission_operating_profile.rb` (#5552 outcome 1) runs
+the poll-role operating profile — workflow slots 4, activity slots 2,
+pollers 4/2 — through the real `Activities::BaseActivity`
+`with_periodic_heartbeat` helper (activity thread heartbeating while a
+worker thread executes the body, the observed FetchIssues shape) with the
+real payload converter, booting the full application in a bounded
+subprocess. With the pinned bridge it completed 24 interleaved workflows
+plus 8 newly queued post-overlap workflows and released its admission lock
+(`TEMPORAL-ORCHESTRATION-036`).
+
+### Failing-first A/B evidence
+
+The same poll-profile harness (the real Paid custom slot supplier, an
+activity with the periodic-heartbeat structure, sustained 120 seconds of
+continuous heartbeat/task-arrival interleaving, external process deadline):
+
+- Pinned SDK (source pin with the GVL-release correction): completed 1864
+  workflows plus post-overlap work, exit 0.
+- Released SDK v1.13.0: two independent runs each exceeded the 200-second
+  deadline with no result, and the wedged process survived a direct
+  SIGTERM — a functioning worker treats TERM as graceful shutdown, while a
+  Ruby process whose GVL is held inside the native heartbeat call cannot
+  run signal handlers. This reproduces the #5552 lock inversion on the
+  current release.
+
+### Poll progress classification and bounded recovery
+
+`TemporalWorkers::ClassifyPollProgress` (#5552 outcome 4) now separates a
+live process from a polling role: `progressing`, `long_task`, `stalled`,
+`no_server_work`, `process_down`, or `unknown`, from readiness observations,
+persisted poll progress and server-observed activity heartbeats. A verified
+stalled poll worker — alive under a fresh inventory, no progress, no
+activity heartbeats, running server-owned poll work — publishes exactly one
+bounded recovery: an admission-aware restart of the poll role only.
+Unknown ownership, locally unverifiable readiness and server visibility
+failures classify `unknown` and authorize no stop; a locally verified dead
+worker classifies `process_down` without a recovery. Legitimate long
+activities stay `long_task`. `PollWorkflowHealthCheckJob` records the
+classification next to its existing per-project workflow recovery
+(`TEMPORAL-ORCHESTRATION-037`).

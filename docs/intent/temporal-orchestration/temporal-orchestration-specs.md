@@ -428,6 +428,26 @@
   `spec/lib/paid/temporal_worker_dependency_boot_spec.rb`,
   `spec/lib/setup_script_spec.rb`, `spec/temporal/workflow_replay_fixtures_spec.rb`.
   *Code:* `Gemfile`, `bin/temporal_worker`, `Paid::WorkerAdmission`.
+
+- [x] **TEMPORAL-ORCHESTRATION-036** — While a worker serves the configured
+  poll-role operating profile (workflow slots 4, activity slots 2, workflow
+  pollers 4, activity pollers 2) with the application's actual payload
+  converter and the actual `Activities::BaseActivity` periodic-heartbeat
+  structure — an activity thread recording heartbeats while a worker thread
+  executes the activity body — activity heartbeat recording and custom
+  slot-used notifications SHALL interleave without halting task polling, and
+  the bounded subprocess acceptance SHALL complete its finite task set within
+  its deadline, including newly queued work started after sustained
+  heartbeat/notification overlap. The acceptance SHALL NOT widen the profile
+  (slots, pollers, or timeouts), replace the custom slot supplier, disable
+  heartbeats or cancellation, or invoke a private bridge. Earlier
+  finite-task acceptance at a different profile SHALL NOT substitute for this
+  property (#5552).
+  *Tests:* `spec/lib/paid/worker_admission_native_spec.rb`,
+  `spec/fixtures/worker_admission_operating_profile.rb`.
+  *Code:* `Gemfile`, `Paid::WorkerAdmission`,
+  `Activities::BaseActivity#with_periodic_heartbeat`.
+
 - [x] **TEMPORAL-ORCHESTRATION-025** — New GitHub poll histories SHALL scan
   at most ten PRs per activity page within an immutable issue-ID upper bound,
   limit database candidates before authorization and GitHub reads, cover
@@ -464,6 +484,29 @@
   *Tests:* `spec/jobs/poll_workflow_health_check_job_spec.rb`,
   `spec/services/project_workflow_manager_spec.rb`.
   *Code:* `PollWorkflowHealthCheckJob`, `ProjectWorkflowManager.workflow_status`.
+
+- [x] **TEMPORAL-ORCHESTRATION-037** — Given the poll role's durable readiness
+  observations, persisted poll progress and server-observed activity
+  heartbeats, a poll progress classifier SHALL distinguish a progressing poll
+  role, a legitimately long activity, a stalled poll worker, an idle role
+  without server-owned poll work, an absent worker and an unobservable system,
+  publishing the state with its evidence. A poll worker SHALL classify
+  `stalled` only when its process is proved alive under a fresh inventory —
+  a fresh readiness heartbeat, or a locally readable role marker whose pid and
+  process start-time identity still match a live process — and no actively
+  polling project has fresh poll progress or a fresh server-observed activity
+  heartbeat while at least one poll workflow remains running. A server
+  visibility failure SHALL classify `unknown`; absent, stale or locally
+  unverifiable readiness SHALL NOT authorize stopping any worker. The
+  classifier SHALL bound recovery for `stalled` to a single admission-aware
+  restart of the poll role only, preserving workflow histories, retry
+  budgets, activity deadlines and the agent role, and SHALL NOT define
+  cancellation, workflow reset, retry renewal, a force-stop or an unverified
+  repeat as recovery (#5552).
+  *Tests:* `spec/services/temporal_workers/classify_poll_progress_spec.rb`,
+  `spec/jobs/poll_workflow_health_check_job_spec.rb`.
+  *Code:* `TemporalWorkers::ClassifyPollProgress`,
+  `PollWorkflowHealthCheckJob`.
 
 - [x] **TEMPORAL-ORCHESTRATION-027** — Overlapping local worker generations
   SHALL share the configured SDK execution-slot budget per role and task type,

@@ -395,6 +395,49 @@ controlled empty-workload maintenance bootstrap is separate from steady-state
 adoption. The complete protocol, legacy preconditions and real verification
 matrix are in [the quiescence decision](decisions/task-safe-worker-quiescence.md).
 
+## Worker stall source boundary and dependency path
+
+The observed 2026-11-26 poll stall (#5552) was a native lock cycle: Core
+evaluates `permit.into_used` while holding the outstanding-activity map mutex,
+which synchronously invokes the Ruby custom slot-used callback; concurrently a
+Ruby activity thread records a heartbeat and, holding the GVL, waits for that
+same map mutex. The SDK reactor and every Ruby thread can then wait forever.
+The cycle exists in released SDK source shapes, so Paid pins a source build of
+the Ruby SDK that releases the GVL while recording activity heartbeats
+(`Gemfile`; remove the pin only after a released SDK contains the correction
+and the operating-profile acceptance passes against that release). The pinned
+build keeps the public SDK surface: no private bridge, no disabled heartbeats
+or cancellation, unchanged custom slot suppliers, slots, pollers and
+deadlines. The boundary acceptance runs the poll-role operating profile
+(workflow slots 4, activity slots 2, pollers 4/2) with the application data
+converter and the real `BaseActivity` periodic-heartbeat structure, in a
+bounded subprocess so a deadlock is a failure, not a hang
+([acceptance record](worker-stall-acceptance-2026-11-27.md)).
+
+## Poll progress classification and bounded worker recovery
+
+A process heartbeat proves only that a worker process lives, not that it polls.
+`TemporalWorkers::ClassifyPollProgress` separates the two: it combines the
+poll role's durable readiness observations, the persisted poll progress of
+actively polling projects, and server-observed activity heartbeats into a
+state — `progressing`, `long_task`, `stalled`, `no_server_work`,
+`process_down`, or `unknown` — with its evidence. A worker classifies as
+`stalled` only when its process is proved alive under a fresh inventory (a
+fresh readiness heartbeat, or a locally readable role marker whose pid and
+process start-time identity still match a live process) while no actively
+polling project has fresh progress or activity heartbeats and at least one
+poll workflow remains running. Server visibility failure is `unknown`; a role
+whose readiness is absent, stale, or not locally verifiable never authorizes
+stopping a worker, because unknown ownership must not become a force-stop.
+For a verified `stalled` poll worker, bounded recovery is a single
+admission-aware restart of the poll role only — through the rolling handoff
+or the deployment role supervisor — which preserves workflow histories,
+retry budgets, activity deadlines and the agent role. Cancellation, workflow
+reset, retry renewal, force-stops and unverified repeats are explicitly
+outside recovery; they remain operator decisions. The health check job
+records the classification so operators see truthful worker-level state next
+to the existing per-project workflow recovery.
+
 ## Health control routing alternatives
 
 | Choice | Decision | Alternatives | Rationale |

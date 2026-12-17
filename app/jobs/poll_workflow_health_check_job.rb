@@ -32,6 +32,7 @@ queue_as :within_30_seconds
 
   def perform
     started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    classify_poll_progress
     checked = 0
     restarted = 0
 
@@ -56,6 +57,40 @@ queue_as :within_30_seconds
   end
 
   private
+
+  # Worker-level observation next to the per-project workflow recovery: a
+  # fresh process heartbeat alone does not prove the poll role is polling.
+  # A verified stalled worker publishes one bounded recovery recommendation;
+  # classification failures never block workflow recovery.
+  # @spec TEMPORAL-ORCHESTRATION-037
+  def classify_poll_progress
+    classification = TemporalWorkers::ClassifyPollProgress.call(
+      projects: Project.active.where("poll_interval_seconds > 0")
+    )
+    log_classification(classification.state, classification.evidence, classification.recovery)
+  rescue StandardError => e
+    Rails.logger.error(
+      message: "temporal_worker.poll_progress_classification_failed",
+      error_class: e.class.name,
+      error_message: e.message.to_s.truncate(200)
+    )
+  end
+
+  CLASSIFICATION_LEVELS = {
+    progressing: :info, long_task: :info, no_server_work: :info,
+    stalled: :warn, unknown: :warn, process_down: :warn
+  }.freeze
+
+  def log_classification(state, evidence, recovery)
+    payload = { message: "temporal_worker.poll_progress_classified", state:, evidence: }
+    if recovery
+      payload[:recovery_role] = recovery.role
+      payload[:recovery_action] = recovery.action
+      payload[:recovery_attempt_limit] = recovery.attempt_limit
+      payload[:recovery_target_pids] = recovery.target_pids
+    end
+    Rails.logger.public_send(CLASSIFICATION_LEVELS.fetch(state), payload)
+  end
 
   RESTARTABLE_STATUSES = [
     Temporalio::Client::WorkflowExecutionStatus::FAILED,
