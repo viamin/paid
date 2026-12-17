@@ -66,6 +66,7 @@ RSpec.describe CloseoutVerifications::Execute do
       allow(TechnicalPrerequisites::ValidateExecution).to receive(:call) do
         validation_result("completed", { "checkout" => source_pr.merged_commit_sha,
           "prepared_environment" => verified_prepared_environment,
+          "tool_identity" => [], "tool_endpoints" => [], "tool_sidecars" => [],
           "native" => { "exit_code" => 0, "stdout" => "original result" }, "cleanup" => { "completed" => true } })
       end
     end

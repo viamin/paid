@@ -88,7 +88,10 @@ module CloseoutVerifications
       technical = evidence["technical_evidence"]
       technical.is_a?(Hash) && technical["services"].nil? && technical["browser"].nil? &&
         technical["performance_measurement"].nil? &&
-        %w[tool_endpoints tool_sidecars].all? { |key| technical[key].nil? || (technical[key].is_a?(Hash) && technical[key].empty?) }
+        %w[tool_identity tool_endpoints tool_sidecars].all? do |key|
+          value = technical[key]
+          (value.is_a?(Array) || value.is_a?(Hash)) && value.empty?
+        end
     end
     private_class_method :auxiliary_input_free?
   end
