@@ -28,6 +28,39 @@ RSpec.describe PartialCloseouts::AutoAudit do
       title: "Record the independent acceptance decision")
   end
 
+  def recorded_inventory
+    revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    names = [ "Retain native evidence", "Retain release evidence" ]
+    inventory = names.map do |name|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+    end
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", reconciliation: { "assessment" => {
+      "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => inventory,
+      "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+    } })
+    [ revision, names, inventory ]
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes an incomplete recorded scope within the existing evidence-generation allowance" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    expect(first).to be_scheduled
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory.first(1),
+        "criteria" => [ { "criterion" => names.first, "state" => "satisfied" } ], "gaps" => []
+      }) })
+
+    second = described_class.call(issue:)
+
+    expect(second).to be_scheduled
+    expect(second.agent_run.goal).to eq("analyze_issue")
+    expect(described_class.attempt_count(issue, first.agent_run.continuation_request.evidence.fetch("source_revision"))).to eq(2)
+    expect(described_class::MAX_ATTEMPTS).to eq(3)
+  end
+
   # @spec PARTIAL-CLOSEOUT-037
   it "queues one automatic report-only audit after merge and never repeats it for the same evidence" do
     first = described_class.call(issue:)

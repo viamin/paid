@@ -113,13 +113,31 @@ module PartialCloseouts
     # record nor the extraction capacity can silently retire part of its scope.
     # @spec PARTIAL-CLOSEOUT-066
     def self.recorded_scope_for(issue)
-      intent_revision = intent_revision_for(issue)
-      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(:id).flat_map do |run|
-        assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        next [] unless assessment["intent_revision"] == intent_revision
+      recorded_scopes_for([ issue ]).fetch(issue.id)
+    end
 
-        recorded_scope(assessment)
-      end.uniq
+    # Project scope identities only, rather than loading transcript/evidence
+    # payloads. Batch consumers share this query across their issue set.
+    # @spec PARTIAL-CLOSEOUT-066 OPERATOR-INBOX-016
+    def self.recorded_scopes_for(issues)
+      scopes = issues.to_h { |issue| [ issue.id, [] ] }
+      return scopes if issues.empty?
+
+      revisions = issues.to_h { |issue| [ issue.id, intent_revision_for(issue) ] }
+      fields = [ "reconciliation->'assessment'->>'intent_revision'",
+        "reconciliation->'assessment'->'criterion_inventory'",
+        "jsonb_path_query_array(reconciliation, '$.assessment.criteria[*].criterion')" ].map { |field| Arel.sql(field) }
+      rows = AgentRun.where(issue_id: scopes.keys).where("reconciliation ? 'assessment'")
+        .group(:issue_id, *fields).order(Arel.sql("MIN(agent_runs.id)"))
+        .pluck(:issue_id, *fields)
+      rows.each do |issue_id, revision, inventory, criteria|
+        next unless revisions.fetch(issue_id) == revision
+
+        assessment = { "criterion_inventory" => inventory,
+          "criteria" => Array(criteria).map { |criterion| { "criterion" => criterion } } }
+        scopes.fetch(issue_id).concat(recorded_scope(assessment))
+      end
+      scopes.transform_values(&:uniq)
     end
 
     def self.recorded_scope(assessment)
@@ -225,13 +243,14 @@ module PartialCloseouts
 
     # @spec OPERATOR-INBOX-016
     def initialize(issue, evidence: nil, technical_evidence: nil, trusted_measurement_evidence: nil,
-      closeout_verification_evidence: nil, persisted_assessment: nil)
+      closeout_verification_evidence: nil, persisted_assessment: nil, recorded_scope: nil)
       @issue = issue
       @evidence = evidence
       @technical_evidence = technical_evidence
       @trusted_measurement_evidence = trusted_measurement_evidence
       @closeout_verification_evidence = closeout_verification_evidence
       @persisted_assessment = persisted_assessment
+      @recorded_scope = recorded_scope
     end
 
     def call
@@ -271,6 +290,16 @@ module PartialCloseouts
       # (#4208 review).
       @criteria ||= raw_criteria.filter_map do |criterion|
         present_criterion(criterion) if criterion.is_a?(Hash)
+      end + missing_scope.map do |criterion|
+        { "criterion" => criterion, "state" => "unknown",
+          "criterion_id" => self.class.inventory_id(issue:, intent_revision: self.class.intent_revision_for(issue), criterion:) }
+      end
+    end
+
+    def missing_scope
+      @missing_scope ||= begin
+        scope = @recorded_scope || self.class.recorded_scope_for(issue)
+        scope - self.class.recorded_criteria(assessment)
       end
     end
 
@@ -333,6 +362,7 @@ module PartialCloseouts
     def next_action
       return { "kind" => "fresh_audit", "explanation" => "The recorded assessment is stale; request a bounded acceptance audit before treating work as complete." } if stale?
       return incomplete_input_action unless self.class.input_complete?(assessment)
+      return { "kind" => "fresh_audit", "explanation" => "The assessment omits recorded source obligations; request a bounded complete-scope acceptance audit." } if missing_scope.any?
 
       # Defense-in-depth: a non-Hash `next_action` value would NoMethodError
       # on `String#to_h` and crash every Inbox render that touches the
