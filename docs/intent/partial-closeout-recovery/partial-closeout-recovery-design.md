@@ -1250,14 +1250,38 @@ source intent before the completion verdict, without using native successes or
 verdict states to choose its scope. A first or revised-intent verdict cannot establish
 its own inventory. Both requests share the existing bounded assessment timeout.
 An empty inventory or source intent beyond the existing evidence bound cannot
-authorize closure. Deterministic code requires every previously current identity
-to be present exactly once when evidence refreshes without an intent change. This
-prevents a successful scoped native check from erasing a release, adoption,
-human, or external obligation. An intent revision creates a fresh inventory and
-retains the older assessment as history. Inventory-less legacy assessments stay
-visible but cannot authorize closure. An optimistic malformed report may still
-request the existing bounded binding-repair audit when all required measured
-evidence is ready; this does not make the old report eligible for closure.
+authorize closure. For an unchanged intent revision, deterministic code gives a
+fresh extraction the union of recorded inventories and distinct recorded
+criteria across every assessment for that revision, and rejects an
+extraction that omits or substitutes any of those criteria. Inventory reuse
+also requires the complete recorded scope; an older complete inventory may
+be reused, while disjoint incomplete inventories require a fresh extraction.
+The final source-closing disposition independently checks historical coverage.
+The read projection retains omitted same-intent obligations as unknown and
+requests a fresh audit, preserving the original stored assessment and its
+evidence. Historical scope reads project criterion identities rather than run
+transcripts or evidence, and batch consumers can share one scope query.
+The root-prerequisite ranking reads freshness metadata only, using batch
+source revisions without materializing criterion projections or history.
+A narrower current record permits normal bounded reassessment after a completed
+audit, within the unchanged evidence-generation attempt allowance, and cannot
+authorize closure by itself. The bounded rejection
+diagnostic retains the omitted count and representative criterion labels, so
+persisting the failure does not reduce its explanation to an Array type name.
+A combined scope
+beyond the extraction bound stays unresolved with a scope-capacity diagnostic
+before any semantic request; neither truncation nor an impossible prompt is a
+recovery path. It requires every
+current identity exactly once in the verdict. This prevents
+a successful scoped native check from erasing a release, adoption, human, or
+external obligation. An intent revision creates a fresh inventory and retains
+the older assessment as history. A legacy or provenance-mismatched inventory
+stays visible but is not an accepted projection: it cannot authorize automatic
+or owner closeout, and it asks the bounded audit path for a current inventory.
+A record without any inventory keeps the existing refusal, because it carries
+no scope to refresh from. An optimistic malformed report may still request the
+existing bounded binding-repair audit when all required measured evidence is
+ready; this does not make the old report eligible for closure.
 Current owner state is resolved from the project-scoped issue record, so a
 closed child cannot silently satisfy an unmet criterion. The assessment also
 records a classification (`awaiting_final_audit`, `blocked_implementation`,

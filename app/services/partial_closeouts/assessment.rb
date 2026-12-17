@@ -25,6 +25,11 @@ module PartialCloseouts
 
     def self.call(...) = new(...).call
 
+    def self.stale?(issue:, assessment:, source_revision:)
+      assessment.blank? || assessment["source_revision"] != source_revision ||
+        assessment["intent_revision"] != intent_revision_for(issue)
+    end
+
     # @spec PARTIAL-CLOSEOUT-048
     def self.persisted_for(issues)
       return {} if issues.empty?
@@ -75,7 +80,7 @@ module PartialCloseouts
     def self.inventory_complete?(assessment)
       inventory = assessment["criterion_inventory"]
       criteria = assessment["criteria"]
-      return false unless valid_inventory?(inventory) && criteria.is_a?(Array)
+      return false unless current_inventory?(assessment) && criteria.is_a?(Array)
 
       expected = inventory.to_h { |entry| [ entry["id"], entry["criterion"] ] }
       inventory_by_criterion = inventory.to_h { |entry| [ entry["criterion"], entry["id"] ] }
@@ -90,14 +95,89 @@ module PartialCloseouts
 
     def self.current_inventory_for(issue)
       intent_revision = intent_revision_for(issue)
+      required_scope = recorded_scope_for(issue)
       AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(id: :desc).each do |run|
         assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        next unless assessment["intent_revision"] == intent_revision
+        next unless assessment["intent_revision"] == intent_revision && current_inventory?(assessment)
+        next unless (required_scope - assessment["criterion_inventory"].pluck("criterion")).empty?
 
-        inventory = assessment["criterion_inventory"]
-        return inventory if valid_inventory?(inventory)
+        return assessment["criterion_inventory"]
       end
       []
+    end
+
+    # A self-consistent recent record cannot retire another recorded obligation.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.recorded_scope_complete?(issue:, assessment:)
+      return false unless current_inventory?(assessment)
+
+      (recorded_scope_for(issue) - assessment["criterion_inventory"].pluck("criterion")).empty?
+    end
+
+    # Unchanged intent retains every recorded obligation. Neither a newer
+    # record nor the extraction capacity can silently retire part of its scope.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.recorded_scope_for(issue)
+      recorded_scopes_for([ issue ]).fetch(issue.id)
+    end
+
+    # Project scope identities only, rather than loading transcript/evidence
+    # payloads. Batch consumers share this query across their issue set.
+    # @spec PARTIAL-CLOSEOUT-066 OPERATOR-INBOX-016
+    def self.recorded_scopes_for(issues)
+      scopes = issues.to_h { |issue| [ issue.id, [] ] }
+      return scopes if issues.empty?
+
+      revisions = issues.to_h { |issue| [ issue.id, intent_revision_for(issue) ] }
+      fields = [ "reconciliation->'assessment'->>'intent_revision'",
+        "reconciliation->'assessment'->'criterion_inventory'",
+        "jsonb_path_query_array(reconciliation, '$.assessment.criteria[*].criterion')" ].map { |field| Arel.sql(field) }
+      rows = AgentRun.where(issue_id: scopes.keys).where("reconciliation ? 'assessment'")
+        .group(:issue_id, *fields).order(Arel.sql("MIN(agent_runs.id)"))
+        .pluck(:issue_id, *fields)
+      rows.each do |issue_id, revision, inventory, criteria|
+        next unless revisions.fetch(issue_id) == revision
+
+        assessment = { "criterion_inventory" => inventory,
+          "criteria" => Array(criteria).map { |criterion| { "criterion" => criterion } } }
+        scopes.fetch(issue_id).concat(recorded_scope(assessment))
+      end
+      scopes.transform_values(&:uniq)
+    end
+
+    def self.recorded_scope(assessment)
+      inventory = valid_inventory?(assessment["criterion_inventory"]) ?
+        assessment["criterion_inventory"].pluck("criterion") : []
+      (inventory + recorded_criteria(assessment)).uniq
+    end
+
+    def self.recorded_criteria(assessment)
+      Array(assessment["criteria"]).filter_map { |criterion|
+        text = criterion["criterion"].to_s.strip if criterion.is_a?(Hash)
+        text if text.present?
+      }.uniq
+    end
+
+    # An inventory is authoritative only after the separate source-intent
+    # assessment bound it to this revision. A legacy criterion list can remain
+    # visible, but it is no accepted projection: it cannot seed or authorize a
+    # reduced completion assessment, and it asks the bounded audit path for a
+    # current inventory instead.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.current_inventory?(assessment)
+      valid_inventory?(assessment["criterion_inventory"]) &&
+        assessment["criterion_inventory_source_revision"] == assessment["intent_revision"]
+    end
+
+    # A recorded inventory that is not bound to this intent revision cannot be
+    # reused for it, so it asks for a bounded refresh instead. A record without
+    # any inventory keeps the existing refusal: it carries no scope to refresh
+    # from, and treating it as refreshable would let one evidence generation
+    # queue audit after audit for a record that can never gain provenance.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.provenance_mismatch?(assessment)
+      valid_inventory?(assessment["criterion_inventory"]) &&
+        assessment["criterion_inventory_source_revision"] != assessment["intent_revision"]
     end
 
     # A report-only acceptance audit has no result commit of its own. Bind its
@@ -214,7 +294,14 @@ module PartialCloseouts
       # (#4208 review).
       @criteria ||= raw_criteria.filter_map do |criterion|
         present_criterion(criterion) if criterion.is_a?(Hash)
+      end + missing_scope.map do |criterion|
+        { "criterion" => criterion, "state" => "unknown",
+          "criterion_id" => self.class.inventory_id(issue:, intent_revision: self.class.intent_revision_for(issue), criterion:) }
       end
+    end
+
+    def missing_scope
+      @missing_scope ||= self.class.recorded_scope_for(issue) - self.class.recorded_criteria(assessment)
     end
 
     def raw_criteria
@@ -260,7 +347,7 @@ module PartialCloseouts
     end
 
     def stale?
-      assessment.blank? || assessment["source_revision"] != current_source_revision || assessment["intent_revision"] != self.class.intent_revision_for(issue)
+      self.class.stale?(issue:, assessment:, source_revision: current_source_revision)
     end
 
     def current_source_revision
@@ -276,6 +363,7 @@ module PartialCloseouts
     def next_action
       return { "kind" => "fresh_audit", "explanation" => "The recorded assessment is stale; request a bounded acceptance audit before treating work as complete." } if stale?
       return incomplete_input_action unless self.class.input_complete?(assessment)
+      return { "kind" => "fresh_audit", "explanation" => "The assessment omits recorded source obligations; request a bounded complete-scope acceptance audit." } if missing_scope.any?
 
       # Defense-in-depth: a non-Hash `next_action` value would NoMethodError
       # on `String#to_h` and crash every Inbox render that touches the

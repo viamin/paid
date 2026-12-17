@@ -472,6 +472,7 @@ RSpec.describe Activities::MergePullRequestActivity do
           "source_revision" => Issues::CloseoutEvidence.call(source_issue).digest,
           "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(source_issue),
       "criterion_inventory" => [ { "id" => "works", "criterion" => "works" } ],
+          "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(source_issue),
           "pr_head_sha" => "abc",
           "verification_revision" => PartialCloseouts::Assessment.verification_revision_for(source_run)
         } })

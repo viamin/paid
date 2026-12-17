@@ -110,10 +110,11 @@ module PartialCloseouts
     def retry_decision(source_revision, recovery = nil)
       requests = acceptance_audit_requests(source_revision)
       intent_runs = audit_runs(requests, intent_revision: Assessment.intent_revision_for(issue))
-      repair_snapshot = Assessment.call(issue).assessment if AuditRefreshNeeded.binding_repair?(issue:)
+      current_assessment = Assessment.call(issue)
+      refresh_snapshot = current_assessment.assessment if refreshable_assessment?(current_assessment)
       recovered = recovery&.recovered? || false
       repeatable = intent_runs.all? do |run|
-        retryable_failure?(run) || repairable_completion?(run, repair_snapshot) || deferred_attempt?(run)
+        retryable_failure?(run) || refreshable_completion?(run, refresh_snapshot) || deferred_attempt?(run)
       end
       # A recovered input is a new bounded assessment, not a repeat of the
       # incomplete report that already exists for this generation.
@@ -125,7 +126,7 @@ module PartialCloseouts
       # review).
       attempt_count = audit_attempt_count(requests)
       return :retry_exhausted if attempt_count >= MAX_ATTEMPTS
-      return if intent_runs.empty? || repairable_completion?(intent_runs.first, repair_snapshot)
+      return if intent_runs.empty? || refreshable_completion?(intent_runs.first, refresh_snapshot)
 
       newest = intent_runs.first
       return recover_deferral(newest) if deferred_attempt?(newest)
@@ -164,8 +165,15 @@ module PartialCloseouts
     # A current but misbound completion spends an attempt like every other
     # report; it does not permanently suppress a bounded structural repair.
     # @spec STAGED-CLOSEOUT-ADOPTION-017
-    def repairable_completion?(run, snapshot)
+    def refreshable_completion?(run, snapshot)
       snapshot.present? && run.status == "completed" && run.reconciliation["assessment"] == snapshot
+    end
+
+    def refreshable_assessment?(assessment)
+      AuditRefreshNeeded.binding_repair?(issue:, assessment:) ||
+        Assessment.provenance_mismatch?(assessment.assessment) ||
+        (Assessment.current_inventory?(assessment.assessment) &&
+          !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment))
     end
 
     def retryable_failure?(run)
