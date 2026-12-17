@@ -46,6 +46,9 @@ module StagedCloseoutAdoption
       raise Error, "staged closeout adoption is disabled" unless enrollment.enabled?
 
       validate_required_attributes!
+      unless CloseoutVerifications::RetryPolicy.limit(attributes.fetch("retry_policy", {}))
+        raise Error, "retry policy must permit between one and three total attempts"
+      end
       unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
         raise Error, "retry policy must use bounded reviewed allowances"
       end
