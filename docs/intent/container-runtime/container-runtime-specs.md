@@ -19,11 +19,16 @@
   reference an enabled host belonging to that account, take precedence over
   the deployment default, and apply to subsequent dispatch without requiring
   an environment reload. Other runner preferences SHALL remain unchanged.
-  *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
+  *Code:* `TenantSetting`, `Containers::HostRegistry`,
+  `Containers::ApiRunnerHost`, `Containers::BackendScheduler`,
   `ProcessRunQueueJob`, `Activities::CreateAgentRunActivity`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,
+  `spec/services/containers/api_runner_host_spec.rb`,
   `spec/services/containers/backend_scheduler_spec.rb`,
   `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/models/tenant_setting_spec.rb`,
+  `spec/requests/account_docker_host_preferences_spec.rb`,
+  `spec/requests/tenant_configurations_spec.rb`,
   `spec/temporal/activities/create_agent_run_activity_spec.rb`.
 
 > Testable claims for the shipped container execution, routing, service, and

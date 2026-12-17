@@ -134,7 +134,7 @@ RSpec.describe Containers::BackendScheduler do
 
       before do
         create(:docker_host, account: project.account, identifier: "elguapo")
-        project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "elguapo" })
+        project.account.tenant_setting!.update_column(:api_runner_docker_host_identifier, "elguapo")
       end
 
       # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
@@ -175,7 +175,7 @@ RSpec.describe Containers::BackendScheduler do
     # @spec CONTAINER-RUNTIME-089
     it "prefers account configuration over the deployment API default" do
       create(:docker_host, account: project.account, identifier: "aws-runner-1")
-      project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "aws-runner-1" })
+      project.account.tenant_setting!.update_column(:api_runner_docker_host_identifier, "aws-runner-1")
 
       result = described_class.call(agent_run: agent_run, registry: registry)
 

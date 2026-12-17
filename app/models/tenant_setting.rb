@@ -184,7 +184,6 @@ class TenantSetting < ApplicationRecord
   REPO_NAME_FORMAT = /\A[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\z/
 
   belongs_to :account
-  store_accessor :runner_preferences, :api_runner_docker_host_identifier
 
   before_validation :normalize_configuration_namespaces
 
@@ -211,7 +210,7 @@ class TenantSetting < ApplicationRecord
   validate :validate_deployment_assurance
   validate :validate_enterprise_operations
   validate :validate_preferred_docker_host_identifier
-  validate :validate_api_runner_docker_host_identifier
+  validate :validate_api_runner_docker_host_identifier, if: :will_save_change_to_api_runner_docker_host_identifier?
   validates :self_repo_full_name,
     format: { with: REPO_NAME_FORMAT, message: "must be in owner/repo format" },
     allow_nil: true,
@@ -462,9 +461,6 @@ class TenantSetting < ApplicationRecord
 
   def normalize_configuration_namespaces
     self.runner_preferences = normalize_hash(runner_preferences)
-    if runner_preferences.key?("api_runner_docker_host_identifier")
-      self.api_runner_docker_host_identifier = api_runner_docker_host_identifier.to_s.strip.presence
-    end
     self.default_budgets = normalize_budget_hash(default_budgets)
     self.guardrails = normalize_integer_hash(guardrails, %w[max_concurrent_runs max_tokens_per_run max_monthly_cost_cents])
     self.quality_thresholds = normalize_quality_thresholds(quality_thresholds)
@@ -473,6 +469,7 @@ class TenantSetting < ApplicationRecord
     self.features = normalize_hash(features)
     apply_guardrail_columns
     self.preferred_docker_host_identifier = preferred_docker_host_identifier.to_s.strip.presence
+    self.api_runner_docker_host_identifier = api_runner_docker_host_identifier.to_s.strip.presence
     self.docker_host_fallback_behavior = docker_host_fallback_behavior.to_s.strip.presence || "disabled"
   end
 
@@ -484,9 +481,13 @@ class TenantSetting < ApplicationRecord
 
   def validate_api_runner_docker_host_identifier
     return if api_runner_docker_host_identifier.blank?
-    return if enabled_docker_host_identifier?(api_runner_docker_host_identifier)
+    unless enabled_docker_host_identifier?(api_runner_docker_host_identifier)
+      errors.add(:api_runner_docker_host_identifier, "must reference an enabled Docker host")
+      return
+    end
+    return if Containers.host_registry.host(api_runner_docker_host_identifier)
 
-    errors.add(:api_runner_docker_host_identifier, "must reference an enabled Docker host")
+    errors.add(:api_runner_docker_host_identifier, "must reference a configured runtime host")
   end
 
   def validate_configuration_namespaces

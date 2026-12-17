@@ -147,10 +147,10 @@
           <div>
             <%= form.label :api_runner_docker_host_identifier, "API runner preferred host", class: "block text-sm font-medium text-gray-700" %>
             <%= form.select :api_runner_docker_host_identifier,
-              options_for_select([["Use deployment default", ""]] + @enabled_docker_host_options, @tenant_setting.api_runner_docker_host_identifier),
+              options_for_select([["Use deployment default", ""]] + @api_runner_docker_host_options, @tenant_setting.api_runner_docker_host_identifier),
               {},
               class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
-            <p class="mt-1 text-sm text-gray-500">API runs use their selected runner without fallback. Subscription runners keep their existing placement.</p>
+            <p class="mt-1 text-sm text-gray-500">API coding runs use their selected runner without fallback. Analysis runs keep automatic runner selection and fallback.</p>
           </div>
 
           <div class="md:col-span-2 flex justify-end">

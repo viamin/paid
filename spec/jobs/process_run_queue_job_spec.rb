@@ -553,7 +553,7 @@ RSpec.describe ProcessRunQueueJob do
       it "retains automatic analysis fallback with only an account API preference" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy"))
         create(:docker_host, account: project.account, identifier: "elguapo")
-        project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "elguapo" })
+        project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
         run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
 
         described_class.new.perform
@@ -646,8 +646,8 @@ RSpec.describe ProcessRunQueueJob do
       user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
       run = create(:agent_run, :queued, project: project, runner: nil)
       create(:docker_host, account: project.account, identifier: "elguapo")
-      project.account.tenant_setting!.update!(runner_preferences: { "api_runner_docker_host_identifier" => "elguapo" })
       stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+      project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
 
       described_class.new.perform
 

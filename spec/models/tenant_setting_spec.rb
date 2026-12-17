@@ -116,6 +116,8 @@ RSpec.describe TenantSetting do
       setting = create(:tenant_setting, account: account,
         runner_preferences: { "model_preferences" => { "claude" => "sonnet" } })
 
+      allow(Containers.host_registry).to receive(:host).with("remote").and_return(Object.new)
+
       setting.update!(api_runner_docker_host_identifier: " remote ")
 
       expect(setting.reload.api_runner_docker_host_identifier).to eq("remote")
@@ -129,6 +131,8 @@ RSpec.describe TenantSetting do
       create(:docker_host, identifier: "foreign")
       setting = build(:tenant_setting, account: account)
 
+      allow(Containers.host_registry).to receive(:host).and_return(Object.new)
+
       %w[disabled foreign missing].each do |identifier|
         setting.api_runner_docker_host_identifier = identifier
 
@@ -138,11 +142,34 @@ RSpec.describe TenantSetting do
     end
 
     # @spec CONTAINER-RUNTIME-089
+    it "rejects an enabled account host absent from the runtime registry" do
+      account = create(:account)
+      create(:docker_host, account: account, identifier: "record-only")
+      setting = build(:tenant_setting, account: account, api_runner_docker_host_identifier: "record-only")
+
+      allow(Containers.host_registry).to receive(:host).with("record-only").and_return(nil)
+
+      expect(setting).not_to be_valid
+      expect(setting.errors[:api_runner_docker_host_identifier]).to include("must reference a configured runtime host")
+    end
+
+    it "reports malformed runner preferences as a validation error" do
+      setting = build(:tenant_setting, account: create(:account), runner_preferences: "oops")
+
+      expect { setting.valid? }.not_to raise_error
+      expect(setting.errors[:runner_preferences]).to include("must be a JSON object")
+    end
+
+    # @spec CONTAINER-RUNTIME-089
     it "clears the API preference when its host is disabled without losing other preferences" do
       account = create(:account)
       host = create(:docker_host, account: account, identifier: "remote")
+
+      allow(Containers.host_registry).to receive(:host).with("remote").and_return(Object.new)
+
       setting = create(:tenant_setting, account: account,
-        runner_preferences: { "api_runner_docker_host_identifier" => "remote", "model_preferences" => { "claude" => "sonnet" } })
+        api_runner_docker_host_identifier: "remote",
+        runner_preferences: { "model_preferences" => { "claude" => "sonnet" } })
 
       host.disable!
 
