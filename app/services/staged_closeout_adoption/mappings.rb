@@ -169,6 +169,9 @@ module StagedCloseoutAdoption
       if attributes.fetch("execution_path") == "trusted_measurement" && stage != "live_environment"
         raise Error, "trusted measurements require a live environment target"
       end
+      if attributes.fetch("execution_path") == "hosted_ci" && stage != "merged_revision"
+        raise Error, "hosted checks require a merged-revision target"
+      end
     end
 
     def resolve_target!
@@ -184,11 +187,27 @@ module StagedCloseoutAdoption
         key = attributes.fetch("target_key")
         check = TrustedMeasurements.check_class(key)
         { key:, version: check.version.to_s, digest: TrustedMeasurements.implementation_digest(key) }
+      when "hosted_ci"
+        resolve_hosted_target!
       else
         raise Error, "execution path is not permitted"
       end
     rescue TrustedMeasurements::UnknownCheckError
       raise Error, "check is unavailable or unauthorized"
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-007
+    def resolve_hosted_target!
+      raise Error, "hosted checks require a merged-revision target" unless attributes["stage"] == "merged_revision"
+
+      CloseoutVerifications::HostedCiContract.resolve(client: project.client,
+        repository: project.full_name, workflow_path: attributes.fetch("target_key"))
+    rescue GithubClient::AuthenticationError
+      raise Error, "hosted workflow unavailable: GitHub authentication is required"
+    rescue GithubClient::RateLimitError
+      raise Error, "hosted workflow unavailable: GitHub rate limit must reset"
+    rescue GithubClient::Error, CloseoutVerifications::HostedCiContract::Error
+      raise Error, "hosted workflow unavailable: current workflow identity could not be verified"
     end
 
     # @spec PARTIAL-CLOSEOUT-059
@@ -206,7 +225,8 @@ module StagedCloseoutAdoption
         criterion_key:, criterion_digest:, stage: attributes.fetch("stage"), phase: attributes.fetch("phase"),
         target_shape: attributes.fetch("target_shape"), execution_path: attributes.fetch("execution_path"),
         target_key: target[:key], target_version: target[:version], target_digest: target[:digest],
-        environment_class: attributes["environment_class"], freshness_seconds: attributes.fetch("freshness_seconds"),
+        environment_class: attributes["execution_path"] == "hosted_ci" ? "github_actions" : attributes["environment_class"],
+        freshness_seconds: attributes.fetch("freshness_seconds"),
         retry_policy: attributes.fetch("retry_policy", {}), revision:, reviewed_at: Time.current
       }
     end
