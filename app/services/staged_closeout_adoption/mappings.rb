@@ -150,7 +150,9 @@ module StagedCloseoutAdoption
 
     # Observed targets re-read authority at admission and execution claim.
     def current_enrollment_enabled?
-      StagedCloseoutEnrollment.where(id: enrollment.id, project_id: project.id, enabled: true).exists?
+      StagedCloseoutEnrollment.uncached do
+        StagedCloseoutEnrollment.where(id: enrollment.id, project_id: project.id, enabled: true).exists?
+      end
     end
 
     def authorize!
