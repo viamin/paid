@@ -2,7 +2,7 @@
 
 # Builds the actual reviewed mapping behind image-verifier component fixtures.
 module PreparedCloseoutSpecHelpers
-  def pin_prepared_closeout_fixture!(run:, image:)
+  def pin_prepared_closeout_fixture!(run:, image:, retry_policy: { "max_attempts" => 1 }, environment_class: nil)
     project = run.project
     FeatureFlags.enable!(:automation_phases, project:)
     FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
@@ -24,7 +24,7 @@ module PreparedCloseoutSpecHelpers
     mapping = StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: run.issue, attributes: {
       criterion_key: criterion, stage: "merged_revision", phase: "release_deployment",
       target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
-      target_key: recipe.id, freshness_seconds: 60, retry_policy: { "max_attempts" => 1 }
+      target_key: recipe.id, freshness_seconds: 60, retry_policy:, environment_class:
     })
     run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: "running",
       source_pull_request_number: source.github_number, base_commit_sha: target,
