@@ -66,6 +66,7 @@ RSpec.describe "Staged closeout adoption API" do
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "retains an owner's explicitly reviewed failure categories without starting a check" do
     issue, recipe = mapping_dependencies
+    StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
     policy = { max_attempts: 2, max_renewals: 1, renewal_backoff_seconds: 60,
                retryable_outcomes: [ "setup_failed" ] }
 
@@ -78,7 +79,7 @@ RSpec.describe "Staged closeout adoption API" do
       }, headers:, as: :json
     }.not_to change(AgentRun, :count)
 
-    expect(response).to have_http_status(:created)
+    expect(response).to have_http_status(:created), response.body
     mapping = project.staged_closeout_mappings.find(response.parsed_body.dig("mapping", "id"))
     expect(mapping.retry_policy).to eq(policy.stringify_keys)
     expect(mapping.reviewed_by_id).to eq(owner.id)
@@ -87,6 +88,7 @@ RSpec.describe "Staged closeout adoption API" do
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "rejects blanket retries of failed native commands through the API" do
     issue, recipe = mapping_dependencies
+    StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
 
     expect {
       post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings", params: {
@@ -99,5 +101,6 @@ RSpec.describe "Staged closeout adoption API" do
     }.not_to change(StagedCloseoutMapping, :count)
 
     expect(response).to have_http_status(:bad_request)
+    expect(response.body).to include("retry policy must use bounded reviewed allowances")
   end
 end
