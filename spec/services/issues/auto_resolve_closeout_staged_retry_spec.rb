@@ -8,12 +8,13 @@ require "rails_helper"
 RSpec.describe Issues::AutoResolveCloseout do
   let(:project) { create(:project, :with_github_installation, owner: "acme", repo: "live-closeout-fixture") }
   let(:owner) { create(:user, :owner, account: project.account) }
-  let(:issue) { create(:issue, project:, github_state: "open", body: "## Acceptance\n- Closed planning-hold count reaches zero") }
+  # GitHub issues and PRs share a number namespace; keep this fixture distinct.
+  let(:issue) { create(:issue, project:, github_number: 42, github_state: "open", body: "## Acceptance\n- Closed planning-hold count reaches zero") }
   let(:criterion) { "Closed planning-hold count reaches zero" }
   let(:client) { instance_double(GithubClient) }
 
   let(:source_pr) do
-    create(:issue, :pull_request, project:, parent_issue: issue, github_number: 42,
+    create(:issue, :pull_request, project:, parent_issue: issue, github_number: issue.github_number + 1,
       github_state: "closed", pr_review_phase: "merged", merged_commit_sha: "a" * 40,
       body: "Tracks ##{issue.github_number}")
   end
@@ -36,7 +37,7 @@ RSpec.describe Issues::AutoResolveCloseout do
     Automation::PhaseSettings::Update.call(project:, user: owner, params: { "phases" => { "operations" => true } })
     ProjectDelegation::SelectPosture.call(project:, actor: owner, level: "bounded_delivery", reason: "Isolated acceptance fixture")
     create(:agent_run, :completed, project:, issue:, goal: "create_pr", completed_at: 2.hours.ago,
-      pull_request_number: 42, pull_request_url: source_pr.github_html_url,
+      pull_request_number: source_pr.github_number, pull_request_url: source_pr.github_html_url,
       result_commit_sha: "a" * 40, verification_result: { "status" => "passed", "summary" => "Fixture premerge CI" })
     audit = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
       result_commit_sha: nil, pull_request_number: nil, pull_request_url: nil)
