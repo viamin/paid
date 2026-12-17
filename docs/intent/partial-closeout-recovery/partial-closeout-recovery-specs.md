@@ -72,9 +72,11 @@
   SHALL remain unresolved, preserve every obligation, and report unavailable
   scope capacity before issuing a semantic request. Deterministic code validates inventory
   identity and completeness. Reused inventories and the final source-closing
-  disposition SHALL also retain the complete same-intent historical scope.
+  disposition and accepted read projection SHALL also retain the complete same-intent historical scope.
   A narrower provenance-bound record SHALL NOT retire an older obligation;
-  it SHALL request a normal bounded refresh without creating closure authority;
+  omitted obligations SHALL be presented as unknown without rewriting the stored
+  assessment. It SHALL request a normal bounded refresh without creating closure authority
+  or resetting the evidence-generation attempt allowance;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,

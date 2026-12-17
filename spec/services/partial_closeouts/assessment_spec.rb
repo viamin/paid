@@ -14,7 +14,7 @@ RSpec.describe PartialCloseouts::Assessment do
     let(:names) { [ "Measure latency", "Publish measurements", "Adopt the release", "Record operator acceptance" ] }
     let(:inventory) do
       names.map do |name|
-      { "id" => described_class.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+        { "id" => described_class.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
       end
     end
     let(:run) { create(:agent_run, :completed, project:, issue:) }
@@ -27,25 +27,25 @@ RSpec.describe PartialCloseouts::Assessment do
     end
 
     before do
-    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
-      "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
-      "criterion_inventory" => inventory,
-      "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
-    } })
-    run.update!(reconciliation: { "assessment" => snapshot })
+      create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+        "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+        "criterion_inventory" => inventory,
+        "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+      } })
+      run.update!(reconciliation: { "assessment" => snapshot })
     end
 
     # @spec PARTIAL-CLOSEOUT-066
     it "presents omitted obligations as unknown without changing the persisted assessment" do
-    result = described_class.call(issue)
+      result = described_class.call(issue)
 
-    expect(result).not_to be_stale
-    expect(result.closeout_state).to eq("unmet_criteria")
-    expect(result.criteria.pluck("criterion")).to eq(names)
-    expect(result.criteria.drop(1).pluck("state")).to eq(Array.new(3, "unknown"))
-    expect(result.next_action.fetch("kind")).to eq("fresh_audit")
-    expect(result.assessment).to eq(snapshot)
-    expect(run.reload.reconciliation.fetch("assessment")).to eq(snapshot)
+      expect(result).not_to be_stale
+      expect(result.closeout_state).to eq("unmet_criteria")
+      expect(result.criteria.pluck("criterion")).to eq(names)
+      expect(result.criteria.drop(1).pluck("state")).to eq(Array.new(3, "unknown"))
+      expect(result.next_action.fetch("kind")).to eq("fresh_audit")
+      expect(result.assessment).to eq(snapshot)
+      expect(run.reload.reconciliation.fetch("assessment")).to eq(snapshot)
     end
   end
 
@@ -55,6 +55,28 @@ RSpec.describe PartialCloseouts::Assessment do
     run.update!(reconciliation: { "assessment" => nil })
 
     expect(described_class.persisted_for([ issue ])).to eq(issue.id => {})
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066 OPERATOR-INBOX-016
+  it "loads separate current scopes in one identity-only query for a batch" do
+    other = create(:issue, project:, body: "Retain deployment approval")
+    [ issue, other ].each do |source|
+      revision = described_class.intent_revision_for(source)
+      create(:agent_run, :completed, project:, issue: source, reconciliation: { "assessment" => {
+        "intent_revision" => revision, "criteria" => [ { "criterion" => source.body, "state" => "unknown" } ]
+      } })
+    end
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+    scopes = nil
+
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      scopes = described_class.recorded_scopes_for([ issue, other ])
+    end
+
+    expect(scopes).to eq(issue.id => [ issue.body ], other.id => [ other.body ])
+    expect(queries.grep(/SELECT .*FROM "agent_runs"/).size).to eq(1)
+    expect(queries.grep(/SELECT "agent_runs"\.\*|SELECT .*"agent_runs"\."reconciliation"/)).to be_empty
   end
 
   # @spec OPERATOR-INBOX-016

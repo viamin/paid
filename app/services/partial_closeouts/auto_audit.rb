@@ -171,7 +171,9 @@ module PartialCloseouts
 
     def refreshable_assessment?(assessment)
       AuditRefreshNeeded.binding_repair?(issue:, assessment:) ||
-        Assessment.provenance_mismatch?(assessment.assessment)
+        Assessment.provenance_mismatch?(assessment.assessment) ||
+        (Assessment.current_inventory?(assessment.assessment) &&
+          !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment))
     end
 
     def retryable_failure?(run)

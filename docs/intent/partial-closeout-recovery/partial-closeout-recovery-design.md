@@ -1248,7 +1248,12 @@ extraction that omits or substitutes any of those criteria. Inventory reuse
 also requires the complete recorded scope; an older complete inventory may
 be reused, while disjoint incomplete inventories require a fresh extraction.
 The final source-closing disposition independently checks historical coverage.
-A narrower current record requests normal bounded reassessment and cannot
+The read projection retains omitted same-intent obligations as unknown and
+requests a fresh audit, preserving the original stored assessment and its
+evidence. Historical scope reads project criterion identities rather than run
+transcripts or evidence, and batch consumers share one scope query.
+A narrower current record permits normal bounded reassessment after a completed
+audit, within the unchanged evidence-generation attempt allowance, and cannot
 authorize closure by itself. The bounded rejection
 diagnostic retains the omitted count and representative criterion labels, so
 persisting the failure does not reduce its explanation to an Array type name.
