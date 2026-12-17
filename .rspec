@@ -1,4 +1,8 @@
 --require spec_helper
+--pattern .ephemeral-tests/6397-native-load_spec.rb
+--seed 6397
+--example "rejects a missing native dependency even when frozen bundle checking passes"
+--example "checks dependencies within a short bound and records capability separately from tests"
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/native-closeout.json
