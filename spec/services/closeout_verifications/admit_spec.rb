@@ -221,4 +221,59 @@ RSpec.describe CloseoutVerifications::Admit do
 
     expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).reason).to eq("closeout assessment is stale")
   end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with separately reviewed native renewal allowance" do
+    let(:mapping) do
+      approve_mapping(environment_class: Rails.env.to_s,
+        retry_policy: { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60 })
+    end
+
+    def completed_native_receipt
+      source_pr.update!(merged_commit_sha: merge_sha)
+      mapping
+      run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.sole
+      receipt = {
+        "source_issue_id" => source_issue.id, "criterion" => mapping.criterion_key,
+        "source_pr_number" => source_pr.github_number, "merged_commit_sha" => merge_sha,
+        "recipe_version" => mapping.target_version, "recipe_digest" => mapping.target_digest,
+        "mapping_id" => mapping.id, "generation" => 0, "outcome" => "passed",
+        "recorded_at" => 2.minutes.ago.iso8601,
+        "environment" => { "mapping_environment_class" => mapping.environment_class },
+        "technical_evidence" => { "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
+                                  "cleanup" => { "completed" => true } }
+      }
+      run.update!(status: "completed", completed_at: 2.minutes.ago,
+        verification_result: { "closeout_verification" => receipt,
+          "closeout_verification_digest" => CloseoutVerifications::Evidence.receipt_digest_for(receipt) })
+      run
+    end
+
+    it "renews an unchanged expired receipt through normal native admission" do
+      first = completed_native_receipt
+
+      renewed = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+      expect(renewed.runs).to contain_exactly(have_attributes(closeout_verification_generation: 1))
+      expect(first.reload.status).to eq("completed")
+    end
+
+    it "refuses to renew a mutated native artifact" do
+      first = completed_native_receipt
+      result = first.verification_result.deep_dup
+      result.fetch("closeout_verification").fetch("technical_evidence").fetch("native")["stdout"] = "changed"
+      first.update!(verification_result: result)
+
+      expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).runs).to be_empty
+    end
+
+    it "refuses to renew a receipt with an unrecorded environment binding" do
+      first = completed_native_receipt
+      result = first.verification_result.deep_dup
+      result.fetch("closeout_verification").delete("environment")
+      first.update!(verification_result: result)
+
+      expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).runs).to be_empty
+    end
+  end
 end

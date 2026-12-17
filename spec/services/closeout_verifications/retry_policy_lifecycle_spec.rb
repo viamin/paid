@@ -268,6 +268,18 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
       { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60 }
     end
 
+    it "refuses renewal after the retained measurement result changes" do
+      first = admit.sole
+      CloseoutVerificationJob.perform_now(first.id)
+      result = first.reload.verification_result.deep_dup
+      result.fetch("closeout_verification")["measurement_result"] = { "changed" => true }
+      first.update!(verification_result: result)
+
+      travel 61.seconds do
+        expect(admit).to be_empty
+      end
+    end
+
     it "renews an expired collected observation once without replacing its history" do
       first = admit.sole
       CloseoutVerificationJob.perform_now(first.id)
