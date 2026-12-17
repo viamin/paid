@@ -13,7 +13,10 @@ module PartialCloseouts
     MAX_DIAGNOSTIC_VALUE_LENGTH = 120
     MAX_DIAGNOSTIC_FIELDS = 10
     DIAGNOSTIC_KEYS = %w[category provider model configured_primary_provider configured_primary_model request_id attempt_id at].freeze
-    ATTEMPT_TRACE_KEYS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason].freeze
+    ATTEMPT_TRACE_KEYS = %w[
+      ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status
+    ].freeze
     TRANSIENT_CATEGORIES = %w[transport_error timeout unsuccessful_response invalid_json invalid_assessment].freeze
     AUTHENTICATION_CATEGORIES = %w[authentication_unavailable].freeze
     CONFIGURATION_CATEGORIES = %w[configuration_error].freeze
@@ -84,12 +87,20 @@ module PartialCloseouts
             next unless attempt.is_a?(Hash)
 
             attempt.stringify_keys.slice(*ATTEMPT_TRACE_KEYS).compact
-              .transform_values { |value| bounded_diagnostic_value(value) }
+              .merge("phase_elapsed_ms" => safe_phase_elapsed_ms(attempt["phase_elapsed_ms"] || attempt[:phase_elapsed_ms]))
+              .compact.transform_values { |value| bounded_diagnostic_value(value) }
           end
         }
         selected_attempt_ordinal = source["selected_attempt_ordinal"]
         result["selected_attempt_ordinal"] = bounded_diagnostic_value(selected_attempt_ordinal) unless selected_attempt_ordinal.nil?
         result
+      end
+
+      def safe_phase_elapsed_ms(value)
+        return unless value.is_a?(Hash)
+
+        value.stringify_keys.slice("setup", "provider", "cleanup")
+          .transform_values { |duration| bounded_diagnostic_value(duration) }
       end
 
       # A "retried" run keeps the failure signature that justified its retry,

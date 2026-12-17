@@ -245,6 +245,13 @@ recoverable assessment failure, its separately-budgeted operator claim does not
 suppress the already-authorized automatic chain: the retry timestamp and queued
 automatic retry remain paired while automatic capacity is available.
 
+Failed isolated assessments retain a bounded diagnostic packet on the original
+run. The packet distinguishes setup, provider execution, and cleanup timing and
+includes only the executor's safe exit, signal, memory, OOM, and collection
+status fields. It never retains provider output, request payloads, or
+credentials. Older runs without this packet remain diagnostically unknown;
+their stop reason is not evidence of a provider, image, or harness cause.
+
 The confirmed `retry_source_closure` chat/MCP tool queues the same recovery job
 as run detail, under the same run policy and tenant scope. It requires an
 existing waiting run and never creates a replacement AgentRun. The authorized

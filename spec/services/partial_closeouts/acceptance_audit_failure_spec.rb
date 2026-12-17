@@ -39,14 +39,18 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
     )
   end
 
-  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
-  it "projects only the bounded allowlisted attempt trace for legacy-safe diagnostics" do
+  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-072
+  it "projects bounded phase and executor diagnostics without provider output" do
     run.update!(reconciliation: {
       "acceptance_audit_failure" => {
         "category" => "timeout", "provider" => "gemini", "attempt_trace" => {
           "selected_attempt_ordinal" => 2,
           "attempts" => [ { "ordinal" => 1, "runner_id" => 1, "provider" => "codex", "model" => "primary",
-            "outcome" => "timeout", "elapsed_ms" => 12, "allocated_ms" => 60_000, "phase" => "unknown", "secret" => "nope" } ]
+            "outcome" => "timeout", "elapsed_ms" => 12, "allocated_ms" => 60_000, "phase" => "unknown",
+            "phase_elapsed_ms" => { "setup" => 3, "provider" => 9, "private" => "nope" },
+            "process_exit_code" => 137, "termination_signal" => 9, "oom_killed" => true,
+            "memory_peak_bytes" => 123, "memory_limit_bytes" => 456, "diagnostic_status" => "collected",
+            "secret" => "nope" } ]
         }
       }
     })
@@ -56,7 +60,10 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
     expect(diagnostic.dig("attempt_trace", "selected_attempt_ordinal")).to eq("2")
     expect(diagnostic.dig("attempt_trace", "attempts", 0)).to eq(
       "ordinal" => "1", "runner_id" => "1", "provider" => "codex", "model" => "primary",
-      "outcome" => "timeout", "elapsed_ms" => "12", "allocated_ms" => "60000", "phase" => "unknown"
+      "outcome" => "timeout", "elapsed_ms" => "12", "allocated_ms" => "60000", "phase" => "unknown",
+      "phase_elapsed_ms" => { "setup" => "3", "provider" => "9" }, "process_exit_code" => "137",
+      "termination_signal" => "9", "oom_killed" => "TrueClass", "memory_peak_bytes" => "123",
+      "memory_limit_bytes" => "456", "diagnostic_status" => "collected"
     )
   end
 
