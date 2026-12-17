@@ -63,10 +63,12 @@ module Projects
 
     def mapping_params
       values = params.require(:mapping).permit(:criterion_key, :stage, :phase, :target_shape, :execution_path, :target_key,
-        :target_reference, :review_stage, :environment_class, :freshness_seconds, retry_policy: {}).to_h
+        :target_reference, :hosted_workflow_path, :review_stage, :environment_class, :freshness_seconds, retry_policy: {}).to_h
       if values.key?("target_reference")
         values["execution_path"], values["target_key"] = values.delete("target_reference").to_s.split(":", 2)
       end
+      workflow_path = values.delete("hosted_workflow_path")
+      values["target_key"] = workflow_path if values["execution_path"] == "hosted_ci" && workflow_path.present?
       if values.key?("review_stage")
         values["stage"], values["phase"] = values.delete("review_stage").to_s.split(":", 2)
         values["target_shape"] = StagedCloseoutAdoption::Mappings::TARGET_SHAPES[values["stage"]]
@@ -101,6 +103,7 @@ module Projects
       @review_criteria = assessment && !assessment.stale? ? assessment.criteria.map { |criterion| criterion.fetch("criterion") } : []
       recipes = PreCommitRequirement.resolve(project: @project).reject(&:user_level?)
       @review_targets = recipes.map { |recipe| [ recipe.name, "technical_prerequisite:#{recipe.id}" ] } +
+        [ [ "Hosted CI (full RSpec evidence)", "hosted_ci:" ] ] +
         TrustedMeasurements::ALLOWLIST.keys.map { |key| [ key.humanize, "trusted_measurement:#{key}" ] }
     end
   end

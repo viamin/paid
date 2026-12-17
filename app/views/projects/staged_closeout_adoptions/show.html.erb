@@ -37,6 +37,11 @@
           <div><%= mapping.label :criterion_key, "Acceptance criterion" %><%= mapping.select :criterion_key, @review_criteria, {}, class: "block w-full rounded border-gray-300" %></div>
           <div><%= mapping.label :target_reference, "Existing check" %><%= mapping.select :target_reference, @review_targets, {}, class: "block w-full rounded border-gray-300" %></div>
           <div>
+            <%= mapping.label :hosted_workflow_path, "Workflow file (hosted CI only)" %>
+            <%= mapping.text_field :hosted_workflow_path, value: params.dig(:mapping, :hosted_workflow_path) || ".github/workflows/ci.yml", class: "block w-full rounded border-gray-300", aria: { describedby: "hosted-workflow-help" } %>
+            <p id="hosted-workflow-help" class="text-sm text-gray-600">Supports full five-shard RSpec workflows at the merged-revision stage. System tests and deployed workers require separate checks.</p>
+          </div>
+          <div>
             <%= mapping.label :review_stage, "When to verify" %>
             <%= mapping.select :review_stage, [["Before merge — Coding", "pre_merge:coding"], ["Merged revision — Release & deployment", "merged_revision:release_deployment"], ["Live environment — Release & deployment", "live_environment:release_deployment"], ["Live environment — Operations", "live_environment:operations"]], {}, class: "block w-full rounded border-gray-300" %>
           </div>
