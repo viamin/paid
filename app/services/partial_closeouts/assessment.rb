@@ -25,6 +25,11 @@ module PartialCloseouts
 
     def self.call(...) = new(...).call
 
+    def self.stale?(issue:, assessment:, source_revision:)
+      assessment.blank? || assessment["source_revision"] != source_revision ||
+        assessment["intent_revision"] != intent_revision_for(issue)
+    end
+
     # @spec PARTIAL-CLOSEOUT-048
     def self.persisted_for(issues)
       return {} if issues.empty?
@@ -346,7 +351,7 @@ module PartialCloseouts
     end
 
     def stale?
-      assessment.blank? || assessment["source_revision"] != current_source_revision || assessment["intent_revision"] != self.class.intent_revision_for(issue)
+      self.class.stale?(issue:, assessment:, source_revision: current_source_revision)
     end
 
     def current_source_revision
