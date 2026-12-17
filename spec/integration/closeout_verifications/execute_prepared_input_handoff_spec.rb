@@ -129,6 +129,52 @@ RSpec.describe CloseoutVerifications::Execute do
       "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
   end
 
+  it "revalidates project services added after the completed observation without rewriting its receipt" do
+    receipt = execute_check
+    create(:project_service_container, project:)
+
+    expect(aged_record).to include("current" => false,
+      "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    expect(agent_run.reload.verification_result.fetch("closeout_verification")).to eq(receipt)
+  end
+
+  it "revalidates enabled MCP requirements and restores currentness only when they no longer apply" do
+    receipt = execute_check
+    definition = create(:mcp_server_definition, account: project.account)
+    create(:project_mcp_server, project:, mcp_server_definition: definition)
+
+    expect(aged_record).to include("current" => false,
+      "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    definition.update!(enabled: false)
+    expect(aged_record).to include("current" => true)
+    expect(agent_run.reload.verification_result.fetch("closeout_verification")).to eq(receipt)
+  end
+
+  it "does not invalidate an observation for a disabled MCP definition" do
+    execute_check
+    definition = create(:mcp_server_definition, :disabled, account: project.account)
+    create(:project_mcp_server, project:, mcp_server_definition: definition)
+
+    expect(aged_record).to include("current" => true)
+  end
+
+  it "does not confuse another project's service requirements with the observed project" do
+    execute_check
+    other = create(:project, account: project.account)
+    create(:project_service_container, project: other)
+
+    expect(aged_record).to include("current" => true)
+  end
+
+  it "does not confuse another project's MCP requirements with the observed project" do
+    execute_check
+    other = create(:project, account: project.account)
+    definition = create(:mcp_server_definition, account: project.account)
+    create(:project_mcp_server, project: other, mcp_server_definition: definition)
+
+    expect(aged_record).to include("current" => true)
+  end
+
   %w[mcp_identity mcp_sidecars].each do |key|
     it "rejects an unverified retained #{key} collection with a consistent receipt digest" do
       receipt = execute_check.deep_dup

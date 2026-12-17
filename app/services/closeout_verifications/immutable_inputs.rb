@@ -20,6 +20,17 @@ module CloseoutVerifications
         .includes(:agent_image).index_by(&:id)
     end
 
+    def self.projects_with_auxiliary_inputs(project_ids)
+      return [] if project_ids.empty?
+
+      Project.uncached do
+        services = ProjectServiceContainer.where(project_id: project_ids).distinct.pluck(:project_id)
+        mcp = ProjectMcpServer.joins(:mcp_server_definition).where(project_id: project_ids,
+          mcp_server_definitions: { enabled: true }).distinct.pluck(:project_id)
+        (services + mcp).uniq
+      end
+    end
+
     def self.capture(agent_run:, evidence:)
       snapshot = agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
       prepared = evidence.dig("technical_evidence", "prepared_environment")
@@ -47,7 +58,7 @@ module CloseoutVerifications
       proof if current?(row: observation, mapping:, evidence: candidate, build:)
     end
 
-    def self.current?(row:, mapping:, evidence:, build:)
+    def self.current?(row:, mapping:, evidence:, build:, auxiliary_project_ids: nil)
       proof = evidence["immutable_inputs"]
       return false unless proof.is_a?(Hash) && proof["version"] == 1 && proof["contract"] == CONTRACT
       expected = { "run_id" => row.id, "mapping_id" => mapping.id, "mapping_revision" => mapping.revision,
@@ -68,7 +79,8 @@ module CloseoutVerifications
         image.provenance["review_dependencies"] == manifest.data && image.architecture == manifest.data["architecture"] &&
         manifest.key == build.dependency_key && manifest.key == proof["dependency_key"]
 
-      verified_capability?(proof["capability"], completed_at: row.completed_at) && auxiliary_input_free?(evidence)
+      verified_capability?(proof["capability"], completed_at: row.completed_at) && auxiliary_input_free?(evidence) &&
+        !(auxiliary_project_ids || projects_with_auxiliary_inputs([ mapping.project_id ])).include?(mapping.project_id)
     rescue ArgumentError, KeyError, TypeError
       false
     end
