@@ -72,6 +72,15 @@ RSpec.describe CloseoutVerifications::Execute do
       expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
         "current" => false, "stale_reasons" => include("receipt_integrity_unavailable_or_changed"))
     end
+
+    it "refuses version-bound currentness when no native artifact was retained" do
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(
+        validation_result("completed", { "cleanup" => { "completed" => true } }))
+      execute_verification(agent_run:)
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
+        "current" => false, "stale_reasons" => include("native_evidence_unavailable"))
+    end
   end
 
   it "uses the limit bound into the reviewed staged target" do
