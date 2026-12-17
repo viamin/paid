@@ -79,7 +79,7 @@ RSpec.describe CloseoutVerifications::Execute do
     it "refuses a queued version-bound check after enrollment withdrawal before invoking the native verifier" do
       queued = agent_run
       reviewed = mapping.attributes
-      StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: false)
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: maintainer, enabled: false)
 
       expect { described_class.call(agent_run: queued) }.not_to change(AgentRun, :count)
 

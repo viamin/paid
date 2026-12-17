@@ -264,7 +264,7 @@ RSpec.describe CloseoutVerifications::Admit do
       first = completed_native_receipt
       history = first.attributes
       reviewed = mapping.attributes
-      StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: false)
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: maintainer, enabled: false)
 
       expect {
         stopped = described_class.call(source_pr:, merge_commit_sha: merge_sha)
@@ -274,7 +274,7 @@ RSpec.describe CloseoutVerifications::Admit do
       expect(first.reload.attributes).to eq(history)
       expect(mapping.reload.attributes).to eq(reviewed)
 
-      StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: true)
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: maintainer, enabled: true)
       expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).runs)
         .to contain_exactly(have_attributes(closeout_verification_generation: 1))
       expect(first.reload.attributes).to eq(history)
