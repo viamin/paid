@@ -644,21 +644,96 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     end
   end
 
-  describe "remote Docker eligibility stays disabled (AC4)" do
-    it "keeps the Codex materializer remote_safe? false" do
-      expect(Runners::SubscriptionAuthMaterializers.remote_safe?("codex")).to be(false)
-    end
+  describe "managed Codex on remote Docker" do
+    let(:credential) { create_codex_credential(token: valid_codex_auth) }
+    let(:svc) { build_service(backend: remote_backend, credential: credential) }
 
-    it "rejects a managed Codex credential on a remote backend with provider_materializer_missing" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-002
+    it "materializes and harvests the selected credential without host paths" do
+      written = {}
+      allow(svc).to receive(:write_container_file) { |path, content| written[path] = content }
+      allow(svc).to receive(:refresh_codex_managed_credential!).and_return(nil)
+      allow(svc).to receive(:seed_codex_managed_config!)
+      allow(svc).to receive(:seed_codex_notify_hook!)
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["tokens"]["refresh_token"] = "v1.remote-rotated-refresh"
+      encoded = Base64.strict_encode64(JSON.generate(rotated))
+      allow(remote_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
       result = Runners::SubscriptionAuthEligibility.call(
         backend: remote_backend,
         auth_source: Runners::SubscriptionAuthEligibility::AuthSource.new(
           runner_key: "codex", auth_mode: :managed, credential_state: :active
         )
       )
+      expect(result).to be_eligible
+      svc.send(:seed_codex_credentials!)
+      expect(JSON.parse(written.fetch("/home/agent/.codex/auth.json"))).to eq(JSON.parse(valid_codex_auth))
+      expect(svc.send(:harvest_codex_managed_credential!)).to be_performed
+      expect(JSON.parse(credential.reload.token).dig("tokens", "refresh_token")).to eq("v1.remote-rotated-refresh")
+    end
 
-      expect(result).to be_ineligible
-      expect(result.reason).to eq(:provider_materializer_missing)
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a remote rotation for a different subscription account" do
+      authorize_harvest(credential)
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["tokens"]["account_id"] = "another-subscription-account"
+      rotated["tokens"]["refresh_token"] = "v1.other-refresh"
+      encoded = Base64.strict_encode64(JSON.generate(rotated))
+      allow(remote_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+      result = svc.send(:harvest_codex_managed_credential!)
+
+      expect(result).not_to be_performed
+      expect(result.reason).to eq("rotated_credential_identity_mismatch")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    [ nil, "", 123, [] ].each do |invalid_identity|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-002
+      it "rejects a remote rotation with invalid account identity #{invalid_identity.inspect}" do
+        authorize_harvest(credential)
+        rotated = JSON.parse(valid_codex_auth)
+        rotated["tokens"]["account_id"] = invalid_identity
+        rotated["tokens"]["refresh_token"] = "v1.remote-refresh"
+        encoded = Base64.strict_encode64(JSON.generate(rotated))
+        allow(remote_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+        result = svc.send(:harvest_codex_managed_credential!)
+
+        expect(result).not_to be_performed
+        expect(result.reason).to eq("rotated_credential_identity_mismatch")
+        expect(credential.reload.token).to eq(valid_codex_auth)
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects an API-key billing substitution in remote subscription writeback" do
+      authorize_harvest(credential)
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["OPENAI_API_KEY"] = "synthetic-other-billing-key"
+      rotated["tokens"]["refresh_token"] = "v1.remote-refresh"
+      encoded = Base64.strict_encode64(JSON.generate(rotated))
+      allow(remote_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+      result = svc.send(:harvest_codex_managed_credential!)
+
+      expect(result).not_to be_performed
+      expect(result.reason).to eq("rotated_credential_billing_mismatch")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001
+    it "rejects unusable managed credentials on a remote backend" do
+      %i[expired revoked refresh_failed].each do |state|
+        result = Runners::SubscriptionAuthEligibility.call(
+          backend: remote_backend,
+          auth_source: Runners::SubscriptionAuthEligibility::AuthSource.new(
+            runner_key: "codex", auth_mode: :managed, credential_state: state
+          )
+        )
+        expect(result).to be_ineligible
+      end
     end
   end
 end

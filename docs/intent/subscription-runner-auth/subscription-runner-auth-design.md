@@ -30,8 +30,11 @@ host refresh scheduling, and auth health. Malformed expiry remains unknown.
 
 Claude remains remote-safe through managed env/native-file materialization with
 server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
-login-scoped refresh/materialization lease with concurrent command execution, and intentionally remains
-`remote_safe: false` until the broader hardening bar is met. Gemini and
+login-scoped refresh/materialization lease with concurrent command execution,
+and supports remote placement through its managed native-file materializer.
+Host-forwarded Codex auth remains local to host-path-capable backends. Remote
+acceptance requires an actual selected-credential run and successful cleanup;
+registry eligibility alone does not establish operating acceptance. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
 remote-safe for the shipped acceptance scope, while their provider-owned login
 flows and harvest behavior remain deferred follow-on work.
@@ -235,8 +238,10 @@ potentially sensitive message. The existing six-hour renewal window is unchanged
 
 ## Exceptions Preserved
 
-- **Codex remote placement is still gated off.** The managed materializer is
-  shipped, but remote-safe scheduling remains intentionally disabled.
+- **Codex host-forwarded credentials remain host-path-bound.** Remote Codex
+  uses explicitly selected managed credentials, never a copy of the host auth
+  directory. Rotation writeback must retain the selected subscription account
+  and reject missing or changed identity as well as stale canonical generations.
 - **Gemini and Copilot refresh/harvest remain deferred, verified against the
   pinned agent-harness release rather than assumed.** Gemini's credential shape
   carries a real Google OAuth2 refresh token, but the harness exposes no
