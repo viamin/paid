@@ -106,6 +106,9 @@
   SHALL prevent renewal admission and queued native execution without
   rewriting prior receipts, allowances or mapping revisions. Re-enabling
   compatible qualified code SHALL retain the same spent-attempt history.
+  Native and live observation admission/claim boundaries SHALL revalidate
+  persisted enrollment after another request changes it, independently of
+  cached project associations.
   This contract SHALL NOT authorize automatic runtime rollback or cancellation.
   *Test:* `spec/services/closeout_verifications/admit_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.

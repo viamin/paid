@@ -95,7 +95,8 @@ module StagedCloseoutAdoption
       return Result.new(mapping, "mapping_scope_mismatch") unless mapping.project_id == project.id &&
         mapping.account_id == project.account_id && issue&.project_id == project.id && mapping.issue_id == issue.id &&
         mapping.staged_closeout_enrollment_id == enrollment.id
-      return Result.new(mapping, "project_not_enrolled") unless enrollment.enabled?
+      enabled = (observed_merge || observed_target) ? current_enrollment_enabled? : enrollment.enabled?
+      return Result.new(mapping, "project_not_enrolled") unless enabled
       return Result.new(mapping, "mapping_not_current") unless mapping.current?
       source_state = Issue.where(id: issue.id, project_id: project.id).pick(:github_state, :paused)
       return Result.new(mapping, "source_issue_closed") unless source_state&.first == "open"
@@ -145,6 +146,11 @@ module StagedCloseoutAdoption
 
     def enrollment
       @enrollment ||= project.staged_closeout_enrollment || project.build_staged_closeout_enrollment(account: project.account)
+    end
+
+    # Observed targets re-read authority at admission and execution claim.
+    def current_enrollment_enabled?
+      StagedCloseoutEnrollment.where(id: enrollment.id, project_id: project.id, enabled: true).exists?
     end
 
     def authorize!
