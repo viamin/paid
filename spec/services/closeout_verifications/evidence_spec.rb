@@ -216,9 +216,11 @@ RSpec.describe CloseoutVerifications::Evidence do
         "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
     end
 
-    it "invalidates an aged result when its registered runtime image changes" do
-      version_receipt(approve_version_mapping)
-      prepared_image.update!(digest: "sha256:#{'f' * 64}")
+    it "refuses a runtime image identity different from the verified build" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("immutable_inputs")["local_image_id"] = "sha256:#{'f' * 64}"
+      store_version_receipt(run, receipt)
 
       expect(aged_record).to include("current" => false,
         "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
