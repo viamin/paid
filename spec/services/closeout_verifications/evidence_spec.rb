@@ -120,12 +120,12 @@ RSpec.describe CloseoutVerifications::Evidence do
 
     it "rejects version-bound approval without a reviewed environment identity" do
       expect { approve_version_mapping(environment_class: nil) }
-        .to raise_error(StagedCloseoutAdoption::Mappings::Error, /environment/)
+        .to raise_error(StagedCloseoutAdoption::Error, /environment/)
     end
 
     it "keeps live observations time-bound" do
       expect { approve_version_mapping(stage: "live_environment") }
-        .to raise_error(StagedCloseoutAdoption::Mappings::Error, /merged revision/)
+        .to raise_error(StagedCloseoutAdoption::Error, /merged revision/)
     end
 
     it "invalidates an aged receipt when its target changes" do
