@@ -213,15 +213,11 @@ module Issues
 
     def add_freshness(rankings)
       path_issues = rankings.flat_map(&:paths).map(&:downstream_issue).uniq
-      evidence = Issues::CloseoutEvidence.results_for(path_issues)
-      technical = TechnicalPrerequisites::Evidence.records_for_issues(path_issues)
-      measurements = TrustedMeasurements::Evidence.records_for_issues(path_issues)
-      scopes = PartialCloseouts::Assessment.recorded_scopes_for(path_issues)
+      revisions = PartialCloseouts::Assessment.source_revisions_for(path_issues)
       stale_by_id = path_issues.to_h do |issue|
-        assessment = PartialCloseouts::Assessment.call(issue, persisted_assessment: assessments.fetch(issue.id, {}),
-          evidence: evidence.fetch(issue.id), technical_evidence: technical.fetch(issue.id),
-          trusted_measurement_evidence: measurements.fetch(issue.id), recorded_scope: scopes.fetch(issue.id))
-        [ issue.id, assessment.stale? ]
+        stale = PartialCloseouts::Assessment.stale?(issue:, assessment: assessments.fetch(issue.id, {}),
+          source_revision: revisions.fetch(issue.id))
+        [ issue.id, stale ]
       end
       rankings.map { |ranking| ranking.with(paths: ranking.paths.map { |path| path.with(stale: stale_by_id.fetch(path.downstream_issue.id)) }) }
     end

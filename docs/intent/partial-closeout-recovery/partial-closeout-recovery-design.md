@@ -1251,7 +1251,9 @@ The final source-closing disposition independently checks historical coverage.
 The read projection retains omitted same-intent obligations as unknown and
 requests a fresh audit, preserving the original stored assessment and its
 evidence. Historical scope reads project criterion identities rather than run
-transcripts or evidence, and batch consumers share one scope query.
+transcripts or evidence, and batch consumers can share one scope query.
+The root-prerequisite ranking reads freshness metadata only, using batch
+source revisions without materializing criterion projections or history.
 A narrower current record permits normal bounded reassessment after a completed
 audit, within the unchanged evidence-generation attempt allowance, and cannot
 authorize closure by itself. The bounded rejection
