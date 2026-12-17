@@ -88,7 +88,12 @@ module CloseoutVerifications
         return deferred(@hosted_target_error)
       end
       return claim_for_eligibility unless eligibility.eligible?
-      return Claim.new(mapping, nil, false) if mapping.execution_path == "hosted_ci"
+      if mapping.execution_path == "hosted_ci"
+        if agent_run.status == "running" && !local_hosted_dispatch?
+          return deferred("hosted_collector_requires_local_capacity")
+        end
+        return Claim.new(mapping, nil, false)
+      end
 
       requirement = PreCommitRequirement.resolve(project: agent_run.project, user: nil)
         .find { |candidate| candidate.id.to_s == mapping.target_key }
@@ -135,6 +140,11 @@ module CloseoutVerifications
     def hosted_target?
       agent_run.project.staged_closeout_mappings.where(id: agent_run.closeout_mapping_id,
         issue_id: agent_run.issue_id, execution_path: "hosted_ci").exists?
+    end
+
+    def local_hosted_dispatch?
+      host = agent_run.external_metadata.dig(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY, "host")
+      Containers.host_registry.host(host)&.backend.is_a?(Containers::Backends::LocalDocker)
     end
 
     def hosted_request
