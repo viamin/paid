@@ -261,9 +261,11 @@ class ProcessRunQueueJob < ApplicationJob
 
         # Auth-dependent placement must use the runner actually selected for
         # this attempt, including a runner resolved by an earlier reroute.
-        # @spec CONTAINER-RUNTIME-089
-        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run? &&
-            !AgentRun::LIGHTWEIGHT_GOALS.include?(next_run.goal)
+        # Every goal binds here so placement sees the resolved runner's auth
+        # type; only the API-default pin below is skipped for lightweight
+        # goals, which keep their automatic runner and host fallback.
+        # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
+        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run?
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
           next unless pin_api_default_runner(next_run)
@@ -1634,8 +1636,12 @@ class ProcessRunQueueJob < ApplicationJob
     false
   end
 
-  # @spec CONTAINER-RUNTIME-089
+  # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
   def pin_api_default_runner(agent_run)
+    # Lightweight goals keep automatic runner and host fallback: snapshotting
+    # the run as selected-only with fallback disabled would suppress both.
+    return true if AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal)
+
     agent_run.with_lock do
       next false unless agent_run.queued? && !agent_run.claimed?
       next true if agent_run.container_id.present? || agent_run.runner&.auth_type != "api_key"

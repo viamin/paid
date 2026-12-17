@@ -9,8 +9,9 @@
   SHALL remain enforced, and existing running ownership SHALL NOT change.
   Runs using the API default SHALL snapshot selected-runner-only execution and
   disable host fallback; explicit or stored preferred selections SHALL retain
-  their existing runner policy and preflight rerouting. Existing container
-  ownership SHALL remain pinned.
+  their existing runner policy and preflight rerouting, and the lightweight
+  goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
+  Existing container ownership SHALL remain pinned.
   *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
   `ProcessRunQueueJob`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,

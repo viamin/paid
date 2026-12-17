@@ -208,5 +208,6 @@ on lightweight issue analysis/enhancement. Issue analysis uses the existing
 isolated text executor backend; other backend candidates are unavailable until
 that executor supports host selection, so local saturation cannot authorize an
 admission attributed to remote hardware. Enhancement remains a containerized
-coding run with ordinary default and fallback placement. Explicit runner
-restrictions remain authoritative.
+coding run with ordinary default and fallback placement: it resolves its runner
+before host selection, so an API-key runner places it on the API default host
+with the configured fallback. Explicit runner restrictions remain authoritative.

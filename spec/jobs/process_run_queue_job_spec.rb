@@ -559,6 +559,30 @@ RSpec.describe ProcessRunQueueJob do
         expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
       end
 
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      it "binds an unbound enhancement before placement so the API host is used" do
+        project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
+        run = create(:agent_run, :queued, project:, runner: nil, goal: "enhance_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.runner_id).to eq(api_runner.id)
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      # @spec LLM-ROUTING-015
+      it "keeps an unbound analysis on the text executor's default backend" do
+        project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
+        run = create(:agent_run, :queued, project:, runner: nil, goal: "analyze_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.runner_id).to eq(api_runner.id)
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("local")
+      end
+
       it "does not admit preferred-host analysis when its actual text backend is full" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
         create_host_saturation_runs("local" => 2)

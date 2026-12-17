@@ -140,8 +140,9 @@
   selected-only runner restrictions on lightweight issue analysis/enhancement.
   Issue analysis default queue placement SHALL use the isolated text executor's
   default backend; another backend SHALL NOT supply spare capacity for local
-  text execution. Enhancement SHALL retain ordinary containerized default and
-  fallback placement. Explicit runner restrictions SHALL remain strict. A report-only
+  text execution. Enhancement SHALL resolve its runner before host selection
+  and SHALL retain ordinary containerized default and fallback placement.
+  Explicit runner restrictions SHALL remain strict. A report-only
   acceptance audit SHALL budget inventory and verdict within the existing
   300-second assessment ceiling, retaining bounded per-runner attempts and a
   shared deadline. Safe failure diagnostics SHALL identify the failed stage.
