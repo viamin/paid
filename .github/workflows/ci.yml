@@ -599,8 +599,8 @@ jobs:
       - name: Restore ast-grep binary cache
         # A cache-service failure must not stop the shard: the bounded,
         # checksum-verified release download in the next step remains the
-        # install path (TEST-SUITE-031).
-        # @spec TEST-SUITE-031
+        # install path (TEST-SUITE-063).
+        # @spec TEST-SUITE-063
         continue-on-error: true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         env:
@@ -610,7 +610,7 @@ jobs:
           key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
 
       - name: Install ast-grep
-        # @spec TEST-SUITE-024, TEST-SUITE-031
+        # @spec TEST-SUITE-024, TEST-SUITE-063
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -1031,8 +1031,8 @@ jobs:
       - name: Restore ast-grep binary cache
         # A cache-service failure must not stop recovery: the bounded,
         # checksum-verified release download in the next step remains the
-        # install path (TEST-SUITE-031).
-        # @spec TEST-SUITE-031
+        # install path (TEST-SUITE-063).
+        # @spec TEST-SUITE-063
         continue-on-error: true
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         env:
@@ -1042,7 +1042,7 @@ jobs:
           key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
 
       - name: Install ast-grep
-        # @spec TEST-SUITE-024, TEST-SUITE-031
+        # @spec TEST-SUITE-024, TEST-SUITE-063
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
