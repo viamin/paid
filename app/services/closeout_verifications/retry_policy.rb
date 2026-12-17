@@ -20,7 +20,8 @@ module CloseoutVerifications
     end
 
     def self.valid?(raw)
-      return false unless limit(raw)
+      maximum = limit(raw)
+      return false unless maximum
       values = policy(raw)
       validity = validity(values)
       return false unless validity.in?(%w[time_bound version_bound])
@@ -28,7 +29,7 @@ module CloseoutVerifications
 
       renewals = Integer(values.fetch("max_renewals").to_s, 10)
       backoff = Integer(values.fetch("renewal_backoff_seconds", BACKOFF.to_i).to_s, 10)
-      (0..MAX_ATTEMPTS).cover?(renewals) && backoff.positive?
+      (0..MAX_ATTEMPTS).cover?(renewals) && maximum + renewals <= MAX_ATTEMPTS && backoff.positive?
     rescue ArgumentError, TypeError
       false
     end
@@ -82,6 +83,7 @@ module CloseoutVerifications
         "failure_retry_exhausted"
       end
       return state(nil, reason, attempts, maximum, renewals, mapping, failures) if reason
+      return state(nil, "retry_exhausted", attempts, maximum, renewals, mapping, failures) if attempts >= MAX_ATTEMPTS
 
       eligible_after = run.completed_at + renewal_backoff(mapping)
       return state(nil, "retry_backoff", attempts, maximum, renewals, mapping, failures, eligible_after) if eligible_after > Time.current
@@ -95,10 +97,10 @@ module CloseoutVerifications
     def self.version_bound?(mapping) = validity(mapping.retry_policy) == "version_bound"
     def self.renewal_limit(mapping) = policy(mapping.retry_policy).fetch("max_renewals", 0).to_i
     def self.renewal_backoff(mapping) = policy(mapping.retry_policy).fetch("renewal_backoff_seconds", BACKOFF.to_i).to_i.seconds
-    def self.terminal?(run) = run.status.in?(%w[completed failed])
+    def self.terminal?(run) = run.status.in?(%w[completed failed timeout])
     def self.successful?(run) = run.verification_result.dig("closeout_verification", "outcome").in?(%w[passed observed])
     def self.current?(run, current_result) = run.status == "completed" && (current_result.nil? ? Evidence.current_for_run?(run) : current_result)
-    def self.cleanup_incomplete?(run) = run.verification_result.dig("closeout_verification", "technical_evidence", "cleanup", "completed") == false
+    def self.cleanup_incomplete?(run) = run.verification_result.dig("closeout_verification", "technical_evidence", "cleanup", "completed") != true
 
     def self.state(generation, reason, attempts, maximum, renewals, mapping, failures, eligible_after = nil)
       State.new(generation, reason, attempts, maximum, eligible_after, renewals, renewal_limit(mapping), failures)
