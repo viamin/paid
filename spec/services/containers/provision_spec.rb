@@ -5646,7 +5646,7 @@ RSpec.describe Containers::Provision do
 
       it "suppresses wall-clock timeout when heartbeat is fresh" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|
-          Thread.new do
+          heartbeat_writer = Thread.new do
             20.times do
               FileUtils.touch(heartbeat_path)
               sleep 0.01
@@ -5654,6 +5654,7 @@ RSpec.describe Containers::Provision do
           end
           # With heartbeat suppressing wall-clock timeout, exec completes normally
           sleep 0.25
+          heartbeat_writer.join
           [ [], [], 0 ]
         end
 

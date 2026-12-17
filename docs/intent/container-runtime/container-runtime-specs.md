@@ -1453,3 +1453,41 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
   `spec/services/containers/git_operations_spec.rb`.
   *Code:* `Containers::GitOperations#validate_staged_files!`.
+
+- [x] **CONTAINER-RUNTIME-092** — When a started `create_pr` execution fails or
+  times out, cleanup SHALL reserve its named workspace on the recorded owning
+  backend before destructive preparation or terminal-run cleanup. Container
+  teardown SHALL still stop execution. The reservation SHALL retain the original
+  failure, identify its execution and workspace, remain pending inspection, and
+  use the existing bounded diagnostic retention and disk-pressure policy.
+  Repeated cleanup SHALL NOT extend or renew an expired execution reservation.
+  A later authorized execution SHALL bind a separate reservation to its own
+  start and container. Pre-agent
+  failures, successful runs, cancellations and stale container owners SHALL NOT
+  create this reservation. Normal cleanup and no-container fallback SHALL honor
+  it until expiry, after which ordinary cleanup SHALL reclaim the workspace.
+  While reserved, the workspace SHALL block blind replacement and destructive
+  provider-fallback re-cloning; pre-agent fallback SHALL remain available.
+  Janitors SHALL reserve discovered existing workspaces before first deletion,
+  including volume-only ownership. Recorded terminal failures SHALL anchor that
+  period to completion, not discovery. Pool deletion SHALL recheck ownership
+  under the run lock. Full diagnostic retention SHALL preserve its container
+  protection and pending-work guard after a confirmed stop; a failed or superseded
+  stop SHALL NOT report that promotion successful.
+  Retained or superseded cleanup SHALL NOT clear the owner's handles, schedule
+  its resource for deletion or report successful removal. Automatic cleanup
+  SHALL defer for a current running/claimed owner or full diagnostic retention.
+  Retention SHALL NOT grant execution, publication, acceptance or retry authority.
+  *Tests:* `spec/services/containers/retain_failed_workspace_spec.rb`,
+  `spec/services/containers/retain_failed_workspace_cleanup_review_spec.rb`,
+  `spec/services/containers/provision_failed_workspace_spec.rb`,
+  `spec/services/containers/pool_manager_workspace_retention_spec.rb`,
+  `spec/jobs/agent_run_resource_janitor_job_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`,
+  `spec/views/agent_runs/workspace_retention_partial_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_workspace_retention_spec.rb`.
+  *Code:* `Containers::RetainFailedWorkspace`, `Containers::Provision`, `AgentRun`,
+  `Containers::PoolManager`, `AgentRunResourceJanitorJob`, `DockerOrphanCleanupJob`,
+  `Tools::GetAgentRun`, `Activities::RunAgentActivity`, `Activities::CleanupContainerActivity`,
+  `app/views/agent_runs/_workspace_retention.html.erb`.

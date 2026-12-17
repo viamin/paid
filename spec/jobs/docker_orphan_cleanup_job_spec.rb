@@ -120,6 +120,7 @@ RSpec.describe DockerOrphanCleanupJob do
 
   describe "#perform" do
     before do
+      allow(Containers).to receive(:all_backends).and_return([ backend ])
       allow(backend).to receive(:list_containers).and_return([])
     end
 
@@ -222,6 +223,19 @@ RSpec.describe DockerOrphanCleanupJob do
         job.perform
 
         expect(container).not_to have_received(:delete)
+      end
+
+      # @spec CONTAINER-RUNTIME-092
+      it "does not retain a failed container solely because its workspace is reserved" do
+        run = create(:agent_run, :failed, started_at: 1.minute.ago, container_id: "owner")
+        Containers::RetainFailedWorkspace.call(agent_run: run, container_id: "owner", reason: "timeout")
+        container = make_container(labels: { "paid.agent_run_id" => run.id.to_s })
+        stub_agent_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
+        expect(run.reload).to be_container_retained
       end
 
       it "removes containers for agent runs with expired retention" do

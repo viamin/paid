@@ -2289,7 +2289,7 @@ class AgentRun < ApplicationRecord
   # has already spent implementation effort that a blind replacement would
   # duplicate.
   def implementation_work_produced?
-    unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
+    failed_workspace_retained? || unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
   end
 
   # A reconciliation that failed after recording gaps preserves the partial
@@ -2798,6 +2798,15 @@ class AgentRun < ApplicationRecord
   # A retained container has a non-nil TTL that hasn't expired yet.
   def container_retained?
     container_retained_until.present? && container_retained_until > Time.current
+  end
+
+  # @spec CONTAINER-RUNTIME-092
+  def failed_workspace_retained?
+    container_retained? && started_at.present? && external_metadata.dig("failed_workspace_retention", "execution_started_at") == started_at&.utc&.iso8601(6)
+  end
+
+  def workspace_only_retention?
+    failed_workspace_retained? && external_metadata.dig("failed_workspace_retention", "workspace_only") == true
   end
 
   def rate_limit!(error: nil, reset_at: nil)
@@ -3442,13 +3451,16 @@ class AgentRun < ApplicationRecord
     # Safety net for a worker killed mid-provision: the workspace volume
     # may exist with no container_id to drive a normal cleanup. Run before
     # the early-return so it covers all paths (worktree-based runs are no-ops).
-    cleanup_orphaned_workspace_volume if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
+    cleanup_orphaned_workspace_volume if !preserve_workspace_volume && target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
     return if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
+    pool_cleanup = Containers::PoolManager.cleanup_claimed_container(agent_run: self, force: force)
+    return false if pool_cleanup.in?(%i[retained superseded])
+
     ExecutionResource.schedule_cleanup_for!(agent_run: self) if persist
 
-    if Containers::PoolManager.cleanup_claimed_container(agent_run: self, force: force)
+    if pool_cleanup
       @container_service = nil
       @current_handle = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
@@ -4375,8 +4387,12 @@ class AgentRun < ApplicationRecord
   def cleanup_orphaned_workspace_volume
     return if ExecutionRunners::WorkspaceStrategy.from_agent_run(self).bind_mount?
 
-    ExecutionRunners.resolve_for(self)
-      .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    with_lock do
+      return if container_retained? || container_id.present?
+
+      ExecutionRunners.resolve_for(self)
+        .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    end
   end
 
   # Ensures @container_service is available, reconnecting from persisted
