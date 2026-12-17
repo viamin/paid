@@ -3,6 +3,10 @@
 require "rails_helper"
 
 RSpec.describe CloseoutVerifications::RetryPolicy do
+  def reviewed_mapping(policy)
+    Data.define(:retry_policy, :execution_path).new(policy, "technical_prerequisite")
+  end
+
   def passed_run(generation, completed_at)
     Data.define(:status, :closeout_verification_generation, :completed_at, :verification_result)
       .new("completed", generation, completed_at, { "closeout_verification" => {
@@ -19,7 +23,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "charges a timed-out verification to the failed-check allowance" do
-    mapping = Data.define(:retry_policy).new({ "max_attempts" => 1, "max_renewals" => 1 })
+    mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 1 })
     timed_out = failed_run(0, 61.seconds.ago).with(status: "timeout")
 
     state = described_class.for(mapping:, run: timed_out, history: [ timed_out ], current_result: false)
@@ -30,7 +34,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "refuses renewal when cleanup completion is unrecorded" do
-    mapping = Data.define(:retry_policy).new({ "max_attempts" => 1, "max_renewals" => 1 })
+    mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 1 })
     run = passed_run(0, 61.seconds.ago).with(verification_result: { "closeout_verification" => { "outcome" => "observed" } })
 
     state = described_class.for(mapping:, run:, history: [ run ], current_result: false)
@@ -45,7 +49,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "retains the persisted generation ceiling when earlier history is unavailable" do
-    mapping = Data.define(:retry_policy).new({ "max_attempts" => 1, "max_renewals" => 2 })
+    mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 2 })
     run = passed_run(2, 61.seconds.ago)
 
     state = described_class.for(mapping:, run:, history: [ run ], current_result: false)
@@ -56,7 +60,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "uses the reviewed renewal allowance independently from successful evidence" do
-    mapping = Data.define(:retry_policy).new({ "max_attempts" => 1, "max_renewals" => 2, "renewal_backoff_seconds" => 60 })
+    mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 2, "renewal_backoff_seconds" => 60 })
     first = passed_run(0, 61.seconds.ago)
     second = passed_run(1, 61.seconds.ago)
     third = passed_run(2, 61.seconds.ago)
@@ -68,7 +72,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "charges a failed renewal to the failed-check allowance" do
-    mapping = Data.define(:retry_policy).new({ "max_attempts" => 1, "max_renewals" => 2, "renewal_backoff_seconds" => 60 })
+    mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 2, "renewal_backoff_seconds" => 60 })
     first = passed_run(0, 61.seconds.ago)
     failed_renewal = failed_run(1, 61.seconds.ago)
 

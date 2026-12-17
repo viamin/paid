@@ -42,7 +42,10 @@ retain their original combined attempt allowance until explicitly replaced.
 The existing three-generation admission ceiling remains required: separate
 failure and renewal allowances must fit within it, and a policy exceeding
 that capacity is rejected. Terminal timeouts count as failed checks. Unknown
-cleanup prevents renewal, and a partial receipt history cannot erase a
+native cleanup prevents renewal. Trusted read-only measurements have no native
+container cleanup; their recorded terminal measurement-attempt binding is
+required instead, and an explicit cleanup failure still prevents renewal.
+A partial receipt history cannot erase a
 persisted generation. This change grants no renewal to an existing mapping.
 Replacing or revoking a mapping retires the old
 revision; future admission must select only the latest approved, current

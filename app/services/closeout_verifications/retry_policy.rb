@@ -75,7 +75,7 @@ module CloseoutVerifications
       return state(nil, "retry_cancelled", attempts, maximum, renewals, mapping, failures) if run.status == "cancelled"
       return state(nil, "result_current", attempts, maximum, renewals, mapping, failures) if current?(run, current_result)
       return state(nil, "completion_time_unavailable", attempts, maximum, renewals, mapping, failures) if run.completed_at.nil? || run.completed_at > Time.current
-      return state(nil, "cleanup_required", attempts, maximum, renewals, mapping, failures) if cleanup_incomplete?(run)
+      return state(nil, "cleanup_required", attempts, maximum, renewals, mapping, failures) if cleanup_incomplete?(run, mapping:)
 
       reason = if successful?(run)
         "renewal_exhausted" if renewals >= renewal_limit(mapping)
@@ -100,7 +100,18 @@ module CloseoutVerifications
     def self.terminal?(run) = run.status.in?(%w[completed failed timeout])
     def self.successful?(run) = run.verification_result.dig("closeout_verification", "outcome").in?(%w[passed observed])
     def self.current?(run, current_result) = run.status == "completed" && (current_result.nil? ? Evidence.current_for_run?(run) : current_result)
-    def self.cleanup_incomplete?(run) = run.verification_result.dig("closeout_verification", "technical_evidence", "cleanup", "completed") != true
+    def self.cleanup_incomplete?(run, mapping:)
+      receipt = run.verification_result.fetch("closeout_verification", {})
+      completed = receipt.dig("technical_evidence", "cleanup", "completed")
+      return false if completed == true
+      return true if completed == false
+
+      # Trusted read-only measurements own no container to clean up. Require
+      # their actual terminal attempt binding rather than inventing cleanup.
+      !(mapping.execution_path == "trusted_measurement" && run.closeout_measurement_attempt_id.present? &&
+        receipt["measurement_attempt_id"] == run.closeout_measurement_attempt_id &&
+        receipt["measurement_status"].in?(%w[succeeded failed unknown]))
+    end
 
     def self.state(generation, reason, attempts, maximum, renewals, mapping, failures, eligible_after = nil)
       State.new(generation, reason, attempts, maximum, eligible_after, renewals, renewal_limit(mapping), failures)
