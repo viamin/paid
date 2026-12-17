@@ -23,6 +23,7 @@ import uuid
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check, stop_process
 from worker_admission import AdmissionError, Drain, read_json as admission_read_json, write_json
 from dev_worker_snapshot import SourceSnapshot
+from dev_local_updates import automatic_snapshots_enabled
 from worker_admission_cohort import bounded_bytes, process_snapshot, supervisor_rows
 
 
@@ -37,6 +38,7 @@ COMPATIBLE_PREFIXES = ('app/services/', 'app/models/', 'app/jobs/', 'app/control
                        'app/temporal/activities/', 'spec/', 'docs/')
 CONTROLLER_FILES = ('bin/dev-update', 'bin/lib/dev_worker_generations.py', 'bin/lib/dev_worker_snapshot.py',
                     'bin/jobs', 'lib/paid/good_job_worker/source_adoption.rb')
+INITIAL_SNAPSHOT_RESTRICTED_PREFIXES = ('app/temporal/workflows/', 'config/', 'db/', 'Gemfile', 'package.json', 'yarn.lock')
 SIGNING_MARKER = 'paid_signing:'
 SIGNING_VARIABLES = ('SECRET_KEY_BASE', 'SECRET_KEY_BASE_DUMMY', 'RAILS_MASTER_KEY')
 # The application never reads dotenv files, so the probe resolves the key from
@@ -145,11 +147,19 @@ class Generations:
                 return 2
             if state['phase'] != 'active':
                 return self.resume(state)
-            if mode == 'recover':
+            jobs = state.get('good_job_adoption', {})
+            if not isinstance(jobs, dict):
+                raise HandoffError('malformed GoodJob adoption metadata')
+            if mode == 'recover' or (mode in ('auto', 'snapshot') and (
+                    jobs.get('status') != 'adopted' or jobs.get('target') != state.get('target'))):
+                if revision is not None and revision != state['target']:
+                    raise HandoffError('finish existing GoodJob adoption before requesting another pinned target')
                 for value in self.controller(state).snapshot(readiness_paths(state['new_readiness'])).values():
                     source_check(value)
                 return 0 if self.adopt_jobs(state) else 2
-            if mode == 'snapshot' or state.get('local_snapshot'):
+            if mode == 'auto' and state.get('local_snapshot') and not automatic_snapshots_enabled(self.root):
+                raise HandoffError('automatic local snapshots are disabled; use an explicit snapshot update')
+            if mode == 'snapshot' or (mode == 'auto' and automatic_snapshots_enabled(self.root)):
                 return self.prepare_snapshot(state, local_only=mode == 'snapshot', revision=revision)
         else:
             state = None
@@ -157,6 +167,8 @@ class Generations:
                 raise HandoffError('no managed generation owns this operation')
             if mode == 'snapshot':
                 return self.prepare_snapshot(None, local_only=True, revision=revision)
+            if mode == 'auto' and automatic_snapshots_enabled(self.root):
+                return self.prepare_snapshot(None, local_only=False)
             if mode == 'drained':
                 return 3
             paths = readiness_paths(self.initial_readiness)
@@ -198,19 +210,21 @@ class Generations:
         if any(value['slot_pool']['directory'] != pool for value in old.values()):
             raise HandoffError('old roles do not share one slot pool')
         primary_head = self.require_descendant(revision, old) if revision is not None else None
+        snapshotter = SourceSnapshot(self.root)
+        if not previous:
+            pending_paths = snapshotter.inputs()[1] if revision is None else ()
+            planned = self.snapshot_paths(old, revision or self.git('rev-parse', 'HEAD'), pending_paths)
+            if any(path.startswith(INITIAL_SNAPSHOT_RESTRICTED_PREFIXES) for path in planned):
+                raise HandoffError('initial snapshot requires an already-adopted workflow, schema and dependency baseline')
         self.check_headroom()
         self.check_database_headroom(old)
         generation = self.directory / uuid.uuid4().hex
         private_directory(generation)
-        snapshotter = SourceSnapshot(self.root)
         snapshot = snapshotter.capture_commit(generation / 'source', revision) if revision is not None else snapshotter.capture(generation / 'source')
         if primary_head is not None and self.git('rev-parse', 'HEAD') != primary_head:
             self.discard_snapshot(snapshotter, generation)
             raise HandoffError('primary checkout moved during the pinned snapshot capture')
-        changes = set()
-        for value in old.values():
-            changes.update(self.git('diff', '--name-only', '-z', value['revision'], snapshot['revision']).split('\0'))
-        changes.discard('')
+        changes = self.snapshot_paths(old, snapshot['revision'])
         if previous and not compatible_changes(changes):
             self.discard_snapshot(snapshotter, generation)
             raise HandoffError('local snapshot changes require drained maintenance')
@@ -225,8 +239,7 @@ class Generations:
                  'generation': generation.name}
         if not previous:
             # Workflow commands, dependencies and schemas must already match the operating cohort.
-            restricted = ('app/temporal/workflows/', 'config/', 'db/', 'Gemfile', 'package.json', 'yarn.lock')
-            if any(path.startswith(restricted) for path in changes):
+            if any(path.startswith(INITIAL_SNAPSHOT_RESTRICTED_PREFIXES) for path in changes):
                 self.discard_snapshot(snapshotter, generation)
                 raise HandoffError('initial snapshot requires an already-adopted workflow, schema and dependency baseline')
             state['bootstrap_originals'] = old
@@ -234,6 +247,13 @@ class Generations:
             state['previous_source'] = {key: previous.get(key) for key in ('source', 'generation', 'snapshot', 'local_snapshot')}
         self.save(state)
         return self.resume(state) if previous else self.resume_snapshot(state)
+
+    def snapshot_paths(self, old, revision, pending_paths=()):
+        paths = set(pending_paths)
+        for value in old.values():
+            paths.update(self.git('diff', '--name-only', '-z', value['revision'], revision).split('\0'))
+        paths.discard('')
+        return paths
 
     def require_descendant(self, revision, old):
         """Refuse a pinned revision that does not descend from every current source.

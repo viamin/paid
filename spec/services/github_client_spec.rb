@@ -672,6 +672,29 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#recent_issue_events" do # @spec TDD-PR-009
+    let(:events_url) { "#{api_base}/repos/owner/repo/issues/42/events" }
+
+    it "reads the newest page without walking the intervening history" do
+      stub_request(:get, events_url).with(query: { per_page: 100, page: 1 })
+        .to_return(status: 200, body: [ { id: 1 } ].to_json, headers: {
+          "Content-Type" => "application/json",
+          "Link" => "<#{events_url}?per_page=100&page=36>; rel=\"last\""
+        })
+      tail = stub_request(:get, events_url).with(query: { per_page: 100, page: 36 })
+        .to_return(status: 200, body: [ { id: 3601 } ].to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.recent_issue_events("owner/repo", 42).map(&:id)).to eq([ 3601 ])
+      expect(tail).to have_been_requested.once
+    end
+
+    it "returns the first page when there is no later page" do
+      stub_request(:get, events_url).with(query: { per_page: 100, page: 1 })
+        .to_return(status: 200, body: [ { id: 1 } ].to_json, headers: { "Content-Type" => "application/json" })
+      expect(client.recent_issue_events("owner/repo", 42).map(&:id)).to eq([ 1 ])
+    end
+  end
+
   describe "#pull_request" do
     let(:repo) { "owner/repo" }
 

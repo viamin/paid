@@ -70,7 +70,8 @@ module Automation
           issue_id: signals.issue_id,
           source_pull_request_number: signals.pr_number,
           focus: signals.focus,
-          tdd_review_purpose: review_purpose
+          tdd_review_purpose: review_purpose,
+          ci_validation_context: signals.trigger(TRIGGER_TYPE)&.dig(:ci_validation_context)
         )
       end
 

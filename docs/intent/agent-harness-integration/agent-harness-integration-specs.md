@@ -1,5 +1,12 @@
 # EARS Specs: AgentHarness Integration
 
+- [x] **AGENT-HARNESS-009** — When Paid requests unattended OpenCode execution
+  inside its external container sandbox, the execution plan SHALL preserve the
+  public harness permission environment; text-only requests SHALL continue to
+  deny tools even when unattended execution is requested.
+  *Tests:* `spec/services/runners/harness_execution_plan_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+
 > Testable claims for Paid's `agent_harness` integration boundary.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
