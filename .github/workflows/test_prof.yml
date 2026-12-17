@@ -35,11 +35,11 @@ concurrency:
 jobs:
   profile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 25
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -53,12 +53,12 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 
       qdrant_collected:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6335:6333
 
