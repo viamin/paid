@@ -74,19 +74,20 @@ RSpec.describe CloseoutVerifications::Evidence do
   end
 
   def create_verification_run(mapping:, pr: source_pr, merged_sha: pr.merged_commit_sha, outcome: "passed",
-    status: nil, error: nil, issue: source_issue)
+    status: nil, error: nil, issue: source_issue, generation: nil)
     status ||= outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed")
     create(:agent_run, project: issue.project, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
       synthetic: true, status:, completed_at: Time.current,
       source_pull_request_number: pr.github_number, base_commit_sha: merged_sha,
       closeout_mapping_id: mapping.id, closeout_criterion_key: mapping.criterion_key,
       closeout_recipe_version: mapping.target_version, closeout_recipe_digest: mapping.target_digest,
+      closeout_verification_generation: generation || 0,
       verification_result: { "closeout_verification" => {
         "source_issue_id" => issue.id, "criterion" => mapping.criterion_key,
         "source_pr_number" => pr.github_number, "merged_commit_sha" => merged_sha,
         "recipe_version" => mapping.target_version, "recipe_digest" => mapping.target_digest,
         "mapping_id" => mapping.id, "outcome" => outcome, "recorded_at" => Time.current.iso8601,
-        "error" => error
+        "error" => error, "generation" => generation
       }.compact })
   end
 
@@ -507,7 +508,7 @@ RSpec.describe CloseoutVerifications::Evidence do
       StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
         criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
         target_shape: "source_pr_merged_revision", execution_path: "hosted_ci",
-        target_key: ".github/workflows/ci.yml", freshness_seconds: 60
+        target_key: ".github/workflows/ci.yml", freshness_seconds: 60, retry_policy: { "max_attempts" => 3 }
       })
     end
     let(:hosted_payload) do
@@ -530,12 +531,12 @@ RSpec.describe CloseoutVerifications::Evidence do
         end }
     end
 
-    def create_hosted_verification(pr: source_pr)
-      run = create_verification_run(mapping: hosted_mapping, pr:)
+    def create_hosted_verification(pr: source_pr, generation: 0)
+      run = create_verification_run(mapping: hosted_mapping, pr:, generation:)
       evidence = run.verification_result.fetch("closeout_verification").merge(
         "hosted_ci" => hosted_payload, "hosted_observed_at" => Time.current.utc.iso8601(6),
         "environment" => { "mapping_environment_class" => "github_actions" })
-      run.update!(closeout_environment: "github_actions", expected_remote_head_sha: "b" * 40,
+      run.update!(completed_at: Time.current, closeout_environment: "github_actions", expected_remote_head_sha: "b" * 40,
         external_metadata: { "closeout_verification" => { "hosted_ci" => {
           "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "base_ref" => "main"
         } } }, verification_result: { "closeout_verification" => evidence })
@@ -581,7 +582,7 @@ RSpec.describe CloseoutVerifications::Evidence do
     it "keeps the semantic evidence revision stable across duplicate wrapper deliveries" do
       create_hosted_verification
       original = described_class.revision_for(source_issue)
-      create_hosted_verification
+      create_hosted_verification(generation: 1)
 
       expect(described_class.revision_for(source_issue)).to eq(original)
       expect(described_class.records_for(source_issue).size).to eq(1)
@@ -597,6 +598,39 @@ RSpec.describe CloseoutVerifications::Evidence do
       records = described_class.records_for(source_issue)
       expect(records.find { |record| record["verification_run_id"] == original.id }.fetch("current")).to be(true)
       expect(records.find { |record| record["pr_number"] == 43 }.fetch("current")).to be(false)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-009
+    it "does not mint an evidence revision when provider job or artifact order changes" do
+      create_hosted_verification
+      original = described_class.revision_for(source_issue)
+      hosted_payload.fetch("jobs").reverse!
+      hosted_payload.fetch("artifacts").reverse!
+      create_hosted_verification(generation: 1)
+
+      expect(described_class.revision_for(source_issue)).to eq(original)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-011
+    it "invalidates a snapshot when the loaded proof no longer matches its reviewed digest" do
+      create_hosted_verification
+      stub_const("CloseoutVerifications::HostedCiEvidence::IMPLEMENTATION_SHA256", "0" * 64)
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      record = described_class.records_for(source_issue).sole
+      expect(record.fetch("current")).to be(false)
+      expect(record.fetch("stale_reasons")).to include("hosted_proof_changed")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-006 HOSTED-CI-EVIDENCE-008
+    it "bounds oversized primary snapshots without destroying the retained original" do
+      hosted_payload.fetch("jobs").first["name"] = "x" * 40_000
+      run = create_hosted_verification
+
+      record = described_class.records_for(source_issue).sole
+      expect(record).to include("current" => false, "evidence_truncated" => true)
+      expect(record.fetch("stale_reasons")).to include("hosted_evidence_truncated")
+      expect(run.reload.verification_result.dig("closeout_verification", "hosted_ci", "jobs").first.fetch("name").bytesize).to eq(40_000)
     end
   end
 end
