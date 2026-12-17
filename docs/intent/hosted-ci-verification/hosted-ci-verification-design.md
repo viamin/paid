@@ -53,6 +53,8 @@ identities cannot spend a generation and need no provider lookup. Preserve the
 normal dispatcher wake-up for an existing queued identity. Whenever a reviewed
 generation is available, all current mapping and provider-target checks still
 precede admission; this shortcut cannot authorize collection or acceptance.
+Queued wake-up still requires current local scope and phase authority; skipping
+provider resolution does not skip withdrawal, pause or intent checks.
 
 Because collection runs in the control-plane GoodJob process, admission selects
 its configured LocalDocker capacity host through the existing explicit-host
