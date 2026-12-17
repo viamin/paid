@@ -40,6 +40,12 @@ the actual runtime image, toolchain/dependency manifest, verified native
 capability, source/run/mapping lineage, and tenant/project-owned build provenance.
 The existing prepared dependency manifest/verifier supplies that protocol;
 an environment label or a self-consistent checksum alone cannot supply it.
+The verifier's actual empty tool arrays/hashes represent absence of auxiliary
+inputs. Terminal capture and later projection accept those typed empty
+collections, while malformed scalars and unrecorded nonempty inputs remain
+unavailable. A cross-boundary test follows the real producer through terminal
+capture, cleanup and aged projection; isolated Docker/Git adapter responses
+do not establish operating execution or acceptance.
 Missing inputs, changed manifest/image identity, revoked provenance, or another
 project's build leave the claim unavailable. Projection revalidates retained
 provenance without running a container or provider call. Required service,

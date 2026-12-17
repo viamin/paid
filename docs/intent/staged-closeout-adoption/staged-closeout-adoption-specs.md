@@ -109,6 +109,12 @@
   Native and live observation admission/claim boundaries SHALL revalidate
   persisted enrollment after another request changes it, independently of
   cached project associations.
+  The prepared verification producer and terminal receipt consumer SHALL
+  preserve the same verified immutable-input contract through execution,
+  cleanup and aged projection. Empty typed tool collections SHALL represent
+  no auxiliary input; malformed scalars and unrecorded nonempty inputs SHALL
+  remain unavailable.
+  *Test:* `spec/integration/closeout_verifications/execute_prepared_input_handoff_spec.rb`.
   This contract SHALL NOT authorize automatic runtime rollback or cancellation.
   *Test:* `spec/services/closeout_verifications/admit_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
