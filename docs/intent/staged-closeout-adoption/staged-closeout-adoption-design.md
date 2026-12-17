@@ -40,11 +40,17 @@ the actual runtime image, toolchain/dependency manifest, verified native
 capability, source/run/mapping lineage, and tenant/project-owned build provenance.
 The existing prepared dependency manifest/verifier supplies that protocol;
 an environment label or a self-consistent checksum alone cannot supply it.
-The verifier explicitly records tool identities, endpoints and container IDs.
+The verifier explicitly records tool identities, endpoints and container IDs,
+plus MCP declaration identities and actual MCP sidecar IDs. MCP declaration
+records exclude command arguments, URLs and environment values; they establish
+that auxiliary inputs exist without retaining credentials. Nonempty MCP
+declarations or sidecars require a separate verified input contract and remain
+unavailable for version-bound evidence under this protocol.
 Its empty arrays/hashes represent absence of auxiliary inputs. Terminal
-capture and later projection require all three typed empty collections;
+capture and later projection require all five typed empty collections;
 missing fields, malformed scalars and unrecorded nonempty inputs remain
-unavailable. A cross-boundary test follows the real producer through terminal
+unavailable, including old records without explicit MCP input fields. Existing
+receipts are not rewritten. A cross-boundary test follows the real producer through terminal
 capture, cleanup and aged projection; isolated Docker/Git adapter responses
 do not establish operating execution or acceptance.
 Missing inputs, changed manifest/image identity, revoked provenance, or another

@@ -68,6 +68,9 @@
   *Test:* `spec/services/closeout_verifications/execute_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
 
 - [ ] **STAGED-CLOSEOUT-ADOPTION-020** — When a newly reviewed mapping declares a bounded renewal policy, Paid SHALL distinguish version-bound immutable delivered-code evidence from time-bound evidence, retain and revalidate the recorded source revision, criterion, recipe, actual runtime image, toolchain/dependency manifest, required auxiliary inputs, tenant/project-owned build provenance, environment, and receipt-integrity bindings, and admit at most the reviewed number of expired successful-observation renewals after backoff. Failed checks, including a failed renewal and a timeout, SHALL consume only the bounded failed-check allowance. A changed or unrecorded binding, mutated artifact, cancellation, failed cleanup, revoked mapping, ordinary authority gate, or exhausted allowance SHALL prevent renewal and retain the full historical receipt sequence. Existing mapping revisions SHALL retain their legacy policy unless explicitly replaced.
+  MCP declarations and sidecar inputs SHALL be explicitly recorded; missing or
+  unsupported MCP identities SHALL NOT be interpreted as an auxiliary-free
+  environment, even when the command passes and the receipt digest matches.
   *Test:* `spec/services/closeout_verifications/retry_policy_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
   *Issue:* #6051.
 

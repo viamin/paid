@@ -11,7 +11,7 @@ RSpec.describe CloseoutVerifications::Execute do
   let(:issue) { create(:issue, project:) }
   let(:agent_run) do
     create(:agent_run, :queued, project:, issue:, goal: "analyze_issue", base_commit_sha: "a" * 40,
-      mcp_server_snapshot: [], tool_sidecar_snapshot: [])
+      mcp_server_snapshot: mcp_snapshot, tool_sidecar_snapshot: [])
   end
   let(:dependency_build) do
     create(:review_dependency_build, project:, status: "succeeded",
@@ -64,6 +64,8 @@ RSpec.describe CloseoutVerifications::Execute do
     agent_run.reload.verification_result.fetch("closeout_verification")
   end
 
+  def mcp_snapshot = []
+
   def aged_record
     travel(2.days) { CloseoutVerifications::Evidence.records_for(issue).sole }
   end
@@ -80,6 +82,7 @@ RSpec.describe CloseoutVerifications::Execute do
     expect(receipt).to include("outcome" => "passed", "immutable_inputs" => include(
       "contract" => "prepared_dependencies_v1", "build_id" => dependency_build.id, "mapping_id" => mapping.id))
     expect(receipt.fetch("technical_evidence").fetch("tool_endpoints")).to be_empty
+    expect(receipt.fetch("technical_evidence")).to include("mcp_identity" => [], "mcp_sidecars" => [])
     expect(receipt.fetch("technical_evidence").fetch("cleanup")).to include("completed" => true)
     expect(aged_record).to include("current" => true, "expires_at" => nil)
   end
@@ -100,6 +103,41 @@ RSpec.describe CloseoutVerifications::Execute do
 
     expect(aged_record).to include("current" => false,
       "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+  end
+
+  context "with configured MCP inputs" do
+    def mcp_snapshot
+      [ { "name" => "fixture-mcp", "transport" => "sse", "install_type" => "docker_image", "image" => "fixture/mcp:1" } ]
+    end
+
+    it "records MCP use and leaves the native result unavailable for immutable validity" do
+      receipt = execute_check
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+      expect(receipt).not_to have_key("immutable_inputs")
+      expect(receipt.fetch("technical_evidence").fetch("mcp_identity")).to eq(mcp_snapshot)
+    end
+  end
+
+  it "rejects legacy evidence missing MCP input records despite a consistent receipt digest" do
+    receipt = execute_check.deep_dup
+    receipt.fetch("technical_evidence").except!("mcp_identity", "mcp_sidecars")
+    store_receipt(receipt)
+
+    expect(aged_record).to include("current" => false,
+      "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+  end
+
+  %w[mcp_identity mcp_sidecars].each do |key|
+    it "rejects an unverified retained #{key} collection with a consistent receipt digest" do
+      receipt = execute_check.deep_dup
+      receipt.fetch("technical_evidence")[key] = [ "unrecorded" ]
+      store_receipt(receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
   end
 
   it "retains unavailable evidence when the actual verifier reports a missing native capability" do

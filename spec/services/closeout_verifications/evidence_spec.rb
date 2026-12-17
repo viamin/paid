@@ -120,6 +120,7 @@ RSpec.describe CloseoutVerifications::Evidence do
         "environment" => { "mapping_environment_class" => mapping.environment_class },
         "technical_evidence" => { "checkout" => source_pr.merged_commit_sha,
                                   "tool_identity" => [], "tool_endpoints" => [], "tool_sidecars" => [],
+                                  "mcp_identity" => [], "mcp_sidecars" => [],
                                   "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
                                   "cleanup" => { "completed" => true } })
       receipt["immutable_inputs"] = {
