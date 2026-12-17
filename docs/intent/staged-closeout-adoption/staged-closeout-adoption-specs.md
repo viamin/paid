@@ -90,3 +90,13 @@
   existing three-generation ceiling per admission identity; an oversized
   declaration SHALL be rejected rather than capped. Missing earlier receipt
   history SHALL NOT permit a generation beyond that persisted ceiling.
+
+  An authorized multi-criterion mapping replacement SHALL validate every
+  explicitly reviewed entry against the actual current assessment, recipe,
+  scope and bounded policy under the project lock before retiring any old
+  revision. A duplicate criterion, invalid entry or stale assessment SHALL
+  reject the entire batch without changing mapping or run history. Review
+  SHALL NOT create a run or fabricate assessment currentness after its own
+  evidence change. The existing authorized mapping API SHALL support this
+  atomic review without broadening tenant or project authority.
+  *Test:* `spec/requests/api/v1/staged_closeout_adoptions_spec.rb`.

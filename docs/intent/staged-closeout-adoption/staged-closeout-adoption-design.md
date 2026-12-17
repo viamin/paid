@@ -79,6 +79,16 @@ New separate-policy native receipts retain and revalidate their terminal
 checksum, while legacy mapping revisions keep their original behavior.
 A partial receipt history cannot erase a
 persisted generation. This change grants no renewal to an existing mapping.
+An authorized reviewer may explicitly replace several mappings for one issue
+in a single atomic review. Each proposed criterion, recipe, policy and scope
+is validated against the actual current assessment before any old mapping is
+retired. The project lock covers validation and persistence. The batch rejects
+duplicate criteria, and any invalid entry rolls the entire review back. This
+does not cache or fabricate assessment currentness: the resulting evidence
+change may make the old report stale, and subsequent work requires normal
+reassessment. Existing receipts and consumed attempts are never modified.
+The authenticated mapping POST accepts either the existing single `mapping`
+or an explicit `mappings` array, preserving the same project authorization.
 Replacing or revoking a mapping retires the old
 revision; future admission must select only the latest approved, current
 revision. Review never creates a run. After an authoritative source-PR merge
