@@ -293,10 +293,9 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
         expect(second.closeout_verification_generation).to eq(1)
         expect(admit).to be_empty
         CloseoutVerificationJob.perform_now(second.id)
-
-        travel 61.seconds do
-          expect(admit).to be_empty
-        end
+      end
+      travel 122.seconds do
+        expect(admit).to be_empty
       end
 
       expect(first.reload.verification_result).to eq(original)
