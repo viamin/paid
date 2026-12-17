@@ -94,7 +94,7 @@ Required CI services pull the pinned PostgreSQL and Qdrant images through Google
 public Docker Hub cache without changing tenant-host service defaults.
 Registry availability remains a setup prerequisite:
 an unavailable image fails CI before tests and cannot establish a test verdict.
-The shared pin registry retains the registry prefix when updating the version.
+The shared pin registry retains the registry prefix when updating the PostgreSQL version.
 
 PostgreSQL is the most tightly coupled group. The server image version pinned
 in Compose and in every workflow's service block determines the client package

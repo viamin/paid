@@ -136,7 +136,7 @@ jobs:
         # public Docker Hub cache. The ECR Public mirror previously used here
         # failed job initialization with "toomanyrequests: Data limit
         # exceeded" once its anonymous per-IP data quota was exhausted, while
-        # Docker Hub pulls on the same runners kept succeeding.
+        # Docker Hub pulls succeeded in that incident.
         image: postgres:16.15
         env:
           POSTGRES_USER: postgres
