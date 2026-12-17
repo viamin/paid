@@ -27,6 +27,14 @@ RSpec.describe GithubClient, :no_db do
     Sawyer::Resource.new(Sawyer::Agent.new("https://api.github.com"), attributes)
   end
 
+  # @spec HOSTED-CI-EVIDENCE-003
+  it "reads a mutable run attempt without stale shared-cache evidence" do
+    expect(api).to receive(:get).with("repos/owner/repo/actions/runs/51", headers: { "Cache-Control" => "no-cache" })
+      .and_return(resource(id: 51, run_attempt: 2))
+
+    expect(service.actions_run("owner/repo", 51, fresh: true).run_attempt).to eq(2)
+  end
+
   # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-003
   it "reads the authoritative default branch and head without shared GET-cache reuse" do
     expect(api).to receive(:get).with("repos/owner/repo", headers: { "Cache-Control" => "no-cache" })

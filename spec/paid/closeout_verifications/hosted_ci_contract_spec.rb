@@ -3,6 +3,7 @@
 require "spec_helper"
 require "active_support/all"
 require_relative "../../../app/services/github_client"
+require_relative "../../../scripts/lib/rspec_impact/results"
 require_relative "../../../app/services/closeout_verifications/hosted_ci_contract"
 
 RSpec.describe CloseoutVerifications::HostedCiContract, :no_db do
@@ -11,6 +12,28 @@ RSpec.describe CloseoutVerifications::HostedCiContract, :no_db do
       definition_sha: "a" * 40, implementation_digest: "b" * 64 }
   end
   let(:client) { instance_double(GithubClient) }
+
+  before do
+    allow(client).to receive(:hosted_ci_implementation_sha256).and_return(GithubClient::IMPLEMENTATION_SHA256)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+  it "refuses to fingerprint new files as though an older loaded verifier had adopted them" do
+    described_class.implementation_digest
+    stub_const("Paid::RspecImpact::RESULTS_IMPLEMENTATION_SHA256", "0" * 64)
+
+    expect { described_class.implementation_digest }
+      .to raise_error(described_class::Error, "hosted_proof_reload_required")
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+  it "binds the actual transport instance rather than a replacement global class" do
+    stub_const("OldLoadedGithubClient", Class.new(GithubClient))
+    stub_const("OldLoadedGithubClient::IMPLEMENTATION_SHA256", "0" * 64)
+
+    expect { described_class.implementation_digest(client: OldLoadedGithubClient.allocate) }
+      .to raise_error(described_class::Error, "hosted_proof_reload_required")
+  end
 
   # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
   it "resolves the reviewed target from a fresh authoritative head and its exact workflow blob" do
