@@ -35,7 +35,18 @@ missing or changed receipt integrity prevents version-bound currentness. A
 terminal envelope without a retained native result and numeric exit status is
 not a version-bound artifact. This
 checksum detects changes to retained content, not an independent provider
-attestation. Live observations remain time-bound. A policy may also
+attestation. Version-bound claims also require a trusted immutable-input record:
+the actual runtime image, toolchain/dependency manifest, verified native
+capability, source/run/mapping lineage, and tenant/project-owned build provenance.
+The existing prepared dependency manifest/verifier supplies that protocol;
+an environment label or a self-consistent checksum alone cannot supply it.
+Missing inputs, changed manifest/image identity, revoked provenance, or another
+project's build leave the claim unavailable. Projection revalidates retained
+provenance without running a container or provider call. Required service,
+browser, tool, or other mutable inputs must also be recorded and verified;
+an unsupported input remains unavailable rather than becoming an implicit
+immutable input. This is not authorization to activate a prepared environment.
+Live observations remain time-bound. A policy may also
 separately bound successful-observation renewals and failed-check attempts;
 failed renewals consume only the failed-check allowance. Existing mappings
 retain their original combined attempt allowance until explicitly replaced.
