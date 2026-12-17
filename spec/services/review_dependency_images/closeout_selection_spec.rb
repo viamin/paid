@@ -6,11 +6,11 @@ RSpec.describe ReviewDependencyImages::CloseoutSelection do
   let(:project) { create(:project, owner: "viamin", repo: "paid") }
   let(:issue) { create(:issue, project:, github_number: 41) }
   let(:recipe) { create(:pre_commit_requirement, project:, account: project.account, command: "bin/check", enabled: true) }
-  let(:mapping) do
+  let(:mapping) do |example|
     StagedCloseoutAdoption::Mappings.approve(project:, actor: dependency_build.user, issue:, attributes: {
       criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
       target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
-      target_key: recipe.id, freshness_seconds: 60, retry_policy: { "max_attempts" => 1 }
+      target_key: recipe.id, freshness_seconds: 60, retry_policy: { "max_attempts" => example.metadata.fetch(:max_attempts, 1) }
     })
   end
   let(:run) do
@@ -163,13 +163,16 @@ RSpec.describe ReviewDependencyImages::CloseoutSelection do
   end
 
   # @spec NATIVE-CLOSEOUT-VALIDATION-002
-  it "rejects a selection copied from another run" do
+  it "rejects a selection copied from another run", max_attempts: 2 do
     select_image
-    other = create(:agent_run, :running, project:, issue:, agent_type: "internal_agent",
-      goal: run.goal, synthetic: true, source_pull_request_number: run.source_pull_request_number,
-      base_commit_sha: run.base_commit_sha, closeout_mapping_id: mapping.id,
-      closeout_criterion_key: mapping.criterion_key, closeout_recipe_version: mapping.target_version,
-      closeout_recipe_digest: mapping.target_digest, external_metadata: run.reload.external_metadata.deep_dup)
+    original_identity = described_class.identity_for!(run)
+    run.update!(status: "failed", completed_at: 2.minutes.ago,
+      verification_result: { "closeout_verification" => { "technical_evidence" => { "cleanup" => { "completed" => true } } } })
+    source_pr = project.issues.find_by!(github_number: run.source_pull_request_number, is_pull_request: true)
+    other = CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: run.base_commit_sha).runs.fetch(0)
+    expect(other.closeout_verification_generation).to eq(1)
+    other.update!(status: "running", external_metadata: run.reload.external_metadata.deep_dup)
+    expect(described_class.identity_for!(other).except("run_id")).to eq(original_identity.except("run_id"))
 
     expect { ReviewDependencyImages::Selection.current!(other) }
       .to raise_error(ReviewDependencyImages::Selection::UnavailableError, /identity changed/)
