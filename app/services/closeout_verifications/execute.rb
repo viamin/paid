@@ -175,10 +175,13 @@ module CloseoutVerifications
       @budget = nil
       @hosted_target_observation = nil
       @hosted_target_error = nil
+      @hosted_observed_at = nil
       mapping = agent_run.project.staged_closeout_mappings.find_by(id: agent_run.closeout_mapping_id, issue_id: agent_run.issue_id)
       return unless mapping
 
       @hosted_target_observation = StagedCloseoutAdoption::Mappings.observe_target(mapping:, project: agent_run.project)
+      age = Process.clock_gettime(Process::CLOCK_MONOTONIC) - @hosted_target_observation.observed_at
+      @hosted_observed_at = Time.current - age
     rescue StagedCloseoutAdoption::Error => error
       @hosted_target_error = error.message
     end
@@ -370,6 +373,7 @@ module CloseoutVerifications
         "command" => command,
         "technical_evidence" => technical_evidence,
         "hosted_ci" => hosted_evidence,
+        "hosted_observed_at" => (hosted_evidence && @hosted_observed_at&.utc&.iso8601(6)),
         "error" => error
       ).compact
       agent_run.update!(

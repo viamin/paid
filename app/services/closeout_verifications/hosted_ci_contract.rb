@@ -15,6 +15,7 @@ module CloseoutVerifications
       app/services/closeout_verifications/collect_hosted_ci.rb
       app/services/closeout_verifications/hosted_ci_artifact.rb
       app/services/closeout_verifications/hosted_ci_contract.rb
+      app/services/closeout_verifications/hosted_ci_evidence.rb
       scripts/lib/rspec_impact.rb
       scripts/lib/rspec_impact/results.rb
       scripts/lib/rspec_shards.rb
@@ -41,10 +42,11 @@ module CloseoutVerifications
       require_relative "../github_client"
       require_relative "hosted_ci_artifact"
       require_relative "collect_hosted_ci"
+      require_relative "hosted_ci_evidence"
       require_relative "../../../scripts/lib/rspec_impact/results"
       root = File.expand_path("../../..", __dir__)
       client_digest = client ? client.hosted_ci_implementation_sha256 : GithubClient::IMPLEMENTATION_SHA256
-      loaded = [ client_digest, collector_digest || CollectHostedCi::IMPLEMENTATION_SHA256, HostedCiArtifact::IMPLEMENTATION_SHA256, IMPLEMENTATION_SHA256,
+      loaded = [ client_digest, collector_digest || CollectHostedCi::IMPLEMENTATION_SHA256, HostedCiArtifact::IMPLEMENTATION_SHA256, IMPLEMENTATION_SHA256, HostedCiEvidence::IMPLEMENTATION_SHA256,
         Paid::RspecImpact::CORE_IMPLEMENTATION_SHA256, Paid::RspecImpact::RESULTS_IMPLEMENTATION_SHA256,
         Paid::RspecShards::IMPLEMENTATION_SHA256 ]
       identities = IMPLEMENTATION_FILES.zip(loaded)
