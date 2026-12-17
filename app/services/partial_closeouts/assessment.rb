@@ -120,8 +120,9 @@ module PartialCloseouts
     def self.recorded_scope_for(issue)
       intent_revision = intent_revision_for(issue)
       assessments = recorded_assessments(issue, intent_revision:)
-      Scope.new(criteria: bound_criteria(assessments, issue:, intent_revision:),
-        size: enforceable_size(assessments))
+      criteria = bound_criteria(assessments, issue:, intent_revision:)
+      recorded_size = assessments.filter_map { |assessment| recorded_scope_size(assessment) }.max.to_i
+      Scope.new(criteria:, size: [ recorded_size, criteria.size ].max)
     end
 
     def self.recorded_assessments(issue, intent_revision:)
@@ -131,12 +132,10 @@ module PartialCloseouts
       end
     end
 
-    # Every recorded criterion for this revision must survive the next
-    # extraction. A bound that exceeds the bounded extraction size cannot be
-    # satisfied, so it is not enforced as an identity set.
+    # Extraction limits cannot discard recorded obligations. An oversized
+    # union remains visible and makes a capped extraction unavailable.
     def self.bound_criteria(assessments, issue:, intent_revision:)
-      criteria = assessments.filter_map { |assessment| bound_inventory(assessment, issue:, intent_revision:) }.flatten.uniq
-      criteria.size <= PartialCloseouts::Reconcile::MAX_GAPS ? criteria : []
+      assessments.filter_map { |assessment| bound_inventory(assessment, issue:, intent_revision:) }.flatten.uniq
     end
 
     def self.bound_inventory(assessment, issue:, intent_revision:)
@@ -145,13 +144,6 @@ module PartialCloseouts
       return unless inventory.all? { |entry| entry["id"] == inventory_id(issue:, intent_revision:, criterion: entry["criterion"]) }
 
       inventory.map { |entry| entry["criterion"] }
-    end
-
-    # The extraction cannot return more than the bounded scope size, so a
-    # larger recorded scope cannot bound it and must not make it unsatisfiable.
-    def self.enforceable_size(assessments)
-      recorded = assessments.filter_map { |assessment| recorded_scope_size(assessment) }.max.to_i
-      [ recorded, PartialCloseouts::Reconcile::MAX_GAPS ].min
     end
 
     def self.recorded_scope_size(assessment)

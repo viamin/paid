@@ -56,6 +56,19 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
       expect(service.send(:valid_inventory_payload?, "criteria" => keys[0...-1])).to be(false)
     end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "reports unavailable scope before requesting an impossible extraction" do
+      keys = Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Obligation #{index}" }
+      create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "criteria" => response(keys).fetch("criteria")
+      } })
+
+      expect(service).not_to receive(:parse_response)
+      expect { service.send(:extract_inventory) }
+        .to raise_error(described_class::AssessmentFailure, /recorded scope exceeds the extraction limit/)
+    end
   end
 
   it "accepts the exact required identity without deciding satisfaction" do

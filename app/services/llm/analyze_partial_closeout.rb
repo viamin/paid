@@ -209,6 +209,12 @@ module Llm
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       return [] if agent_run.issue.body.to_s.length > PartialCloseouts::AuditEvidence::MAX_SOURCE_BODY
 
+      if inventory_size_floor > MAX_GAPS
+        raise assessment_failure("recorded_scope_exceeds_limit", [
+          { path: "criteria.size", expected: "at most #{MAX_GAPS} criteria per extraction", actual: inventory_size_floor }
+        ])
+      end
+
       payload = parse_response(request_prompt: inventory_prompt, response_validator: method(:inventory_response_valid?))
       raise assessment_failure("invalid_assessment", invalid_inventory_fields(payload)) unless valid_inventory_payload?(payload)
 
@@ -521,6 +527,8 @@ module Llm
         "partial closeout assessment failed: returned invalid JSON. Retry the assessment."
       when "invalid_assessment"
         "partial closeout assessment failed: returned invalid fields. Retry the assessment."
+      when "recorded_scope_exceeds_limit"
+        "Partial closeout recorded scope exceeds the extraction limit. Preserve its obligations and resolve scope capacity before retrying."
       else
         "Partial closeout assessment transport failed. Retry after runner recovery."
       end
