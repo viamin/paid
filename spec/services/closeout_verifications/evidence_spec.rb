@@ -632,5 +632,36 @@ RSpec.describe CloseoutVerifications::Evidence do
       expect(record.fetch("stale_reasons")).to include("hosted_evidence_truncated")
       expect(run.reload.verification_result.dig("closeout_verification", "hosted_ci", "jobs").first.fetch("name").bytesize).to eq(40_000)
     end
+
+    # @spec HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-008
+    it "allows a verified hosted snapshot through the structural gate without inventing native cleanup" do
+      create_hosted_verification
+
+      expect(CloseoutVerifications::ClosureReadiness.call(issue: source_issue, criteria: [ "Merged evidence" ])).to be_ready
+      expect(source_issue.reload.github_state).to eq("open")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-008 HOSTED-CI-EVIDENCE-009
+    it "admits only one ordinary report-only audit for duplicate hosted observations" do
+      project.update!(auto_pick_enabled: true, created_by: maintainer)
+      source_issue.update!(paid_state: "completed")
+      source_pr.update!(parent_issue: source_issue, github_state: "closed")
+      hosted_mapping
+      assessment = source_issue.agent_runs.where("reconciliation ? 'assessment'").order(:id).last
+      assessment.update!(goal: "analyze_issue", result_commit_sha: nil, pull_request_number: nil, pull_request_url: nil)
+      create_hosted_verification
+      original = PartialCloseouts::Assessment.source_revision_for(source_issue)
+      PartialCloseouts::AutoAudit.call(issue: source_issue)
+      create_hosted_verification(generation: 1)
+      PartialCloseouts::AutoAudit.call(issue: source_issue)
+
+      requests = IssueContinuationRequest.where(issue: source_issue)
+        .where("evidence->>'continuation_mode' = ?", "acceptance_audit")
+      expect(requests.count).to eq(1)
+      expect(AgentRun.find_by!(continuation_request_id: requests.sole.id).goal).to eq("analyze_issue")
+      expect(PartialCloseouts::Assessment.source_revision_for(source_issue)).to eq(original)
+      expect(assessment.reload.reconciliation.dig("assessment", "criteria").map { |criterion| criterion["state"] }).to eq([ "unmet" ])
+      expect(source_issue.reload.github_state).to eq("open")
+    end
   end
 end

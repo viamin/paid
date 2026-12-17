@@ -47,6 +47,13 @@ The read-and-proof workload has a fixed bounded resource profile; it does not
 receive a zero-cost admission merely because no Docker process is launched.
 Do not add a discovery scheduler or use a deployment-signal identity.
 
+Because collection runs in the control-plane GoodJob process, admission selects
+its configured LocalDocker capacity host through the existing explicit-host
+metadata, with remote fallback disabled and ordinary requested resources intact.
+No configured control-plane capacity host means no admitted generation. A
+mismatched dispatch is deferred through ExecutionAdmission, releasing that
+reservation before any collection; remote capacity cannot authorize local work.
+
 Claim checks the current mapping, source intent, authoritative merged/head
 pair, project/account authority, pause state and budget under the existing run
 claim lock. Resolve the provider target before acquiring that lock and pass a
@@ -94,6 +101,11 @@ alone cannot prove full execution. Unsupported protocols remain unavailable.
 Keep collection outcome, provider outcome and coverage outcome separate.
 Preserve failed, cancelled, unavailable, missing, partial, stale and wrong-
 identity observations. Original failures remain in append-only run history.
+A current complete hosted pass satisfies its reviewed structural verification
+gate without requiring a fabricated native exit code or container-cleanup result.
+The collector provisions no execution environment. Semantic acceptance still
+requires the ordinary audit to assess every retained requirement.
+
 Project bounded current records, criterion identities and staleness reasons
 through the normal closeout evidence packet. Omission/truncation is explicit
 in input coverage. Hosted records never flow through TrustedMeasurements'
