@@ -302,5 +302,21 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
       expect(first.completed_at).to eq(original_completion)
       expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count).to eq(2)
     end
+
+    it "rechecks live renewal enrollment changed by a separate request without rewriting the old observation" do
+      first = admit.sole
+      CloseoutVerificationJob.perform_now(first.id)
+      history = first.reload.attributes
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: owner, enabled: false)
+
+      travel 61.seconds do
+        expect { expect(admit).to be_empty }.not_to change(AgentRun, :count)
+        expect(first.reload.attributes).to eq(history)
+
+        StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: owner, enabled: true)
+        expect(admit).to contain_exactly(have_attributes(closeout_verification_generation: 1))
+      end
+      expect(first.reload.attributes).to eq(history)
+    end
   end
 end

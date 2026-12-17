@@ -89,6 +89,18 @@ change may make the old report stale, and subsequent work requires normal
 reassessment. Existing receipts and consumed attempts are never modified.
 The authenticated mapping POST accepts either the existing single `mapping`
 or an explicit `mappings` array, preserving the same project authorization.
+Before rolling software back to a version that does not enforce the reviewed
+policy, an authorized operator disables acceptance enrollment for affected
+projects and waits for claimed work and cleanup to reach terminal states.
+Queued checks revalidate enrollment before native execution; new renewals
+cannot be admitted while it is withdrawn. History and reviewed allowances
+remain intact. Native and live observation admission/claim boundaries read
+the current persisted enrollment even when the caller retains an older
+project association from before another request's withdrawal.
+Enrollment must stay disabled on incompatible code; restoring
+compatible, qualified code may restore the existing enrollment without
+resetting attempts, mapping revisions or receipts. This procedure does not
+authorize a runtime change or cancel work by itself.
 Replacing or revoking a mapping retires the old
 revision; future admission must select only the latest approved, current
 revision. Review never creates a run. After an authoritative source-PR merge
