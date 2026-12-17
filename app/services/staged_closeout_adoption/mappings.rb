@@ -248,6 +248,7 @@ module StagedCloseoutAdoption
     # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-007
     def resolve_hosted_target!
       raise Error, "hosted checks require a merged-revision target" unless attributes["stage"] == "merged_revision"
+      raise Error, "hosted workflow file is required" if attributes["target_key"].blank?
 
       CloseoutVerifications::HostedCiContract.resolve(client: project.client,
         repository: project.full_name, workflow_path: attributes.fetch("target_key"))
@@ -255,7 +256,17 @@ module StagedCloseoutAdoption
       raise Error, "hosted workflow unavailable: GitHub authentication is required"
     rescue GithubClient::RateLimitError
       raise Error, "hosted workflow unavailable: GitHub rate limit must reset"
-    rescue GithubClient::Error, CloseoutVerifications::HostedCiContract::Error
+    rescue CloseoutVerifications::HostedCiContract::Error => error
+      reason = case error.message
+      when "hosted_proof_reload_required"
+        "refresh the development services to load the reviewed verifier, then retry"
+      when "hosted_workflow_path_invalid"
+        "choose a workflow file under .github/workflows"
+      else
+        "current workflow identity could not be verified"
+      end
+      raise Error, "hosted workflow unavailable: #{reason}"
+    rescue GithubClient::Error
       raise Error, "hosted workflow unavailable: current workflow identity could not be verified"
     end
 
