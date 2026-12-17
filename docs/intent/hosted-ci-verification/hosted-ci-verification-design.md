@@ -89,11 +89,15 @@ the reviewed workflow's artifact naming and shard contract; it is not claimed
 to be a separate cryptographic producer attestation.
 
 Require provider artifact identity and SHA256, bound compressed bytes, entry
-count, requested uncompressed bytes and a shared monotonic deadline. Reject
-path traversal, duplicate entries, redirects outside the existing approved
-Actions-download boundary, wrong repository/head/attempt and missing evidence.
-Read bounded JSON entries without extracting or executing repository code,
-logs or archive content. Never retain credentials, signed URLs or raw logs.
+count, requested uncompressed bytes and a shared monotonic deadline. Artifact
+redirects are admitted only from GitHub's own download hosts: the storage
+backend that serves job logs and GitHub's object download host. Every other
+target stays fail-closed, and a rejected target is reported as a transport
+boundary reason rather than a provider outage. Reject path traversal,
+duplicate entries, unsupported redirects, wrong repository/head/attempt and
+missing evidence. Read bounded JSON entries without extracting or executing
+repository code, logs or archive content. Never retain credentials, signed
+URLs or raw logs.
 
 Initial complete-test support is the versioned Paid RSpec receipt protocol.
 Reuse its data-only receipt/report verification rather than maintaining a
@@ -140,8 +144,9 @@ Expose the same reviewed mapping contract and results through the existing
 project staged-closeout HTML and scoped API surfaces. Operators select the
 workflow and proof profile; server-derived workflow/repository identities are
 not editable provenance. Existing bearer scopes and ProjectPolicy checks
-apply. Show unavailable coverage and waiting/staleness reasons explicitly.
-No UI success label may stand in for executed test coverage.
+apply. Show unavailable coverage, the collection reason and waiting/staleness
+reasons explicitly. No UI success label may stand in for executed test
+coverage.
 
 ## Decisions and alternatives
 

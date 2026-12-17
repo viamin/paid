@@ -11,7 +11,7 @@ module CloseoutVerifications
     IMPLEMENTATION_SHA256 = Digest::SHA256.file(__FILE__).hexdigest.freeze
     MAX_BYTES = 16_384
     PAYLOAD_KEYS = %w[kind environment provider_outcome coverage_outcome workflow summary report_observations
-      jobs artifacts collection_issue historical_summary].freeze
+      jobs artifacts collection_reason historical_summary].freeze
     Result = Data.define(:fields, :reasons)
 
     def self.call(...) = new(...).call

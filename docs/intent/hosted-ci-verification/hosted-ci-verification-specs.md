@@ -25,7 +25,9 @@ prefix: HOSTED-CI-EVIDENCE
 - [ ] **HOSTED-CI-EVIDENCE-004** — Artifact reads SHALL verify provider identity
   and SHA256 within bounded bytes, entries and a shared deadline. Unsafe paths,
   duplicate entries, unsupported redirects and oversized/corrupt artifacts
-  SHALL be rejected without execution or credential/signed-URL disclosure.
+  SHALL be rejected without execution or credential/signed-URL disclosure. A
+  rejected redirect SHALL remain distinguishable from a provider outage, and
+  artifact downloads SHALL admit only GitHub-owned download hosts.
 - [ ] **HOSTED-CI-EVIDENCE-005** — A full RSpec claim SHALL verify all required
   shards, provider-backed candidate inventory/parents, full execution scope,
   matching run/attempt/context, receipt/report digests and example/file coverage

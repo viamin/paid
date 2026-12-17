@@ -377,6 +377,17 @@ RSpec.describe CloseoutVerifications::CollectHostedCi, :no_db do
     expect(JSON.generate(result.evidence)).not_to include("private-grant")
   end
 
+  # @spec HOSTED-CI-EVIDENCE-004 HOSTED-CI-EVIDENCE-006
+  it "names a rejected artifact redirect instead of reporting a provider outage" do
+    allow(client).to receive(:workflow_artifact_archive)
+      .and_raise(GithubClient::RedirectNotApprovedError.new("Actions artifact redirect target is not approved", resource: :artifact))
+
+    result = collect
+    expect(result.outcome).to eq("unavailable")
+    expect(result.reason).to eq("artifact_redirect_not_approved")
+    expect(result.evidence.fetch("collection_reason")).to eq("artifact_redirect_not_approved")
+  end
+
   # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-004
   it "bounds provider job names before retaining them" do
     jobs.first[:name] = "x" * 1_000

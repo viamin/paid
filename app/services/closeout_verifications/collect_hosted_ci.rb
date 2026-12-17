@@ -52,7 +52,7 @@ module CloseoutVerifications
             outcome = provider_terminal_outcome || (@jobs_successful ? "passed" : "partial")
             Result.new(outcome, outcome == "passed" ? nil : (@coverage_reason || "workflow_not_successful"), evidence)
           end
-          evidence["collection_issue"] = result.reason if result.reason
+          evidence["collection_reason"] = result.reason if result.reason
           # Partial observations need the same final freshness check as success.
           reject!("stale", "reviewed_contract_changed") unless proof_implementation_digest == @implementation_digest
           validate_run!
@@ -62,6 +62,7 @@ module CloseoutVerifications
       end
     end
 
+    # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-004 HOSTED-CI-EVIDENCE-006
     def capture_outcome(handle_timeout: true)
       yield
     rescue InvalidProof => error
@@ -81,6 +82,8 @@ module CloseoutVerifications
       failed_observation("unavailable", "provider_authentication_unavailable", evidence)
     rescue GithubClient::RateLimitError
       failed_observation("unavailable", "provider_rate_limited", evidence)
+    rescue GithubClient::RedirectNotApprovedError => error
+      failed_observation("unavailable", "#{error.resource}_redirect_not_approved", evidence)
     rescue GithubClient::Error
       failed_observation("unavailable", "provider_unavailable", evidence)
     rescue Timeout::Error
