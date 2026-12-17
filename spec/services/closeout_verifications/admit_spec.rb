@@ -473,11 +473,15 @@ RSpec.describe CloseoutVerifications::Admit do
         approve_hosted_mapping
         run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
         case scope
-        when "paused source" then source_issue.update!(paused: true)
+        when "paused source"
+          allow(client).to receive(:add_labels_to_issue).and_return([])
+          source_issue.update!(paused: true)
         when "closed source" then source_issue.update!(github_state: "closed")
         when "disabled phase"
           project.update!(automation_phase_settings: { "phases" => { "release_deployment" => false } })
         end
+        expected_status = scope == "closed source" ? "cancelled" : "queued"
+        expect(run.reload.status).to eq(expected_status)
         ActiveJob::Base.queue_adapter.enqueued_jobs.clear
         %i[default_branch_head workflow_definition pull_request_ci_context full_verification_runs].each do |method|
           expect(client).not_to receive(method)
@@ -487,7 +491,7 @@ RSpec.describe CloseoutVerifications::Admit do
 
         expect(outcome).to have_attributes(runs: [], reason:)
         expect(ActiveJob::Base.queue_adapter.enqueued_jobs).to be_empty
-        expect(run.reload).to have_attributes(status: "queued", closeout_verification_generation: 0)
+        expect(run.reload).to have_attributes(status: expected_status, closeout_verification_generation: 0)
       end
     end
   end
