@@ -839,6 +839,54 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       )
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "scopes the planning capacity check to the selected host" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_host: "remote" } ] }
+
+      stub_planning_workflow_start(workflow)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::FetchPlanReviewTimeoutActivity, anything, timeout: anything)
+        .and_return({ plan_review_timeout_hours: 24 })
+
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckRunCapacityActivity,
+        { project_id: project_id, container_host: "remote" },
+        timeout: 10
+      )
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::PlanningWorkflow,
+        { project_id: project_id, issue_id: 20, plan_review_timeout_hours: 24 },
+        anything
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "checks planning capacity across the preferred host list" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
+
+      stub_planning_workflow_start(workflow)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
+        .and_return({ has_capacity: true, selected_host: "remote" })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::FetchPlanReviewTimeoutActivity, anything, timeout: anything)
+        .and_return({ plan_review_timeout_hours: 24 })
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckRunCapacityActivity,
+        { project_id: project_id, container_hosts: %w[preferred remote] },
+        timeout: 10
+      )
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::PlanningWorkflow,
+        { project_id: project_id, issue_id: 20, plan_review_timeout_hours: 24 },
+        anything
+      )
+    end
+
     it "starts FeatureOrchestrationWorkflow when feature_orchestration flag is enabled" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20 } ] }
 
@@ -859,6 +907,53 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           id: /\Aorchestrate-#{project_id}-20-/,
           parent_close_policy: Temporalio::Workflow::ParentClosePolicy::ABANDON
         )
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "uses the selected host for feature capacity and child execution" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_host: "remote" } ] }
+
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::LoadFeatureFlagsActivity, anything, timeout: anything)
+        .and_return({ flags: { feature_orchestration: true } })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
+        .and_return({ has_capacity: true })
+      allow(Temporalio::Workflow).to receive(:now).and_return(Time.now)
+
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckRunCapacityActivity,
+        { project_id: project_id, container_host: "remote" },
+        timeout: 10
+      )
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::FeatureOrchestrationWorkflow,
+        { project_id: project_id, issue_id: 20, container_host: "remote" },
+        anything
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "uses the capacity-selected fallback for feature child execution" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
+
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::LoadFeatureFlagsActivity, anything, timeout: anything)
+        .and_return({ flags: { feature_orchestration: true } })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
+        .and_return({ has_capacity: true, selected_host: "remote" })
+      allow(Temporalio::Workflow).to receive(:now).and_return(Time.now)
+
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::FeatureOrchestrationWorkflow,
+        { project_id: project_id, issue_id: 20, container_host: "remote" },
+        anything
       )
     end
 
@@ -1106,6 +1201,19 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           hash_including(project_id: project_id, issue_id: 10,
             source_pull_request_number: 42, goal: "create_pr"),
           timeout: 30)
+    end
+
+    it "includes the CI recovery claim in the review activity payload" do # @spec CONTAINER-RUNTIME-081
+      context = { "head_sha" => "a" * 40, "fingerprint" => "b" * 64 }
+      execute_initial_sync(trigger_result: {
+        automation_results: [ { decisions: [ { type: "queue_review_run", issue_id: 10,
+          source_pull_request_number: 42, focus: "general", ci_validation_context: context } ] } ]
+      })
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general", ci_validation_context: context.deep_symbolize_keys }, timeout: 30)
     end
 
     it "includes the TDD purpose in a test-contract review activity payload" do # @spec TDD-PR-008
