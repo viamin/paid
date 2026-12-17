@@ -62,4 +62,24 @@ RSpec.describe "Staged closeout adoption API" do
     expect(response).to have_http_status(:forbidden)
     expect(project.staged_closeout_enrollment).to be_nil
   end
+
+  # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-010
+  it "gives a scoped maintainer the same hosted mapping with server-derived provenance" do
+    StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
+    issue = mapping_dependencies.first
+    target = { key: ".github/workflows/custom-ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
+    allow(CloseoutVerifications::HostedCiContract).to receive(:resolve)
+      .with(client: anything, repository: project.full_name, workflow_path: target.fetch(:key)).and_return(target)
+
+    post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings", headers:, as: :json, params: {
+      issue_id: issue.id, mapping: { criterion_key: "API parity", stage: "merged_revision", phase: "release_deployment",
+        target_shape: "source_pr_merged_revision", execution_path: "hosted_ci", target_key: target.fetch(:key),
+        freshness_seconds: 3600, environment_class: "production", target_digest: "forged", target_version: "forged" }
+    }
+
+    expect(response).to have_http_status(:created)
+    expect(response.parsed_body.fetch("mapping")).to include("execution_path" => "hosted_ci",
+      "environment_class" => "github_actions", "target_version" => target.fetch(:version),
+      "target_digest" => target.fetch(:digest), "reviewed_by_id" => owner.id)
+  end
 end
