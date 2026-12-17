@@ -88,7 +88,7 @@ module CloseoutVerifications
       technical = evidence["technical_evidence"]
       technical.is_a?(Hash) && technical["services"].nil? && technical["browser"].nil? &&
         technical["performance_measurement"].nil? &&
-        %w[tool_identity tool_endpoints tool_sidecars].all? do |key|
+        %w[tool_identity tool_endpoints tool_sidecars mcp_identity mcp_sidecars].all? do |key|
           value = technical[key]
           (value.is_a?(Array) || value.is_a?(Hash)) && value.empty?
         end
