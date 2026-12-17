@@ -100,3 +100,12 @@
   evidence change. The existing authorized mapping API SHALL support this
   atomic review without broadening tenant or project authority.
   *Test:* `spec/requests/api/v1/staged_closeout_adoptions_spec.rb`.
+
+  Before an incompatible software rollback, acceptance enrollment SHALL be
+  withdrawn and claimed work/cleanup allowed to finish. Withdrawn enrollment
+  SHALL prevent renewal admission and queued native execution without
+  rewriting prior receipts, allowances or mapping revisions. Re-enabling
+  compatible qualified code SHALL retain the same spent-attempt history.
+  This contract SHALL NOT authorize automatic runtime rollback or cancellation.
+  *Test:* `spec/services/closeout_verifications/admit_spec.rb`,
+  `spec/services/closeout_verifications/execute_spec.rb`.

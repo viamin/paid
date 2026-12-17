@@ -260,6 +260,26 @@ RSpec.describe CloseoutVerifications::Admit do
       expect(first.reload.status).to eq("completed")
     end
 
+    it "withdraws and restores renewal enrollment without changing the reviewed allowance or old receipt" do
+      first = completed_native_receipt
+      history = first.attributes
+      reviewed = mapping.attributes
+      StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: false)
+
+      expect {
+        stopped = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+        expect(stopped.runs).to be_empty
+        expect(stopped.reason).to eq("project_not_enrolled")
+      }.not_to change(AgentRun, :count)
+      expect(first.reload.attributes).to eq(history)
+      expect(mapping.reload.attributes).to eq(reviewed)
+
+      StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: true)
+      expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).runs)
+        .to contain_exactly(have_attributes(closeout_verification_generation: 1))
+      expect(first.reload.attributes).to eq(history)
+    end
+
     it "refuses to renew a mutated native artifact" do
       first = completed_native_receipt
       result = first.verification_result.deep_dup
