@@ -281,7 +281,12 @@ module Llm
 
       fields = []
       fields << { path: "criteria", expected: "at least #{inventory_size_floor} entries", actual: criteria.size } if criteria.size < inventory_size_floor
-      fields << { path: "criteria.recorded_scope", expected: recorded_scope_criteria, actual: criteria } unless (recorded_scope_criteria - criteria).empty?
+      missing = recorded_scope_criteria - criteria
+      if missing.any?
+        labels = missing.first(3).map { |criterion| criterion.truncate(80) }.join("; ")
+        fields << { path: "criteria.recorded_scope", expected: "retain all #{recorded_scope_criteria.size} recorded criteria",
+                    actual: "missing #{missing.size}: #{labels}" }
+      end
       fields
     end
 
