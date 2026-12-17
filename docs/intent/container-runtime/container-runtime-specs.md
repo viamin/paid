@@ -1345,7 +1345,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   CI as passing evidence. A changed CI context authorizes only a review attempt;
   it SHALL NOT grant clean-review credit, merge permission, an allowance, or a
   counter reset.
-  Queue admission SHALL recheck the durable claim under its existing admission
+  Queue admission SHALL validate the CI context shape and fingerprint against the
+  locked issue's project, PR identity and current scanned head before claiming it;
+  stale or malformed contexts SHALL NOT create a run. Queue admission SHALL
+  recheck the durable claim under its existing admission
   lock before creating a run, including when the earlier review is terminal.
   Attempt and retry identity SHALL use the recorded checkout head, then legacy
   pre-run head, then admitted head when checkout provenance is absent. A merge-base

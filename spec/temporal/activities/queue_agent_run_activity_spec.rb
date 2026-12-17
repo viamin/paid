@@ -141,9 +141,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
     end
 
     it "durably claims queued CI recovery across serialization and dependency fallback" do # @spec CONTAINER-RUNTIME-081
-      context = Reviews::CurrentHeadCiRecovery.context(
-        checks: [ { id: 123, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
-      )
+      issue, context = ci_recovery_fixture
       input = JSON.parse(JSON.generate(project_id: project.id, issue_id: issue.id,
         source_pull_request_number: 42, goal: "review", trigger_type: "automatic", ci_validation_context: context))
 
@@ -166,6 +164,38 @@ RSpec.describe Activities::QueueAgentRunActivity do
         checks: [ { id: 124, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
       )
       expect(activity.execute(input.merge("ci_validation_context" => next_context))).to include(queued: true)
+    end
+
+    {
+      "a newer scanned head" => :new_head,
+      "a different pull request" => :different_pr,
+      "a missing fingerprint" => :missing_fingerprint,
+      "a forged fingerprint" => :forged_fingerprint,
+      "malformed successful attempts" => :malformed_attempts,
+      "an explicit nil context" => :nil_context,
+      "an unavailable scanned head" => :missing_head
+    }.each do |description, variant|
+      it "rejects CI recovery with #{description} before admission" do # @spec CONTAINER-RUNTIME-081
+        issue, context = ci_recovery_fixture
+        number = 42
+        case variant
+        when :new_head then issue.update!(last_scanned_head_sha: "b" * 40)
+        when :different_pr then number = 43
+        when :missing_fingerprint then context.delete("fingerprint")
+        when :forged_fingerprint then context["fingerprint"] = "0" * 64
+        when :malformed_attempts then context["attempts"] = [ nil ]
+        when :nil_context then context = nil
+        when :missing_head then issue.update!(last_scanned_head_sha: nil)
+        end
+
+        expect do
+          expect(activity.execute(project_id: project.id, issue_id: issue.id,
+            source_pull_request_number: number, goal: "review", trigger_type: "automatic",
+            ci_validation_context: context)).to include(queued: false, skipped: true,
+              reason: "ci_validation_context_changed")
+        end.not_to change(AgentRun, :count)
+        expect(ProcessRunQueueJob).not_to have_been_enqueued
+      end
     end
 
     # @spec TEMPORAL-ORCHESTRATION-022
@@ -1126,5 +1156,13 @@ RSpec.describe Activities::QueueAgentRunActivity do
         expect(notification.metadata).to include("boundary" => "follow_up")
       end
     end
+  end
+
+  def ci_recovery_fixture
+    pr_issue = create(:issue, project:, is_pull_request: true, github_number: 42, last_scanned_head_sha: "a" * 40)
+    context = Reviews::CurrentHeadCiRecovery.context(
+      checks: [ { id: 123, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
+    )
+    [ pr_issue, context ]
   end
 end

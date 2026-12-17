@@ -23,6 +23,17 @@ RSpec.describe Reviews::CurrentHeadCiRecovery do
   end
 
   # @spec CONTAINER-RUNTIME-081
+  it "validates canonical check and workflow attempts without changing their fingerprint" do
+    context = described_class.context(checks: [ successful_check,
+      successful_check.merge(workflow_run: true, workflow_run_id: 456) ], head_sha:)
+
+    expect(described_class.valid_context?(context:, head_sha:)).to be(true)
+    expect(described_class.valid_context?(context:, head_sha: "b" * 40)).to be(false)
+    expect(described_class.valid_context?(context: context.merge("fingerprint" => "0" * 64), head_sha:)).to be(false)
+    expect(described_class.valid_context?(context: context.merge("attempts" => context["attempts"].reverse), head_sha:)).to be(false)
+  end
+
+  # @spec CONTAINER-RUNTIME-081
   it "durably recognizes a context already admitted for the same PR" do
     project = create(:project)
     context = described_class.context(checks: [ successful_check ], head_sha:)

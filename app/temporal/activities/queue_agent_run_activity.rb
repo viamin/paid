@@ -124,6 +124,10 @@ module Activities
             [ nil, false, false, true, nil ]
           elsif (existing = find_existing_run(project, issue, source_pull_request_number))
             [ existing, true, false, false, nil ]
+          elsif automatic_authorization && goal == "review" && input.key?(:ci_validation_context) &&
+              !(issue&.is_pull_request? && issue.project_id == project.id && issue.github_number == source_pull_request_number &&
+                Reviews::CurrentHeadCiRecovery.valid_context?(context: ci_validation_context, head_sha: issue.last_scanned_head_sha))
+            return { queued: false, skipped: true, reason: "ci_validation_context_changed" }
           elsif automatic_authorization && goal == "review" && source_pull_request_number.present? && ci_validation_context.present? &&
               Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: source_pull_request_number, context: ci_validation_context)
             return { queued: false, skipped: true, reason: "ci_validation_already_claimed" }
