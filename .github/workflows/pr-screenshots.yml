@@ -131,12 +131,12 @@ jobs:
 
     services:
       postgres:
-        # Pull from Docker Hub, matching every other workflow in this repo
-        # (ci.yml, system_tests.yml, ephemeral_tests.yml, mutation.yml,
-        # pr-screenshots-publish.yml). The ECR Public mirror previously used
-        # here failed job initialization with "toomanyrequests: Data limit
+        # Screenshot capture still pulls from Docker Hub, while the required
+        # CI and system-test workflows resolve the same pin through Google's
+        # public Docker Hub cache. The ECR Public mirror previously used here
+        # failed job initialization with "toomanyrequests: Data limit
         # exceeded" once its anonymous per-IP data quota was exhausted, while
-        # sibling Docker Hub pulls on the same runners kept succeeding.
+        # Docker Hub pulls succeeded in that incident.
         image: postgres:16.15
         env:
           POSTGRES_USER: postgres
