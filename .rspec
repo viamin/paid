@@ -1,4 +1,10 @@
 --require spec_helper
+--require ./.ephemeral-tests/6320-required-examples.rb
+--pattern spec/services/partial_closeouts/assessment_spec.rb,spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb
+--example "preserves a legacy recorded scope larger than the extraction limit"
+--example "preserves an oversized union of revision-bound recorded identities"
+--example "rejects a capped extraction rather than dropping recorded obligations"
+--seed 6320
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/scope-limit.json
