@@ -24,10 +24,15 @@ for the completed browser walkthrough and remaining execution checks.
 
 ## Validating managed credential renewal on a remote Docker host
 
-When the system renews a managed Claude subscription credential and you select a
-remote Docker host (such as `hetzner-trial`) for execution, verify the renewed
-credential is active and working correctly. This checklist distinguishes managed
-subscription execution from an ineligible or host-only check.
+> This checklist applies only after the automatic renewal implementation in
+> [#5984](https://github.com/viamin/paid/pull/5984) is merged and deployed.
+> Materialization or host-placement evidence alone does not prove that automatic
+> renewal is available.
+
+After the system renews a managed Claude subscription credential, select a remote
+Docker host (such as `hetzner-trial`) and verify that the renewed credential is
+active. This checklist distinguishes managed subscription execution from an
+ineligible or host-only check.
 
 **Before starting:** Confirm the managed credential appears in Runner Settings
 and shows a fresh expiry. Ensure the remote host is selected and no runner fallback
@@ -86,9 +91,9 @@ makes that host ineligible with `managed_auth_missing`; it does not fall back to
 host-forwarded credentials. Refresh or rotation of local host-forwarded
 credentials is not part of this validation flow.
 
-For renewal and managed diagnostics, always create or renew a managed credential
-through **Operations → Runner Logins → Claude Code** before selecting a remote
-host for the run.
+Until automatic renewal is deployed, start a new managed login through
+**Operations → Runner Logins → Claude Code**. After deployment, use that page to
+inspect or reconnect the managed credential before selecting a remote host.
 
 See the [subscription-runner-auth intent](../intent/subscription-runner-auth/)
 for the full managed credential lifecycle, including lease, refresh, and harvest
