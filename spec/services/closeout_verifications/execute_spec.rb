@@ -78,6 +78,80 @@ RSpec.describe CloseoutVerifications::Execute do
     end
   end
 
+  context "with an admitted hosted CI observation" do
+    let(:mapping) do
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
+        criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+        target_shape: "source_pr_merged_revision", execution_path: "hosted_ci",
+        target_key: ".github/workflows/ci.yml", freshness_seconds: 60
+      })
+    end
+    let(:read_client) { instance_double(GithubClient) }
+    let(:hosted_result) do
+      CloseoutVerifications::CollectHostedCi::Result.new("passed", nil,
+        { "kind" => "hosted_ci", "environment" => "github_actions", "provider_outcome" => "success",
+          "coverage_outcome" => "complete", "summary" => { "example_count" => 12, "full_rspec_execution_complete" => true } })
+    end
+
+    before do
+      allow(project).to receive(:client).and_return(read_client)
+      allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(
+        key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64)
+      allow(CloseoutVerifications::CollectHostedCi).to receive(:call).and_return(hosted_result)
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+      allow(PartialCloseouts::AutoAudit).to receive(:call)
+      agent_run.update!(expected_remote_head_sha: "b" * 40, closeout_environment: "github_actions",
+        external_metadata: agent_run.external_metadata.merge("closeout_verification" => { "hosted_ci" => {
+          "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "base_ref" => "main"
+        } }))
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-011
+    it "leaves a legacy delivery queued for the ordinary capacity scheduler" do
+      expect { described_class.call(agent_run:) }.to have_enqueued_job(ProcessRunQueueJob)
+
+      expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(CloseoutVerifications::CollectHostedCi).not_to have_received(:call)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-007
+    it "collects only after a matching dispatch without fabricating a native command result" do
+      execute_verification(agent_run:)
+
+      expect(agent_run.reload.status).to eq("completed")
+      evidence = agent_run.verification_result.fetch("closeout_verification")
+      expect(evidence.fetch("hosted_ci")).to eq(hosted_result.evidence)
+      expect(evidence).not_to have_key("technical_evidence")
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+      expect(CloseoutVerifications::CollectHostedCi).to have_received(:call).with(
+        client: read_client, repository: project.full_name, target: { key: mapping.target_key,
+          version: mapping.target_version, digest: mapping.target_digest }, run_id: 51, attempt: 2,
+        expected_head_sha: "b" * 40, source_pr_number: 42, expected_base_ref: "main", deadline: kind_of(Numeric))
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "does not collect again on a duplicate terminal delivery" do
+      dispatch_id = native_dispatch_id(agent_run)
+      2.times { described_class.call(agent_run:, dispatch_id:) }
+
+      expect(CloseoutVerifications::CollectHostedCi).to have_received(:call).once
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+    it "retains a collected result as stale when reviewed authority is revoked during collection" do
+      allow(CloseoutVerifications::CollectHostedCi).to receive(:call) do
+        mapping.update!(status: "revoked", invalidated_at: Time.current, invalidated_by: maintainer)
+        hosted_result
+      end
+
+      execute_verification(agent_run:)
+
+      expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("stale")
+      expect(agent_run.verification_result.dig("closeout_verification", "hosted_ci")).to eq(hosted_result.evidence)
+      expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
+    end
+  end
+
   def execute_verification(agent_run:, host: "local")
     described_class.call(agent_run:, dispatch_id: native_dispatch_id(agent_run, host:))
   end
