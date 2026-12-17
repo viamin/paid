@@ -55,6 +55,20 @@ module CloseoutVerifications
       end
     end
 
+    # Hash order can change during JSONB persistence without changing a receipt.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.receipt_digest_for(evidence)
+      Digest::SHA256.hexdigest(JSON.generate(canonical_receipt(evidence)))
+    end
+
+    def self.canonical_receipt(value)
+      return value.map { |entry| canonical_receipt(entry) } if value.is_a?(Array)
+      return value.to_h { |key, entry| [ key.to_s, canonical_receipt(entry) ] }.sort.to_h if value.is_a?(Hash)
+
+      value
+    end
+    private_class_method :canonical_receipt
+
     def self.project_records(issues)
       records = issues.index_by(&:id).transform_values { [] }
       return records if records.empty?
@@ -184,6 +198,10 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
+      if RetryPolicy.version_bound?(mapping) &&
+          row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
+        reasons << "receipt_integrity_unavailable_or_changed"
+      end
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,
         "recipe_digest" => row.recipe_digest, "mapping_id" => row.mapping_id }

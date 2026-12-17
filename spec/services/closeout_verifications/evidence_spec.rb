@@ -106,7 +106,8 @@ RSpec.describe CloseoutVerifications::Evidence do
       receipt = run.verification_result.fetch("closeout_verification").merge(
         "environment" => { "mapping_environment_class" => mapping.environment_class })
       run.update!(completed_at: 2.days.ago, closeout_environment: mapping.environment_class,
-        verification_result: { "closeout_verification" => receipt })
+        verification_result: { "closeout_verification" => receipt,
+          "closeout_verification_digest" => described_class.receipt_digest_for(receipt) })
       run
     end
 

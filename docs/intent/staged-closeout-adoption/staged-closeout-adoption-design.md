@@ -29,7 +29,11 @@ reviewer, review time, and bounded evidence policy. A policy may make an
 immutable merged-revision technical claim version-bound: the source revision,
 reviewed criterion, recipe version and digest, environment identity, and
 retained receipt integrity must all still match, but elapsed wall time alone
-does not invalidate it. Live observations remain time-bound. A policy may also
+does not invalidate it. Approval requires a recorded environment identity.
+Native terminal persistence retains a canonical digest beside the receipt;
+missing or changed receipt integrity prevents version-bound currentness. This
+checksum detects changes to retained content, not an independent provider
+attestation. Live observations remain time-bound. A policy may also
 separately bound successful-observation renewals and failed-check attempts;
 failed renewals consume only the failed-check allowance. Existing mappings
 retain their original combined attempt allowance until explicitly replaced.

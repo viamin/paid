@@ -177,9 +177,10 @@ module StagedCloseoutAdoption
 
     def validate_evidence_validity!
       return unless CloseoutVerifications::RetryPolicy.validity(attributes.fetch("retry_policy", {})) == "version_bound"
-      return if attributes.fetch("stage") == "merged_revision" && attributes.fetch("execution_path") == "technical_prerequisite"
-
-      raise Error, "version-bound evidence requires a merged revision technical prerequisite"
+      unless attributes.fetch("stage") == "merged_revision" && attributes.fetch("execution_path") == "technical_prerequisite"
+        raise Error, "version-bound evidence requires a merged revision technical prerequisite"
+      end
+      raise Error, "version-bound evidence requires a reviewed environment identity" if attributes["environment_class"].blank?
     end
 
     def resolve_target!
