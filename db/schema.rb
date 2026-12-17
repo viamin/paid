@@ -3921,6 +3921,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
     t.index ["user_id", "project_id"], name: "index_project_memberships_on_user_id_and_project_id", unique: true
   end
 
+  create_table "project_publication_tokens", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.datetime "created_at", null: false
+    t.bigint "created_by_id"
+    t.datetime "expires_at"
+    t.string "name", null: false
+    t.bigint "project_id", null: false
+    t.string "public_id", null: false, comment: "Non-secret identifier safe to show in audit history"
+    t.string "repository_full_name", null: false, comment: "Repository authority snapshot at issuance"
+    t.datetime "revoked_at"
+    t.string "scopes", default: [], null: false, array: true
+    t.string "token_digest", null: false, comment: "SHA-256 digest of the show-once bearer secret"
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_project_publication_tokens_on_account_id"
+    t.index ["created_by_id"], name: "index_project_publication_tokens_on_created_by_id"
+    t.index ["project_id", "revoked_at"], name: "index_project_publication_tokens_on_project_id_and_revoked_at"
+    t.index ["public_id"], name: "index_project_publication_tokens_on_public_id", unique: true
+    t.index ["token_digest"], name: "index_project_publication_tokens_on_token_digest", unique: true
+  end
+
   create_table "project_service_containers", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.bigint "project_id", null: false
@@ -5781,6 +5801,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
   add_foreign_key "project_mcp_servers", "projects"
   add_foreign_key "project_memberships", "projects"
   add_foreign_key "project_memberships", "users"
+  add_foreign_key "project_publication_tokens", "accounts", on_delete: :cascade
+  add_foreign_key "project_publication_tokens", "projects", on_delete: :cascade
+  add_foreign_key "project_publication_tokens", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "project_service_containers", "projects", on_delete: :cascade
   add_foreign_key "project_service_containers", "service_containers", on_delete: :cascade
   add_foreign_key "project_versions", "projects"
@@ -8097,6 +8120,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
   execute <<~SQL
     ALTER TABLE "public"."project_memberships" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."project_memberships" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."project_publication_tokens" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."project_publication_tokens" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -10436,6 +10464,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
   WHERE ((projects.id = project_memberships.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
    FROM users
   WHERE ((users.id = project_memberships.user_id) AND (users.account_id = paid_current_account_id())))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."project_publication_tokens"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = project_publication_tokens.project_id) AND (projects.account_id = paid_current_account_id())))) AND ((created_by_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = project_publication_tokens.created_by_id) AND (users.account_id = paid_current_account_id()))))))))
+      WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = project_publication_tokens.project_id) AND (projects.account_id = paid_current_account_id())))) AND ((created_by_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = project_publication_tokens.created_by_id) AND (users.account_id = paid_current_account_id()))))))));
   SQL
 
   execute <<~SQL
