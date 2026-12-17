@@ -15,7 +15,9 @@ prefix: HOSTED-CI-EVIDENCE
   Duplicate delivery SHALL converge; terminal identities SHALL NOT execute
   again. Capacity SHALL be reserved on the control-plane host that performs
   collection; mismatched dispatches SHALL release their reservation without
-  collecting. No operation SHALL reset an attempt or repair allowance.
+  collecting. Reconciliation with no available reviewed generation SHALL NOT
+  resolve a hosted provider target; an available generation SHALL still require
+  fresh target validation. No operation SHALL reset an attempt or repair allowance.
 - [ ] **HOSTED-CI-EVIDENCE-003** — Provider-authenticated run, attempt, workflow,
   repository and job identities SHALL match the admitted request. Missing or
   truncated provider results and stale or wrong identities SHALL remain
