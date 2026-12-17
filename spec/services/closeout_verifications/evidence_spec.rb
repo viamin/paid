@@ -496,4 +496,107 @@ RSpec.describe CloseoutVerifications::Evidence do
       expect(record.fetch("evidence_truncated")).to be(true)
     end
   end
+
+  context "with collected hosted CI evidence" do
+    let(:hosted_mapping) do
+      persist_assessment!
+      target = CloseoutVerifications::HostedCiContract.build(repository: project.full_name,
+        workflow_path: ".github/workflows/ci.yml", workflow_id: 123, definition_sha: "c" * 40,
+        implementation_digest: CloseoutVerifications::HostedCiContract.implementation_digest)
+      allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(target)
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
+        criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+        target_shape: "source_pr_merged_revision", execution_path: "hosted_ci",
+        target_key: ".github/workflows/ci.yml", freshness_seconds: 60
+      })
+    end
+    let(:hosted_payload) do
+      { "kind" => "hosted_ci", "environment" => "github_actions", "provider_outcome" => "success",
+        "coverage_outcome" => "complete",
+        "workflow" => { "repository" => project.full_name, "path" => ".github/workflows/ci.yml", "workflow_id" => 123,
+          "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "profile" => "paid_rspec_full_v1" },
+        "summary" => { "scope" => "full", "shard_count" => 5, "example_count" => 12,
+          "passed_example_count" => 12, "pending_count" => 0, "failed_example_count" => 0,
+          "errors_outside_of_examples_count" => 0, "report_coverage_complete" => true,
+          "execution_authority_verified" => true, "coverage_indices" => [ 0, 1, 2, 3, 4 ],
+          "full_rspec_execution_complete" => true, "context" => { "event_name" => "pull_request",
+            "run_id" => "51", "attempt" => "2", "candidate_sha" => "e" * 40, "pr_head_sha" => "b" * 40,
+            "base_sha" => "f" * 40, "policy_sha" => "f" * 40, "base_ref" => "main", "pr_number" => "42" } },
+        "jobs" => CloseoutVerifications::CollectHostedCi::JOB_STEPS.keys.each_with_index.map do |name, index|
+          { "id" => 100 + index, "name" => name, "status" => "completed", "conclusion" => "success" }
+        end,
+        "artifacts" => CloseoutVerifications::CollectHostedCi::ARTIFACT_NAMES.each_with_index.map do |name, index|
+          { "id" => 200 + index, "name" => name, "digest" => "sha256:#{'d' * 64}", "size_in_bytes" => 100 }
+        end }
+    end
+
+    def create_hosted_verification(pr: source_pr)
+      run = create_verification_run(mapping: hosted_mapping, pr:)
+      evidence = run.verification_result.fetch("closeout_verification").merge(
+        "hosted_ci" => hosted_payload, "hosted_observed_at" => Time.current.utc.iso8601(6),
+        "environment" => { "mapping_environment_class" => "github_actions" })
+      run.update!(closeout_environment: "github_actions", expected_remote_head_sha: "b" * 40,
+        external_metadata: { "closeout_verification" => { "hosted_ci" => {
+          "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "base_ref" => "main"
+        } } }, verification_result: { "closeout_verification" => evidence })
+      run
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-008 HOSTED-CI-EVIDENCE-011
+    it "projects a bounded provider snapshot without provider I/O or fabricated native output" do
+      create_hosted_verification
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      record = described_class.records_for(source_issue).sole
+      expect(record).to include("kind" => "hosted_ci", "current" => true,
+        "environment" => { "mapping_environment_class" => "github_actions", "provider" => "github_actions" })
+      expect(record.fetch("hosted_ci").fetch("summary")).to include("example_count" => 12)
+      expect(record).not_to have_key("native")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-005 HOSTED-CI-EVIDENCE-007
+    it "does not project a partial collection as a current passing execution" do
+      hosted_payload["coverage_outcome"] = "partial"
+      hosted_payload.fetch("summary")["full_rspec_execution_complete"] = false
+      create_hosted_verification
+
+      record = described_class.records_for(source_issue).sole
+      expect(record.fetch("current")).to be(false)
+      expect(record.fetch("stale_reasons")).to include("hosted_coverage_incomplete")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-007
+    it "expires the provider observation instead of renewing it from wrapper completion time" do
+      run = create_hosted_verification
+      evidence = run.verification_result.fetch("closeout_verification")
+      evidence["hosted_observed_at"] = 61.seconds.ago.utc.iso8601(6)
+      run.update!(verification_result: { "closeout_verification" => evidence })
+
+      record = described_class.records_for(source_issue).sole
+      expect(record.fetch("current")).to be(false)
+      expect(record.fetch("stale_reasons")).to include("hosted_observation_expired")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-009
+    it "keeps the semantic evidence revision stable across duplicate wrapper deliveries" do
+      create_hosted_verification
+      original = described_class.revision_for(source_issue)
+      create_hosted_verification
+
+      expect(described_class.revision_for(source_issue)).to eq(original)
+      expect(described_class.records_for(source_issue).size).to eq(1)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+    it "does not let a wrong-target wrapper supersede a retained hosted proof" do
+      original = create_hosted_verification
+      other_pr = create(:issue, :pull_request, project:, github_number: 43,
+        pr_review_phase: "merged", merged_commit_sha: "d" * 40)
+      create_hosted_verification(pr: other_pr)
+
+      records = described_class.records_for(source_issue)
+      expect(records.find { |record| record["verification_run_id"] == original.id }.fetch("current")).to be(true)
+      expect(records.find { |record| record["pr_number"] == 43 }.fetch("current")).to be(false)
+    end
+  end
 end
