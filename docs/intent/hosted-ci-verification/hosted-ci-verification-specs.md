@@ -13,7 +13,9 @@ prefix: HOSTED-CI-EVIDENCE
 - [ ] **HOSTED-CI-EVIDENCE-002** — Admission and execution SHALL reuse existing
   closeout queue, concurrency, phase/pause/budget and finite-attempt authority.
   Duplicate delivery SHALL converge; terminal identities SHALL NOT execute
-  again. No operation SHALL reset an attempt or repair allowance.
+  again. Capacity SHALL be reserved on the control-plane host that performs
+  collection; mismatched dispatches SHALL release their reservation without
+  collecting. No operation SHALL reset an attempt or repair allowance.
 - [ ] **HOSTED-CI-EVIDENCE-003** — Provider-authenticated run, attempt, workflow,
   repository and job identities SHALL match the admitted request. Missing or
   truncated provider results and stale or wrong identities SHALL remain

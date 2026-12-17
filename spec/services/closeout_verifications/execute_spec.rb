@@ -151,6 +151,30 @@ RSpec.describe CloseoutVerifications::Execute do
       expect(agent_run.verification_result.dig("closeout_verification", "hosted_ci")).to eq(hosted_result.evidence)
       expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
     end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "releases a mismatched remote dispatch without collecting against local unreserved resources" do
+      execute_verification(agent_run:, host: "remote")
+
+      expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(agent_run.external_metadata).not_to have_key(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY)
+      expect(CloseoutVerifications::CollectHostedCi).not_to have_received(:call)
+      expect(AgentRun.capacity_inflight_for_host("remote").where(id: agent_run.id)).not_to exist
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "accepts a configured local-driver alias rather than requiring a literal host name" do
+      local = Containers::Backends::LocalDocker.new(identifier: "control-plane")
+      registry = Containers::HostRegistry::Registry.new(default_host: "control-plane", fallback_policy: "disabled", hosts: [
+        Containers::HostRegistry::HostDefinition.new(identifier: "control-plane", backend: local, max_concurrent_runs: 2, fallback_enabled: false)
+      ])
+      allow(Containers).to receive(:host_registry).and_return(registry)
+
+      execute_verification(agent_run:, host: "control-plane")
+
+      expect(agent_run.reload.status).to eq("completed")
+      expect(CloseoutVerifications::CollectHostedCi).to have_received(:call).once
+    end
   end
 
   def execute_verification(agent_run:, host: "local")
