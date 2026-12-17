@@ -337,3 +337,17 @@
   Tests SHALL own their schema and preserve the public catalog.
   *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
   *Code:* `RemoveRedundantIndexForPgHero5590`.
+
+- [x] **POSTGRESQL-PERSISTENCE-OUTCOME-FEEDBACK-HISTORY-INDEX-001** — When
+  removing the redundant `outcome_feedback_histories` outcome-feedback index,
+  the migration SHALL require the original nonunique full default-btree prefix
+  and a valid full nonunique btree coverer on
+  `(outcome_feedback_id, occurred_at)` before concurrent removal. It SHALL
+  reject missing, partial, unique, differently keyed or invalid coverers and
+  changed redundant-index definitions without mutation, restore the original
+  prefix on rollback, reject an incompatible or invalid existing rollback
+  target, preserve rows and other indexes, and permit reapplication.
+  Isolated-schema tests SHALL preserve the public catalog and verify the
+  retained lookup and ordered-history plans with representative selective data.
+  *Tests:* `spec/migrations/remove_redundant_outcome_feedback_history_index_for_pg_hero6411_spec.rb`.
+  *Code:* `RemoveRedundantOutcomeFeedbackHistoryIndexForPgHero6411`.
