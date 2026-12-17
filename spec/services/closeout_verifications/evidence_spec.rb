@@ -255,6 +255,16 @@ RSpec.describe CloseoutVerifications::Evidence do
       expect(aged_record).to include("current" => false,
         "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
     end
+
+    it "keeps unrecorded auxiliary service inputs unavailable" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence")["services"] = { "container_ids" => { "database" => "fixture-container" } }
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
   end
 
   it "includes a passing terminal record keyed by criterion, PR, target SHA, and recipe version" do

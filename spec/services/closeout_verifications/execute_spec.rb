@@ -43,10 +43,31 @@ RSpec.describe CloseoutVerifications::Execute do
       })
     end
 
+    def verified_prepared_environment
+      dependency_build = create(:review_dependency_build, project:, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+      dependency_build.update!(dependency_key: ReviewDependencyImages::Manifest.new(dependency_build.manifest).key)
+      image = create(:agent_image, account: project.account, architecture: dependency_build.manifest.fetch("architecture"),
+        provenance: { "review_dependencies" => dependency_build.manifest })
+      dependency_build.update!(agent_image: image)
+      snapshot = ReviewDependencyImages::Selection.snapshot(project:, image_id: image.id).merge("selection_mode" => "closeout")
+      capability = { "status" => "available", "bundle_exit_code" => 0, "native_load_exit_code" => 0,
+                     "exit_code" => 0, "checked_at" => Time.current.utc.iso8601(6) }
+      selection = { "status" => "selected", "run_id" => agent_run.id, "mapping_id" => mapping.id,
+                    "mapping_revision" => mapping.revision, "recipe_digest" => mapping.target_digest,
+                    "target_revision" => source_pr.merged_commit_sha, "dependency_key" => dependency_build.dependency_key }
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        ReviewDependencyImages::Selection::KEY => snapshot, "review_dependency_capability" => capability))
+      snapshot.slice("agent_image_id", "build_id", "image", "local_image_id", "host", "selection_mode")
+        .merge("selection" => selection, "capability" => capability)
+    end
+
     before do
-      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(
-        validation_result("completed", { "native" => { "exit_code" => 0, "stdout" => "original result" },
-          "cleanup" => { "completed" => true } }))
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call) do
+        validation_result("completed", { "checkout" => source_pr.merged_commit_sha,
+          "prepared_environment" => verified_prepared_environment,
+          "native" => { "exit_code" => 0, "stdout" => "original result" }, "cleanup" => { "completed" => true } })
+      end
     end
 
     it "retains currentness for an unchanged terminal receipt after persistence" do

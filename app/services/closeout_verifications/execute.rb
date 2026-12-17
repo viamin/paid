@@ -297,6 +297,9 @@ module CloseoutVerifications
         "technical_evidence" => technical_evidence,
         "error" => error
       ).compact
+      if (inputs = ImmutableInputs.capture(agent_run:, evidence:))
+        evidence["immutable_inputs"] = inputs
+      end
       agent_run.update!(
         status: outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed"),
         completed_at: now,
