@@ -43,6 +43,45 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  context "with unchanged intent across recorded assessments" do
+    let(:with_mapping) { false }
+    let(:obligations) { [ "Retain native contract evidence", "Retain release evidence" ] }
+    let(:issue) { create(:issue, project:, body: "## Acceptance\n" + obligations.map { |key| "- #{key}" }.join("\n")) }
+
+    it "retains obligations from equal-sized historical inventories" do
+      persisted_assessment(obligations.first(1))
+      persisted_assessment(obligations.last(1))
+
+      expect(service.send(:valid_inventory_payload?, "criteria" => obligations.last(1))).to be(false)
+    end
+
+    it "accepts the unchanged complete historical inventory" do
+      persisted_assessment(obligations)
+
+      expect(service.send(:valid_inventory_payload?, "criteria" => obligations)).to be(true)
+    end
+
+    context "when combined scope exceeds extraction capacity" do
+      let(:obligations) { Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Preserve obligation #{index}" } }
+
+      before do
+        persisted_assessment(obligations[0...-1])
+        persisted_assessment(obligations.last(1))
+      end
+
+      it "rejects the widest single inventory that drops another obligation" do
+        expect(service.send(:valid_inventory_payload?, "criteria" => obligations[0...-1])).to be(false)
+      end
+
+      it "reports unavailable scope before requesting an impossible extraction" do
+        expect(service).not_to receive(:parse_response)
+        expect { service.send(:extract_inventory) }
+          .to raise_error(described_class::AssessmentFailure, /recorded scope exceeds the extraction limit/)
+      end
+    end
+  end
+
   it "accepts the exact required identity without deciding satisfaction" do
     expect(service.send(:valid_assessment?, response([ criterion ]))).to be(true)
   end

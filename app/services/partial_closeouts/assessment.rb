@@ -99,41 +99,28 @@ module PartialCloseouts
       []
     end
 
-    # A fresh extraction for an unchanged intent revision may not shrink the
-    # recorded scope. The recorded scope is the recorded inventory when one
-    # exists and the distinct recorded criteria otherwise: legacy records kept
-    # their scope in `criteria` alone, and must still bound the next
-    # extraction. The widest recorded scope supplies an identity set to the
-    # extractor, so a same-size substitution cannot discard a requirement;
-    # the verdict must reproduce the resulting current inventory exactly once
-    # per entry.
+    # Unchanged intent retains every recorded obligation. Neither a newer
+    # record nor the extraction capacity can silently retire part of its scope.
     # @spec PARTIAL-CLOSEOUT-066
     def self.inventory_size_floor_for(issue)
       recorded_scope_for(issue).size
     end
 
-    # The widest recorded scope supplies the deterministic refresh baseline.
-    # Ties use the newer record because both describe the same intent revision.
     # @spec PARTIAL-CLOSEOUT-066
     def self.recorded_scope_for(issue)
       intent_revision = intent_revision_for(issue)
-      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(:id).filter_map do |run|
-        reconciliation = run.reconciliation
-        assessment = reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        next unless assessment["intent_revision"] == intent_revision
+      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(:id).flat_map do |run|
+        assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
+        next [] unless assessment["intent_revision"] == intent_revision
 
-        scope = recorded_scope(assessment)
-        { criteria: scope, run_id: run.id } if scope.present?
-      end.max_by { |record| [ record.fetch(:criteria).size, record.fetch(:run_id) ] }
-        &.fetch(:criteria) || []
+        recorded_scope(assessment)
+      end.uniq
     end
 
     def self.recorded_scope(assessment)
       inventory = valid_inventory?(assessment["criterion_inventory"]) ?
         assessment["criterion_inventory"].pluck("criterion") : []
-      criteria = recorded_criteria(assessment)
-
-      inventory.size >= criteria.size ? inventory : criteria
+      (inventory + recorded_criteria(assessment)).uniq
     end
 
     def self.recorded_criteria(assessment)
