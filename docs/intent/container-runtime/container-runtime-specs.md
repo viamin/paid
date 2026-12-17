@@ -1154,7 +1154,7 @@
 
 ## Opt-in prepared review dependencies
 
-- [ ] **CONTAINER-RUNTIME-090** — When an admitted merged-revision native
+- [x] **CONTAINER-RUNTIME-090** — When an admitted merged-revision native
   closeout check selects a prepared dependency image, Paid SHALL reuse the
   registered image, manifest, provisioning and checkout-verification boundary
   under separate default-off project authority, retaining normal scheduler,

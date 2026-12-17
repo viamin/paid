@@ -26,26 +26,10 @@ module ReviewDependencyImages
       run.reload
       raise Selection::UnavailableError, "Native closeout ownership is unavailable" unless Selection.closeout_run?(run) && run.status == "running"
 
-      project = run.project.reload
-      issue = run.issue&.reload
-      if !Project.active.where(id: project.id).exists? || project.paused? || project.scheduler_paused? ||
-          project.quality_paused? || project.account.scheduler_paused?
-        raise Selection::UnavailableError, "Native closeout authority is paused"
-      end
-      unless CostBudgets::Check.call(project, agent_run: run)[:allowed]
-        raise Selection::UnavailableError, "Native closeout execution budget is unavailable"
-      end
-      mapping = project.staged_closeout_mappings.find_by(id: run.closeout_mapping_id, issue_id: issue&.id)
-      valid = mapping && mapping.stage == "merged_revision" && mapping.execution_path == "technical_prerequisite" &&
-        mapping.criterion_key == run.closeout_criterion_key && mapping.target_version == run.closeout_recipe_version &&
-        mapping.target_digest == run.closeout_recipe_digest &&
-        StagedCloseoutAdoption::Mappings.eligible_for(mapping:, project:, issue:, observed_merge: true).eligible?
-      raise Selection::UnavailableError, "Reviewed native mapping or recipe changed" unless valid
+      admission = CloseoutVerifications::Admission.call(agent_run: run)
+      raise Selection::UnavailableError, "Native closeout authority is unavailable: #{admission.reason}" unless admission.admitted?
 
-      source = project.issues.find_by(github_number: run.source_pull_request_number, is_pull_request: true)
-      unless run.base_commit_sha.to_s.match?(/\A[0-9a-f]{40}\z/) && source&.merged_commit_sha == run.base_commit_sha
-        raise Selection::UnavailableError, "Immutable native closeout target changed"
-      end
+      mapping = admission.mapping
 
       { "version" => 1, "run_id" => run.id, "mapping_id" => mapping.id, "mapping_revision" => mapping.revision,
         "criterion_key" => mapping.criterion_key, "recipe_key" => mapping.target_key,
