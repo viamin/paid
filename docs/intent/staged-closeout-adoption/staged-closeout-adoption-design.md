@@ -59,6 +59,15 @@ provenance without running a container or provider call. Required service,
 browser, tool, or other mutable inputs must also be recorded and verified;
 an unsupported input remains unavailable rather than becoming an implicit
 immutable input. This is not authorization to activate a prepared environment.
+Current project service requirements and enabled MCP definitions are re-read
+outside the query cache at terminal capture and evidence projection. Adding
+an unsupported auxiliary requirement invalidates an earlier auxiliary-free
+observation without rewriting its receipt. Disabled MCP definitions and other
+projects do not alter that claim. Batch projections share two identity-only
+configuration queries across all retained observations; records without
+prepared provenance do not need those queries. Removing the requirement can
+restore currentness when the recorded and current inputs match again; it does
+not renew an expired live observation or restore any spent allowance.
 Live observations remain time-bound. A policy may also
 separately bound successful-observation renewals and failed-check attempts;
 failed renewals consume only the failed-check allowance. Existing mappings

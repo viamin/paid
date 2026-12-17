@@ -95,6 +95,7 @@ module CloseoutVerifications
       issues_by_id = issues.index_by(&:id)
       mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project).index_by(&:id)
       preparations = ImmutableInputs.builds_for(rows, issues:)
+      auxiliary_project_ids = preparations.empty? ? [] : ImmutableInputs.projects_with_auxiliary_inputs(issues.map(&:project_id).uniq)
       merged_shas = merged_shas_for(issues_by_id, rows)
       measurements = TrustedMeasurementAttempt.where(id: rows.filter_map(&:measurement_attempt_id),
         issue_id: records.keys, project_id: issues.map(&:project_id)).index_by(&:id)
@@ -105,7 +106,7 @@ module CloseoutVerifications
         records[row.issue_id] << present(row, mapping: mappings[row.mapping_id],
           merged_sha: merged_shas[[ row.issue_id, row.pr_number ]], issue: issues_by_id.fetch(row.issue_id),
           superseded: latest_ids[[ row.issue_id, row.criterion_key ]] != row.id, observed_at:,
-          measurement: measurements[row.measurement_attempt_id], live_revision:, preparations:)
+          measurement: measurements[row.measurement_attempt_id], live_revision:, preparations:, auxiliary_project_ids:)
       end
       records
     end
@@ -143,13 +144,13 @@ module CloseoutVerifications
     end
     private_class_method :merged_shas_for
 
-    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:, preparations:)
+    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:, preparations:, auxiliary_project_ids:)
       evidence = row.verification_result.to_h[CloseoutVerifications::Execute::EVIDENCE_KEY].to_h
       technical = evidence["technical_evidence"].to_h
       native = technical["native"].to_h
       proof = evidence["immutable_inputs"]
       preparation = preparations[proof["build_id"]] if proof.is_a?(Hash)
-      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:)
+      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       reasons << "superseded_result" if superseded
       expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping && !RetryPolicy.version_bound?(mapping)
       if reasons.empty?
@@ -202,7 +203,7 @@ module CloseoutVerifications
     end
     private_class_method :bounded
 
-    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:)
+    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       return [ "mapping_revoked" ] unless mapping&.current?
       return [ "mapping_scope_mismatch" ] unless mapping.issue_id == issue.id &&
         mapping.project_id == issue.project_id && mapping.account_id == mapping.project.account_id && mapping.criterion_key == row.criterion_key
@@ -219,7 +220,7 @@ module CloseoutVerifications
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
       if RetryPolicy.version_bound?(mapping) ||
           (RetryPolicy.separate_budgets?(mapping) && evidence.key?("immutable_inputs"))
-        unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation)
+        unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
           reasons << "immutable_inputs_unavailable_or_changed"
         end
       end
