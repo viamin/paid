@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module Paid
   module RspecShards
+    IMPLEMENTATION_SHA256 = Digest::SHA256.file(__FILE__).hexdigest.freeze
     module_function
 
     def eligible?(path)
