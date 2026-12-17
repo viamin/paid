@@ -465,5 +465,30 @@ RSpec.describe CloseoutVerifications::Admit do
       expect(outcome).not_to be_admitted
       expect(outcome.reason).to eq("hosted_collector_host_unavailable")
     end
+
+    [ [ "paused source", "source_issue_paused" ], [ "closed source", "source_issue_closed" ],
+      [ "disabled phase", "phase_policy_disabled" ] ].each do |scope, reason|
+      # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002
+      it "does not wake a queued hosted identity after a #{scope} withdraws local authority" do
+        approve_hosted_mapping
+        run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+        case scope
+        when "paused source" then source_issue.update!(paused: true)
+        when "closed source" then source_issue.update!(github_state: "closed")
+        when "disabled phase"
+          project.update!(automation_phase_settings: { "phases" => { "release_deployment" => false } })
+        end
+        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+        %i[default_branch_head workflow_definition pull_request_ci_context full_verification_runs].each do |method|
+          expect(client).not_to receive(method)
+        end
+
+        outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+        expect(outcome).to have_attributes(runs: [], reason:)
+        expect(ActiveJob::Base.queue_adapter.enqueued_jobs).to be_empty
+        expect(run.reload).to have_attributes(status: "queued", closeout_verification_generation: 0)
+      end
+    end
   end
 end
