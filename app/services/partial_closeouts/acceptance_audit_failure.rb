@@ -8,7 +8,7 @@ module PartialCloseouts
   # input coverage — is a substantive assessment, never a retry candidate,
   # and changed evidence is a fresh logical audit through ordinary
   # admission, not a re-run of a stale attempt.
-  # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059 AGENT-RETRY-016
+  # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-072 AGENT-RETRY-016
   class AcceptanceAuditFailure
     MAX_DIAGNOSTIC_VALUE_LENGTH = 120
     MAX_DIAGNOSTIC_FIELDS = 10
@@ -74,9 +74,13 @@ module PartialCloseouts
       private
 
       def bounded_diagnostic_value(value)
-        return value.to_s.first(MAX_DIAGNOSTIC_VALUE_LENGTH) if value.is_a?(String) || value.is_a?(Numeric) || value.is_a?(Symbol)
+        return value.to_s.first(MAX_DIAGNOSTIC_VALUE_LENGTH) if scalar_value?(value)
 
         value.class.name.first(MAX_DIAGNOSTIC_VALUE_LENGTH)
+      end
+
+      def scalar_value?(value)
+        value.is_a?(String) || value.is_a?(Numeric) || value.is_a?(Symbol) || [ true, false ].include?(value)
       end
 
       def safe_attempt_trace(trace)

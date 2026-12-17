@@ -337,11 +337,13 @@ report-only and cannot authorize implementation, repair, or issue closure.
 
 The same diagnostic carries a bounded route trace for a raised request. It
 contains only the owned candidate identity, resolved provider/model when known,
-ordinal, allocated and elapsed time, phase, normalized outcome, and correlation
-identifiers. A skipped candidate did not execute. The selected terminal failure
-points to the actual producing entry; configured-primary routing remains
-separate context, never observed fallback provenance. Legacy rows may have no
-trace and remain readable.
+ordinal, allocated and elapsed time, phase, normalized outcome, correlation
+identifiers, the per-phase setup, provider, and cleanup durations, and the
+executor's safe exit, signal, memory, OOM, and diagnostic-status fields. A
+skipped candidate did not execute. The selected terminal failure points to the
+actual producing entry; configured-primary routing remains separate context,
+never observed fallback provenance. Legacy rows may have no trace and remain
+readable.
 
 Report-only audits, pre-publication source assessment, post-PR reconciliation,
 and legacy reconciliation persist the same bounded diagnostic projection.

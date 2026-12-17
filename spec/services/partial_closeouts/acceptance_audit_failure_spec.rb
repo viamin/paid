@@ -65,9 +65,25 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
       "ordinal" => "1", "runner_id" => "1", "provider" => "codex", "model" => "primary",
       "outcome" => "timeout", "elapsed_ms" => "12", "allocated_ms" => "60000", "phase" => "unknown",
       "phase_elapsed_ms" => { "setup" => "3", "provider" => "9" }, "process_exit_code" => "137",
-      "termination_signal" => "9", "oom_killed" => "TrueClass", "memory_peak_bytes" => "123",
+      "termination_signal" => "9", "oom_killed" => "true", "memory_peak_bytes" => "123",
       "memory_limit_bytes" => "456", "diagnostic_status" => "collected"
     )
+  end
+
+  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-072
+  it "records a clean exit as not OOM-killed" do
+    run.update!(reconciliation: {
+      "acceptance_audit_failure" => {
+        "category" => "timeout", "attempt_trace" => {
+          "attempts" => [ { "ordinal" => 1, "outcome" => "timeout", "process_exit_code" => 1,
+            "oom_killed" => false, "diagnostic_status" => "available" } ]
+        }
+      }
+    })
+
+    attempt = described_class.diagnostic_for(run).dig("attempt_trace", "attempts", 0)
+
+    expect(attempt).to include("oom_killed" => "false", "process_exit_code" => "1", "diagnostic_status" => "available")
   end
 
   # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
