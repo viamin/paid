@@ -135,3 +135,19 @@
   *Tests:* `spec/services/containers/standalone_text_executor_spec.rb`,
   `spec/services/llm/request_spec.rb`,
   `spec/services/review_threads/followup_assessment_spec.rb`.
+
+- [x] **LLM-ROUTING-015** — Automatic coding-host defaults SHALL NOT impose
+  selected-only runner restrictions on lightweight issue analysis/enhancement.
+  Issue analysis default queue placement SHALL use the isolated text executor's
+  default backend; another backend SHALL NOT supply spare capacity for local
+  text execution. Enhancement SHALL resolve its runner before host selection
+  and SHALL retain ordinary containerized default and fallback placement.
+  Explicit runner restrictions SHALL remain strict. A report-only
+  acceptance audit SHALL budget inventory and verdict within the existing
+  300-second assessment ceiling, retaining bounded per-runner attempts and a
+  shared deadline. Safe failure diagnostics SHALL identify the failed stage.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`,
+  `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Containers::BackendScheduler`,
+  `Llm::AnalyzePartialCloseout`, `Activities::RunAcceptanceAuditActivity`.

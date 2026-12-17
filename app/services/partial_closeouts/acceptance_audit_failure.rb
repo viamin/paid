@@ -12,7 +12,7 @@ module PartialCloseouts
   class AcceptanceAuditFailure
     MAX_DIAGNOSTIC_VALUE_LENGTH = 120
     MAX_DIAGNOSTIC_FIELDS = 10
-    DIAGNOSTIC_KEYS = %w[category provider model configured_primary_provider configured_primary_model request_id attempt_id at].freeze
+    DIAGNOSTIC_KEYS = %w[category stage provider model configured_primary_provider configured_primary_model request_id attempt_id at].freeze
     ATTEMPT_TRACE_KEYS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason].freeze
     TRANSIENT_CATEGORIES = %w[transport_error timeout unsuccessful_response invalid_json invalid_assessment].freeze
     AUTHENTICATION_CATEGORIES = %w[authentication_unavailable].freeze

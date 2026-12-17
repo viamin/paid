@@ -37,12 +37,18 @@ default for API-key-authenticated runners. Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.
+Issue analysis uses the standalone text executor's shared default backend.
+Coding-run API defaults do not constrain its runner; remote hardware cannot
+supply spare capacity for an executor that runs locally. Enhancement remains a
+containerized coding run and uses ordinary default and fallback placement.
 
 When this setting is enabled, queue dispatch resolves an unbound coding runner
-before selecting a host and evaluating host-scoped admission. Execution controls
-still precede runner binding. Where fallback is allowed, preflight rerouting
-re-enters placement with the newly resolved runner; provider names do not
-determine authentication type.
+before selecting a host and evaluating host-scoped admission. Every goal
+resolves its runner in that step, so an unbound enhancement is placed on the
+API default when its resolved runner is API-key authenticated. Execution
+controls still precede runner binding. Where fallback is allowed, preflight
+rerouting re-enters placement with the newly resolved runner; provider names do
+not determine authentication type.
 Existing running ownership is unchanged, and compatibility, capacity, fallback,
 rate, spend and quota checks remain authoritative.
 
@@ -50,7 +56,8 @@ Runs using this API default snapshot the chosen runner as selected-only and the
 host as a stored preference with fallback disabled. This keeps subscription auth
 out of remote provisioning and prevents execution fallback to a subscription
 runner. Other runs retain their existing fallback policy. A known existing
-container stays on its recorded host without fallback.
+container stays on its recorded host without fallback. Lightweight goals are
+exempt from that snapshot and keep automatic runner and host fallback.
 
 ### Hardware concurrency and policy quotas
 
