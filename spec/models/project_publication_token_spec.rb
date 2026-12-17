@@ -16,6 +16,15 @@ RSpec.describe ProjectPublicationToken do
     expect(described_class.resolve(token.plaintext_token)).to eq(token)
   end
 
+  # @spec PROJECT-PUBLICATION-001
+  it "keeps the bearer secret out of persisted state and #inspect" do
+    token = described_class.create_for!(project:, created_by: creator, name: "Harness", scopes: %w[issues pull_requests])
+
+    expect(described_class.column_names).not_to include("plaintext_token", "token")
+    expect(described_class.find(token.id).plaintext_token).to be_nil
+    expect(token.inspect).not_to include(token.plaintext_token)
+  end
+
   # @spec PROJECT-PUBLICATION-002
   it "binds the snapshot to the project's publication target at issuance" do
     token = described_class.build_for(project:, created_by: creator, name: "Harness", scopes: [ "issues" ])

@@ -126,7 +126,6 @@ class ProjectPublicationToken < ApplicationRecord
 
   def scopes_are_supported
     return if scopes.blank?
-    return errors.add(:scopes, "must be an array") unless scopes.is_a?(Array)
 
     errors.add(:scopes, "must contain only publication scopes") unless scopes.all? { |scope| SCOPES.include?(scope) }
   end
