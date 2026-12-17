@@ -102,11 +102,6 @@ module PartialCloseouts
     # Unchanged intent retains every recorded obligation. Neither a newer
     # record nor the extraction capacity can silently retire part of its scope.
     # @spec PARTIAL-CLOSEOUT-066
-    def self.inventory_size_floor_for(issue)
-      recorded_scope_for(issue).size
-    end
-
-    # @spec PARTIAL-CLOSEOUT-066
     def self.recorded_scope_for(issue)
       intent_revision = intent_revision_for(issue)
       AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(:id).flat_map do |run|

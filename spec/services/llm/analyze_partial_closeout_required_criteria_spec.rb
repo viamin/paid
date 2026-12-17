@@ -82,6 +82,19 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "retains the omitted criterion in the persisted bounded scope diagnostic" do
+    keys = [ criterion, "Publish the containing release" ]
+    persisted_assessment(keys)
+    fields = service.send(:inventory_invalid_fields, "criteria" => [ criterion ])
+
+    diagnostic = PartialCloseouts::AcceptanceAuditFailure.safe_diagnostic(
+      "category" => "invalid_assessment", "invalid_fields" => fields)
+
+    scope = diagnostic.fetch("invalid_fields").find { |field| field["path"] == "criteria.recorded_scope" }
+    expect(scope.fetch("actual")).to include("Publish the containing release")
+  end
+
   it "accepts the exact required identity without deciding satisfaction" do
     expect(service.send(:valid_assessment?, response([ criterion ]))).to be(true)
   end
