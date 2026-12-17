@@ -49,7 +49,9 @@ cache_entry() {
 # A cached entry is trusted only after it executes on this OS and
 # architecture and reports the pinned version, so a stale or foreign entry
 # cannot bypass the pin even if a cache key collides. A rejected entry falls
-# through to the checksum-verified release download below.
+# through to the checksum-verified release download below. The caller runs
+# this in an if condition, where bash suspends set -e inside the function
+# body, so every fallible step returns its own failure.
 restore_cached_binary() {
   [ -n "${AST_GREP_CACHE_DIR}" ] || return 1
   local entry
@@ -58,15 +60,20 @@ restore_cached_binary() {
   if ! "${entry}" --version 2>/dev/null | grep -Eq "ast-grep ${AST_GREP_VERSION//./\\.}([^0-9]|\$)"; then
     return 1
   fi
-  install -m 0755 "${entry}" "${INSTALL_DIR}/ast-grep"
-  ln -sf "${INSTALL_DIR}/ast-grep" "${INSTALL_DIR}/sg"
+  install -m 0755 "${entry}" "${INSTALL_DIR}/ast-grep" || return 1
+  ln -sf "${INSTALL_DIR}/ast-grep" "${INSTALL_DIR}/sg" || return 1
   echo "Restored ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} from ${entry}"
 }
 
+# A cache write failure must not fail the install: the cache is an
+# optimization over the bounded download, and the binary is already in place.
 store_cached_binary() {
   [ -n "${AST_GREP_CACHE_DIR}" ] || return 0
-  mkdir -p "${AST_GREP_CACHE_DIR}"
-  install -m 0755 "${INSTALL_DIR}/ast-grep" "$(cache_entry)"
+  if ! mkdir -p "${AST_GREP_CACHE_DIR}" ||
+     ! install -m 0755 "${INSTALL_DIR}/ast-grep" "$(cache_entry)"; then
+    echo "Could not cache ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} in ${AST_GREP_CACHE_DIR}" >&2
+    return 0
+  fi
   echo "Cached ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} at $(cache_entry)"
 }
 

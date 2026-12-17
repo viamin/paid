@@ -101,6 +101,21 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-03
   end
 
   # @spec TEST-SUITE-031
+  it "falls back to the bounded release download when the cached entry cannot be installed" do
+    write_cache_entry(version: pinned_version)
+
+    output, _error, status = run_installer(
+      { "CURL_MODE" => "failed" },
+      install_dir: directory.join("missing-install-dir")
+    )
+
+    expect(status.exitstatus).to eq(22)
+    expect(output).not_to include("Restored ast-grep")
+    expect(directory.join("curl-arguments.json")).to exist
+    expect(directory.join("missing-install-dir/ast-grep")).not_to exist
+  end
+
+  # @spec TEST-SUITE-031
   it "rejects a wrong-version cache entry and falls back to the bounded release download" do
     write_cache_entry(version: "0.44.0")
 
@@ -186,6 +201,24 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-03
       expect(second_install_dir.join("ast-grep")).to be_executable
       expect(second_install_dir.join("sg").readlink).to eq(second_install_dir.join("ast-grep"))
     end
+
+    # @spec TEST-SUITE-031
+    it "keeps the installed binary when the cache entry cannot be stored" do
+      install_dir.mkpath
+      unwritable_cache = directory.join("cache-file")
+      unwritable_cache.write("not a directory")
+
+      output, error, status = run_installer(
+        { "CURL_MODE" => "serve", "RELEASE_ARCHIVE" => release_archive.to_s },
+        installer: patched_installer, cache_directory: unwritable_cache
+      )
+
+      expect(status).to be_success
+      expect(output).not_to include("Cached ast-grep")
+      expect(error).to include("Could not cache ast-grep #{pinned_version}")
+      expect(install_dir.join("ast-grep")).to be_executable
+      expect(install_dir.join("sg")).to be_symlink
+    end
   end
 
   def pinned_cache_entry
@@ -258,12 +291,13 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-03
     JSON.parse(directory.join("curl-arguments.json").read)
   end
 
-  def run_installer(settings, installer: nil, install_dir: nil)
+  def run_installer(settings, installer: nil, install_dir: nil, cache_directory: nil)
     installer ||= Rails.root.join("bin/install-ast-grep")
     install_dir ||= directory.join("installed")
+    cache_directory ||= cache_dir
     environment = settings.merge("PATH" => "#{directory}/bin:#{ENV.fetch("PATH")}",
       "INSTALL_DIR" => install_dir.to_s,
-      "AST_GREP_CACHE_DIR" => cache_dir.to_s,
+      "AST_GREP_CACHE_DIR" => cache_directory.to_s,
       "CURL_ARGUMENTS" => directory.join("curl-arguments.json").to_s)
     Open3.popen3(environment, "bash", installer.to_s, pgroup: true) do |input, output, error, waiter|
       input.close

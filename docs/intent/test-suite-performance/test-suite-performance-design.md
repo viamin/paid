@@ -106,10 +106,12 @@ the pinned version. A hit installs the binary with the same `sg` symlink and
 performs no network transfer. A miss, wrong-version entry, or non-executable
 entry falls through to the unchanged bounded, checksum-verified release
 download, and only a successful download writes the cache entry, so a failed
-installer never becomes a cached result. A cache-service failure fails the
-restore step alone and leaves the bounded fresh install in force; the cache is
-an optimization over the supervised install, never a bypass of its pin,
-checksum, transfer, retry, or process-group contract.
+installer never becomes a cached result. An entry that cannot be installed is a
+miss as well: the installer reports the failure and falls through to the
+bounded download instead of claiming a restore. A cache-service or cache-write
+failure fails the restore step alone and leaves the bounded fresh install in
+force; the cache is an optimization over the supervised install, never a
+bypass of its pin, checksum, transfer, retry, or process-group contract.
 
 ## Platform-dropped shard recovery
 
