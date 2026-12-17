@@ -98,3 +98,5 @@ prefix: TEST-SUITE
   Recovery and failed outcomes SHALL remain explicit. Unavailable or malformed
   timings SHALL remain unavailable and SHALL NOT affect test/merge authority or
   be represented as zero cost or proven savings.
+
+- [x] **TEST-SUITE-063** — When a test shard or dropped-shard recovery installs ast-grep, CI SHALL first restore a binary cache keyed by the installer file's own pin plus operating system and architecture, accept a cached entry only when it is executable and reports the installer's pinned version, and install it with the existing `sg` symlink without any release download; a missing, wrong-version, non-executable, or uninstallable entry SHALL fall back to the existing bounded, checksum-verified, process-group supervised release download, and only that download's success SHALL store the cache entry. A cache-service or cache-write failure SHALL leave the bounded fresh install in force, and a pin change SHALL invalidate the cache key and entry validation rather than silently bypassing the required new version.
