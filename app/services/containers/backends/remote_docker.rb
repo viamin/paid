@@ -141,8 +141,9 @@ module Containers
         Docker::Volume.get(name, connection)
       end
 
+      # @spec CONTAINER-RUNTIME-091
       def delete_volume(volume, **options)
-        volume.remove(**options)
+        volume.remove(options, connection)
       end
 
       private

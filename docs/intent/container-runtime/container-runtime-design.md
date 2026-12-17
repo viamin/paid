@@ -246,6 +246,19 @@ that rule: before a real container records ownership, per-host admission and
 workspace-volume cleanup both route by the planned host metadata instead of
 charging blank rows to the local backend.
 
+Remote volume deletion explicitly uses the owning backend connection; a Docker
+volume handle alone does not select the deletion daemon. A missing volume on
+another daemon is not evidence of cleanup. Workspace janitors preserve queued,
+running, paused, rate-limited and recovery-waiting owners, plus unexpired
+diagnostic retention. Recorded host ownership takes precedence over planned
+placement; unknown ownership remains protected for unfinished work. Before
+deleting a terminal run's volume, the janitor locks and rereads its owner and
+holds that lock through deletion so a concurrent resume cannot lose its
+workspace. The per-run janitor applies the same lifecycle guard. Cleanup uses
+the existing workspace strategy to distinguish the persisted `/workspace`
+container mount from host bind mounts. Mounted volumes retain Docker's in-use
+protection.
+
 Cancellation first asks Temporal to stop the workflow and then tears down its
 execution environment. Because teardown clears persisted execution references
 without taking over the lifecycle transition, `AgentRuns::Cancel` reloads the
