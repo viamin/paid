@@ -231,5 +231,19 @@ RSpec.describe "Staged closeout adoption API" do
       expect(response).to have_http_status(:forbidden)
       expect(old_mappings.map { |mapping| mapping.reload.status }).to eq(%w[approved approved])
     end
+
+    it "supports the same atomic review through the signed-in operator endpoint" do
+      sign_in owner
+
+      expect {
+        post "/projects/#{project.id}/staged_closeout_adoption/mappings",
+          params: { issue_id: batch_issue.id, mappings: batch_entries }, as: :json
+      }.not_to change(AgentRun, :count)
+
+      expect(response).to have_http_status(:created), response.body
+      expect(response.parsed_body.fetch("mappings").map { |mapping| mapping.fetch("criterion_key") })
+        .to match_array(batch_criteria)
+      expect(old_mappings.map { |mapping| mapping.reload.status }).to eq(%w[superseded superseded])
+    end
   end
 end
