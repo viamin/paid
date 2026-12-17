@@ -44,6 +44,10 @@ module StagedCloseoutAdoption
       new(project:, issue:).eligible_for(mapping, observed_merge:, observed_target:, target_observation:)
     end
 
+    def self.eligible_scope_for(mapping:, project:, issue:, observed_merge: false, observed_target: nil)
+      new(project:, issue:).eligible_scope_for(mapping, observed_merge:, observed_target:)
+    end
+
     def initialize(project:, actor: nil, issue: nil, attributes: {})
       @project = project
       @actor = actor
@@ -88,6 +92,23 @@ module StagedCloseoutAdoption
     # the reason remains inspectable on operator surfaces.
     # @spec STAGED-CLOSEOUT-ADOPTION-004 STAGED-CLOSEOUT-ADOPTION-007 STAGED-CLOSEOUT-ADOPTION-016
     def eligible_for(mapping, observed_merge: false, observed_target: nil, target_observation: UNOBSERVED_TARGET)
+      scope = eligible_scope_for(mapping, observed_merge:, observed_target:)
+      return scope unless scope.eligible?
+
+      if mapping.execution_path == "hosted_ci" && target_observation.is_a?(TargetObservation) && !observation_fresh?(target_observation)
+        return Result.new(mapping, "hosted_target_observation_expired")
+      end
+      return Result.new(mapping, "target_changed_or_unavailable") unless target_matches?(mapping, target_observation:)
+
+      Result.new(mapping, nil)
+    rescue Error => error
+      Result.new(mapping, error.message)
+    end
+
+    # Local authority only; this result never substitutes for target validation
+    # when admitting or claiming a generation.
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002
+    def eligible_scope_for(mapping, observed_merge: false, observed_target: nil)
       return Result.new(mapping, "mapping_scope_mismatch") unless mapping.project_id == project.id &&
         mapping.account_id == project.account_id && issue&.project_id == project.id && mapping.issue_id == issue.id &&
         mapping.staged_closeout_enrollment_id == enrollment.id
@@ -109,11 +130,6 @@ module StagedCloseoutAdoption
       return Result.new(mapping, "phase_policy_disabled") unless Automation::EffectivePolicy.call(
         project:, phase: mapping.phase, work_item: issue, trigger: :automatic
       ).permitted?
-      if mapping.execution_path == "hosted_ci" && target_observation.is_a?(TargetObservation) && !observation_fresh?(target_observation)
-        return Result.new(mapping, "hosted_target_observation_expired")
-      end
-      return Result.new(mapping, "target_changed_or_unavailable") unless target_matches?(mapping, target_observation:)
-
       Result.new(mapping, nil)
     rescue Error => error
       Result.new(mapping, error.message)
