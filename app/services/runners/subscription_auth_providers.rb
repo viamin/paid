@@ -265,14 +265,7 @@ module Runners
       end
 
       def refresh(provisioner:)
-        # `refresh_claude_subscription_credential!` delegates to
-        # `refresh_claude_credentials_if_near_expiry!` which never returns
-        # literal `true`: it returns `nil` on early-exit paths and an
-        # `AuthAttemptRecorder::Result` when a refresh runs. Coerce to a
-        # boolean so the contract (and keep-warm telemetry) reflects whether a
-        # refresh attempt actually executed, matching the previous `!!refreshed`
-        # inline coercion.
-        performed = !!provisioner.refresh_claude_subscription_credential!
+        performed = provisioner.refresh_claude_subscription_credential! == true
         Result.new(
           supported: true,
           performed: performed,

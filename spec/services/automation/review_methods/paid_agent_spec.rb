@@ -87,6 +87,16 @@ RSpec.describe Automation::ReviewMethods::PaidAgent do
   end
 
   describe "#decision" do
+    it "preserves a serialized CI recovery claim from the scan trigger" do # @spec CONTAINER-RUNTIME-081
+      context = Reviews::CurrentHeadCiRecovery.context(
+        checks: [ { id: 123, head_sha: "a" * 40, status: "completed", conclusion: "success" } ], head_sha: "a" * 40
+      )
+      triggers = JSON.parse(JSON.generate([ { type: "paid_agent_review_pending", ci_validation_context: context } ]))
+      plugin = build_plugin(config: build_config(paid_agent: { "enabled" => true }), triggers:)
+
+      expect(plugin.decision.to_h.fetch(:ci_validation_context).deep_stringify_keys).to eq(context)
+    end
+
     it "queues a review run when the pending trigger has no active_run" do
       plugin = build_plugin(
         config: build_config(paid_agent: { "enabled" => true }),

@@ -349,6 +349,9 @@ module Automation
       # Omit evidence for unrelated work so historical workflow inputs stay unchanged.
       # @spec AUTO-MERGE-012
       def focus_evidence_for(signals)
+        approval = signals.trigger("tdd_tests_approved") # @spec TDD-PR-009
+        return approval[:evidence] if approval
+
         technical = signals.trigger("technical_merge_blocker")
         return technical[:evidence] if technical
 

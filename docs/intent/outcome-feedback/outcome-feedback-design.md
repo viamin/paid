@@ -65,6 +65,29 @@ revision and assessment/verdict/run links are retained exactly or explicitly
 unknown. An external/manual test may be linked to a criterion without
 representing a thumbs-up as recorder-owned evidence that the test executed.
 
+History is immutable while its owning project/account exists. Normal project
+or account teardown removes that scope's feedback and history through database
+cascades, without relaxing direct history update/delete or individual feedback
+removal. Account teardown destroys projects before feedback authors; deleting
+an author alone remains restricted. No general history-purge switch is added.
+
+Allocate each author's target generation from retained feedback, including
+withdrawn rows, under the author's persistence lock. Identical concurrent
+submissions reuse one active generation; distinct concurrent votes serialize
+into successive generations. Withdrawal history snapshots the vote and
+revision being withdrawn, rather than its replacement.
+Criterion identity retains the separate key and revision fields; delimiter
+characters in either field must not collapse two targets into one. Its internal
+lookup key serializes the feature ID, criterion key, and revision as a JSON tuple.
+The generated migration's rollback removes its history function as well as its
+tables, so the migration can be applied again without orphan definitions.
+
+The recording service validates optional text, criterion and revision values as
+strings before constructing identity or comparing retries. Request-schema
+validation is advisory outside tests; relying on later database string casts
+would let lookup identities disagree with stored values or turn retries into
+new generations. Invalid input is rejected before any feedback/history write.
+
 Reuse existing quality collectors and reports where their evidence semantics
 fit. Existing approval/amendment-based delivery telemetry keeps its original
 definition and population; outcome feedback is a separately labeled signal.
@@ -111,3 +134,18 @@ identity shape, and state. `agent_harness` performs only bounded semantic
 matching and attribution. Scoring consumers and weights require a later,
 versioned decision; the first release keeps separate evidence classes without
 numeric weighting.
+
+### Database reference integrity
+
+Account RLS is a row-visibility boundary, not proof that referenced rows share
+that account or project. Composite foreign keys bind feedback to its project,
+author and optional feature, and history to its feedback/project and actor.
+A feature intent derives its account through its project; the feature/project
+key and project/account key therefore enforce that scope together.
+The parent key includes its scope, so moving a bound parent cannot silently
+reassign persisted feedback to a different scope. Ordinary single-column
+foreign keys continue owning cascade, restriction and optional-target nulling.
+The scope constraints check at transaction completion so those existing delete
+actions can settle before validation. Non-superuser, non-bypass-RLS SQL tests
+exercise invalid references and valid controls. Native migration validation
+rejects pre-existing malformed rows without rewriting them.

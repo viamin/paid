@@ -50,6 +50,16 @@ same run queued with an inspectable reason; a bounded periodic sweep redelivers
 queued validations without creating a new attempt. Every claim rechecks human
 authorization and existing performance-pause policy. Execution remains pinned
 to the admitted host and fails closed if that host becomes incompatible.
+Capacity recovery preserves this same native identity. The ordinary active-run
+issue and PR indexes intentionally exclude `closeout_verification`; therefore
+stale recovery compares a native closeout sibling only by its reviewed mapping,
+criterion, source/target, recipe version and digest, and generation. A distinct
+criterion for the same issue or PR is not a successor. A same-identity active
+delivery remains a genuine duplicate and receives an actionable disposition;
+recovery does not invent dispatch, execution, cleanup, or result provenance.
+If the parked native row retains started, provisioning, dispatch, workflow, or
+resource ownership, recovery leaves it parked for reconciliation rather than
+clearing metadata or claiming that cleanup occurred.
 An authorized project operator may also queue a reviewed non-performance check
 for an explicit immutable revision and project issue, without an implementation
 run. This admission records project-revision provenance and the operator's
@@ -255,6 +265,23 @@ An enqueue refusal records no accepted-request event. If the job was accepted
 but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
+
+Before accepting an operator request into the queue, the same boundary exposes
+the current, non-mutating recovery admission disposition. It refuses a request
+when the original run is no longer waiting, a current claim owns the recovery,
+the operator's finite allowance is exhausted, or the current policy, trust,
+pause, or cost guard denies it. The disposition is evaluated without the cost
+guard's period rollover and threshold-alert housekeeping, so inspecting or
+requesting recovery never consumes the budget warning that the claim boundary
+still reports. This inspection neither consumes a claim nor proves that a later
+worker executed: the job repeats the locked admission check because policy and
+ownership may change after enqueue. A request accepted into GoodJob is
+therefore explicitly a queued request, not an admitted or started recovery. A
+refused request records its reason as the original run's stop reason, so the
+run and a repeated request against the unchanged blocker report the same
+actionable disposition without creating coding work or queuing another
+unadmittable recovery. A run that stopped waiting or whose claim owns the
+recovery keeps its own disposition.
 
 Closeout assessment uses the run's effective configured runner through
 `Llm::Request` and `agent_harness`, with its tier model resolved through

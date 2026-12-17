@@ -63,7 +63,8 @@
 
 - [x] **TOOLCHAIN-PIN-020** — When a newer PostgreSQL patch release exists
   within the pinned major version, `bin/update` SHALL update the server image
-  pin in every Compose file and workflow service block that carries it.
+  pin in every Compose file and workflow service block that carries it,
+  preserving each image reference's registry prefix.
   *Tests:* `spec/config/toolchain_pins_spec.rb`,
   `spec/lib/upstream_registries_spec.rb`.
   *Code:* `bin/update`, `scripts/lib/toolchain_pins.rb`.
@@ -144,6 +145,14 @@
   an unguarded duplicate `apt-get update` or an unbounded package download.
   *Tests:* `spec/config/system_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`.
+
+- [x] **TOOLCHAIN-PIN-036** — When required CI and system-test jobs start
+  PostgreSQL or Qdrant services, they SHALL pull the pinned images through
+  Google's public Docker Hub cache. An unavailable image SHALL remain a failed
+  setup prerequisite and SHALL NOT establish a passing test result.
+  *Tests:* `spec/config/ci_workflow_file_spec.rb`,
+  `spec/config/system_workflow_file_spec.rb`.
+  *Code:* `.github/workflows/ci.yml`, `.github/workflows/system_tests.yml`.
 
 ## Contract-Owned Agent CLI Versions
 

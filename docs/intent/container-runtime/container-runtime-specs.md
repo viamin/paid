@@ -9,8 +9,9 @@
   SHALL remain enforced, and existing running ownership SHALL NOT change.
   Runs using the API default SHALL snapshot selected-runner-only execution and
   disable host fallback; explicit or stored preferred selections SHALL retain
-  their existing runner policy and preflight rerouting. Existing container
-  ownership SHALL remain pinned.
+  their existing runner policy and preflight rerouting, and the lightweight
+  goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
+  Existing container ownership SHALL remain pinned.
   *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
   `ProcessRunQueueJob`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,
@@ -20,6 +21,22 @@
 > Testable claims for the shipped container execution, routing, service, and
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
+
+- [x] **CONTAINER-RUNTIME-088** — When provisioning a new ordinary agent container,
+  Paid SHALL default Bundler dependencies and Cargo registry/cache state beneath the
+  configured disk-backed workspace in a Git-excluded directory, rather than the
+  bounded `/tmp` tmpfs. The directory SHALL remain run-scoped and retain existing
+  workspace cleanup and isolation. Prepared review images SHALL retain their
+  verified Bundler path. The environment override SHALL work with existing agent
+  images and custom workspace mounts without an additional Codex writable path.
+  Maintenance and layered-verification audit runs SHALL default writable dependency
+  state to container-temporary storage outside their sealed checkout. Execution
+  in an existing ordinary container SHALL retain its configured dependency paths
+  so reconnecting or claiming a warm container does not discard installed gems
+  or Cargo state. Explicit command environment overrides SHALL retain precedence.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
 
 - [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
   for a repository revision whose frozen dependencies require Temporal's native
@@ -1227,11 +1244,33 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
   host aliases, planned-host reservations, and conservative legacy-local rows.
-  Unresolved placement SHALL use a known default or fail closed.
-  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
-  *Code:* `Capacity::RunAdmission`, `AgentRun`.
+  Unresolved placement SHALL use a known default or fail closed. Fresh execution-runner
+  provisioning SHALL retain the admitted host as planned placement, route the
+  actual backend through it, and retain unrelated run metadata. Resource ownership
+  SHALL be recorded only after successful creation or pool claim. Fresh workflow
+  child records SHALL retain the planned host before provisioning, and creation
+  retries SHALL preserve existing resource ownership. A fresh child SHALL
+  validate its inherited planned host against its actual resolved runner's native
+  subscription-auth eligibility before inserting the run. Incompatible placement
+  SHALL fail closed rather than route credentials to a different host or silently
+  change the admitted host. API-only planning SHALL not require credential mounts
+  for a CLI runner it does not execute.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`,
+  `spec/models/agent_run_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
+  `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
+  `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
+  *Code:* `Capacity::RunAdmission`, `Containers::ResolveHostForRun`, `AgentRun`,
+  `Activities::CreateAgentRunActivity`, `Workflows::AgentExecutionWorkflow`,
+  `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,
+  `Workflows::ParallelAgentExecutionWorkflow`.
 
-- [ ] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
+- [x] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
   SHALL still enforce tenant owner quotas, account create-PR quotas, deployment
   ceilings, resource budgets, spend limits, and rate limits in their existing
   cross-host scopes, with separate host and policy evidence in admission results.
@@ -1244,8 +1283,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   scope-wide policy exclusions, and atomic host reservations. Settings and
   queue explanations SHALL identify the scope of the binding limit.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
-  `spec/requests/user_settings_spec.rb`.
-  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`, `UserSettingsController`.
+  `spec/requests/user_settings_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/detect_labels_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`,
+  `UserSettingsController`, `Automation::LabelPolicy`,
+  `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`.
 
 - [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
   image digest after a commit-response timeout, reconciliation MAY recognize the
@@ -1322,7 +1367,18 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   review at an unchanged head SHALL NOT cause an automatic retry loop, grant clean
   review credit or satisfy missing merge validation. Actual unposted execution
   failures SHALL retain bounded provider retries. A newly compatible unattempted
-  image or changed head MAY permit normal recovery within existing budgets.
+  image, a changed head, or newly usable authenticated CI validation for that
+  exact head MAY permit normal recovery within existing budgets. CI recovery SHALL
+  bind its durable claim to the current head and exact successful check/workflow
+  attempt context, and SHALL not treat stale, incomplete, failed or unavailable
+  CI as passing evidence. A changed CI context authorizes only a review attempt;
+  it SHALL NOT grant clean-review credit, merge permission, an allowance, or a
+  counter reset.
+  Queue admission SHALL validate the CI context shape and fingerprint against the
+  locked issue's project, PR identity and current scanned head before claiming it;
+  stale or malformed contexts SHALL NOT create a run. Queue admission SHALL
+  recheck the durable claim under its existing admission
+  lock before creating a run, including when the earlier review is terminal.
   Attempt and retry identity SHALL use the recorded checkout head, then legacy
   pre-run head, then admitted head when checkout provenance is absent. A merge-base
   SHALL NOT establish the reviewed head or override later checkout provenance.

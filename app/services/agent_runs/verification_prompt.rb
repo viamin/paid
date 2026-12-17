@@ -9,6 +9,7 @@ module AgentRuns
     RESULT_PATH = "tmp/paid-agent-verification.json".freeze
     APP_LOG_PATH = "tmp/paid-agent-verification-app.log".freeze
     APP_PID_PATH = "tmp/paid-agent-verification-app.pid".freeze
+    TRANSIENT_PATHS = [ RESULT_PATH, APP_LOG_PATH, APP_PID_PATH ].freeze
     JOURNEY_GUIDE_PATH = ".paid/journeys.md".freeze
 
     Section = Data.define(:content, :fallback_result)
@@ -69,6 +70,7 @@ module AgentRuns
 
         ```json
         {
+          "agent_run_id": #{@agent_run.id.to_json},
           "status": "passed",
           "summary": "Short verification summary",
           "acceptance_criteria": [{
@@ -146,6 +148,7 @@ module AgentRuns
 
         ```json
         {
+          "agent_run_id": #{@agent_run.id.to_json},
           "status": "passed",
           "summary": "Short verification summary",
           "app_url": "#{runtime_plan.base_url}",

@@ -851,6 +851,20 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       end
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "carries selected placement into child creation and provisioning" do
+      stub_review_activities
+
+      workflow.execute(input.merge(container_host: "remote"))
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CreateAgentRunActivity, hash_including(container_host: "remote"), timeout: 30
+      )
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::ProvisionContainerActivity, hash_including(container_host: "remote"), any_args
+      )
+    end
+
     it "runs CompleteReviewGoalActivity after a successful agent run" do
       stub_review_activities
 
@@ -1829,6 +1843,19 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
           timeout: 30)
     end
 
+    it "queues one refactor follow-up after a no-change test_fixing run" do # @spec TEMPORAL-ORCHESTRATION-019
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          hash_including(tdd_phase: "refactor", runner_id: 7), timeout: 30).once
+    end
+
     it "does not queue a refactor follow-up when the run returned the PR to test review" do
       stub_tdd_existing_pr_followup(
         tdd_phase: "test_fixing",
@@ -1851,10 +1878,28 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
     end
 
     it "does not queue a refactor follow-up for a no-change test_fixing run that returned to test review" do
-      stub_no_changes_followup
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
       allow(workflow).to receive(:run_activity)
         .with(Activities::MarkAgentRunCompleteActivity, any_args)
         .and_return({ agent_run_id: 42, skipped: false, cancelled: false, tdd_returned_to_test_review: true })
+
+      workflow.execute(input)
+
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity, anything, timeout: 30)
+    end
+
+    it "does not queue a refactor follow-up when a no-change test_fixing run was cancelled" do # @spec TEMPORAL-ORCHESTRATION-019
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::MarkAgentRunCompleteActivity, any_args)
+        .and_return({ agent_run_id: 42, skipped: true, cancelled: true })
 
       workflow.execute(input)
 
