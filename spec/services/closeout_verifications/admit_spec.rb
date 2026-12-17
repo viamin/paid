@@ -236,8 +236,139 @@ RSpec.describe CloseoutVerifications::Admit do
           head_sha: "b" * 40, status: "completed", conclusion: "success" } ])
     end
 
-    def approve_hosted_mapping
-      approve_mapping(execution_path: "hosted_ci", target_key: ".github/workflows/ci.yml")
+    def approve_hosted_mapping(**overrides)
+      approve_mapping(execution_path: "hosted_ci", target_key: ".github/workflows/ci.yml", **overrides)
+    end
+
+    def complete_hosted_verification(run, mapping)
+      observed_at = Time.current
+      source_pr.update!(merged_commit_sha: merge_sha)
+      payload = {
+        "kind" => "hosted_ci", "environment" => "github_actions", "provider_outcome" => "success",
+        "coverage_outcome" => "complete",
+        "workflow" => { "repository" => project.full_name, "path" => mapping.target_key, "workflow_id" => 123,
+          "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "profile" => "paid_rspec_full_v1" },
+        "summary" => { "scope" => "full", "shard_count" => 5, "example_count" => 12,
+          "passed_example_count" => 12, "pending_count" => 0, "failed_example_count" => 0,
+          "errors_outside_of_examples_count" => 0, "report_coverage_complete" => true,
+          "execution_authority_verified" => true, "coverage_indices" => [ 0, 1, 2, 3, 4 ],
+          "full_rspec_execution_complete" => true, "context" => { "event_name" => "pull_request",
+            "run_id" => "51", "attempt" => "2", "candidate_sha" => "c" * 40, "pr_head_sha" => "b" * 40,
+            "base_sha" => "d" * 40, "policy_sha" => "d" * 40, "base_ref" => "main", "pr_number" => "42" } },
+        "jobs" => CloseoutVerifications::CollectHostedCi::JOB_STEPS.keys.each_with_index.map do |name, index|
+          { "id" => 100 + index, "name" => name, "status" => "completed", "conclusion" => "success" }
+        end,
+        "artifacts" => CloseoutVerifications::CollectHostedCi::ARTIFACT_NAMES.each_with_index.map do |name, index|
+          { "id" => 200 + index, "name" => name, "digest" => "sha256:#{'d' * 64}", "size_in_bytes" => 100 }
+        end
+      }
+      run.update!(status: "completed", completed_at: observed_at, verification_result: { "closeout_verification" => {
+        "source_issue_id" => source_issue.id, "criterion" => mapping.criterion_key,
+        "source_pr_number" => source_pr.github_number, "merged_commit_sha" => merge_sha,
+        "recipe_version" => mapping.target_version, "recipe_digest" => mapping.target_digest,
+        "mapping_id" => mapping.id, "generation" => 0, "outcome" => "passed",
+        "hosted_ci" => payload, "hosted_observed_at" => observed_at.utc.iso8601(6),
+        "environment" => { "mapping_environment_class" => "github_actions" }
+      } })
+    end
+
+    [ [ "queued", "already_admitted" ], [ "running", "already_admitted" ],
+      [ "failed", "retry_exhausted" ], [ "cancelled", "retry_cancelled" ] ].each do |status, reason|
+      # @spec HOSTED-CI-EVIDENCE-002
+      it "avoids hosted provider resolution for an existing #{status} identity" do
+        approve_hosted_mapping
+        run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+        run.update!(status:, completed_at: %w[failed cancelled].include?(status) ? 2.minutes.ago : nil)
+        %i[default_branch_head workflow_definition pull_request_ci_context full_verification_runs].each do |method|
+          expect(client).not_to receive(method)
+        end
+        ActiveJob::Base.queue_adapter.enqueued_jobs.clear
+
+        outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+        expect(outcome).to have_attributes(runs: [], reason:)
+        expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count).to eq(1)
+        expect(run.reload.status).to eq(status)
+        expect(ActiveJob::Base.queue_adapter.enqueued_jobs.count { |job| job[:job] == ProcessRunQueueJob })
+          .to eq(status == "queued" ? 1 : 0)
+      end
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "does not resolve a hosted target while its reviewed retry is in backoff" do
+      approve_hosted_mapping(retry_policy: { "max_attempts" => 2 })
+      run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+      run.update!(status: "failed", completed_at: Time.current)
+      %i[default_branch_head workflow_definition pull_request_ci_context full_verification_runs].each do |method|
+        expect(client).not_to receive(method)
+      end
+
+      expect(described_class.call(source_pr:, merge_commit_sha: merge_sha))
+        .to have_attributes(runs: [], reason: "retry_backoff")
+      expect(run.reload.closeout_verification_generation).to eq(0)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-007
+    it "keeps a current completed hosted result without re-resolving provider authority" do
+      mapping = approve_hosted_mapping(retry_policy: { "max_attempts" => 2 })
+      run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+      complete_hosted_verification(run, mapping)
+      expect(CloseoutVerifications::Evidence.current_for_run?(run)).to be(true)
+      %i[default_branch_head workflow_definition pull_request_ci_context full_verification_runs].each do |method|
+        expect(client).not_to receive(method)
+      end
+
+      expect(described_class.call(source_pr:, merge_commit_sha: merge_sha))
+        .to have_attributes(runs: [], reason: "already_current_result")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002
+    it "freshly validates the target before an available reviewed retry generation" do
+      approve_hosted_mapping(retry_policy: { "max_attempts" => 2 })
+      prior = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+      prior.update!(status: "failed", completed_at: 2.minutes.ago)
+      expect(client).to receive(:default_branch_head).and_return(branch: "main", sha: "d" * 40, repository_id: 17)
+      expect(client).to receive(:workflow_definition).and_return(
+        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "d" * 40)
+
+      admitted = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+
+      expect(admitted.closeout_verification_generation).to eq(1)
+      expect(prior.reload).to have_attributes(status: "failed", closeout_verification_generation: 0)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002
+    it "refuses changed provider authority instead of spending an available retry generation" do
+      approve_hosted_mapping(retry_policy: { "max_attempts" => 2 })
+      prior = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+      prior.update!(status: "failed", completed_at: 2.minutes.ago)
+      allow(client).to receive(:workflow_definition).and_return(
+        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "f" * 40, source_sha: "d" * 40)
+      expect(client).not_to receive(:pull_request_ci_context)
+      expect(client).not_to receive(:full_verification_runs)
+
+      expect(described_class.call(source_pr:, merge_commit_sha: merge_sha))
+        .to have_attributes(runs: [], reason: "target_changed_or_unavailable")
+      expect(AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count).to eq(1)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002
+    it "reconciles an eligible sibling without resolving an exhausted hosted mapping" do
+      payload = assessment_run.reconciliation.fetch("assessment")
+      payload["criteria"] << { "criterion" => "Second merged check", "state" => "unmet" }
+      assessment_run.update!(reconciliation: { "assessment" => payload })
+      exhausted = approve_hosted_mapping
+      sibling = approve_hosted_mapping(criterion_key: "Second merged check")
+      prior = described_class.call(source_pr:, merge_commit_sha: merge_sha, mapping_ids: [ exhausted.id ]).runs.fetch(0)
+      prior.update!(status: "failed", completed_at: 2.minutes.ago)
+      expect(client).to receive(:default_branch_head).once.and_return(branch: "main", sha: "d" * 40, repository_id: 17)
+      expect(client).to receive(:workflow_definition).once.and_return(
+        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "d" * 40)
+
+      outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+      expect(outcome.runs.map(&:closeout_mapping_id)).to eq([ sibling.id ])
+      expect(prior.reload.closeout_verification_generation).to eq(0)
     end
 
     # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-003
