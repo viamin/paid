@@ -119,6 +119,7 @@ RSpec.describe CloseoutVerifications::Evidence do
       receipt = run.verification_result.fetch("closeout_verification").merge(
         "environment" => { "mapping_environment_class" => mapping.environment_class },
         "technical_evidence" => { "checkout" => source_pr.merged_commit_sha,
+                                  "tool_identity" => [], "tool_endpoints" => [], "tool_sidecars" => [],
                                   "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
                                   "cleanup" => { "completed" => true } })
       receipt["immutable_inputs"] = {
@@ -260,6 +261,39 @@ RSpec.describe CloseoutVerifications::Evidence do
       run = version_receipt(approve_version_mapping)
       receipt = run.verification_result.fetch("closeout_verification").deep_dup
       receipt.fetch("technical_evidence")["services"] = { "container_ids" => { "database" => "fixture-container" } }
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    def declared_empty_tools_receipt(run)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence").merge!("tool_identity" => [], "tool_endpoints" => {}, "tool_sidecars" => {})
+      receipt
+    end
+
+    it "accepts explicitly recorded empty tool collections" do
+      run = version_receipt(approve_version_mapping)
+      store_version_receipt(run, declared_empty_tools_receipt(run))
+
+      expect(aged_record).to include("current" => true, "expires_at" => nil)
+    end
+
+    it "does not infer absent tools from a missing tool collection" do
+      run = version_receipt(approve_version_mapping)
+      receipt = declared_empty_tools_receipt(run)
+      receipt.fetch("technical_evidence").delete("tool_sidecars")
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "keeps an unrecorded declared tool unavailable even when no endpoints were recorded" do
+      run = version_receipt(approve_version_mapping)
+      receipt = declared_empty_tools_receipt(run)
+      receipt.fetch("technical_evidence")["tool_identity"] = [ { "name" => "unrecorded", "image" => "fixture:latest" } ]
       store_version_receipt(run, receipt)
 
       expect(aged_record).to include("current" => false,
