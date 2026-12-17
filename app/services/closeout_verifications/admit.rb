@@ -78,6 +78,12 @@ module CloseoutVerifications
       retry_state = RetryPolicy.for(mapping:, run: existing)
       return false if retry_state.generation
 
+      scope = StagedCloseoutAdoption::Mappings.eligible_scope_for(mapping:, project:, issue: source_issue, observed_merge: true)
+      unless scope.eligible?
+        @existing_reason = scope.reason
+        return true
+      end
+
       ProcessRunQueueJob.perform_later if existing&.status == "queued"
       @existing_reason = retry_reason(retry_state)
       true
