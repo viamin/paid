@@ -359,4 +359,12 @@ RSpec.describe CloseoutVerifications::CollectHostedCi, :no_db do
     expect(result.evidence.fetch("summary")).to eq({})
     expect(result.evidence.fetch("historical_summary")).not_to be_empty
   end
+
+  # @spec HOSTED-CI-EVIDENCE-004 HOSTED-CI-EVIDENCE-006
+  it "does not start another provider read after collection times out" do
+    expect(client).to receive(:actions_run).once.and_return(run)
+    allow(client).to receive(:workflow_artifact_archive).and_raise(Timeout::Error)
+
+    expect(collect.outcome).to eq("unavailable")
+  end
 end

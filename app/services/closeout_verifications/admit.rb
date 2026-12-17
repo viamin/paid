@@ -1,9 +1,12 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 module CloseoutVerifications
   # Admits immutable merge-bound verification work for the main scheduler.
   # @spec STAGED-CLOSEOUT-ADOPTION-009 STAGED-CLOSEOUT-ADOPTION-010
   class Admit
+    HOSTED_DISCOVERY_TIMEOUT = 30
     IDENTITY_INDEX = "index_agent_runs_closeout_verification_attempt_identity".freeze
 
     Outcome = Data.define(:runs, :reason) do
@@ -88,11 +91,63 @@ module CloseoutVerifications
         return
       end
 
+      if mapping.execution_path == "hosted_ci"
+        @hosted_targets ||= {}
+        @hosted_targets[mapping.id] = discover_hosted_target(mapping)
+        return unless @hosted_targets[mapping.id]
+      end
+
       persist_admission(mapping, retry_state.generation)
     rescue ActiveRecord::RecordNotUnique => error
       raise error unless identity_collision?(error)
 
       @existing_reason ||= "already_admitted"
+      nil
+    end
+
+    # Discovery precedes the admission transaction. A pending provider job is
+    # observed again by the existing merge sweep without spending a generation.
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-006
+    def discover_hosted_target(mapping)
+      Timeout.timeout(HOSTED_DISCOVERY_TIMEOUT) do
+        client = project.client
+        context = client.pull_request_ci_context(project.full_name, source_pr.github_number)
+        unless context.is_a?(Hash) && context[:merged] == true && context[:merge_sha] == merge_commit_sha &&
+            context[:head].is_a?(String) && context[:head].match?(/\A[0-9a-f]{40}\z/) &&
+            context[:base_ref].is_a?(String) && context[:base_ref].match?(%r{\A[A-Za-z0-9][A-Za-z0-9_./-]{0,254}\z})
+          return hosted_unavailable("hosted_source_identity_mismatch")
+        end
+        rows = client.full_verification_runs(project.full_name, sha: context.fetch(:head),
+          branch: context.fetch(:base_ref), event: "pull_request")
+        unless rows.is_a?(Array) && rows.size <= GithubClient::WORKFLOW_RUNS_PER_PAGE && rows.all? do |row|
+          row.is_a?(Hash) && row[:id].is_a?(Integer) && row[:id].positive? &&
+            row[:run_attempt].is_a?(Integer) && row[:run_attempt].positive? &&
+            row[:head_sha] == context.fetch(:head) && row[:event] == "pull_request"
+        end
+          return hosted_unavailable("hosted_workflow_identity_unavailable")
+        end
+        return hosted_unavailable("hosted_workflow_identity_unavailable") unless rows.map { |row| row[:id] }.uniq.size == rows.size
+
+        selected = rows.select { |row| row[:path] == mapping.target_key }.max_by { |row| row[:id] }
+        return hosted_unavailable("hosted_workflow_missing") unless selected
+        return hosted_unavailable("hosted_workflow_waiting") unless selected[:status] == "completed"
+        return hosted_unavailable("hosted_workflow_identity_unavailable") unless selected[:conclusion].is_a?(String) && selected[:conclusion].present?
+
+        { "run_id" => selected.fetch(:id), "attempt" => selected.fetch(:run_attempt),
+          "expected_head_sha" => context.fetch(:head), "base_ref" => context.fetch(:base_ref) }
+      end
+    rescue GithubClient::AuthenticationError
+      hosted_unavailable("hosted_authentication_unavailable")
+    rescue GithubClient::RateLimitError
+      hosted_unavailable("hosted_rate_limited")
+    rescue GithubClient::Error
+      hosted_unavailable("hosted_provider_unavailable")
+    rescue Timeout::Error
+      hosted_unavailable("hosted_discovery_timeout")
+    end
+
+    def hosted_unavailable(reason)
+      @existing_reason ||= reason
       nil
     end
 
@@ -129,7 +184,7 @@ module CloseoutVerifications
     end
 
     def run_attributes(mapping)
-      {
+      attributes = {
         project:, issue: source_issue, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
         status: "queued", trigger_type: "automatic", synthetic: true,
         branch_name: "closeout-verification-#{SecureRandom.hex(6)}",
@@ -141,6 +196,13 @@ module CloseoutVerifications
           "source_pr_number" => source_pr.github_number, "merged_commit_sha" => merge_commit_sha
         } }
       }
+      if mapping.execution_path == "hosted_ci"
+        request = @hosted_targets.fetch(mapping.id)
+        attributes[:expected_remote_head_sha] = request.fetch("expected_head_sha")
+        attributes[:closeout_environment] = "github_actions"
+        attributes[:external_metadata].fetch("closeout_verification")["hosted_ci"] = request
+      end
+      attributes
     end
   end
 end
