@@ -71,6 +71,11 @@
   MCP declarations and sidecar inputs SHALL be explicitly recorded; missing or
   unsupported MCP identities SHALL NOT be interpreted as an auxiliary-free
   environment, even when the command passes and the receipt digest matches.
+  Current service and enabled MCP requirements SHALL be revalidated outside
+  the query cache at capture and projection. Unsupported requirements added
+  after an observation SHALL prevent immutable currentness without modifying
+  its receipt. Disabled definitions and other projects SHALL not invalidate it;
+  batched history projection SHALL avoid per-result configuration queries.
   *Test:* `spec/services/closeout_verifications/retry_policy_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
   *Issue:* #6051.
 
