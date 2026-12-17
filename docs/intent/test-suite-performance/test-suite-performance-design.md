@@ -76,7 +76,9 @@ Each shard uses the existing RSpec runner, records a unique coverage command
 name, and uploads raw coverage and JSON example timings even on failure. Disable
 per-shard HTML formatting and partial-suite coverage thresholds only in shard
 mode. A stable final `test` job requires every shard to succeed, verifies all
-expected distinct coverage reports exist, then collates them with the original
+expected distinct coverage reports exist in either the flat single-artifact
+download layout or the per-artifact directories used for multiple downloads,
+then collates them with the original
 Rails filters and enforces the existing 80% minimum. Missing reports, failing
 shards, or insufficient combined coverage fail the final check. Separate query
 performance specs run once. System tests run in a separate workflow.
@@ -840,3 +842,20 @@ The CI summary and `rspec-shard-metrics.json` in the existing
 `rspec-impact-shadow-report` artifact retain the rollout measurements. A workflow
 or collection-recipe change can temporarily select full fallback until a compatible
 healthy main baseline is published; those runs belong to the full-scope group.
+
+## Watchdog recovery probe synchronization
+
+Container-watchdog specs synchronize on observed watchdog progress instead of
+fixed sleeps. The poll-error recovery probe waits for a bounded queue signal
+pushed by the observed subsequent heartbeat poll, and a negative control
+disables recovery after the first handled error so the follow-up poll never
+completes; that control proves the bounded wait fails on its timeout rather
+than passing on elapsed time, while the fixture still stops the watchdog it
+owns. Specs waiting for a stop poll the shared stop flag under
+`Timeout.timeout`. Remaining fixed sleeps are scenario durations — command
+runtime and agent heartbeat cadence — produced by the monitored command's own
+exec thread and outlasting the product deadline under assertion, because a
+negative assertion (no timeout fired) can only be proven by time beyond the
+deadline. Heartbeat activity attributed to the monitored command is produced
+by that command's exec thread rather than a racing side thread. The watchdog
+poll interval and execution limits are product behavior and stay unchanged.
