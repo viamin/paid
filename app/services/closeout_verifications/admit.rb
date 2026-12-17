@@ -109,6 +109,8 @@ module CloseoutVerifications
     # observed again by the existing merge sweep without spending a generation.
     # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-006
     def discover_hosted_target(mapping)
+      return hosted_unavailable("hosted_collector_host_unavailable") unless hosted_collector_host
+
       Timeout.timeout(HOSTED_DISCOVERY_TIMEOUT) do
         client = project.client
         context = client.pull_request_ci_context(project.full_name, source_pr.github_number)
@@ -144,6 +146,20 @@ module CloseoutVerifications
       hosted_unavailable("hosted_provider_unavailable")
     rescue Timeout::Error
       hosted_unavailable("hosted_discovery_timeout")
+    end
+
+    def hosted_collector_host
+      return @hosted_collector_host if defined?(@hosted_collector_host)
+
+      registry = Containers.host_registry
+      default = registry.host(registry.default_host)
+      hosts = registry.hosts.select { |host| host.backend.is_a?(Containers::Backends::LocalDocker) }
+      selected = if default&.backend.is_a?(Containers::Backends::LocalDocker)
+        default
+      elsif hosts.one?
+        hosts.first
+      end
+      @hosted_collector_host = selected&.identifier
     end
 
     def hosted_unavailable(reason)
@@ -200,6 +216,9 @@ module CloseoutVerifications
         request = @hosted_targets.fetch(mapping.id)
         attributes[:expected_remote_head_sha] = request.fetch("expected_head_sha")
         attributes[:closeout_environment] = "github_actions"
+        attributes[:external_metadata]["container_host_selection"] = {
+          "explicit_host" => hosted_collector_host, "fallback" => "disabled", "source" => "hosted_ci_collector"
+        }
         attributes[:external_metadata].fetch("closeout_verification")["hosted_ci"] = request
       end
       attributes
