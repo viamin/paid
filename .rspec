@@ -1,4 +1,7 @@
 --require spec_helper
+--require ./.ephemeral-tests/6051-required-examples.rb
+--pattern spec/services/closeout_verifications/retry_policy_spec.rb
+--seed 6051
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/renewal-policy.json
