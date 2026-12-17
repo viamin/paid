@@ -16,6 +16,8 @@ RSpec.describe "Staged closeout adoption API" do
 
   def mapping_dependencies
     issue = create(:issue, project:)
+    create(:issue, :pull_request, project:, parent_issue: issue, github_state: "closed", pr_review_phase: "merged",
+      merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
     recipe = create(:pre_commit_requirement, project:, account:)
     create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
       "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
@@ -69,7 +71,8 @@ RSpec.describe "Staged closeout adoption API" do
     issue = mapping_dependencies.first
     target = { key: ".github/workflows/custom-ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
     allow(CloseoutVerifications::HostedCiContract).to receive(:resolve)
-      .with(client: anything, repository: project.full_name, workflow_path: target.fetch(:key)).and_return(target)
+      .with(client: anything, repository: project.full_name, workflow_path: target.fetch(:key), source_sha: "b" * 40)
+      .and_return(target)
 
     post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings", headers:, as: :json, params: {
       issue_id: issue.id, mapping: { criterion_key: "API parity", stage: "merged_revision", phase: "release_deployment",

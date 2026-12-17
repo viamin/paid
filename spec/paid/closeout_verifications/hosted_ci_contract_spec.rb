@@ -36,30 +36,30 @@ RSpec.describe CloseoutVerifications::HostedCiContract, :no_db do
   end
 
   # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
-  it "resolves the reviewed target from a fresh authoritative head and its exact workflow blob" do
-    expect(client).to receive(:default_branch_head).with("owner/repo", fresh: true)
-      .and_return(branch: "main", sha: "c" * 40, repository_id: 17)
+  it "resolves the reviewed target from the delivered source head and its exact workflow blob" do
+    expect(client).not_to receive(:default_branch_head)
     expect(client).to receive(:workflow_definition).with("owner/repo", path: ".github/workflows/ci.yml", ref: "c" * 40)
       .and_return(workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "a" * 40, source_sha: "c" * 40)
 
-    target = described_class.resolve(client: client, repository: "owner/repo", workflow_path: ".github/workflows/ci.yml")
+    target = described_class.resolve(client: client, repository: "owner/repo", workflow_path: ".github/workflows/ci.yml",
+      source_sha: "c" * 40)
     expect(target).to eq(described_class.build(**inputs.merge(implementation_digest: described_class.implementation_digest)))
   end
 
   # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-003
   it "rejects a definition returned for another path or revision" do
-    allow(client).to receive_messages(default_branch_head: { branch: "main", sha: "c" * 40, repository_id: 17 },
-      workflow_definition: { workflow_id: 123, path: ".github/workflows/other.yml", definition_sha: "a" * 40, source_sha: "d" * 40 })
+    allow(client).to receive(:workflow_definition)
+      .and_return(workflow_id: 123, path: ".github/workflows/other.yml", definition_sha: "a" * 40, source_sha: "d" * 40)
 
-    expect { described_class.resolve(client: client, repository: "owner/repo", workflow_path: ".github/workflows/ci.yml") }
+    expect { described_class.resolve(client: client, repository: "owner/repo", workflow_path: ".github/workflows/ci.yml", source_sha: "c" * 40) }
       .to raise_error(described_class::Error, "hosted_workflow_identity_invalid")
   end
 
   # @spec HOSTED-CI-EVIDENCE-003
   it "preserves a provider permission failure for the caller's unavailable outcome" do
-    allow(client).to receive(:default_branch_head).and_raise(GithubClient::AuthenticationError)
+    allow(client).to receive(:workflow_definition).and_raise(GithubClient::AuthenticationError)
 
-    expect { described_class.resolve(client: client, repository: "owner/repo", workflow_path: ".github/workflows/ci.yml") }
+    expect { described_class.resolve(client: client, repository: "owner/repo", workflow_path: ".github/workflows/ci.yml", source_sha: "c" * 40) }
       .to raise_error(GithubClient::AuthenticationError)
   end
 

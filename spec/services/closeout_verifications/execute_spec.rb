@@ -13,12 +13,16 @@ RSpec.describe CloseoutVerifications::Execute do
   end
   let(:mapping) { approve_mapping }
   let(:recipe) { create(:pre_commit_requirement, project:, account: project.account, enabled: true, command: "bin/fixture-check") }
-  let(:source_pr) { create(:issue, :pull_request, project:, github_number: 42, pr_review_phase: "merged", merged_commit_sha: "a" * 40) }
+  let(:source_pr) do
+    create(:issue, :pull_request, project:, parent_issue: issue, github_number: 42, github_state: "closed",
+      pr_review_phase: "merged", merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+  end
   let(:issue) { create(:issue, project:) }
   let(:maintainer) { create(:user, :owner, account: project.account) }
   let(:project) { create(:project) }
 
   before do
+    source_pr
     allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
       TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
         failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))

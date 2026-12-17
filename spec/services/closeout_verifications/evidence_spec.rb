@@ -7,7 +7,10 @@ RSpec.describe CloseoutVerifications::Evidence do
   include_context "with stable project"
   let(:maintainer) { create(:user, :owner, account: project.account) }
   let(:source_issue) { create(:issue, project:, body: "## Acceptance\n- Merged evidence") }
-  let(:source_pr) { create(:issue, :pull_request, project:, github_number: 42, pr_review_phase: "merged", merged_commit_sha: "a" * 40) }
+  let(:source_pr) do
+    create(:issue, :pull_request, project:, parent_issue: source_issue, github_number: 42, github_state: "closed",
+      pr_review_phase: "merged", merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+  end
   let!(:recipe) { create(:pre_commit_requirement, project:, account: project.account, enabled: true) }
   let(:criteria) { [ "Merged evidence" ] }
 
@@ -500,6 +503,7 @@ RSpec.describe CloseoutVerifications::Evidence do
 
   context "with collected hosted CI evidence" do
     let(:hosted_mapping) do
+      source_pr
       persist_assessment!
       target = CloseoutVerifications::HostedCiContract.build(repository: project.full_name,
         workflow_path: ".github/workflows/ci.yml", workflow_id: 123, definition_sha: "c" * 40,

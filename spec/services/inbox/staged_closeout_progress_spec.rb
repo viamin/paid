@@ -134,6 +134,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
 
   # @spec HOSTED-CI-EVIDENCE-008 HOSTED-CI-EVIDENCE-010
   it "shows hosted outcomes, counts and provider identity through the shared progress projection" do
+    prepare_hosted_source
     target = { key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
     allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(target)
     mapping = StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
@@ -156,6 +157,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
 
   # @spec HOSTED-CI-EVIDENCE-010
   it "shows why a hosted observation is unavailable instead of only its outcome" do
+    prepare_hosted_source
     target = { key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
     allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(target)
     mapping = StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
@@ -182,5 +184,14 @@ RSpec.describe Inbox::StagedCloseoutProgress do
           "context" => { "candidate_sha" => "e" * 40 }, "example_count" => 14,
           "passed_example_count" => 12, "failed_example_count" => 0, "pending_count" => 2,
           "full_rspec_execution_complete" => true } } }
+  end
+
+  def prepare_hosted_source
+    create(:issue, :pull_request, project:, parent_issue: issue, github_state: "closed", pr_review_phase: "merged",
+      merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+    run = issue.agent_runs.completed.order(:id).last
+    assessment = run.reconciliation.fetch("assessment")
+    assessment["source_revision"] = PartialCloseouts::Assessment.source_revision_for(issue)
+    run.update!(reconciliation: { "assessment" => assessment })
   end
 end
