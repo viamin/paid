@@ -99,6 +99,14 @@ through the normal closeout evidence packet. Omission/truncation is explicit
 in input coverage. Hosted records never flow through TrustedMeasurements'
 deployment identity or become fabricated native-command successes.
 
+Projection is local-only, including when an automatic audit holds an issue
+lock. It rechecks the reviewed mapping, source merge/intent bindings, loaded
+proof implementation and the provider observation's reviewed lifetime. Its
+currentness label means a verified snapshot within that lifetime, not an
+instantaneous live CI status. It exposes the actual observation time and expiry;
+wrapper completion cannot renew provider freshness. New provider reads belong
+to the bounded collector, never an Inbox render or a locked audit packet.
+
 Evidence revisions bind semantic observations and provider identities, not
 wrapper timestamps or duplicate identical deliveries. A changed current
 observation may request one normally eligible report-only audit. The existing
