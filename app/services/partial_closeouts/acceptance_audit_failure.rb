@@ -8,7 +8,7 @@ module PartialCloseouts
   # input coverage — is a substantive assessment, never a retry candidate,
   # and changed evidence is a fresh logical audit through ordinary
   # admission, not a re-run of a stale attempt.
-  # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-072 AGENT-RETRY-016
+  # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-073 AGENT-RETRY-016
   class AcceptanceAuditFailure
     MAX_DIAGNOSTIC_VALUE_LENGTH = 120
     MAX_DIAGNOSTIC_FIELDS = 10

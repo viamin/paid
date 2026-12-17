@@ -54,7 +54,7 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
     )
   end
 
-  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-072
+  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-073
   it "projects bounded phase and executor diagnostics without provider output" do
     run.update!(reconciliation: executor_reconciliation)
 
@@ -70,7 +70,7 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
     )
   end
 
-  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-072
+  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-073
   it "records a clean exit as not OOM-killed" do
     run.update!(reconciliation: {
       "acceptance_audit_failure" => {
