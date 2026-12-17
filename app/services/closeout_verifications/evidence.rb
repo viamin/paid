@@ -55,6 +55,22 @@ module CloseoutVerifications
       end
     end
 
+    # Only elapsed TTL permits automatic renewal of a successful observation.
+    # Missing, changed or truncated evidence requires responsible repair first.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.renewal_blocker_for(agent_run)
+      return "renewal_evidence_unavailable" unless agent_run.issue
+
+      record = project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
+        .find { |candidate| candidate["verification_run_id"] == agent_run.id }
+      return "renewal_evidence_unavailable" unless record
+      return "result_current" if record["current"]
+      return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"]
+      return if record["stale_reasons"] == [ "verification_expired" ]
+
+      "renewal_evidence_invalid"
+    end
+
     # Hash order can change during JSONB persistence without changing a receipt.
     # @spec STAGED-CLOSEOUT-ADOPTION-020
     def self.receipt_digest_for(evidence)
@@ -198,7 +214,8 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
-      if RetryPolicy.version_bound?(mapping)
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
         if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
           reasons << "receipt_integrity_unavailable_or_changed"
         end

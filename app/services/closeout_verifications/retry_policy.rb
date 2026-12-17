@@ -84,6 +84,9 @@ module CloseoutVerifications
       end
       return state(nil, reason, attempts, maximum, renewals, mapping, failures) if reason
       return state(nil, "retry_exhausted", attempts, maximum, renewals, mapping, failures) if attempts >= MAX_ATTEMPTS
+      if successful?(run) && (blocker = Evidence.renewal_blocker_for(run))
+        return state(nil, blocker, attempts, maximum, renewals, mapping, failures)
+      end
 
       eligible_after = run.completed_at + renewal_backoff(mapping)
       return state(nil, "retry_backoff", attempts, maximum, renewals, mapping, failures, eligible_after) if eligible_after > Time.current

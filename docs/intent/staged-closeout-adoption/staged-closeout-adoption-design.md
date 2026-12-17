@@ -45,6 +45,11 @@ that capacity is rejected. Terminal timeouts count as failed checks. Unknown
 native cleanup prevents renewal. Trusted read-only measurements have no native
 container cleanup; their recorded terminal measurement-attempt binding is
 required instead, and an explicit cleanup failure still prevents renewal.
+Only elapsed freshness can renew a successful observation: missing, mutated,
+truncated or otherwise stale bindings stop renewal with responsible repair;
+renewal is not a way to repair provenance by silently replacing evidence.
+New separate-policy native receipts retain and revalidate their terminal
+checksum, while legacy mapping revisions keep their original behavior.
 A partial receipt history cannot erase a
 persisted generation. This change grants no renewal to an existing mapping.
 Replacing or revoking a mapping retires the old

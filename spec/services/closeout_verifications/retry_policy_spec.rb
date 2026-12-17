@@ -3,6 +3,10 @@
 require "rails_helper"
 
 RSpec.describe CloseoutVerifications::RetryPolicy do
+  before do
+    allow(CloseoutVerifications::Evidence).to receive(:renewal_blocker_for).and_return(nil)
+  end
+
   def reviewed_mapping(policy)
     Data.define(:retry_policy, :execution_path).new(policy, "technical_prerequisite")
   end
