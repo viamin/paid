@@ -9,6 +9,46 @@ RSpec.describe PartialCloseouts::Assessment do
     create(:issue, :pull_request, project:, github_state: "closed", pr_review_phase: "merged", parent_issue: issue)
   end
 
+  context "when a current assessment omits recorded scope" do
+    let(:revision) { described_class.intent_revision_for(issue) }
+    let(:names) { [ "Measure latency", "Publish measurements", "Adopt the release", "Record operator acceptance" ] }
+    let(:inventory) do
+      names.map do |name|
+      { "id" => described_class.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+      end
+    end
+    let(:run) { create(:agent_run, :completed, project:, issue:) }
+    let(:snapshot) do
+      described_class.snapshot(run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory.first(1),
+        "criteria" => [ { "criterion" => names.first, "state" => "satisfied" } ], "gaps" => [],
+        "next_action" => { "kind" => "close_on_github", "explanation" => "The recorded criterion passed." }
+      })
+    end
+
+    before do
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => inventory,
+      "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+    } })
+    run.update!(reconciliation: { "assessment" => snapshot })
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "presents omitted obligations as unknown without changing the persisted assessment" do
+    result = described_class.call(issue)
+
+    expect(result).not_to be_stale
+    expect(result.closeout_state).to eq("unmet_criteria")
+    expect(result.criteria.pluck("criterion")).to eq(names)
+    expect(result.criteria.drop(1).pluck("state")).to eq(Array.new(3, "unknown"))
+    expect(result.next_action.fetch("kind")).to eq("fresh_audit")
+    expect(result.assessment).to eq(snapshot)
+    expect(run.reload.reconciliation.fetch("assessment")).to eq(snapshot)
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-048
   it "treats a JSON null persisted assessment as an empty assessment" do
     run = create(:agent_run, :completed, project:, issue:)
