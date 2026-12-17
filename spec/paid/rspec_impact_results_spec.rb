@@ -65,6 +65,57 @@ RSpec.describe Paid::RspecImpact, :no_db do
       expected_scope: "selected", digest:, process_success: true, **options)
   end
 
+  def verify_hosted(records, results, **options)
+    described_class.verify_execution_evidence(partitions: Paid::RspecShards.partition(root: root, count: 5),
+      context: context, receipts: records, reports: results, expected_scope: "full",
+      digest: nil, process_success: true, **options)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "verifies provider-backed partitions without consulting a local checkout" do
+    records, results = evidence("full")
+    expect(verify_hosted(records, results)).to include("example_count" => 5, "full_rspec_execution_complete" => true)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "uses scoped example IDs for ownership when shared definitions live in support" do
+    records, results = evidence("full")
+    report = JSON.parse(results.fetch(0))
+    report.fetch("examples").first["file_path"] = "./spec/support/shared_examples.rb"
+    results[0] = JSON.generate(report)
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect(verify_hosted(records, results)).to include("example_count" => 5)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "rejects a validly hashed report containing another shard's example" do
+    records, results = evidence("full")
+    report = JSON.parse(results.fetch(0))
+    report.fetch("examples").first["id"] = "./#{records.fetch(1).fetch('spec_files').first}[1:99]"
+    results[0] = JSON.generate(report)
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect { verify_hosted(records, results) }.to raise_error(described_class::Unavailable, /coverage/)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "rejects setup-only reports even when receipts claim all files executed" do
+    records, results = evidence("full")
+    results[0] = JSON.generate(reporter([]))
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect { verify_hosted(records, results) }.to raise_error(described_class::Unavailable, /coverage/)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-003
+  it "rejects a provider receipt from a different attempt" do
+    records, results = evidence("full")
+    records[0]["context"] = context.merge("attempt" => "2")
+
+    expect { verify_hosted(records, results) }.to raise_error(described_class::Unavailable, /receipt/)
+  end
+
   # @spec TEST-SUITE-058
   it "verifies every selected file with one, two or five planned receipts" do
     [ 1, 2, 5 ].each do |count|

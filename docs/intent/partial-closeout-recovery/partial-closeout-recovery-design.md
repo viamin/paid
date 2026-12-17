@@ -25,6 +25,12 @@ Companion workstreams, not prerequisites: #4118 (automatic continuation after
 merged partial PRs) and #4119 (gap ownership / follow-up filing). This segment
 delivers visibility + authorized recovery on its own.
 
+Hosted CI observations use the
+[hosted verification contract](../hosted-ci-verification/hosted-ci-verification-design.md).
+That child segment owns provider identity, complete artifact coverage and
+projection into semantic audits. Hosted checks retain the source issue's full
+criterion inventory and do not establish runtime adoption or close an issue.
+
 ## Design
 
 ### Mixed human and technical prerequisites
