@@ -98,3 +98,5 @@ prefix: TEST-SUITE
   Recovery and failed outcomes SHALL remain explicit. Unavailable or malformed
   timings SHALL remain unavailable and SHALL NOT affect test/merge authority or
   be represented as zero cost or proven savings.
+
+- [x] **TEST-SUITE-062** — When a container-watchdog spec waits for the watchdog to poll, stop, or recover after a handled poll error, it SHALL synchronize on a bounded observed signal (queue push or stop flag) rather than a fixed sleep; heartbeat activity attributed to the monitored command SHALL be produced by that command's own exec thread; and a fixture whose bounded progress wait fails SHALL still stop the watchdog it owns.
