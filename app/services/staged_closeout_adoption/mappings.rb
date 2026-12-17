@@ -1,12 +1,20 @@
 # frozen_string_literal: true
 
 require "digest"
+require "timeout"
 
 module StagedCloseoutAdoption
   class Mappings
     Result = Data.define(:mapping, :reason) do
       def eligible? = reason.nil?
     end
+
+    TARGET_OBSERVATION_LIFETIME = 30
+    UNOBSERVED_TARGET = Object.new.freeze
+    TargetObservation = Data.define(:scope, :target, :observed_at)
+    OBSERVATION_SCOPE = %w[id account_id project_id issue_id revision criterion_key criterion_digest
+      stage execution_path target_key target_version target_digest environment_class].freeze
+    private_constant :TargetObservation, :UNOBSERVED_TARGET, :OBSERVATION_SCOPE
 
     STAGE_PHASES = {
       "pre_merge" => [ Automation::Phases::CODING ],
@@ -24,12 +32,16 @@ module StagedCloseoutAdoption
     def self.revoke(mapping:, project:, actor:, issue:, attributes:)
       new(project:, actor:, issue:, attributes:).revoke(mapping)
     end
-    def self.target_current?(mapping:, project:)
-      new(project:).target_current?(mapping)
+    def self.target_current?(mapping:, project:, target_observation: UNOBSERVED_TARGET)
+      new(project:).target_current?(mapping, target_observation:)
     end
 
-    def self.eligible_for(mapping:, project:, issue:, observed_merge: false, observed_target: nil)
-      new(project:, issue:).eligible_for(mapping, observed_merge:, observed_target:)
+    def self.observe_target(mapping:, project:)
+      new(project:).observe_target(mapping)
+    end
+
+    def self.eligible_for(mapping:, project:, issue:, observed_merge: false, observed_target: nil, target_observation: UNOBSERVED_TARGET)
+      new(project:, issue:).eligible_for(mapping, observed_merge:, observed_target:, target_observation:)
     end
 
     def initialize(project:, actor: nil, issue: nil, attributes: {})
@@ -75,7 +87,7 @@ module StagedCloseoutAdoption
     # Rechecks reviewed scope and authority at admission and claim boundaries;
     # the reason remains inspectable on operator surfaces.
     # @spec STAGED-CLOSEOUT-ADOPTION-004 STAGED-CLOSEOUT-ADOPTION-007 STAGED-CLOSEOUT-ADOPTION-016
-    def eligible_for(mapping, observed_merge: false, observed_target: nil)
+    def eligible_for(mapping, observed_merge: false, observed_target: nil, target_observation: UNOBSERVED_TARGET)
       return Result.new(mapping, "mapping_scope_mismatch") unless mapping.project_id == project.id &&
         mapping.account_id == project.account_id && issue&.project_id == project.id && mapping.issue_id == issue.id &&
         mapping.staged_closeout_enrollment_id == enrollment.id
@@ -87,12 +99,20 @@ module StagedCloseoutAdoption
       return Result.new(mapping, "retry_policy_invalid") unless CloseoutVerifications::RetryPolicy.limit(mapping.retry_policy)
       observed_stage = observed_target || ("merged_revision" if observed_merge)
       observed_stage = nil unless %w[merged_revision live_environment].include?(observed_stage) && mapping.stage == observed_stage
-      return Result.new(mapping, "criterion_not_current") unless admission_criteria(observed_target: observed_stage).include?(mapping.criterion_key)
+      current_criteria = if mapping.execution_path == "hosted_ci" && observed_stage
+        persisted_admission_criteria
+      else
+        admission_criteria(observed_target: observed_stage)
+      end
+      return Result.new(mapping, "criterion_not_current") unless current_criteria.include?(mapping.criterion_key)
       return Result.new(mapping, "criterion_changed") unless criterion_digest(mapping.criterion_key) == mapping.criterion_digest
       return Result.new(mapping, "phase_policy_disabled") unless Automation::EffectivePolicy.call(
         project:, phase: mapping.phase, work_item: issue, trigger: :automatic
       ).permitted?
-      return Result.new(mapping, "target_changed_or_unavailable") unless target_matches?(mapping)
+      if mapping.execution_path == "hosted_ci" && target_observation.is_a?(TargetObservation) && !observation_fresh?(target_observation)
+        return Result.new(mapping, "hosted_target_observation_expired")
+      end
+      return Result.new(mapping, "target_changed_or_unavailable") unless target_matches?(mapping, target_observation:)
 
       Result.new(mapping, nil)
     rescue Error => error
@@ -102,11 +122,27 @@ module StagedCloseoutAdoption
     # Revalidates a reviewed target without consulting the acceptance assessment,
     # whose source revision itself includes verification evidence.
     # @spec PARTIAL-CLOSEOUT-057
-    def target_current?(mapping)
-      mapping.project_id == project.id && target_matches?(mapping)
+    def target_current?(mapping, target_observation: UNOBSERVED_TARGET)
+      mapping.project_id == project.id && target_matches?(mapping, target_observation:)
     rescue Error => error
       Rails.logger.info(message: "staged_closeout.target_unavailable", mapping_id: mapping.id, reason: error.message)
       false
+    end
+
+    # The only constructor reads provider authority before the caller takes a
+    # verification lock. This transient value cannot be restored from metadata.
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-011
+    def observe_target(mapping)
+      unless mapping.project_id == project.id && mapping.account_id == project.account_id && mapping.execution_path == "hosted_ci"
+        raise Error, "mapping_scope_mismatch"
+      end
+
+      observed_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      target = Timeout.timeout(TARGET_OBSERVATION_LIFETIME) { resolve_target_for(mapping) }
+      TargetObservation.new(immutable_identity(mapping.attributes.slice(*OBSERVATION_SCOPE)),
+        immutable_identity(target), observed_at)
+    rescue Timeout::Error
+      raise Error, "hosted_target_observation_timeout"
     end
 
     private
@@ -146,6 +182,19 @@ module StagedCloseoutAdoption
       end
 
       assessment.criteria.map { |criterion| criterion.fetch("criterion") }
+    end
+
+    # Observed hosted work requires current intent, not a recursively rebuilt
+    # evidence packet. Match Assessment's latest assessment/failure selection.
+    def persisted_admission_criteria
+      reconciliation = issue.agent_runs.where("reconciliation ? 'assessment' OR reconciliation ? 'acceptance_audit_failure'")
+        .order(id: :desc).pick(:reconciliation)
+      payload = reconciliation.to_h["assessment"]
+      unless payload.is_a?(Hash) && payload["intent_revision"] == PartialCloseouts::Assessment.intent_revision_for(issue)
+        raise Error, "closeout assessment is stale"
+      end
+
+      Array(payload["criteria"]).filter_map { |criterion| criterion["criterion"] if criterion.is_a?(Hash) }
     end
 
     def assessment
@@ -245,9 +294,29 @@ module StagedCloseoutAdoption
       project.staged_closeout_mappings.where(issue:, criterion_key:).maximum(:revision).to_i + 1
     end
 
-    def target_matches?(mapping)
+    def target_matches?(mapping, target_observation: UNOBSERVED_TARGET)
+      if mapping.execution_path == "hosted_ci" && !target_observation.equal?(UNOBSERVED_TARGET)
+        return observation_matches?(mapping, target_observation)
+      end
+
       fresh = resolve_target_for(mapping)
       fresh[:version] == mapping.target_version && fresh[:digest] == mapping.target_digest
+    end
+
+    def observation_matches?(mapping, observation)
+      return false unless observation.is_a?(TargetObservation)
+
+      observation_fresh?(observation) && observation.scope == mapping.attributes.slice(*OBSERVATION_SCOPE) &&
+        observation.target == { key: mapping.target_key, version: mapping.target_version, digest: mapping.target_digest }
+    end
+
+    def observation_fresh?(observation)
+      age = Process.clock_gettime(Process::CLOCK_MONOTONIC) - observation.observed_at
+      age >= 0 && age < TARGET_OBSERVATION_LIFETIME
+    end
+
+    def immutable_identity(values)
+      values.transform_values { |value| value.is_a?(String) ? value.dup.freeze : value }.freeze
     end
 
     def resolve_target_for(mapping)

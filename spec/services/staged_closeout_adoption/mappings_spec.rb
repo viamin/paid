@@ -118,6 +118,22 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
       expect(mapping.reload).to have_attributes(status: "approved", invalidated_at: nil)
       expect(project.staged_closeout_mappings.count).to eq(1)
     end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-011
+    it "checks persisted intent under a claim lock without rebuilding provider evidence" do
+      FeatureFlags.enable!(:automation_phases, project:)
+      project.update!(automation_phase_settings: { "phases" => { "release_deployment" => true } })
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      observation = described_class.observe_target(mapping:, project:)
+      expect(PartialCloseouts::Assessment).not_to receive(:call)
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      mapping.with_lock do
+        result = described_class.eligible_for(mapping:, project:, issue:, observed_merge: true,
+          target_observation: observation)
+        expect(result).to be_eligible
+      end
+    end
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-018
