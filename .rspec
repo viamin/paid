@@ -1,5 +1,5 @@
 --require spec_helper
---pattern .ephemeral-tests/6320-history-retention_spec.rb
+--pattern .ephemeral-tests/6320-history-retention_spec.rb,spec/services/partial_closeouts/assessment_spec.rb,spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb
 --seed 6320
 --format progress
 --format json
