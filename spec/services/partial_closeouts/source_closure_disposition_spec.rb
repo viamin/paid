@@ -31,6 +31,25 @@ RSpec.describe PartialCloseouts::SourceClosureDisposition do
     expect(described_class.call(issue:, assessment: payload).fetch("disposition")).to eq("track")
   end
 
+  it "tracks a current self-consistent verdict that omits a same-intent historical obligation" do # @spec PARTIAL-CLOSEOUT-066
+    historical = assessment(criteria: [ { "criterion" => "publish the containing release", "state" => "unknown" } ])
+    create(:agent_run, :completed, project: issue.project, issue:, goal: "analyze_issue",
+      reconciliation: { "assessment" => historical })
+    payload = assessment(criteria: [ { "criterion" => "native validation", "state" => "satisfied" } ])
+
+    expect(described_class.call(issue:, assessment: payload).fetch("disposition")).to eq("track")
+  end
+
+  it "allows a complete current verdict that retains the same-intent historical obligation" do # @spec PARTIAL-CLOSEOUT-066
+    historical = assessment(criteria: [ { "criterion" => "publish the containing release", "state" => "unknown" } ])
+    create(:agent_run, :completed, project: issue.project, issue:, goal: "analyze_issue",
+      reconciliation: { "assessment" => historical })
+    payload = assessment(criteria: [ { "criterion" => "native validation", "state" => "satisfied" },
+                                   { "criterion" => "publish the containing release", "state" => "satisfied" } ])
+
+    expect(described_class.call(issue:, assessment: payload).fetch("disposition")).to eq("close")
+  end
+
   it "tracks unavailable or partial evidence" do # @spec PARTIAL-CLOSEOUT-029
     result = described_class.call(issue: issue, assessment: assessment(
       criteria: [ { "criterion" => "live validation", "state" => "unknown" } ],

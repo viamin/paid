@@ -1244,7 +1244,12 @@ An empty inventory or source intent beyond the existing evidence bound cannot
 authorize closure. For an unchanged intent revision, deterministic code gives a
 fresh extraction the union of recorded inventories and distinct recorded
 criteria across every assessment for that revision, and rejects an
-extraction that omits or substitutes any of those criteria. The bounded rejection
+extraction that omits or substitutes any of those criteria. Inventory reuse
+also requires the complete recorded scope; an older complete inventory may
+be reused, while disjoint incomplete inventories require a fresh extraction.
+The final source-closing disposition independently checks historical coverage.
+A narrower current record requests normal bounded reassessment and cannot
+authorize closure by itself. The bounded rejection
 diagnostic retains the omitted count and representative criterion labels, so
 persisting the failure does not reduce its explanation to an Array type name.
 A combined scope

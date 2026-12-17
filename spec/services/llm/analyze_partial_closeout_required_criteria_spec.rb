@@ -62,6 +62,20 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       expect(service.send(:valid_inventory_payload?, "criteria" => obligations)).to be(true)
     end
 
+    it "reuses an older complete inventory instead of a newer narrowed one" do
+      persisted_assessment(obligations)
+      persisted_assessment(obligations.first(1))
+
+      expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory_for(obligations))
+    end
+
+    it "requires extraction when no single recorded inventory covers the whole history" do
+      persisted_assessment(obligations.first(1))
+      persisted_assessment(obligations.last(1))
+
+      expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
+    end
+
     context "when combined scope exceeds extraction capacity" do
       let(:obligations) { Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Preserve obligation #{index}" } }
 
@@ -231,6 +245,14 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
     # @spec PARTIAL-CLOSEOUT-066
     it "rejects a first verdict that omits a non-native source criterion" do
+      expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "rejects a completion that reuses a newer narrowed provenance-bound inventory" do
+      persisted_assessment(source_criteria)
+      persisted_assessment(native_criteria)
+
       expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
     end
 
