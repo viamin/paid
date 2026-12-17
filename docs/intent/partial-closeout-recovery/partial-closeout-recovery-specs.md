@@ -75,9 +75,13 @@
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,
   `app/services/partial_closeouts/assessment.rb`,
-  `app/services/partial_closeouts/source_closure_disposition.rb`.
+  `app/services/partial_closeouts/source_closure_disposition.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
   `spec/services/partial_closeouts/assessment_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`,
   `spec/services/issues/auto_resolve_closeout_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-063** — When an authorized operator records a durable shared-delivery association from an open source issue to one same-account, same-project merged pull request, Paid SHALL bind the association to that pull request's canonical URL and immutable merged revision without changing its original parent or producer history. Only while that exact PR remains merged at that revision and the association is unrevoked SHALL `Issues::CloseoutEvidence` admit it as terminal delivery evidence and the eager queue suppress replacement implementation work; a changed, revoked, unmerged, cross-project, or otherwise mismatched association SHALL fail closed. SQL admission SHALL bind both referenced issue rows to the association project, including same-account cross-project attempts; freshness and evidence consumption SHALL independently reject legacy project mismatches. The association SHALL admit only the ordinary, bounded report-only acceptance-audit path; it SHALL not satisfy acceptance criteria, bypass closure gates, or infer authority from dependencies or issue text.

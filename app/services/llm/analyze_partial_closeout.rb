@@ -34,7 +34,7 @@ module Llm
     INVENTORY_SCHEMA = {
       type: "object",
       properties: {
-        criteria: { type: "array", minItems: 0, maxItems: MAX_GAPS, items: { type: "string" } }
+        criteria: { type: "array", maxItems: MAX_GAPS, items: { type: "string" } }
       },
       required: [ "criteria" ], additionalProperties: false
     }.freeze
