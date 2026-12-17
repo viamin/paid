@@ -338,8 +338,8 @@ module Runners
     # delegated to the provisioner, which holds a per-credential lease through
     # the run and writes rotated state back into the canonical `RunnerCredential`.
     #
-    # Remote placement stays gated by the materializer registry (`remote_safe?
-    # == false`) until refresh/writeback is proven by tests and telemetry.
+    # The remote-safe native materializer uses the same canonical generation-
+    # and identity-checked lifecycle as local managed Codex execution.
     class Codex < Base
       AUTH_PATH = "/home/agent/.codex/auth.json"
 
