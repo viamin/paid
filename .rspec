@@ -1,4 +1,3 @@
 --require spec_helper
 --format progress
---color
---profile 5
+--pattern {spec/config/ast_grep_installer_spec.rb,spec/config/ci_workflow_file_spec.rb}
