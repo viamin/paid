@@ -381,6 +381,9 @@ class Project < ApplicationRecord
   has_many :chat_session_projects, dependent: :destroy
   has_many :chat_sessions, through: :chat_session_projects
   has_many :explicit_preferences, dependent: :destroy
+  # Database cascades preserve immutable history until parent teardown.
+  has_many :outcome_feedback
+  has_many :outcome_feedback_histories
   has_many :api_usage_attempts, dependent: :destroy
   has_many :context_intake_questions, dependent: :destroy
   has_many :context_intake_sessions, dependent: :destroy
