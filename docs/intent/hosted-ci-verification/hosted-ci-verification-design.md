@@ -47,6 +47,13 @@ The read-and-proof workload has a fixed bounded resource profile; it does not
 receive a zero-cost admission merely because no Docker process is launched.
 Do not add a discovery scheduler or use a deployment-signal identity.
 
+Check the immutable admission identity and existing retry policy before hosted
+target resolution. Queued, running, current, cancelled, exhausted and backoff
+identities cannot spend a generation and need no provider lookup. Preserve the
+normal dispatcher wake-up for an existing queued identity. Whenever a reviewed
+generation is available, all current mapping and provider-target checks still
+precede admission; this shortcut cannot authorize collection or acceptance.
+
 Because collection runs in the control-plane GoodJob process, admission selects
 its configured LocalDocker capacity host through the existing explicit-host
 metadata, with remote fallback disabled and ordinary requested resources intact.
