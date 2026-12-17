@@ -86,4 +86,103 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     expect(state.renewals).to eq(0)
     expect(state.failure_attempts).to eq(1)
   end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with explicitly reviewed failure recovery" do
+    def failure_observation(outcome, generation: 0)
+      run = failed_run(generation, 61.seconds.ago).with(status: "failed")
+      result = run.verification_result.deep_dup
+      result.fetch("closeout_verification")["outcome"] = outcome
+      run.with(verification_result: result)
+    end
+
+    it "stops an unclassified native command failure despite remaining allowance" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "max_renewals" => 0 })
+      run = failure_observation("failed")
+
+      state = described_class.for(mapping:, run:, history: [ run ], current_result: false)
+
+      expect(state.reason).to eq("failure_diagnosis_required")
+      expect(state.generation).to be_nil
+    end
+
+    it "does not retry an unreviewed setup failure" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "max_renewals" => 0 })
+      run = failure_observation("setup_failed")
+
+      expect(described_class.for(mapping:, run:, history: [ run ], current_result: false).reason)
+        .to eq("failure_diagnosis_required")
+    end
+
+    it "admits a reviewed transient setup failure within its failure allowance" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "max_renewals" => 0,
+                                   "retryable_outcomes" => [ "setup_failed" ] })
+      run = failure_observation("setup_failed")
+
+      state = described_class.for(mapping:, run:, history: [ run ], current_result: false)
+
+      expect(state.generation).to eq(1)
+      expect(state.failure_attempts).to eq(1)
+    end
+
+    it "rejects a native command failure as a blanket retryable outcome" do
+      expect(described_class.valid?("max_attempts" => 2, "max_renewals" => 0,
+        "retryable_outcomes" => [ "failed" ])).to be(false)
+    end
+
+    it "rejects an unstructured retryable outcome declaration" do
+      expect(described_class.valid?("max_attempts" => 2, "max_renewals" => 0,
+        "retryable_outcomes" => "setup_failed")).to be(false)
+    end
+
+    it "honors an explicitly empty recovery declaration without a renewal limit" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "retryable_outcomes" => [] })
+      run = failure_observation("failed")
+
+      expect(described_class.for(mapping:, run:, history: [ run ], current_result: false).reason)
+        .to eq("failure_diagnosis_required")
+    end
+
+    it "preserves a legacy total-attempt policy" do
+      mapping = reviewed_mapping({ "max_attempts" => 2 })
+      run = failure_observation("failed")
+
+      expect(described_class.for(mapping:, run:, current_result: false).generation).to eq(1)
+    end
+
+    it "retains recorded setup repair before a reviewed retry" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "max_renewals" => 0,
+                                   "retryable_outcomes" => [ "setup_failed" ] })
+      run = failure_observation("setup_failed")
+      result = run.verification_result.deep_dup
+      result.fetch("closeout_verification").fetch("technical_evidence")["setup_action"] = { "kind" => "prepare_dependencies" }
+      run = run.with(verification_result: result)
+
+      expect(described_class.for(mapping:, run:, history: [ run ], current_result: false).reason)
+        .to eq("failure_repair_required")
+    end
+
+    it "does not interpret version-bound recovery as legacy combined attempts" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "evidence_validity" => "version_bound" })
+      run = failure_observation("failed")
+
+      expect(described_class.for(mapping:, run:, history: [ run ], current_result: false).reason)
+        .to eq("failure_diagnosis_required")
+    end
+
+    it "validates recovery backoff even without a renewal limit" do
+      expect(described_class.valid?("max_attempts" => 2,
+        "retryable_outcomes" => [ "setup_failed" ], "renewal_backoff_seconds" => 0)).to be(false)
+    end
+
+    it "retains the reviewed failure ceiling for classified setup failures" do
+      mapping = reviewed_mapping({ "max_attempts" => 2, "max_renewals" => 0,
+                                   "retryable_outcomes" => [ "setup_failed" ] })
+      first = failure_observation("setup_failed")
+      second = failure_observation("setup_failed", generation: 1)
+
+      expect(described_class.for(mapping:, run: second, history: [ first, second ], current_result: false).reason)
+        .to eq("failure_retry_exhausted")
+    end
+  end
 end

@@ -229,7 +229,7 @@ RSpec.describe CloseoutVerifications::Admit do
         retry_policy: { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60 })
     end
 
-    def completed_native_receipt
+    def completed_native_receipt(outcome: "passed", exit_code: 0)
       source_pr.update!(merged_commit_sha: merge_sha)
       mapping
       run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.sole
@@ -237,13 +237,13 @@ RSpec.describe CloseoutVerifications::Admit do
         "source_issue_id" => source_issue.id, "criterion" => mapping.criterion_key,
         "source_pr_number" => source_pr.github_number, "merged_commit_sha" => merge_sha,
         "recipe_version" => mapping.target_version, "recipe_digest" => mapping.target_digest,
-        "mapping_id" => mapping.id, "generation" => 0, "outcome" => "passed",
+        "mapping_id" => mapping.id, "generation" => 0, "outcome" => outcome,
         "recorded_at" => 2.minutes.ago.iso8601,
         "environment" => { "mapping_environment_class" => mapping.environment_class },
-        "technical_evidence" => { "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
+        "technical_evidence" => { "native" => { "exit_code" => exit_code, "stdout" => "verified", "stderr" => "" },
                                   "cleanup" => { "completed" => true } }
       }
-      run.update!(status: "completed", completed_at: 2.minutes.ago,
+      run.update!(status: outcome == "passed" ? "completed" : "failed", completed_at: 2.minutes.ago,
         verification_result: { "closeout_verification" => receipt,
           "closeout_verification_digest" => CloseoutVerifications::Evidence.receipt_digest_for(receipt) })
       run
@@ -274,6 +274,24 @@ RSpec.describe CloseoutVerifications::Admit do
       first.update!(verification_result: result)
 
       expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).runs).to be_empty
+    end
+
+    context "with remaining failed-check allowance" do
+      let(:mapping) do
+        approve_mapping(environment_class: Rails.env.to_s,
+          retry_policy: { "max_attempts" => 2, "max_renewals" => 0 })
+      end
+
+      it "does not spend another native attempt on an unclassified command failure" do
+        first = completed_native_receipt(outcome: "failed", exit_code: 1)
+        receipt = first.verification_result.deep_dup
+
+        outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+        expect(outcome.runs).to be_empty
+        expect(outcome.reason).to eq("failure_diagnosis_required")
+        expect(first.reload.verification_result).to eq(receipt)
+      end
     end
   end
 end

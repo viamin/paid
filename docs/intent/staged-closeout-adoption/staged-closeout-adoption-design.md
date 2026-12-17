@@ -50,6 +50,15 @@ Live observations remain time-bound. A policy may also
 separately bound successful-observation renewals and failed-check attempts;
 failed renewals consume only the failed-check allowance. Existing mappings
 retain their original combined attempt allowance until explicitly replaced.
+New failure recovery is explicitly reviewed separately from successful
+renewal. Its bounded retryable-outcome list defaults to empty and admits only
+typed setup, unavailable-environment, timeout or read-only-measurement failures.
+A nonzero native command result requires diagnosis rather than semantic
+classification from its text or exit code. A recorded setup action requires
+responsible repair and verified release before further work; remaining budget
+alone does not release that stop. Version-bound and explicitly declared
+failure-recovery policies use the separate counters even without renewals.
+Legacy policies with only a total attempt limit keep their existing behavior.
 The existing three-generation admission ceiling remains required: separate
 failure and renewal allowances must fit within it, and a policy exceeding
 that capacity is rejected. Terminal timeouts count as failed checks. Unknown

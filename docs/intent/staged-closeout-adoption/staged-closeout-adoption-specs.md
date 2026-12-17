@@ -71,6 +71,15 @@
   *Test:* `spec/services/closeout_verifications/retry_policy_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
   *Issue:* #6051.
 
+  New failure recovery SHALL require an explicitly reviewed list of typed
+  retryable infrastructure/measurement outcomes, defaulting to none. A
+  nonzero native command result SHALL require diagnosis and SHALL NOT become
+  automatic retry eligibility by parsing its text. A recorded setup action
+  SHALL retain a responsible repair stop and verifiable release condition;
+  unused budget alone SHALL NOT release it. Version-bound and explicitly
+  declared recovery policies SHALL use the separate counters, while existing
+  total-attempt policies SHALL retain their original behavior.
+
   Timeout SHALL consume the failed-check allowance, and absent cleanup
   completion SHALL prevent renewal. Separate allowances SHALL preserve the
   existing three-generation ceiling per admission identity; an oversized
