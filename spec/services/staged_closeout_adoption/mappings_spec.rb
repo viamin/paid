@@ -48,6 +48,49 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
       expect(described_class.target_current?(mapping:, project:)).to be(true)
     end
 
+    # @spec HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-011
+    it "rechecks a bounded internal target observation under a row lock without provider I/O" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      observation = described_class.observe_target(mapping:, project:)
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      mapping.with_lock do
+        expect(described_class.target_current?(mapping:, project:, target_observation: observation)).to be(true)
+      end
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-011
+    it "rejects an expired observation without renewing it under the lock" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      observation = described_class.observe_target(mapping:, project:)
+      later = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 31
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(later)
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      expect(described_class.target_current?(mapping:, project:, target_observation: observation)).to be(false)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-011
+    it "does not reuse an observation for a replacement reviewed mapping" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      observation = described_class.observe_target(mapping:, project:)
+      replacement = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      expect(described_class.target_current?(mapping: replacement, project:, target_observation: observation)).to be(false)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-011
+    it "rejects serialized metadata and missing observations without querying the provider" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      expect(CloseoutVerifications::HostedCiContract).not_to receive(:resolve)
+
+      [ hosted_target, nil ].each do |metadata|
+        expect(described_class.target_current?(mapping:, project:, target_observation: metadata)).to be(false)
+      end
+    end
+
     # @spec HOSTED-CI-EVIDENCE-001
     it "rejects hosted mappings for a pre-merge execution stage" do
       expect { described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes.merge(
