@@ -1,5 +1,5 @@
 --require spec_helper
---pattern .ephemeral-tests/6320-history-retention_spec.rb,spec/services/partial_closeouts/assessment_spec.rb,spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb,spec/services/partial_closeouts/source_closure_disposition_spec.rb,spec/services/partial_closeouts/audit_refresh_needed_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb
+--pattern .ephemeral-tests/6320-history-retention_spec.rb,spec/services/partial_closeouts/assessment_spec.rb,spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb,spec/services/partial_closeouts/source_closure_disposition_spec.rb,spec/services/partial_closeouts/audit_refresh_needed_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb,spec/services/issues/root_prerequisite_ranking_spec.rb
 --seed 6320
 --format progress
 --format json
