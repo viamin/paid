@@ -93,8 +93,7 @@ module ReviewDependencyImages
 
     # @spec NATIVE-CLOSEOUT-VALIDATION-001 CONTAINER-RUNTIME-090
     def self.closeout_run?(run)
-      run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL && run.synthetic? &&
-        run.closeout_mapping_id.present? && run.closeout_target_revision.blank?
+      run.native_closeout_verification? && run.closeout_mapping_id.present?
     end
 
     def self.provision_options(run, options)
