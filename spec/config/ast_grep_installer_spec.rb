@@ -117,14 +117,13 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-06
 
   # @spec TEST-SUITE-063
   it "rejects a wrong-version cache entry and falls back to the bounded release download" do
-    write_cache_entry(version: "0.44.0")
+    write_cache_entry(version: pinned_version, reports: "0.44.0")
 
     _output, _error, status = run_installer({ "CURL_MODE" => "failed" })
 
     expect(status.exitstatus).to eq(22)
     expect(directory.join("curl-arguments.json")).to exist
     expect(install_dir.join("ast-grep")).not_to exist
-    expect(pinned_cache_entry).not_to exist
   end
 
   # @spec TEST-SUITE-063
@@ -225,10 +224,10 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-06
     cache_dir.join("ast-grep-#{pinned_version}-#{rust_triple}")
   end
 
-  def write_cache_entry(version:, triple: rust_triple, executable: true)
+  def write_cache_entry(version:, triple: rust_triple, executable: true, reports: version)
     cache_dir.mkpath
     entry = cache_dir.join("ast-grep-#{version}-#{triple}")
-    entry.write("#!/bin/sh\necho \"ast-grep #{version}\"\n")
+    entry.write("#!/bin/sh\necho \"ast-grep #{reports}\"\n")
     entry.chmod(executable ? 0o755 : 0o644)
     entry
   end
