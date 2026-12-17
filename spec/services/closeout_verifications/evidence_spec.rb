@@ -150,6 +150,20 @@ RSpec.describe CloseoutVerifications::Evidence do
 
     before { persist_assessment! }
 
+    it "bounds current auxiliary configuration reads across historical immutable observations" do
+      reviewed = approve_version_mapping
+      3.times { version_receipt(reviewed) }
+      queries = []
+      subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        expect(described_class.records_for(source_issue)).not_to be_empty
+      end
+
+      expect(queries.grep(/FROM "project_service_containers"/).size).to be <= 1
+      expect(queries.grep(/FROM "project_mcp_servers"/).size).to be <= 1
+    end
+
     it "keeps unchanged revision-bound evidence current after wall-time expiry" do
       version_receipt(approve_version_mapping)
 
