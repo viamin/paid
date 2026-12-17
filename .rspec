@@ -1,4 +1,6 @@
 --require spec_helper
+--pattern spec/paid/closeout_verifications/collect_hosted_ci_spec.rb,spec/paid/closeout_verifications/hosted_ci_artifact_spec.rb,spec/paid/closeout_verifications/hosted_ci_contract_spec.rb,spec/paid/github_client_hosted_artifacts_spec.rb,spec/paid/rspec_impact_cli_spec.rb,spec/paid/rspec_impact_collection_policy_spec.rb,spec/paid/rspec_impact_collection_spec.rb,spec/paid/rspec_impact_execution_spec.rb,spec/paid/rspec_impact_metrics_spec.rb,spec/paid/rspec_impact_results_spec.rb,spec/paid/rspec_impact_shard_count_spec.rb,spec/paid/rspec_impact_spec.rb,spec/paid/rspec_impact_workflow_spec.rb,spec/paid/rspec_shards_spec.rb,spec/requests/api/v1/staged_closeout_adoptions_spec.rb,spec/requests/projects/staged_closeout_adoptions_spec.rb,spec/services/closeout_verifications/admit_spec.rb,spec/services/closeout_verifications/evidence_spec.rb,spec/services/closeout_verifications/execute_spec.rb,spec/services/github_client_spec.rb,spec/services/inbox/staged_closeout_progress_spec.rb,spec/services/llm/analyze_partial_closeout_spec.rb,spec/services/partial_closeouts/audit_evidence_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb,spec/services/staged_closeout_adoption/mappings_spec.rb
+--seed 64021
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/integration.json
