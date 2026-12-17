@@ -90,6 +90,70 @@ RSpec.describe CloseoutVerifications::Evidence do
       }.compact })
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with reviewed version-bound evidence" do
+    def approve_version_mapping(environment_class: Rails.env.to_s, stage: "merged_revision")
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
+        criterion_key: "Merged evidence", stage:, phase: "release_deployment",
+        target_shape: stage == "merged_revision" ? "source_pr_merged_revision" : "live_signal",
+        execution_path: "technical_prerequisite", target_key: recipe.id, freshness_seconds: 60,
+        environment_class:, retry_policy: { "max_attempts" => 1, "evidence_validity" => "version_bound" }
+      })
+    end
+
+    def version_receipt(mapping)
+      run = create_verification_run(mapping:)
+      receipt = run.verification_result.fetch("closeout_verification").merge(
+        "environment" => { "mapping_environment_class" => mapping.environment_class })
+      run.update!(completed_at: 2.days.ago, closeout_environment: mapping.environment_class,
+        verification_result: { "closeout_verification" => receipt })
+      run
+    end
+
+    before { persist_assessment! }
+
+    it "keeps unchanged revision-bound evidence current after wall-time expiry" do
+      version_receipt(approve_version_mapping)
+
+      expect(described_class.records_for(source_issue).sole).to include("current" => true, "expires_at" => nil)
+    end
+
+    it "rejects version-bound approval without a reviewed environment identity" do
+      expect { approve_version_mapping(environment_class: nil) }
+        .to raise_error(StagedCloseoutAdoption::Mappings::Error, /environment/)
+    end
+
+    it "keeps live observations time-bound" do
+      expect { approve_version_mapping(stage: "live_environment") }
+        .to raise_error(StagedCloseoutAdoption::Mappings::Error, /merged revision/)
+    end
+
+    it "invalidates an aged receipt when its target changes" do
+      version_receipt(approve_version_mapping)
+      source_pr.update!(merged_commit_sha: "b" * 40)
+
+      expect(described_class.records_for(source_issue).sole).to include(
+        "current" => false, "stale_reasons" => include("target_changed"))
+    end
+
+    it "invalidates an aged receipt when its reviewed recipe changes" do
+      version_receipt(approve_version_mapping)
+      recipe.update!(command: "bin/replaced-version-check")
+
+      expect(described_class.records_for(source_issue).sole).to include(
+        "current" => false, "stale_reasons" => include("recipe_changed"))
+    end
+
+    it "invalidates an aged receipt with a missing environment binding" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").except("environment")
+      run.update!(verification_result: { "closeout_verification" => receipt })
+
+      expect(described_class.records_for(source_issue).sole).to include(
+        "current" => false, "stale_reasons" => include("environment_changed"))
+    end
+  end
+
   it "includes a passing terminal record keyed by criterion, PR, target SHA, and recipe version" do
     persist_assessment!
     mapping = approve_mapping
