@@ -1,4 +1,6 @@
 --require spec_helper
+--pattern spec/services/partial_closeouts/assessment_spec.rb,spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb,spec/services/partial_closeouts/source_closure_disposition_spec.rb,spec/services/partial_closeouts/audit_refresh_needed_spec.rb,spec/services/partial_closeouts/auto_audit_spec.rb,spec/services/issues/root_prerequisite_ranking_spec.rb,spec/services/automation/effective_policy_staged_verification_spec.rb,spec/services/automation/delegated_action_admission_spec.rb,spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb,spec/services/staged_closeout_adoption/mappings_eligibility_spec.rb,spec/services/staged_closeout_adoption/mappings_spec.rb
+--seed 6320
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/ci-boundaries.json
