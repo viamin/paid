@@ -21,6 +21,8 @@ module CloseoutVerifications
         super(reason)
       end
     end
+    PROVIDER_STATUSES = %w[queued in_progress completed waiting requested pending].freeze
+    PROVIDER_CONCLUSIONS = %w[success failure neutral cancelled skipped timed_out action_required startup_failure stale].freeze
     ARTIFACT_NAMES = [ "rspec-impact-plan", *5.times.map { |index| "rspec-shard-#{index}" } ].freeze
     JOB_STEPS = { "test" => "Verify test execution", **5.times.to_h { |index| [ "test-shard (#{index})", "Run tests" ] } }.freeze
     CONTEXT_KEYS = %w[event_name candidate_sha pr_head_sha base_sha policy_sha base_ref pr_number run_id attempt].sort.freeze
@@ -141,12 +143,21 @@ module CloseoutVerifications
       end
       reject!("stale", "provider_attempt_changed") unless @run["run_attempt"] == attempt
 
+      reject!("unavailable", "provider_run_state_invalid") unless valid_provider_state?(@run)
+
       @repository_id = repo.fetch("id")
       evidence["provider_outcome"] = @run["conclusion"] || @run["status"]
       definition = client.workflow_definition(repository, path: target.fetch(:key), ref: expected_head_sha)
       unless definition == { workflow_id: @workflow_id, path: target.fetch(:key), definition_sha: @definition_sha, source_sha: expected_head_sha }
         reject!("stale", "workflow_definition_changed")
       end
+    end
+
+    def valid_provider_state?(record)
+      return false unless PROVIDER_STATUSES.include?(record["status"])
+
+      conclusion = record["conclusion"]
+      conclusion.nil? ? record["status"] != "completed" : PROVIDER_CONCLUSIONS.include?(conclusion)
     end
 
     def validate_jobs!
@@ -158,6 +169,9 @@ module CloseoutVerifications
       unless jobs.all? { |job| job["id"].is_a?(Integer) && job["id"].positive? && job["run_id"] == run_id && job["head_sha"] == expected_head_sha } &&
           jobs.map { |job| job["id"] }.uniq.size == jobs.size
         reject!("wrong_identity", "provider_job_identity_mismatch")
+      end
+      unless jobs.all? { |job| job["name"].is_a?(String) && job["name"].bytesize.between?(1, 250) && valid_provider_state?(job) }
+        reject!("unavailable", "provider_job_state_invalid")
       end
       evidence["jobs"] = jobs.map { |job| job.slice("id", "name", "status", "conclusion") }
       @jobs_successful = true

@@ -367,4 +367,31 @@ RSpec.describe CloseoutVerifications::CollectHostedCi, :no_db do
 
     expect(collect.outcome).to eq("unavailable")
   end
+
+  # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-004
+  it "does not retain arbitrary structured provider conclusions as outcome evidence" do
+    run[:conclusion] = { archive_download_url: "https://example.test/private-grant" }
+
+    result = collect
+    expect(result.outcome).to eq("unavailable")
+    expect(JSON.generate(result.evidence)).not_to include("private-grant")
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-004
+  it "bounds provider job names before retaining them" do
+    jobs.first[:name] = "x" * 1_000
+
+    result = collect
+    expect(result.outcome).to eq("unavailable")
+    expect(result.evidence.fetch("jobs")).to eq([])
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-004
+  it "rejects structured job conclusions before they can enter the evidence record" do
+    jobs.first[:conclusion] = { archive_download_url: "https://example.test/private-grant" }
+
+    result = collect
+    expect(result.outcome).to eq("unavailable")
+    expect(JSON.generate(result.evidence)).not_to include("private-grant")
+  end
 end
