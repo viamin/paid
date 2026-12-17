@@ -33,7 +33,7 @@ matches the implementation rather than the older worktree-first design text.
 ### API-runner default placement
 
 Account Docker-host placement settings store an optional API-runner host in
-`TenantSetting.runner_preferences`. Owners and administrators can select an
+`TenantSetting.api_runner_docker_host_identifier`. Owners and administrators can select an
 enabled host belonging to the account. Dispatch reads this preference from the
 database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
 deployment default and does not depend on a supervisor environment reload.
