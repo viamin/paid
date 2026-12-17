@@ -41,6 +41,12 @@ credential: revocation is a deliberate operator decision, so rotation never
 restores authority that was already withdrawn. Re-issuance after a revocation
 goes through creation instead.
 
+Rotation holds a row lock on the credential for its whole transaction, so the
+rotation guard reads committed state rather than the caller's stale copy. Two
+overlapping rotations therefore produce one replacement: the second rotation
+observes the revocation the first one committed and is refused, instead of
+minting a second active bearer secret.
+
 Secrets are shown only at creation or rotation. Persistent state contains a
 SHA-256 digest, a non-secret public identifier, scopes, lifecycle timestamps,
 and creator attribution. Tokens support expiry, revocation, and rotation.
@@ -65,3 +71,4 @@ head-bound CI and protections.
 | Validate future expiry on create in the model | Creation and rotation must agree that a dead-on-arrival credential is never issued. | Rely on each issuance path to pre-validate, letting the paths drift. |
 | Accept the rotating actor on rotation | Audit history must distinguish the original issuer from the operator performing the rotation. | Always inherit the original creator, conflating issuance with rotation. |
 | Refuse rotation of a revoked credential | Revocation is a deliberate operator decision; rotation must not restore withdrawn authority. | Let rotation re-issue from a revoked credential, silently reinstating access. |
+| Rotate under a row lock | Two overlapping rotations must not both mint a replacement, or one rotation leaves two active bearer secrets. | Revoke and re-create without a lock, leaving the replacement count to the race. |

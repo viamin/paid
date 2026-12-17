@@ -74,11 +74,13 @@ class ProjectPublicationToken < ApplicationRecord
 
   # The replacement is attributed to the rotating actor so audit history can
   # distinguish the original issuer from the operator performing the rotation.
+  # The credential row is locked for the rotation, so the guard re-reads the
+  # committed state: a rotation that overlaps another one sees the revocation
+  # that rotation made and is refused instead of minting a second replacement.
   # @spec PROJECT-PUBLICATION-003 PROJECT-PUBLICATION-007
   def rotate!(name: self.name, expires_at: self.expires_at, created_by: self.created_by)
-    assert_rotatable!(expires_at)
-
-    transaction do
+    with_lock do
+      assert_rotatable!(expires_at)
       revoke!
       self.class.create_for!(project:, created_by:, name:, scopes:, expires_at:)
     end
