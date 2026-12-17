@@ -116,13 +116,38 @@ RSpec.describe GithubClient, :no_db do
   end
 
   # @spec HOSTED-CI-EVIDENCE-004
+  it "admits a GitHub-owned artifact download host instead of only the storage backend" do
+    object_location = "https://objects.githubusercontent.com/evidence/archive.zip?sig=fixture"
+    allow(connection).to receive(:get).with("repos/owner/repo/actions/artifacts/42/zip")
+      .and_return(Faraday::Response.new(status: 302, response_headers: { "location" => object_location }))
+    download = stub_request(:get, object_location).with { |request| !request.headers.key?("Authorization") }
+      .to_return(status: 200, body: "ZIP fixture")
+
+    expect(service.workflow_artifact_archive("owner/repo", artifact_id: 42, deadline: deadline)).to eq("ZIP fixture")
+    expect(download).to have_been_requested.once
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-004
   it "rejects an unapproved redirect without requesting it or exposing its signature" do
     allow(connection).to receive(:get).and_return(Faraday::Response.new(status: 302,
       response_headers: { "location" => "https://attacker.example/archive?sig=private" }))
 
     expect { service.workflow_artifact_archive("owner/repo", artifact_id: 42, deadline: deadline) }
-      .to raise_error(described_class::ApiError) { |error| expect(error.message).not_to include("private") }
+      .to raise_error(described_class::RedirectNotApprovedError) { |error|
+        expect(error.message).not_to include("private")
+        expect(error.resource).to eq(:artifact)
+      }
     expect(a_request(:get, /attacker\.example/)).not_to have_been_made
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-004
+  it "keeps the job-log boundary fail-closed for hosts admitted only for artifacts" do
+    allow(connection).to receive(:get).and_return(Faraday::Response.new(status: 302,
+      response_headers: { "location" => "https://objects.githubusercontent.com/logs/789?sig=private" }))
+
+    expect { service.check_run_log("owner/repo", job_id: 42) }
+      .to raise_error(described_class::RedirectNotApprovedError) { |error| expect(error.resource).to eq(:job_log) }
+    expect(a_request(:get, /objects\.githubusercontent\.com/)).not_to have_been_made
   end
 
   # @spec HOSTED-CI-EVIDENCE-003

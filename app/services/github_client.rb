@@ -41,6 +41,10 @@ class GithubClient
   MAX_ACTIONS_LOG_BYTES = 5.megabytes
   MAX_ACTIONS_ARTIFACT_BYTES = 32.megabytes
   ACTIONS_LOG_BLOB_HOST_SUFFIX = ".blob.core.windows.net"
+  # Artifact archives are served by GitHub-owned download hosts: the storage
+  # backend suffix above or GitHub's own object front. Every other target
+  # stays fail-closed.
+  ACTIONS_ARTIFACT_DOWNLOAD_HOSTS = %w[objects.githubusercontent.com].freeze
   REVIEW_THREAD_MAX_PAGES = 10
   REVIEW_THREAD_MAX_COMMENTS = 1_000
   REVIEW_THREAD_MAX_BYTES = 2.megabytes
@@ -80,6 +84,17 @@ class GithubClient
 
     def initialize(message, status: nil)
       @status = status
+      super(message)
+    end
+  end
+
+  # Raised when a provider redirect target is outside the approved download
+  # boundary. It names a transport policy rejection, not a provider outage.
+  class RedirectNotApprovedError < ApiError
+    attr_reader :resource
+
+    def initialize(message, resource:)
+      @resource = resource
       super(message)
     end
   end
@@ -405,7 +420,7 @@ class GithubClient
           next
         end
         if response.status == 302
-          location = approved_actions_log_uri!(response.headers["location"])
+          location = approved_actions_artifact_uri!(response.headers["location"])
           bytes = download_actions_evidence(location, max_bytes: MAX_ACTIONS_ARTIFACT_BYTES,
             timeout: [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), ACTIONS_LOG_TOTAL_TIMEOUT ].min, resource: "artifact")
           record_github_health_success
@@ -2662,15 +2677,29 @@ class GithubClient
   end
 
   def approved_actions_log_uri!(location)
+    approved_actions_download_uri!(location, resource: :job_log, hosts: [])
+  end
+
+  # Artifact archives may be served by a GitHub-owned backend other than the
+  # job-log storage account, so the artifact boundary admits GitHub's object
+  # download host too. Every other target stays fail-closed.
+  # @spec HOSTED-CI-EVIDENCE-004
+  def approved_actions_artifact_uri!(location)
+    approved_actions_download_uri!(location, resource: :artifact, hosts: ACTIONS_ARTIFACT_DOWNLOAD_HOSTS)
+  end
+
+  def approved_actions_download_uri!(location, resource:, hosts:)
+    message = "Actions #{resource.to_s.tr('_', ' ')} redirect target is not approved"
     uri = URI.parse(location.to_s)
-    unless uri.is_a?(URI::HTTPS) && uri.host&.downcase&.end_with?(ACTIONS_LOG_BLOB_HOST_SUFFIX) &&
-        uri.port == 443 && uri.userinfo.blank? && uri.fragment.blank?
-      raise ApiError, "Actions job log redirect target is not approved"
+    host = uri.is_a?(URI::HTTPS) ? uri.host&.downcase : nil
+    unless host.present? && uri.port == 443 && uri.userinfo.blank? && uri.fragment.blank? &&
+        (host.end_with?(ACTIONS_LOG_BLOB_HOST_SUFFIX) || hosts.include?(host))
+      raise RedirectNotApprovedError.new(message, resource:)
     end
 
     uri
   rescue URI::InvalidURIError
-    raise ApiError, "Actions job log redirect target is not approved"
+    raise RedirectNotApprovedError.new(message, resource:)
   end
 
   def raise_actions_log_api_error!(response, resource: "job log")
