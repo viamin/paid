@@ -74,12 +74,13 @@ RSpec.describe CloseoutVerifications::Evidence do
   end
 
   def create_verification_run(mapping:, pr: source_pr, merged_sha: pr.merged_commit_sha, outcome: "passed",
-    status: nil, error: nil, issue: source_issue)
+    status: nil, error: nil, issue: source_issue, generation: 0)
     status ||= outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed")
     create(:agent_run, project: issue.project, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
       synthetic: true, status:, completed_at: Time.current,
       source_pull_request_number: pr.github_number, base_commit_sha: merged_sha,
       closeout_mapping_id: mapping.id, closeout_criterion_key: mapping.criterion_key,
+      closeout_verification_generation: generation,
       closeout_recipe_version: mapping.target_version, closeout_recipe_digest: mapping.target_digest,
       verification_result: { "closeout_verification" => {
         "source_issue_id" => issue.id, "criterion" => mapping.criterion_key,
@@ -105,17 +106,17 @@ RSpec.describe CloseoutVerifications::Evidence do
       image
     end
 
-    def approve_version_mapping(environment_class: Rails.env.to_s, stage: "merged_revision")
+    def approve_version_mapping(environment_class: Rails.env.to_s, stage: "merged_revision", max_attempts: 1)
       StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
         criterion_key: "Merged evidence", stage:, phase: "release_deployment",
         target_shape: stage == "merged_revision" ? "source_pr_merged_revision" : "live_signal",
         execution_path: "technical_prerequisite", target_key: recipe.id, freshness_seconds: 60,
-        environment_class:, retry_policy: { "max_attempts" => 1, "evidence_validity" => "version_bound" }
+        environment_class:, retry_policy: { "max_attempts" => max_attempts, "evidence_validity" => "version_bound" }
       })
     end
 
-    def version_receipt(mapping)
-      run = create_verification_run(mapping:)
+    def version_receipt(mapping, generation: 0)
+      run = create_verification_run(mapping:, generation:)
       receipt = run.verification_result.fetch("closeout_verification").merge(
         "environment" => { "mapping_environment_class" => mapping.environment_class },
         "technical_evidence" => { "checkout" => source_pr.merged_commit_sha,
@@ -134,6 +135,7 @@ RSpec.describe CloseoutVerifications::Evidence do
                           "exit_code" => 0, "checked_at" => Time.current.utc.iso8601(6) }
       }
       receipt["recorded_at"] = Time.current.iso8601(6)
+      receipt["generation"] = generation unless generation.zero?
       run.update!(completed_at: Time.current, closeout_environment: mapping.environment_class)
       store_version_receipt(run, receipt)
       run
@@ -151,8 +153,8 @@ RSpec.describe CloseoutVerifications::Evidence do
     before { persist_assessment! }
 
     it "bounds current auxiliary configuration reads across historical immutable observations" do
-      reviewed = approve_version_mapping
-      3.times { version_receipt(reviewed) }
+      reviewed = approve_version_mapping(max_attempts: 3)
+      3.times { |generation| version_receipt(reviewed, generation:) }
       queries = []
       subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
 
