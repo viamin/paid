@@ -17,6 +17,8 @@ module PartialCloseouts
       # authorize closure, so obtain a current inventory instead. A record
       # without any inventory keeps the refusal below.
       return true if Assessment.provenance_mismatch?(assessment.assessment)
+      return true if Assessment.current_inventory?(assessment.assessment) &&
+        !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment)
       return true if binding_repair?(issue:, assessment:)
       return true if recovery.recovered?
       return false unless assessment.closeout_state == "accepted_awaiting_github_closure"

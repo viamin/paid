@@ -71,7 +71,10 @@
   retain the omitted count and representative criterion labels. Scope beyond the supported extraction bound
   SHALL remain unresolved, preserve every obligation, and report unavailable
   scope capacity before issuing a semantic request. Deterministic code validates inventory
-  identity and completeness;
+  identity and completeness. Reused inventories and the final source-closing
+  disposition SHALL also retain the complete same-intent historical scope.
+  A narrower provenance-bound record SHALL NOT retire an older obligation;
+  it SHALL request a normal bounded refresh without creating closure authority;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,
@@ -80,6 +83,8 @@
   `app/services/partial_closeouts/audit_refresh_needed.rb`,
   `app/services/partial_closeouts/auto_audit.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_disposition_spec.rb`,
+  `spec/services/partial_closeouts/audit_refresh_needed_spec.rb`,
   `spec/services/partial_closeouts/assessment_spec.rb`,
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
   `spec/services/issues/request_acceptance_audit_spec.rb`,

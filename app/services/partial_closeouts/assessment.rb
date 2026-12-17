@@ -90,13 +90,23 @@ module PartialCloseouts
 
     def self.current_inventory_for(issue)
       intent_revision = intent_revision_for(issue)
+      required_scope = recorded_scope_for(issue)
       AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(id: :desc).each do |run|
         assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
         next unless assessment["intent_revision"] == intent_revision && current_inventory?(assessment)
+        next unless (required_scope - assessment["criterion_inventory"].pluck("criterion")).empty?
 
         return assessment["criterion_inventory"]
       end
       []
+    end
+
+    # A self-consistent recent record cannot retire another recorded obligation.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.recorded_scope_complete?(issue:, assessment:)
+      return false unless current_inventory?(assessment)
+
+      (recorded_scope_for(issue) - assessment["criterion_inventory"].pluck("criterion")).empty?
     end
 
     # Unchanged intent retains every recorded obligation. Neither a newer
