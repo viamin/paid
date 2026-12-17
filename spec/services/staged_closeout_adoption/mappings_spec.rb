@@ -22,6 +22,61 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
     } })
   end
 
+  context "with reviewed hosted CI evidence" do
+    let(:read_client) { instance_double(GithubClient) }
+    let(:hosted_target) do
+      { key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'a' * 40}", digest: "b" * 64 }
+    end
+    let(:hosted_attributes) do
+      attributes.merge(stage: "merged_revision", phase: "release_deployment", target_shape: "source_pr_merged_revision",
+        execution_path: "hosted_ci", target_key: ".github/workflows/ci.yml")
+    end
+
+    before do
+      allow(project).to receive(:client).and_return(read_client)
+      allow(CloseoutVerifications::HostedCiContract).to receive(:resolve)
+        .with(client: read_client, repository: project.full_name, workflow_path: ".github/workflows/ci.yml")
+        .and_return(hosted_target)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+    it "pins server-derived workflow authority with an explicit hosted environment" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+
+      expect(mapping).to have_attributes(execution_path: "hosted_ci", stage: "merged_revision", environment_class: "github_actions",
+        target_key: hosted_target.fetch(:key), target_version: hosted_target.fetch(:version), target_digest: hosted_target.fetch(:digest))
+      expect(described_class.target_current?(mapping:, project:)).to be(true)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001
+    it "rejects hosted mappings for a pre-merge execution stage" do
+      expect { described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes.merge(
+        stage: "pre_merge", phase: "coding", target_shape: "source_pr_head"
+      )) }.to raise_error(StagedCloseoutAdoption::Error, /hosted.*merged.revision/i)
+      expect(project.staged_closeout_mappings).to be_empty
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-007
+    it "invalidates the mapping when the current workflow or proof contract changes" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(hosted_target.merge(digest: "c" * 64))
+
+      expect(described_class.target_current?(mapping:, project:)).to be(false)
+      expect(mapping.reload).to have_attributes(status: "approved", target_digest: "b" * 64)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-003
+    it "preserves a permission failure as unavailable without replacing prior reviewed authority" do
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
+      allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_raise(GithubClient::AuthenticationError)
+
+      expect { described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes) }
+        .to raise_error(StagedCloseoutAdoption::Error, /hosted.*unavailable/i)
+      expect(mapping.reload).to have_attributes(status: "approved", invalidated_at: nil)
+      expect(project.staged_closeout_mappings.count).to eq(1)
+    end
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-018
   it "rejects a pre-merge mapping whose recipe does not run before commits" do
     recipe.update!(run_before_commit: false)
