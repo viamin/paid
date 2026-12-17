@@ -27,8 +27,11 @@ module CloseoutVerifications
       return Outcome.new([], "project_inactive") unless Project.active.where(id: project.id).exists?
       return Outcome.new([], "project_paused") if paused?
 
-      mapping_results = merged_revision_mappings.map { |mapping| eligible(mapping) }
-      return Outcome.new([], no_mapping_reason(mapping_results)) if mapping_results.empty? || mapping_results.none?(&:eligible?)
+      mapping_results = merged_revision_mappings.filter_map do |mapping|
+        eligible(mapping) unless hosted_generation_unavailable?(mapping)
+      end
+      return Outcome.new([], @existing_reason || no_mapping_reason(mapping_results)) if mapping_results.empty?
+      return Outcome.new([], no_mapping_reason(mapping_results)) if mapping_results.none?(&:eligible?)
 
       runs = mapping_results.filter_map { |result| admit(result.mapping) if result.eligible? }
       Outcome.new(runs, runs.empty? ? (@existing_reason || "already_current_result") : nil)
@@ -65,6 +68,21 @@ module CloseoutVerifications
       StagedCloseoutAdoption::Mappings.eligible_for(mapping:, project:, issue: source_issue, observed_merge: true)
     end
 
+    # This read cannot authorize a generation. Available work still traverses
+    # current mapping/target validation and the admission-time retry check.
+    # @spec HOSTED-CI-EVIDENCE-002
+    def hosted_generation_unavailable?(mapping)
+      return false unless mapping.execution_path == "hosted_ci"
+
+      existing = identity_scope(mapping).order(closeout_verification_generation: :desc).first
+      retry_state = RetryPolicy.for(mapping:, run: existing)
+      return false if retry_state.generation
+
+      ProcessRunQueueJob.perform_later if existing&.status == "queued"
+      @existing_reason = retry_reason(retry_state)
+      true
+    end
+
     def no_mapping_reason(results)
       if results.empty?
         return "live_target_unconfirmed" if live_environment_mapping?
@@ -83,11 +101,7 @@ module CloseoutVerifications
       existing = existing_run(mapping)
       retry_state = RetryPolicy.for(mapping:, run: existing)
       unless retry_state.generation
-        @existing_reason = case retry_state.reason
-        when "verification_in_progress" then "already_admitted"
-        when "result_current" then "already_current_result"
-        else retry_state.reason
-        end
+        @existing_reason = retry_reason(retry_state)
         return
       end
 
@@ -103,6 +117,14 @@ module CloseoutVerifications
 
       @existing_reason ||= "already_admitted"
       nil
+    end
+
+    def retry_reason(state)
+      case state.reason
+      when "verification_in_progress" then "already_admitted"
+      when "result_current" then "already_current_result"
+      else state.reason
+      end
     end
 
     # Discovery precedes the admission transaction. A pending provider job is
