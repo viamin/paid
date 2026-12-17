@@ -67,7 +67,8 @@
   revision, a fresh extraction SHALL receive and retain the union of recorded
   inventories and distinct criteria across every assessment for that revision,
   and SHALL be rejected when it omits or substitutes
-  any criterion from that scope. Scope beyond the supported extraction bound
+  any criterion from that scope. A persisted bounded rejection diagnostic SHALL
+  retain the omitted count and representative criterion labels. Scope beyond the supported extraction bound
   SHALL remain unresolved, preserve every obligation, and report unavailable
   scope capacity before issuing a semantic request. Deterministic code validates inventory
   identity and completeness;

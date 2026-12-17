@@ -1244,7 +1244,10 @@ An empty inventory or source intent beyond the existing evidence bound cannot
 authorize closure. For an unchanged intent revision, deterministic code gives a
 fresh extraction the union of recorded inventories and distinct recorded
 criteria across every assessment for that revision, and rejects an
-extraction that omits or substitutes any of those criteria. A combined scope
+extraction that omits or substitutes any of those criteria. The bounded rejection
+diagnostic retains the omitted count and representative criterion labels, so
+persisting the failure does not reduce its explanation to an Array type name.
+A combined scope
 beyond the extraction bound stays unresolved with a scope-capacity diagnostic
 before any semantic request; neither truncation nor an impossible prompt is a
 recovery path. It requires every
