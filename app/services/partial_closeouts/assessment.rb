@@ -248,14 +248,13 @@ module PartialCloseouts
 
     # @spec OPERATOR-INBOX-016
     def initialize(issue, evidence: nil, technical_evidence: nil, trusted_measurement_evidence: nil,
-      closeout_verification_evidence: nil, persisted_assessment: nil, recorded_scope: nil)
+      closeout_verification_evidence: nil, persisted_assessment: nil)
       @issue = issue
       @evidence = evidence
       @technical_evidence = technical_evidence
       @trusted_measurement_evidence = trusted_measurement_evidence
       @closeout_verification_evidence = closeout_verification_evidence
       @persisted_assessment = persisted_assessment
-      @recorded_scope = recorded_scope
     end
 
     def call
@@ -302,10 +301,7 @@ module PartialCloseouts
     end
 
     def missing_scope
-      @missing_scope ||= begin
-        scope = @recorded_scope || self.class.recorded_scope_for(issue)
-        scope - self.class.recorded_criteria(assessment)
-      end
+      @missing_scope ||= self.class.recorded_scope_for(issue) - self.class.recorded_criteria(assessment)
     end
 
     def raw_criteria
