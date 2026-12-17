@@ -34,7 +34,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
     inventory = names.map do |name|
       { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
     end
-    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", reconciliation: { "assessment" => {
       "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
       "criterion_inventory" => inventory,
       "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
