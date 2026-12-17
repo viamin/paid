@@ -8,12 +8,19 @@
   stored preferred hosts SHALL take precedence. Invalid configuration SHALL
   fail clearly; normal compatibility, execution controls, capacity and quotas
   SHALL remain enforced, and existing running ownership SHALL NOT change.
-  Runs using the API default SHALL snapshot selected-runner-only execution,
-  preserve that admitted runner through automatic workflow startup and resume,
-  and disable host fallback; explicit or stored preferred selections SHALL retain
+  Unclaimed runs using the API default without an explicit runner restriction
+  SHALL retain automatic runner fallback and recompute auth-dependent host
+  placement for the replacement runner. Host admission deferrals SHALL NOT
+  manufacture selected-only runner restrictions
+  or stored API-default host preferences. Only a successful dispatch claim SHALL
+  snapshot selected-runner-only execution and preserve that admitted runner
+  through automatic workflow startup and resume, and disable host fallback;
+  explicit or stored preferred selections SHALL retain
   their existing runner policy and preflight rerouting, and the lightweight
   goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
-  Existing container ownership SHALL remain pinned.
+  Admission SHALL preserve the observed API placement decision when configuration
+  changes after host selection. Existing container ownership SHALL remain pinned
+  even when the API default is removed.
   Account owners and administrators SHALL manage the API preference through
   account Docker-host placement settings. It SHALL persist in the database,
   reference an enabled host belonging to that account, take precedence over

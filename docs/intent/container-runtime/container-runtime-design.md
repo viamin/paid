@@ -56,12 +56,18 @@ not determine authentication type.
 Existing running ownership is unchanged, and compatibility, capacity, fallback,
 rate, spend and quota checks remain authoritative.
 
-Runs using this API default snapshot the chosen runner as selected-only and the
-host as a stored preference with fallback disabled. This keeps subscription auth
-out of remote provisioning and prevents execution fallback to a subscription
-runner. Other runs retain their existing fallback policy. A known existing
-container stays on its recorded host without fallback. Lightweight goals are
-exempt from that snapshot and keep automatic runner and host fallback.
+Unclaimed API-default coding work without an explicit runner restriction retains
+automatic runner fallback. Host selection is recomputed for each candidate
+runner and disables host fallback for the API default without persisting a
+strict runner restriction. Only successful dispatch claims snapshot the admitted
+API runner as selected-only and its host as a stored
+preference with fallback disabled. This keeps subscription auth out of remote
+provisioning after admission. Other runs retain their existing fallback policy.
+The observed API placement decision is carried through admission; subsequent
+configuration changes apply to later dispatches. A known existing container
+stays on its recorded host without fallback even if the API default is removed.
+Lightweight goals are exempt from that snapshot and keep automatic runner and
+host fallback.
 
 ### Hardware concurrency and policy quotas
 
