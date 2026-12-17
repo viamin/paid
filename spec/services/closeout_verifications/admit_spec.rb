@@ -221,4 +221,83 @@ RSpec.describe CloseoutVerifications::Admit do
 
     expect(described_class.call(source_pr:, merge_commit_sha: merge_sha).reason).to eq("closeout assessment is stale")
   end
+
+  context "with a reviewed hosted CI mapping" do
+    let(:client) { instance_double(GithubClient) }
+
+    before do
+      allow(project).to receive(:client).and_return(client)
+      allow(client).to receive_messages(
+        hosted_ci_implementation_sha256: GithubClient::IMPLEMENTATION_SHA256,
+        default_branch_head: { branch: "main", sha: "d" * 40, repository_id: 17 },
+        workflow_definition: { workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "d" * 40 },
+        pull_request_ci_context: { merged: true, merge_sha: merge_sha, head: "b" * 40, base_ref: "main" },
+        full_verification_runs: [ { id: 51, run_attempt: 2, path: ".github/workflows/ci.yml", event: "pull_request",
+          head_sha: "b" * 40, status: "completed", conclusion: "success" } ])
+    end
+
+    def approve_hosted_mapping
+      approve_mapping(execution_path: "hosted_ci", target_key: ".github/workflows/ci.yml")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-003
+    it "pins the provider attempt and tested head while retaining the separate merge anchor" do
+      mapping = approve_hosted_mapping
+      outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+      run = outcome.runs.fetch(0)
+
+      expect(run).to have_attributes(base_commit_sha: merge_sha, expected_remote_head_sha: "b" * 40,
+        closeout_mapping_id: mapping.id, closeout_environment: "github_actions")
+      expect(run.external_metadata.dig("closeout_verification", "hosted_ci")).to eq(
+        "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "base_ref" => "main")
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-006
+    it "waits for hosted work without creating an execution attempt" do
+      approve_hosted_mapping
+      allow(client).to receive(:full_verification_runs).and_return([
+        { id: 51, run_attempt: 2, path: ".github/workflows/ci.yml", event: "pull_request",
+          head_sha: "b" * 40, status: "in_progress", conclusion: nil }
+      ])
+
+      expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
+        .not_to change { AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count }
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-003
+    it "refuses a provider merge that differs from the observed delivery anchor" do
+      approve_hosted_mapping
+      allow(client).to receive(:pull_request_ci_context).and_return(
+        merged: true, merge_sha: "f" * 40, head: "b" * 40, base_ref: "main")
+
+      expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
+        .not_to change { AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count }
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-006
+    it "selects the latest failed run instead of laundering it through an older success" do
+      approve_hosted_mapping
+      allow(client).to receive(:full_verification_runs).and_return([
+        { id: 50, run_attempt: 1, path: ".github/workflows/ci.yml", event: "pull_request",
+          head_sha: "b" * 40, status: "completed", conclusion: "success" },
+        { id: 51, run_attempt: 2, path: ".github/workflows/ci.yml", event: "pull_request",
+          head_sha: "b" * 40, status: "completed", conclusion: "failure" }
+      ])
+
+      run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+      expect(run.external_metadata.dig("closeout_verification", "hosted_ci", "run_id")).to eq(51)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "leaves a queued provider identity immutable on duplicate delivery" do
+      approve_hosted_mapping
+      run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
+      original = run.external_metadata.deep_dup
+      allow(client).to receive(:full_verification_runs).and_raise("queued work must not be rediscovered")
+
+      expect { described_class.call(source_pr:, merge_commit_sha: merge_sha) }
+        .not_to change { AgentRun.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count }
+      expect(run.reload.external_metadata).to eq(original)
+    end
+  end
 end
