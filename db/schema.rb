@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_105306) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3458,7 +3458,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
     t.index ["account_id"], name: "index_outcome_feedback_histories_on_account_id"
     t.index ["actor_id"], name: "index_outcome_feedback_histories_on_actor_id"
     t.index ["outcome_feedback_id", "occurred_at"], name: "idx_on_outcome_feedback_id_occurred_at_22471f19a2"
-    t.index ["outcome_feedback_id"], name: "index_outcome_feedback_histories_on_outcome_feedback_id"
     t.index ["project_id"], name: "index_outcome_feedback_histories_on_project_id"
     t.check_constraint "event::text = ANY (ARRAY['submitted'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_history_event"
   end
