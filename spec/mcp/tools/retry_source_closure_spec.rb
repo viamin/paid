@@ -28,6 +28,8 @@ RSpec.describe Tools::RetrySourceClosure do
     expect(project.agent_runs.count).to eq(1)
     expect(result).to include(
       request_status: :queued,
+      admitted: false,
+      executed: false,
       audit_persisted: true
     )
     event = AccountActivityEvent.last
@@ -83,6 +85,19 @@ RSpec.describe Tools::RetrySourceClosure do
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "reports exhausted recovery authority without queueing another job" do
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "operator_recovery_attempt" => 1,
+      "stop_reason" => "operator_recovery_budget_exhausted"
+    } })
+
+    expect { tool.call(agent_run_id: run.id, confirmed: true) }
+      .to raise_error(ArgumentError, /Operator recovery budget exhausted/)
+
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+  end
+
   it "reports an aborted enqueue" do
     allow(SourceClosureRecoveryJob).to receive(:perform_later).with(run.id, operator_id: user.id).and_return(false)
     expect { tool.call(agent_run_id: run.id, confirmed: true) }.to raise_error(ArgumentError, /could not be queued/)
@@ -125,5 +140,40 @@ RSpec.describe Tools::RetrySourceClosure do
       "admission_reason" => "operator_recovery_paused", "action" => "none"
     )
     expect(result).not_to have_key(:reconciliation)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "exposes the current admission disposition separately from queued work" do
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "failed_step" => "assess_source_closure", "operator_recovery_attempt" => 1,
+      "stop_reason" => "operator_recovery_budget_exhausted"
+    } })
+
+    result = Tools::GetAgentRun.new(user:, session:).call(agent_run_id: run.id)
+
+    expect(result.fetch(:source_closure_recovery_admission)).to eq(
+      allowed: false, reason: "operator_recovery_budget_exhausted"
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "inspects the admission disposition without consuming the cost budget alert" do
+    budget = create(:cost_budget, :daily, project:, limit_cents: 10_000, current_usage_cents: 8_500)
+    run.update!(reconciliation: { "source_closure_recovery" => { "failed_step" => "assess_source_closure" } })
+
+    result = Tools::GetAgentRun.new(user:, session:).call(agent_run_id: run.id)
+
+    expect(result.fetch(:source_closure_recovery_admission)).to eq(allowed: true, reason: nil)
+    expect(budget.reload.alert_sent_at).to be_nil
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "queues a request without consuming the cost budget alert" do
+    budget = create(:cost_budget, :daily, project:, limit_cents: 10_000, current_usage_cents: 8_500)
+
+    expect { tool.call(agent_run_id: run.id, confirmed: true) }
+      .to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, operator_id: user.id)
+
+    expect(budget.reload.alert_sent_at).to be_nil
   end
 end

@@ -24,7 +24,7 @@ module Tools
       }
     end
 
-    # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065
+    # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-066
     def perform(agent_run_id:, confirmed: false)
       raise ArgumentError, "Confirmation required: set confirmed=true to retry source closure" unless confirmed
 
@@ -33,8 +33,8 @@ module Tools
 
       result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: run, actor: user, boundary: "mcp")
       raise ArgumentError, "This run is not waiting for source-closure recovery" if result.not_waiting?
-      raise ArgumentError, result.reason if result.unavailable?
       raise ArgumentError, "Source-closure recovery could not be queued. Please try again." if result.enqueue_failed?
+      raise ArgumentError, "Source-closure recovery was not admitted: #{result.reason.to_s.humanize}." if result.not_admitted?
 
       {
         agent_run_id: run.id,
@@ -42,6 +42,7 @@ module Tools
         request_status: result.status,
         queued: result.queued? || result.queued_without_audit?,
         admitted: false,
+        executed: false,
         message: "Recovery request queued; admission and execution remain pending.",
         audit_persisted: result.queued?
       }

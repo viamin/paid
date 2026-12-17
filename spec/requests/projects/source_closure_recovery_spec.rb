@@ -37,6 +37,23 @@ RSpec.describe "Source-closure recovery" do
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "reports an exhausted operator allowance without queueing another recovery" do
+    sign_in user
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "operator_recovery_attempt" => 1,
+      "stop_reason" => "operator_recovery_budget_exhausted"
+    } })
+
+    expect {
+      post retry_source_closure_project_agent_run_path(project, run)
+    }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+
+    expect(response).to redirect_to(project_agent_run_path(project, run))
+    expect(flash[:alert]).to include("not admitted", "Operator recovery budget exhausted")
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
   # @spec PARTIAL-CLOSEOUT-065
   it "does not audit a request for a run that is no longer waiting" do
     sign_in user
@@ -123,5 +140,20 @@ RSpec.describe "Source-closure recovery" do
     expect(response.body).to include("Branch mismatch: source-closure assessment", "Automatic recovery", "Not scheduled",
       "Request source-closure assessment retry")
     expect(response.body).not_to include("Completed")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "retains a denied request's disposition on the run" do
+    sign_in user
+    project.update!(paused: true)
+
+    post retry_source_closure_project_agent_run_path(project, run)
+
+    expect(flash[:alert]).to include("not admitted", "Operator recovery paused")
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "stop_reason")).to eq("operator_recovery_paused")
+
+    get project_agent_run_path(project, run)
+
+    expect(response.body).to include("Operator recovery paused")
   end
 end

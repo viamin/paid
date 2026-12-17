@@ -59,7 +59,7 @@ module PartialCloseouts
     end
 
     def admission
-      @admission ||= SourceClosureRecoveryAdmission.call(agent_run:, operator: actor, operator_claim: true)
+      @admission ||= SourceClosureRecovery.operator_admission(agent_run:, operator: actor)
     end
 
     def admission_reason

@@ -61,8 +61,8 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
 
     result = described_class.call(agent_run: run, actor: viewer, boundary: "ui")
 
-    expect(result).to be_unavailable
-    expect(result.reason).to include("grant this operator permission to run agents")
+    expect(result).to be_not_admitted
+    expect(result.reason).to eq("operator_recovery_authorization_withdrawn")
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end

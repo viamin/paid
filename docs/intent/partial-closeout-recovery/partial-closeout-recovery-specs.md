@@ -25,6 +25,17 @@
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
   `spec/services/issues/request_acceptance_audit_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-073** — When an isolated source-closure assessment
+  fails after starting a runner, Paid SHALL retain only bounded, non-secret
+  attempt provenance sufficient to distinguish setup, provider execution, and
+  cleanup failure: the allowed phase durations and executor exit, signal,
+  memory, OOM, and diagnostic-status fields. It SHALL retain neither provider
+  output nor credentials. Missing historical provenance SHALL remain visibly
+  unknown and SHALL NOT be reconstructed from a stop reason.
+  *Code:* `app/services/llm/request.rb`,
+  `app/services/partial_closeouts/acceptance_audit_failure.rb`.
+  *Test:* `spec/services/partial_closeouts/acceptance_audit_failure_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
   before execution because its governing authority was withdrawn, Paid SHALL
   record a typed deferral marker in the same run update as cancellation.
@@ -446,6 +457,29 @@
   `spec/requests/projects/source_closure_recovery_spec.rb`,
   `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-066** — When an authorized operator requests
+  source-closure recovery, Paid SHALL inspect the original waiting run's
+  current recovery ownership, finite operator allowance, and current admission
+  guards before queueing, and SHALL evaluate that disposition without the cost
+  guard's period rollover or threshold-alert bookkeeping. A request blocked by
+  an unchanged exhausted allowance or current admission denial SHALL retain
+  the original run, SHALL record the refusal as the run's visible stop reason
+  unless the run stopped waiting or a current claim owns the recovery, SHALL
+  enqueue neither recovery nor coding work, and SHALL report the actionable
+  disposition. A queued request SHALL remain explicitly distinct from
+  admission or execution, and the job SHALL recheck the same guards under its
+  locked claim because they may change after queueing.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/services/partial_closeouts/source_closure_recovery_admission.rb`,
+  `app/services/partial_closeouts/request_source_closure_recovery.rb`,
+  `app/services/cost_budgets/check.rb`,
+  `app/controllers/projects/agent_runs_controller.rb`,
+  `app/mcp/tools/retry_source_closure.rb`, `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`,
+  `spec/mcp/tools/retry_source_closure_spec.rb`,
+  `spec/services/cost_budgets/check_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-061** — When recoverable source-closure assessment
   failures re-park the same original run, pushed commit, failed step, and

@@ -32,7 +32,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        # @spec TOOLCHAIN-PIN-036
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

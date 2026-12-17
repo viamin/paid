@@ -176,4 +176,39 @@ RSpec.describe CostBudgets::Check do
       expect(budget.reload.alert_sent_at).to be_within(1.second).of(Time.current)
     end
   end
+
+  describe "read-only inspection" do
+    it "evaluates an expired period without persisting its rollover" do
+      budget = create(:cost_budget, :hard_stop, :daily, project: project,
+        limit_cents: 1_000, current_usage_cents: 1_500,
+        period_started_at: 2.days.ago)
+
+      result = described_class.call(project, read_only: true)
+
+      expect(result[:allowed]).to be true
+      expect(budget.reload.current_usage_cents).to eq(1_500)
+    end
+
+    it "blocks on the current period usage without mutating the budget" do
+      budget = create(:cost_budget, :hard_stop, :daily, project: project,
+        limit_cents: 1_000, current_usage_cents: 1_500,
+        period_started_at: Time.current.beginning_of_day)
+
+      result = described_class.call(project, read_only: true)
+
+      expect(result[:allowed]).to be false
+      expect(result[:reason]).to include("daily budget exceeded")
+      expect(budget.reload.current_usage_cents).to eq(1_500)
+      expect(budget.reload.alert_sent_at).to be_nil
+    end
+
+    it "does not consume the threshold alert marker" do
+      budget = create(:cost_budget, :daily, project: project,
+        limit_cents: 10_000, current_usage_cents: 8_500)
+
+      described_class.call(project, read_only: true)
+
+      expect(budget.reload.alert_sent_at).to be_nil
+    end
+  end
 end

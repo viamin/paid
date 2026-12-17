@@ -9,6 +9,29 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
   let(:issue) { create(:issue, project:) }
   let(:run) { create(:agent_run, :queued, project:, issue:, goal: "analyze_issue") }
 
+  # @spec LLM-ROUTING-015
+  it "budgets inventory and assessment without requiring a fallback" do
+    allow(Llm::AnalyzePartialCloseout).to receive_messages(
+      fallback_runner_identifiers_for: [], call: { "gaps" => [] })
+
+    described_class.new.execute(agent_run_id: run.id)
+
+    expect(Llm::AnalyzePartialCloseout).to have_received(:call).with(
+      agent_run: run, fallback_runner_identifiers: [], timeout: 120)
+  end
+
+  # @spec LLM-ROUTING-015
+  it "caps both stages and all fallback attempts below the activity deadline" do
+    fallbacks = %w[runner:101 runner:102 runner:103 runner:104]
+    allow(Llm::AnalyzePartialCloseout).to receive_messages(
+      fallback_runner_identifiers_for: fallbacks, call: { "gaps" => [] })
+
+    described_class.new.execute(agent_run_id: run.id)
+
+    expect(Llm::AnalyzePartialCloseout).to have_received(:call).with(
+      agent_run: run, fallback_runner_identifiers: fallbacks, timeout: 300)
+  end
+
   # @spec PARTIAL-CLOSEOUT-027 PARTIAL-CLOSEOUT-035
   it "persists a refreshed report without changing issue state" do
     issue.update!(paid_state: "in_progress")
@@ -77,7 +100,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
       evidence: { "closeout_policy_signature" => "captured" })
     run.update!(continuation_request: request)
     allow(Llm::AnalyzePartialCloseout).to receive(:call).with(
-      agent_run: run, fallback_runner_identifiers: [], timeout: 60
+      agent_run: run, fallback_runner_identifiers: [], timeout: 120
     ).and_return({ "gaps" => [] })
 
     described_class.new.execute(agent_run_id: run.id)
@@ -124,7 +147,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     described_class.new.execute(agent_run_id: run.id)
 
     expect(Llm::AnalyzePartialCloseout).to have_received(:call).with(
-      agent_run: run, fallback_runner_identifiers: [], timeout: 60)
+      agent_run: run, fallback_runner_identifiers: [], timeout: 120)
   end
 
   # @spec PARTIAL-CLOSEOUT-045

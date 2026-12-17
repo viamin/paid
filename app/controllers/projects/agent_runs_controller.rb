@@ -771,7 +771,7 @@ module Projects
         alert: "Another agent run is already queued or in progress for this target."
     end
 
-    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065
+    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-066
       authorize @agent_run, :retry?
       unless @agent_run.waiting_recovery?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
@@ -783,12 +783,13 @@ module Projects
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
         return
       end
-      if result.unavailable?
-        redirect_to project_agent_run_path(@project, @agent_run), alert: result.reason
-        return
-      end
       if result.enqueue_failed?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "Source-closure recovery could not be queued. Please try again."
+        return
+      end
+      if result.not_admitted?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Source-closure recovery was not admitted: #{result.reason.to_s.humanize}."
         return
       end
       if result.queued_without_audit?
