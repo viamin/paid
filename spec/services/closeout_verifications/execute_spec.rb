@@ -100,6 +100,7 @@ RSpec.describe CloseoutVerifications::Execute do
       allow(CloseoutVerifications::CollectHostedCi).to receive(:call).and_return(hosted_result)
       allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
       allow(PartialCloseouts::AutoAudit).to receive(:call)
+      allow(agent_run).to receive(:project).and_return(project)
       agent_run.update!(expected_remote_head_sha: "b" * 40, closeout_environment: "github_actions",
         external_metadata: agent_run.external_metadata.merge("closeout_verification" => { "hosted_ci" => {
           "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "base_ref" => "main"
