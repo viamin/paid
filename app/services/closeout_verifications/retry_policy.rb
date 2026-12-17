@@ -6,6 +6,7 @@ module CloseoutVerifications
   class RetryPolicy
     MAX_ATTEMPTS = 3
     BACKOFF = 1.minute
+    RETRYABLE_OUTCOMES = %w[setup_failed unavailable timeout measurement_failed measurement_unknown].freeze
     State = Data.define(:generation, :reason, :attempts, :max_attempts, :eligible_after,
       :renewals, :max_renewals, :failure_attempts)
 
@@ -25,23 +26,25 @@ module CloseoutVerifications
       values = policy(raw)
       validity = validity(values)
       return false unless validity.in?(%w[time_bound version_bound])
-      return true unless values.key?("max_renewals")
+      outcomes = raw.stringify_keys.fetch("retryable_outcomes", [])
+      return false unless outcomes.is_a?(Array) && outcomes.all? { |value| value.is_a?(String) && value.in?(RETRYABLE_OUTCOMES) }
+      return true unless modern_policy?(raw)
 
-      renewals = Integer(values.fetch("max_renewals").to_s, 10)
+      renewals = Integer(values.fetch("max_renewals", 0).to_s, 10)
       backoff = Integer(values.fetch("renewal_backoff_seconds", BACKOFF.to_i).to_s, 10)
       (0..MAX_ATTEMPTS).cover?(renewals) && maximum + renewals <= MAX_ATTEMPTS && backoff.positive?
     rescue ArgumentError, TypeError
       false
     end
 
-    def self.for(mapping:, run:, current_result: nil, history: nil)
+    def self.for(mapping:, run:, current_result: nil, history: nil, repair_ready: false)
       maximum = limit(mapping.retry_policy)
       return State.new(nil, "retry_policy_invalid", 0, nil, nil, 0, nil, 0) unless maximum && valid?(mapping.retry_policy)
       return State.new(0, nil, 0, maximum, nil, 0, renewal_limit(mapping), 0) unless run
 
       return legacy_state(mapping:, run:, current_result:, maximum:) unless separate_budgets?(mapping)
 
-      separate_state(mapping:, run:, current_result:, history: Array(history || run), maximum:)
+      separate_state(mapping:, run:, current_result:, history: Array(history || run), maximum:, repair_ready:)
     end
 
     def self.legacy_state(mapping:, run:, current_result:, maximum:)
@@ -67,7 +70,7 @@ module CloseoutVerifications
       State.new(attempts, nil, attempts, maximum, eligible_after, 0, nil, 0)
     end
 
-    def self.separate_state(mapping:, run:, current_result:, history:, maximum:)
+    def self.separate_state(mapping:, run:, current_result:, history:, maximum:, repair_ready:)
       attempts = run.closeout_verification_generation + 1
       renewals = [ history.count { |candidate| successful?(candidate) } - 1, 0 ].max
       failures = history.count { |candidate| terminal?(candidate) && !successful?(candidate) }
@@ -76,6 +79,9 @@ module CloseoutVerifications
       return state(nil, "result_current", attempts, maximum, renewals, mapping, failures) if current?(run, current_result)
       return state(nil, "completion_time_unavailable", attempts, maximum, renewals, mapping, failures) if run.completed_at.nil? || run.completed_at > Time.current
       return state(nil, "cleanup_required", attempts, maximum, renewals, mapping, failures) if cleanup_incomplete?(run, mapping:)
+      if successful?(run) && (blocker = Evidence.renewal_blocker_for(run))
+        return state(nil, blocker, attempts, maximum, renewals, mapping, failures)
+      end
 
       reason = if successful?(run)
         "renewal_exhausted" if renewals >= renewal_limit(mapping)
@@ -84,7 +90,7 @@ module CloseoutVerifications
       end
       return state(nil, reason, attempts, maximum, renewals, mapping, failures) if reason
       return state(nil, "retry_exhausted", attempts, maximum, renewals, mapping, failures) if attempts >= MAX_ATTEMPTS
-      if successful?(run) && (blocker = Evidence.renewal_blocker_for(run))
+      if !successful?(run) && (blocker = failure_blocker_for(run, mapping:, repair_ready:))
         return state(nil, blocker, attempts, maximum, renewals, mapping, failures)
       end
 
@@ -94,7 +100,12 @@ module CloseoutVerifications
       state(history.map(&:closeout_verification_generation).max + 1, nil, attempts, maximum, renewals, mapping, failures, eligible_after)
     end
 
-    def self.separate_budgets?(mapping) = policy(mapping.retry_policy).key?("max_renewals")
+    def self.separate_budgets?(mapping) = modern_policy?(mapping.retry_policy)
+    def self.modern_policy?(raw)
+      return false unless raw.is_a?(Hash)
+
+      policy(raw).key?("max_renewals") || validity(raw) == "version_bound" || raw.stringify_keys.key?("retryable_outcomes")
+    end
     def self.policy(raw) = raw.stringify_keys.compact_blank
     def self.validity(raw) = policy(raw).fetch("evidence_validity", "time_bound")
     def self.version_bound?(mapping) = validity(mapping.retry_policy) == "version_bound"
@@ -104,16 +115,36 @@ module CloseoutVerifications
     def self.successful?(run) = run.verification_result.dig("closeout_verification", "outcome").in?(%w[passed observed])
     def self.current?(run, current_result) = run.status == "completed" && (current_result.nil? ? Evidence.current_for_run?(run) : current_result)
     def self.cleanup_incomplete?(run, mapping:)
-      receipt = run.verification_result.fetch("closeout_verification", {})
+      receipt = run.verification_result.fetch("closeout_verification", {}).to_h
       completed = receipt.dig("technical_evidence", "cleanup", "completed")
       return false if completed == true
       return true if completed == false
+      if mapping.execution_path == "technical_prerequisite" && receipt["outcome"] == "unavailable" &&
+          receipt.dig("technical_evidence", "cleanup", "attempted") == false &&
+          receipt.dig("technical_evidence", "cleanup", "reason") == "environment_not_provisioned" &&
+          run.container_id.blank? && run.worktree_path.blank?
+        return false
+      end
 
       # Trusted read-only measurements own no container to clean up. Require
       # their actual terminal attempt binding rather than inventing cleanup.
       !(mapping.execution_path == "trusted_measurement" && run.closeout_measurement_attempt_id.present? &&
         receipt["measurement_attempt_id"] == run.closeout_measurement_attempt_id &&
         receipt["measurement_status"].in?(%w[succeeded failed unknown]))
+    end
+
+    def self.failure_blocker_for(run, mapping:, repair_ready:)
+      receipt = run.verification_result.fetch("closeout_verification", {}).to_h
+      outcome = run.status == "timeout" ? "timeout" : receipt["outcome"]
+      if mapping.execution_path == "trusted_measurement"
+        outcome = "measurement_failed" if outcome == "failed" && receipt["measurement_status"] == "failed"
+        outcome = "measurement_unknown" if outcome == "unknown" && receipt["measurement_status"] == "unknown"
+      end
+      reviewed = policy(mapping.retry_policy).fetch("retryable_outcomes", [])
+      return "failure_diagnosis_required" unless reviewed.include?(outcome)
+      return "failure_repair_required" if receipt.dig("technical_evidence", "setup_action").present? && !repair_ready
+
+      nil
     end
 
     def self.state(generation, reason, attempts, maximum, renewals, mapping, failures, eligible_after = nil)

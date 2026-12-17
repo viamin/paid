@@ -69,6 +69,10 @@ module Inbox
       end
       if states.any? { |state| state.reason == "cleanup_required" }
         "Resolve the incomplete environment cleanup before another verification attempt."
+      elsif states.any? { |state| state.reason == "failure_diagnosis_required" }
+        "Diagnose the failed check and repair its cause before another attempt; remaining allowance alone does not retry it."
+      elsif states.any? { |state| state.reason == "failure_repair_required" }
+        "Resolve the recorded setup action; scheduled admission will recheck capability before a reviewed retry."
       elsif states.any? { |state| state.reason.in?(%w[renewal_evidence_unavailable renewal_evidence_invalid]) }
         "Inspect the recorded evidence and repair its missing or changed bindings before renewal."
       elsif states.any? { |state| state.reason.in?(%w[retry_exhausted failure_retry_exhausted]) }
