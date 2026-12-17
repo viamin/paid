@@ -82,6 +82,18 @@ RSpec.describe "Staged closeout adoption settings" do
     )
   end
 
+  def hosted_mapping_dependencies
+    issue = create(:issue, project:)
+    source_pr = create(:issue, :pull_request, project:, parent_issue: issue, github_state: "closed", pr_review_phase: "merged",
+      merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "Hosted tests", "state" => "unmet" } ], "gaps" => []
+    } })
+    [ issue, source_pr ]
+  end
+
   it "shows an inspectable default-off reason and lets an owner explicitly enroll" do
     get project_staged_closeout_adoption_path(project), as: :json
 
@@ -146,15 +158,11 @@ RSpec.describe "Staged closeout adoption settings" do
   # @spec HOSTED-CI-EVIDENCE-010
   it "offers and saves a reviewed hosted workflow through the HTML operator form" do
     StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
-    issue = create(:issue, project:)
-    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
-      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
-      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
-      "criteria" => [ { "criterion" => "Hosted tests", "state" => "unmet" } ], "gaps" => []
-    } })
+    issue, source_pr = hosted_mapping_dependencies
     target = { key: ".github/workflows/custom-ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
     allow(CloseoutVerifications::HostedCiContract).to receive(:resolve)
-      .with(client: anything, repository: project.full_name, workflow_path: target.fetch(:key)).and_return(target)
+      .with(client: anything, repository: project.full_name, workflow_path: target.fetch(:key),
+        source_sha: source_pr.last_scanned_head_sha).and_return(target)
 
     get project_staged_closeout_adoption_path(project), params: { issue_id: issue.id }
 

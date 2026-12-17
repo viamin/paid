@@ -6,7 +6,10 @@ RSpec.describe CloseoutVerifications::Admit do
   let(:project) { create(:project) }
   let(:maintainer) { create(:user, :owner, account: project.account) }
   let(:source_issue) { create(:issue, project:) }
-  let(:source_pr) { create(:issue, :pull_request, project:, github_number: 42, pr_review_phase: "merged") }
+  let!(:source_pr) do
+    create(:issue, :pull_request, project:, parent_issue: source_issue, github_number: 42, github_state: "closed",
+      pr_review_phase: "merged", last_scanned_head_sha: "b" * 40, merged_commit_sha: merge_sha)
+  end
   let!(:recipe) { create(:pre_commit_requirement, project:, account: project.account, enabled: true) }
   let!(:assessment_run) do
     create(:agent_run, :completed, project:, issue: source_issue, reconciliation: { "assessment" => {
@@ -229,8 +232,7 @@ RSpec.describe CloseoutVerifications::Admit do
       allow(project).to receive(:client).and_return(client)
       allow(client).to receive_messages(
         hosted_ci_implementation_sha256: GithubClient::IMPLEMENTATION_SHA256,
-        default_branch_head: { branch: "main", sha: "d" * 40, repository_id: 17 },
-        workflow_definition: { workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "d" * 40 },
+        workflow_definition: { workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "b" * 40 },
         pull_request_ci_context: { merged: true, merge_sha: merge_sha, head: "b" * 40, base_ref: "main" },
         full_verification_runs: [ { id: 51, run_attempt: 2, path: ".github/workflows/ci.yml", event: "pull_request",
           head_sha: "b" * 40, status: "completed", conclusion: "success" } ])

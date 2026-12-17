@@ -267,7 +267,7 @@ module StagedCloseoutAdoption
       raise Error, "hosted workflow file is required" if attributes["target_key"].blank?
 
       CloseoutVerifications::HostedCiContract.resolve(client: project.client,
-        repository: project.full_name, workflow_path: attributes.fetch("target_key"))
+        repository: project.full_name, workflow_path: attributes.fetch("target_key"), source_sha: hosted_source_sha!)
     rescue GithubClient::AuthenticationError
       raise Error, "hosted workflow unavailable: GitHub authentication is required"
     rescue GithubClient::RateLimitError
@@ -284,6 +284,17 @@ module StagedCloseoutAdoption
       raise Error, "hosted workflow unavailable: #{reason}"
     rescue GithubClient::Error
       raise Error, "hosted workflow unavailable: current workflow identity could not be verified"
+    end
+
+    def hosted_source_sha!
+      delivery = Issues::CloseoutEvidence.call(issue).merged_prs.last
+      source = project.issues.pull_requests_only.find_by(github_number: delivery&.number,
+        github_state: "closed", pr_review_phase: "merged")
+      unless source&.merged_commit_sha&.match?(/\A[0-9a-f]{40}\z/) && source.last_scanned_head_sha&.match?(/\A[0-9a-f]{40}\z/)
+        raise Error, "hosted workflow unavailable: delivered source identity could not be verified"
+      end
+
+      source.last_scanned_head_sha
     end
 
     # @spec PARTIAL-CLOSEOUT-059
@@ -348,10 +359,13 @@ module StagedCloseoutAdoption
 
     def resolve_target_for(mapping)
       original_attributes = @attributes
+      original_issue = @issue
+      @issue ||= mapping.issue
       @attributes = { "execution_path" => mapping.execution_path, "target_key" => mapping.target_key, "stage" => mapping.stage }
       resolve_target!
     ensure
       @attributes = original_attributes
+      @issue = original_issue
     end
   end
 end

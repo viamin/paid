@@ -23,6 +23,10 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
   end
 
   context "with reviewed hosted CI evidence" do
+    let!(:source_pr) do
+      create(:issue, :pull_request, project:, parent_issue: issue, github_state: "closed", pr_review_phase: "merged",
+        last_scanned_head_sha: "c" * 40, merged_commit_sha: "d" * 40)
+    end
     let(:read_client) { instance_double(GithubClient) }
     let(:hosted_target) do
       { key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'a' * 40}", digest: "b" * 64 }
@@ -33,9 +37,14 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
     end
 
     before do
+      assessment_run = issue.agent_runs.completed.order(:id).last
+      assessment = assessment_run.reconciliation.fetch("assessment")
+      assessment["source_revision"] = PartialCloseouts::Assessment.source_revision_for(issue)
+      assessment_run.update!(reconciliation: { "assessment" => assessment })
       allow(project).to receive(:client).and_return(read_client)
       allow(CloseoutVerifications::HostedCiContract).to receive(:resolve)
-        .with(client: read_client, repository: project.full_name, workflow_path: ".github/workflows/ci.yml")
+        .with(client: read_client, repository: project.full_name, workflow_path: ".github/workflows/ci.yml",
+          source_sha: source_pr.last_scanned_head_sha)
         .and_return(hosted_target)
     end
 
@@ -45,6 +54,14 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
 
       expect(mapping).to have_attributes(execution_path: "hosted_ci", stage: "merged_revision", environment_class: "github_actions",
         target_key: hosted_target.fetch(:key), target_version: hosted_target.fetch(:version), target_digest: hosted_target.fetch(:digest))
+      expect(described_class.target_current?(mapping:, project:)).to be(true)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+    it "keeps the reviewed workflow bound to the delivered source after main changes" do
+      expect(read_client).not_to receive(:default_branch_head)
+
+      mapping = described_class.approve(project:, actor: maintainer, issue:, attributes: hosted_attributes)
       expect(described_class.target_current?(mapping:, project:)).to be(true)
     end
 

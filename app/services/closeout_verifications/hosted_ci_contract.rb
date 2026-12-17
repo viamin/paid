@@ -22,15 +22,14 @@ module CloseoutVerifications
     ].freeze
 
     # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
-    def self.resolve(client:, repository:, workflow_path:)
+    def self.resolve(client:, repository:, workflow_path:, source_sha:)
       validate_scope!(repository:, workflow_path:)
-      implementation = implementation_digest(client:)
-      head = client.default_branch_head(repository, fresh: true)
-      unless head.is_a?(Hash) && head[:sha].is_a?(String) && head[:sha].match?(/\A[0-9a-f]{40}\z/)
+      unless source_sha.is_a?(String) && source_sha.match?(/\A[0-9a-f]{40}\z/)
         raise Error, "hosted_workflow_identity_invalid"
       end
-      definition = client.workflow_definition(repository, path: workflow_path, ref: head.fetch(:sha))
-      unless definition.is_a?(Hash) && definition[:path] == workflow_path && definition[:source_sha] == head.fetch(:sha)
+      implementation = implementation_digest(client:)
+      definition = client.workflow_definition(repository, path: workflow_path, ref: source_sha)
+      unless definition.is_a?(Hash) && definition[:path] == workflow_path && definition[:source_sha] == source_sha
         raise Error, "hosted_workflow_identity_invalid"
       end
 
