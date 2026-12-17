@@ -32,6 +32,19 @@ module Paid
     # Plan bytes are verified at load; process_success comes from job outcomes.
     # @spec TEST-SUITE-048
     def verify_execution(root:, plan:, context:, receipts:, reports:, expected_scope:, digest:, process_success:, count: SHARDS)
+      authorization = execution(root:, count:, index: 0, plan:, context:)
+      check(authorization.fetch("scope") == expected_scope, "execution_scope_mismatch")
+      partitions = RspecShards.partition(root:, count:)
+      partitions.map! { |files| files & plan.fetch("spec_files") } if expected_scope == "selected"
+      verify_execution_evidence(partitions:, context:, receipts:, reports:, expected_scope:, digest:, process_success:, count:,
+        zero_example_files: %w[spec/services/runners/test_agent_adhoc_smoke_spec.rb spec/services/runners/test_agent_local_smoke_spec.rb])
+    end
+
+    # The caller authenticates provider context and candidate inventory before
+    # supplying partitions. Native CI and hosted collection share receipt checks.
+    # @spec TEST-SUITE-048 @spec HOSTED-CI-EVIDENCE-005
+    def verify_execution_evidence(partitions:, context:, receipts:, reports:, expected_scope:, digest:, process_success:,
+      count: SHARDS, zero_example_files: [])
       check(process_success == true, "shard_process_unverified")
       check(%w[full selected].include?(expected_scope), "execution_scope_mismatch")
       check(count.is_a?(Integer) && count.between?(1, SHARDS) && (expected_scope != "full" || count == SHARDS), "invalid_shard_count")
@@ -40,12 +53,18 @@ module Paid
       check(receipts.is_a?(Array) && receipts.size == count && receipts.all? { |record| record.is_a?(Hash) && record["index"].is_a?(Integer) }, "execution_receipts_incomplete")
       check(receipts.map { |record| record["index"] }.sort == (0...count).to_a, "execution_receipts_incomplete")
       check(reports.is_a?(Hash) && reports.keys.all? { |index| index.is_a?(Integer) }, "execution_reports_incomplete")
-      authorization = execution(root:, count:, index: 0, plan:, context:)
-      check(authorization.fetch("scope") == expected_scope, "execution_scope_mismatch")
       check(digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/), "plan_digest_mismatch") if expected_scope == "selected"
-
-      partitions = RspecShards.partition(root:, count:)
-      partitions.map! { |files| files & plan.fetch("spec_files") } if expected_scope == "selected"
+      check(partitions.is_a?(Array) && partitions.size == count &&
+        partitions.all? { |files| files.is_a?(Array) && files.all? { |path| path.is_a?(String) } && files == files.sort },
+        "execution_partitions_invalid")
+      inventory = partitions.flatten
+      check(inventory.uniq.size == inventory.size && zero_example_files.is_a?(Array) &&
+        zero_example_files.all? { |path| path.is_a?(String) }, "execution_partitions_invalid")
+      begin
+        RspecShards.partition_inventory(inventory: inventory.to_h { |path| [ path, 0 ] }, count: 1)
+      rescue ArgumentError
+        raise Unavailable, "execution_partitions_invalid"
+      end
       coverage_indices = partitions.each_index.reject { |index| partitions[index].empty? }
       check(reports.keys.sort == coverage_indices, "execution_reports_incomplete")
       pending_count = 0
@@ -63,6 +82,12 @@ module Paid
         else
           check(receipt["status"] == "reported" && receipt["executed_spec_files"] == files, "execution_receipt_mismatch")
           rows = execution_report_rows(reports.fetch(index), receipt)
+          executed_files = rows.map do |row|
+            match = /\A(?:\.\/)?(spec\/[^\[\]]+_spec\.rb)\[\d+(?::\d+)*\]\z/.match(row.fetch("id"))
+            check(match && files.include?(match[1]), "execution_example_coverage_mismatch")
+            match[1]
+          end
+          check((files - executed_files.uniq - zero_example_files).empty?, "execution_file_coverage_incomplete")
           pending_count += rows.count { |row| row["status"] == "pending" }
           rows.map { |row| row.fetch("id") }
         end

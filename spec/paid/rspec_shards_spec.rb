@@ -47,6 +47,48 @@ RSpec.describe Paid::RspecShards do
     expect { described_class.partition(root: root, count: -1) }.to raise_error(ArgumentError)
   end
 
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "uses the same weighted partition for provider inventory and local files" do
+    inventory = {
+      "spec/a_spec.rb" => 40, "spec/b_spec.rb" => 30,
+      "spec/c_spec.rb" => 20, "spec/d_spec.rb" => 10
+    }
+    inventory.each { |path, size| write_spec(path, size) }
+
+    expected = [ %w[spec/a_spec.rb spec/d_spec.rb], %w[spec/b_spec.rb spec/c_spec.rb] ]
+    expect(described_class.partition_inventory(inventory: inventory, count: 2)).to eq(expected)
+    expect(described_class.partition(root: root, count: 2)).to eq(expected)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "does not depend on provider inventory enumeration order" do
+    inventory = { "spec/c_spec.rb" => 20, "spec/b_spec.rb" => 20, "spec/a_spec.rb" => 20 }
+
+    expect(described_class.partition_inventory(inventory: inventory, count: 2))
+      .to eq([ %w[spec/a_spec.rb spec/c_spec.rb], %w[spec/b_spec.rb] ])
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-004 @spec HOSTED-CI-EVIDENCE-005
+  it "rejects noncanonical or ineligible provider inventory paths" do
+    %w[../spec/a_spec.rb spec/../a_spec.rb spec//a_spec.rb /spec/a_spec.rb spec/system/a_spec.rb
+       spec/performance/a_spec.rb spec/support/helper.rb].each do |path|
+      expect { described_class.partition_inventory(inventory: { path => 10 }, count: 2) }
+        .to raise_error(ArgumentError)
+    end
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "rejects missing, negative or coerced provider blob sizes and invalid counts" do
+    [ nil, -1, "10", 1.5 ].each do |size|
+      expect { described_class.partition_inventory(inventory: { "spec/a_spec.rb" => size }, count: 2) }
+        .to raise_error(ArgumentError)
+    end
+    [ 0, -1, "2", 1.5, nil ].each do |count|
+      expect { described_class.partition_inventory(inventory: { "spec/a_spec.rb" => 10 }, count: count) }
+        .to raise_error(ArgumentError)
+    end
+  end
+
   # @spec TEST-SUITE-002
   it "rejects an out-of-range index and an empty selected shard" do
     write_spec("spec/a_spec.rb")
