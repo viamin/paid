@@ -59,6 +59,13 @@ responsible repair and verified release before further work; remaining budget
 alone does not release that stop. Version-bound and explicitly declared
 failure-recovery policies use the separate counters even without renewals.
 Legacy policies with only a total attempt limit keep their existing behavior.
+Native admission may release a reviewed setup retry only after the existing
+capability inspector confirms current readiness. It records that observation
+on the new generation, preserves the failed receipt, and still uses ordinary
+queue/capacity/authority gates. The policy/progress projection itself performs
+no backend probe. A trusted pre-provision failure with no container/worktree
+needs no invented cleanup verdict; unknown or actually owned resources remain
+blocked until cleanup is verified.
 The existing three-generation admission ceiling remains required: separate
 failure and renewal allowances must fit within it, and a policy exceeding
 that capacity is rejected. Terminal timeouts count as failed checks. Unknown

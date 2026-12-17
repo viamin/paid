@@ -79,6 +79,11 @@
   unused budget alone SHALL NOT release it. Version-bound and explicitly
   declared recovery policies SHALL use the separate counters, while existing
   total-attempt policies SHALL retain their original behavior.
+  Native setup recovery SHALL recheck the existing capability contract before
+  admitting a reviewed retry and retain that release observation on the new
+  generation without modifying the old receipt. Known pre-provision absence
+  of container/worktree resources SHALL NOT require a fabricated cleanup
+  result; an owned resource or unknown cleanup SHALL still prevent admission.
 
   Timeout SHALL consume the failed-check allowance, and absent cleanup
   completion SHALL prevent renewal. Separate allowances SHALL preserve the

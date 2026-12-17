@@ -229,7 +229,7 @@ RSpec.describe CloseoutVerifications::Admit do
         retry_policy: { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60 })
     end
 
-    def completed_native_receipt(outcome: "passed", exit_code: 0)
+    def completed_native_receipt(outcome: "passed", exit_code: 0, technical_evidence: nil)
       source_pr.update!(merged_commit_sha: merge_sha)
       mapping
       run = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.sole
@@ -240,8 +240,10 @@ RSpec.describe CloseoutVerifications::Admit do
         "mapping_id" => mapping.id, "generation" => 0, "outcome" => outcome,
         "recorded_at" => 2.minutes.ago.iso8601,
         "environment" => { "mapping_environment_class" => mapping.environment_class },
-        "technical_evidence" => { "native" => { "exit_code" => exit_code, "stdout" => "verified", "stderr" => "" },
-                                  "cleanup" => { "completed" => true } }
+        "technical_evidence" => technical_evidence || {
+          "native" => { "exit_code" => exit_code, "stdout" => "verified", "stderr" => "" },
+          "cleanup" => { "completed" => true }
+        }
       }
       run.update!(status: outcome == "passed" ? "completed" : "failed", completed_at: 2.minutes.ago,
         verification_result: { "closeout_verification" => receipt,
@@ -291,6 +293,64 @@ RSpec.describe CloseoutVerifications::Admit do
         expect(outcome.runs).to be_empty
         expect(outcome.reason).to eq("failure_diagnosis_required")
         expect(first.reload.verification_result).to eq(receipt)
+      end
+
+      context "with a reviewed unavailable-environment retry" do
+        let(:mapping) do
+          approve_mapping(environment_class: Rails.env.to_s, retry_policy: {
+            "max_attempts" => 2, "max_renewals" => 0, "retryable_outcomes" => [ "unavailable" ]
+          })
+        end
+        let(:failed_setup) do
+          completed_native_receipt(outcome: "unavailable", technical_evidence: {
+            "status" => "unavailable", "setup_action" => "Restore the compatible execution backend.",
+            "cleanup" => { "attempted" => false, "reason" => "environment_not_provisioned" }
+          })
+        end
+
+        def capability_result(ready:)
+          TechnicalPrerequisites::CapabilityInspection::Result.new(
+            host: ready ? "local" : nil, compatible_hosts: ready ? [ "local" ] : [],
+            failures: {}, requirements_error: nil, tool_sidecars_enabled: false,
+            setup_action: ready ? nil : "Restore the compatible execution backend.")
+        end
+
+        it "waits for the existing capability check to release setup repair" do
+          failed_setup
+          allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(capability_result(ready: false))
+
+          result = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+          expect(result.runs).to be_empty
+          expect(result.reason).to eq("failure_repair_required")
+        end
+
+        it "resumes within the same reviewed allowance after a verified setup release" do
+          first = failed_setup
+          receipt = first.verification_result.deep_dup
+          completed_at = first.completed_at
+          allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(capability_result(ready: true))
+
+          result = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+          expect(result.runs.size).to eq(1)
+          renewed = result.runs.sole
+          expect(renewed.closeout_verification_generation).to eq(1)
+          expect(renewed.external_metadata.fetch("closeout_recovery")).to include(
+            "from_run_id" => first.id, "capability" => "runnable", "host" => "local")
+          expect(first.reload.verification_result).to eq(receipt)
+          expect(first.completed_at).to eq(completed_at)
+        end
+
+        it "does not treat an owned container as a pre-provision absence" do
+          failed_setup.update!(container_id: "still-owned-fixture-container")
+          allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(capability_result(ready: true))
+
+          result = described_class.call(source_pr:, merge_commit_sha: merge_sha)
+
+          expect(result.runs).to be_empty
+          expect(result.reason).to eq("cleanup_required")
+        end
       end
     end
   end
