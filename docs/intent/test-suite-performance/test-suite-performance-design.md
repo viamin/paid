@@ -76,7 +76,9 @@ Each shard uses the existing RSpec runner, records a unique coverage command
 name, and uploads raw coverage and JSON example timings even on failure. Disable
 per-shard HTML formatting and partial-suite coverage thresholds only in shard
 mode. A stable final `test` job requires every shard to succeed, verifies all
-expected distinct coverage reports exist, then collates them with the original
+expected distinct coverage reports exist in either the flat single-artifact
+download layout or the per-artifact directories used for multiple downloads,
+then collates them with the original
 Rails filters and enforces the existing 80% minimum. Missing reports, failing
 shards, or insufficient combined coverage fail the final check. Separate query
 performance specs run once. System tests run in a separate workflow.
