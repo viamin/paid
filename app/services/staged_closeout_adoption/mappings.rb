@@ -46,11 +46,12 @@ module StagedCloseoutAdoption
       raise Error, "staged closeout adoption is disabled" unless enrollment.enabled?
 
       validate_required_attributes!
-      unless CloseoutVerifications::RetryPolicy.limit(attributes.fetch("retry_policy", {}))
-        raise Error, "retry policy must permit between one and three total attempts"
+      unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
+        raise Error, "retry policy must use bounded reviewed allowances"
       end
       validate_criterion!
       validate_stage!
+      validate_evidence_validity!
       target = resolve_target!
       project.with_lock do
         revision = next_revision
@@ -84,7 +85,7 @@ module StagedCloseoutAdoption
       source_state = Issue.where(id: issue.id, project_id: project.id).pick(:github_state, :paused)
       return Result.new(mapping, "source_issue_closed") unless source_state&.first == "open"
       return Result.new(mapping, "source_issue_paused") if source_state.last
-      return Result.new(mapping, "retry_policy_invalid") unless CloseoutVerifications::RetryPolicy.limit(mapping.retry_policy)
+      return Result.new(mapping, "retry_policy_invalid") unless CloseoutVerifications::RetryPolicy.valid?(mapping.retry_policy)
       observed_stage = observed_target || ("merged_revision" if observed_merge)
       observed_stage = nil unless %w[merged_revision live_environment].include?(observed_stage) && mapping.stage == observed_stage
       return Result.new(mapping, "criterion_not_current") unless admission_criteria(observed_target: observed_stage).include?(mapping.criterion_key)
@@ -169,6 +170,13 @@ module StagedCloseoutAdoption
       if attributes.fetch("execution_path") == "trusted_measurement" && stage != "live_environment"
         raise Error, "trusted measurements require a live environment target"
       end
+    end
+
+    def validate_evidence_validity!
+      return unless CloseoutVerifications::RetryPolicy.validity(attributes.fetch("retry_policy", {})) == "version_bound"
+      return if attributes.fetch("stage") == "merged_revision" && attributes.fetch("execution_path") == "technical_prerequisite"
+
+      raise Error, "version-bound evidence requires a merged revision technical prerequisite"
     end
 
     def resolve_target!
