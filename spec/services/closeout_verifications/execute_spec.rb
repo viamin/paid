@@ -32,6 +32,48 @@ RSpec.describe CloseoutVerifications::Execute do
     } })
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with retained version-bound receipt integrity" do
+    let(:mapping) do
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
+        criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+        target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
+        target_key: recipe.id, freshness_seconds: 60, environment_class: Rails.env.to_s,
+        retry_policy: { "max_attempts" => 1, "evidence_validity" => "version_bound" }
+      })
+    end
+
+    before do
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(
+        validation_result("completed", { "native" => { "exit_code" => 0, "stdout" => "original result" },
+          "cleanup" => { "completed" => true } }))
+    end
+
+    it "retains currentness for an unchanged terminal receipt after persistence" do
+      execute_verification(agent_run:)
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include("current" => true)
+    end
+
+    it "invalidates a terminal receipt when retained native output changes" do
+      execute_verification(agent_run:)
+      result = agent_run.reload.verification_result.deep_dup
+      result.fetch("closeout_verification").fetch("technical_evidence").fetch("native")["stdout"] = "mutated result"
+      agent_run.update!(verification_result: result)
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
+        "current" => false, "stale_reasons" => include("receipt_integrity_unavailable_or_changed"))
+    end
+
+    it "invalidates a version-bound receipt without its retained digest" do
+      execute_verification(agent_run:)
+      agent_run.update!(verification_result: agent_run.reload.verification_result.except("closeout_verification_digest"))
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
+        "current" => false, "stale_reasons" => include("receipt_integrity_unavailable_or_changed"))
+    end
+  end
+
   it "uses the limit bound into the reviewed staged target" do
     recipe.update!(native_timeout_seconds: 600)
     expect(TechnicalPrerequisites::ValidateExecution).to receive(:call)
