@@ -54,7 +54,8 @@ module CloseoutVerifications
     end
 
     def admit(mapping)
-      retry_state = RetryPolicy.for(mapping:, run: existing_run(mapping))
+      history = runs_for(mapping)
+      retry_state = RetryPolicy.for(mapping:, run: existing_run(mapping, history:), history:)
       unless retry_state.generation
         @existing_reason = retry_state.reason
         return
@@ -73,13 +74,17 @@ module CloseoutVerifications
       nil
     end
 
-    def existing_run(mapping)
-      run = AgentRun.where(project:, issue: mapping.issue, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
-        closeout_criterion_key: mapping.criterion_key, closeout_recipe_version: mapping.target_version,
-        closeout_environment: mapping.environment_class, closeout_target_revision: target_revision)
-        .order(closeout_verification_generation: :desc).first
+    def existing_run(mapping, history: nil)
+      run = history&.last || runs_for(mapping).last
       CloseoutVerificationJob.perform_later(run.id) if run&.status == "queued"
       run
+    end
+
+    def runs_for(mapping)
+      AgentRun.where(project:, issue: mapping.issue, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+        closeout_mapping_id: mapping.id, closeout_criterion_key: mapping.criterion_key, closeout_recipe_version: mapping.target_version,
+        closeout_environment: mapping.environment_class, closeout_target_revision: target_revision)
+        .order(:closeout_verification_generation).to_a
     end
 
     def attributes_for(mapping)

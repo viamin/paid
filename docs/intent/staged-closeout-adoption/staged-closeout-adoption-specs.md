@@ -66,3 +66,27 @@
 
 - [x] **STAGED-CLOSEOUT-ADOPTION-019** — Before a queued merged-revision verification starts native execution, Paid SHALL serialize its claim with ordinary queue admission, pass the shared hardware, infrastructure and spend gates for its compatible selected host, and reserve that host through the existing running AgentRun. Denial or a busy scheduler SHALL retain the queued attempt and an inspectable deferral reason without executing or consuming a new generation. Bounded periodic reconciliation SHALL reobserve queued attempts even with a one-attempt policy. Execution SHALL use the admitted host; live read-only measurements SHALL retain their existing execution path.
   *Test:* `spec/services/closeout_verifications/execute_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
+
+- [ ] **STAGED-CLOSEOUT-ADOPTION-020** — When a newly reviewed mapping declares a bounded renewal policy, Paid SHALL distinguish version-bound immutable delivered-code evidence from time-bound evidence, retain and revalidate the recorded source revision, criterion, recipe, actual runtime image, toolchain/dependency manifest, required auxiliary inputs, tenant/project-owned build provenance, environment, and receipt-integrity bindings, and admit at most the reviewed number of expired successful-observation renewals after backoff. Failed checks, including a failed renewal and a timeout, SHALL consume only the bounded failed-check allowance. A changed or unrecorded binding, mutated artifact, cancellation, failed cleanup, revoked mapping, ordinary authority gate, or exhausted allowance SHALL prevent renewal and retain the full historical receipt sequence. Existing mapping revisions SHALL retain their legacy policy unless explicitly replaced.
+  *Test:* `spec/services/closeout_verifications/retry_policy_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
+  *Issue:* #6051.
+
+  New failure recovery SHALL require an explicitly reviewed list of typed
+  retryable infrastructure/measurement outcomes, defaulting to none. A
+  nonzero native command result SHALL require diagnosis and SHALL NOT become
+  automatic retry eligibility by parsing its text. A recorded setup action
+  SHALL retain a responsible repair stop and verifiable release condition;
+  unused budget alone SHALL NOT release it. Version-bound and explicitly
+  declared recovery policies SHALL use the separate counters, while existing
+  total-attempt policies SHALL retain their original behavior.
+  Native setup recovery SHALL recheck the existing capability contract before
+  admitting a reviewed retry and retain that release observation on the new
+  generation without modifying the old receipt. Known pre-provision absence
+  of container/worktree resources SHALL NOT require a fabricated cleanup
+  result; an owned resource or unknown cleanup SHALL still prevent admission.
+
+  Timeout SHALL consume the failed-check allowance, and absent cleanup
+  completion SHALL prevent renewal. Separate allowances SHALL preserve the
+  existing three-generation ceiling per admission identity; an oversized
+  declaration SHALL be rejected rather than capped. Missing earlier receipt
+  history SHALL NOT permit a generation beyond that persisted ceiling.

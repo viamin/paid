@@ -297,11 +297,15 @@ module CloseoutVerifications
         "technical_evidence" => technical_evidence,
         "error" => error
       ).compact
+      if (inputs = ImmutableInputs.capture(agent_run:, evidence:))
+        evidence["immutable_inputs"] = inputs
+      end
       agent_run.update!(
         status: outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed"),
         completed_at: now,
         error_message: error || technical_evidence&.dig("error") || (outcome == "passed" ? nil : outcome),
-        verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence)
+        verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence,
+          "closeout_verification_digest" => Evidence.receipt_digest_for(evidence))
       )
     end
 
