@@ -1,4 +1,7 @@
 --require spec_helper
+--require ./.ephemeral-tests/6271-fixture-boundaries.rb
+--pattern spec/migrations/add_account_to_service_containers_spec.rb,spec/services/capacity/docker_snapshot_spec.rb
+--seed 63301
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/fixture-boundaries.json
