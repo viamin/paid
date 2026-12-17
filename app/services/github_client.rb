@@ -21,6 +21,7 @@ require "uri"
 #   issues = client.issues("owner/repo", labels: "bug")
 #
 class GithubClient
+  IMPLEMENTATION_SHA256 = Digest::SHA256.file(__FILE__).hexdigest.freeze
   DEFAULT_CHECK_RUNS_PER_PAGE = 100
   DEFAULT_CHECK_RUNS_MAX_PAGES = 10
   PULL_REQUEST_REVIEWS_MAX_PAGES = 10
@@ -259,6 +260,9 @@ class GithubClient
 
   attr_reader :client, :health_endpoint
 
+  # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+  def hosted_ci_implementation_sha256 = self.class.const_get(:IMPLEMENTATION_SHA256)
+
   # @param token [String] GitHub personal access token
   # @param health_endpoint [String] Stable health-state key for the auth principal
   # @param token_refresher [Proc, nil] Called with no args on 401 to obtain a
@@ -359,8 +363,9 @@ class GithubClient
     paths.index_with { |path| modes_by_path[path] || file_mode_from_path(repo, path, ref) }
   end
 
-  def actions_run(repo, run_id)
-    handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}") }
+  def actions_run(repo, run_id, fresh: false)
+    options = fresh ? { headers: { "Cache-Control" => "no-cache" } } : {}
+    handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}", **options) }
   end
 
   # @spec HOSTED-CI-EVIDENCE-003

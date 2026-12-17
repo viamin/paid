@@ -8,6 +8,7 @@ require "zip"
 module CloseoutVerifications
   # Reads evidence bytes only. Repository paths are never extracted or executed.
   class HostedCiArtifact
+    IMPLEMENTATION_SHA256 = Digest::SHA256.file(__FILE__).hexdigest.freeze
     class Error < StandardError; end
 
     MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
