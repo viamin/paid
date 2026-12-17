@@ -1491,3 +1491,22 @@ index. Tenant policies remain active inside the source lookup. This avoids
 loading historical merged evidence across all projects for a small open-issue
 candidate set. Parent-linked and no-code evidence and admission exclusions stay
 unchanged for one project and project lists.
+
+## Owner-withdrawn requirements
+
+An authenticated owner may explicitly withdraw a prerequisite when changing
+current intent. Record the decision, actor, reason and withdrawn occurrence;
+preserve the original criterion and evidence history. The resolved notification
+uses `owner_requirement_withdrawn` to release its scheduling guard and recheck
+normal eligibility. Generic dismissal or resolution does not grant this release.
+Withdrawal does not satisfy a criterion, close an issue, renew an allowance or
+waive another occurrence. Human reference evaluation is optional feedback and
+must not become a mandatory dependency of autonomous factory work.
+
+Withdrawal is an owner-authorized, audited operation on a named current
+occurrence and expected issue intent revision. Lock the issue before its
+notification, matching reconciliation lock order. Archive only the withdrawn
+occurrence; a mixed notification remains held for its other occurrences. The
+last withdrawal binds its release to the audit event and exact remaining
+occurrence set. An unaudited marker is invalid. Upgrading a generic resolved
+notification to an authorized withdrawal must also recheck eligibility.
