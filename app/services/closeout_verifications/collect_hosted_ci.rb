@@ -43,7 +43,7 @@ module CloseoutVerifications
         Timeout.timeout(deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)) do
           validate_run!
           reject!("waiting", "workflow_not_completed") unless @run["status"] == "completed"
-          result = capture_outcome do
+          result = capture_outcome(handle_timeout: false) do
             validate_jobs!
             validate_artifacts!
             verify_reports!
@@ -60,7 +60,7 @@ module CloseoutVerifications
       end
     end
 
-    def capture_outcome
+    def capture_outcome(handle_timeout: true)
       yield
     rescue InvalidProof => error
       failed_observation(error.outcome, error.message, evidence)
@@ -82,6 +82,8 @@ module CloseoutVerifications
     rescue GithubClient::Error
       failed_observation("unavailable", "provider_unavailable", evidence)
     rescue Timeout::Error
+      raise unless handle_timeout
+
       failed_observation("unavailable", "collection_deadline_exceeded", evidence)
     rescue JSON::ParserError, KeyError
       failed_observation("unavailable", "evidence_malformed", evidence)
