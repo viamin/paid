@@ -118,7 +118,8 @@ RSpec.describe CloseoutVerifications::Evidence do
       run = create_verification_run(mapping:)
       receipt = run.verification_result.fetch("closeout_verification").merge(
         "environment" => { "mapping_environment_class" => mapping.environment_class },
-        "technical_evidence" => { "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
+        "technical_evidence" => { "checkout" => source_pr.merged_commit_sha,
+                                  "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
                                   "cleanup" => { "completed" => true } })
       receipt["immutable_inputs"] = {
         "version" => 1, "contract" => "prepared_dependencies_v1",
@@ -226,6 +227,16 @@ RSpec.describe CloseoutVerifications::Evidence do
     it "invalidates an aged result after its image provenance is revoked" do
       version_receipt(approve_version_mapping)
       prepared_image.block!(reason: "Prepared provenance revoked")
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses an observed checkout that differs from the immutable target" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence")["checkout"] = "b" * 40
+      store_version_receipt(run, receipt)
 
       expect(aged_record).to include("current" => false,
         "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
