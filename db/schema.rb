@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3490,7 +3490,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_221737) do
     t.index ["id", "project_id", "account_id"], name: "idx_outcome_feedback_parent_scope", unique: true
     t.index ["project_id", "author_id", "target_kind", "target_key"], name: "index_outcome_feedback_active_author_target", unique: true, where: "((state)::text = 'active'::text)"
     t.index ["project_id", "submitted_at"], name: "index_outcome_feedbacks_on_project_id_and_submitted_at"
-    t.index ["project_id"], name: "index_outcome_feedbacks_on_project_id"
     t.index ["public_id"], name: "index_outcome_feedbacks_on_public_id", unique: true
     t.check_constraint "generation > 0", name: "outcome_feedback_generation"
     t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_state"
