@@ -9,6 +9,11 @@ module PartialCloseouts
   # current implementation or a closed child completed a criterion.
   # @spec PARTIAL-CLOSEOUT-023 PARTIAL-CLOSEOUT-032
   class Assessment
+    # The scope a fresh extraction for the current intent revision must
+    # satisfy: the recorded criterion texts it has to retain, and the
+    # smallest number of criteria it may return.
+    Scope = Data.define(:criteria, :size)
+
     Result = Data.define(:assessment, :criteria, :source_revision, :current_source_revision,
       :intent_revision, :assessed_at, :stale, :next_action) do
       def stale? = stale
@@ -103,16 +108,50 @@ module PartialCloseouts
     # recorded scope. The recorded scope is the recorded inventory when one
     # exists and the distinct recorded criteria otherwise: legacy records kept
     # their scope in `criteria` alone, and must still bound the next
-    # extraction. The bound is a size, not an identity set; identity binding
-    # belongs to the current inventory, which the verdict must reproduce
-    # exactly once per entry.
+    # extraction.
+    #
+    # The recorded criterion texts are those whose inventory identity proves
+    # they were extracted from this source revision: an identity commits to
+    # the issue, the intent revision, and the criterion text, so an entry that
+    # does not verify belongs to another revision and cannot bind this one.
+    # The bound is otherwise a size, not an identity set, because a record
+    # without a verifiable inventory keeps its scope in `criteria` alone.
     # @spec PARTIAL-CLOSEOUT-066
-    def self.inventory_size_floor_for(issue)
+    def self.recorded_scope_for(issue)
       intent_revision = intent_revision_for(issue)
-      AgentRun.where(issue:).where("reconciliation ? 'assessment'").pluck(:reconciliation).filter_map do |reconciliation|
+      assessments = recorded_assessments(issue, intent_revision:)
+      Scope.new(criteria: bound_criteria(assessments, issue:, intent_revision:),
+        size: enforceable_size(assessments))
+    end
+
+    def self.recorded_assessments(issue, intent_revision:)
+      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(:id).pluck(:reconciliation).filter_map do |reconciliation|
         assessment = reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        recorded_scope_size(assessment) if assessment["intent_revision"] == intent_revision
-      end.max.to_i
+        assessment if assessment["intent_revision"] == intent_revision
+      end
+    end
+
+    # Every recorded criterion for this revision must survive the next
+    # extraction. A bound that exceeds the bounded extraction size cannot be
+    # satisfied, so it is not enforced as an identity set.
+    def self.bound_criteria(assessments, issue:, intent_revision:)
+      criteria = assessments.filter_map { |assessment| bound_inventory(assessment, issue:, intent_revision:) }.flatten.uniq
+      criteria.size <= PartialCloseouts::Reconcile::MAX_GAPS ? criteria : []
+    end
+
+    def self.bound_inventory(assessment, issue:, intent_revision:)
+      inventory = assessment["criterion_inventory"]
+      return unless valid_inventory?(inventory)
+      return unless inventory.all? { |entry| entry["id"] == inventory_id(issue:, intent_revision:, criterion: entry["criterion"]) }
+
+      inventory.map { |entry| entry["criterion"] }
+    end
+
+    # The extraction cannot return more than the bounded scope size, so a
+    # larger recorded scope cannot bound it and must not make it unsatisfiable.
+    def self.enforceable_size(assessments)
+      recorded = assessments.filter_map { |assessment| recorded_scope_size(assessment) }.max.to_i
+      [ recorded, PartialCloseouts::Reconcile::MAX_GAPS ].min
     end
 
     def self.recorded_scope_size(assessment)

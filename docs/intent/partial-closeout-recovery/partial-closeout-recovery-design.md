@@ -1244,7 +1244,17 @@ An empty inventory or source intent beyond the existing evidence bound cannot
 authorize closure. For an unchanged intent revision, deterministic code rejects
 a fresh extraction with fewer criteria than the recorded scope — the recorded
 inventory, or the distinct recorded criteria when no inventory was recorded —
-and requires every current identity exactly once in the verdict. This prevents
+and requires every current identity exactly once in the verdict. The recorded
+scope travels with the extraction request, together with the bound it defines,
+so the assessor is asked for the scope the bound requires instead of guessing
+it; a fresh extraction also retains every recorded criterion whose recorded
+inventory identity proves it was extracted from that source revision, so an
+unchanged revision cannot trade one obligation for another at the same size.
+A rejected extraction names the recorded scope it fell short of. This prevents
+automatic truncation at the extraction limit: oversized recorded sizes and
+identity unions remain intact and require a bounded technical resolution,
+while a smaller extraction remains invalid. The limit cannot authorize closure.
+This also prevents
 a successful scoped native check from erasing a release, adoption, human, or
 external obligation. An intent revision creates a fresh inventory and retains
 the older assessment as history. A legacy or provenance-mismatched inventory

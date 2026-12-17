@@ -66,7 +66,15 @@
   remain eligible for a bounded inventory refresh. For an unchanged intent
   revision, a fresh extraction with fewer criteria than the recorded scope —
   the recorded inventory, or the distinct recorded criteria when no inventory
-  was recorded — SHALL be rejected. Deterministic code validates inventory
+  was recorded — SHALL be rejected. The recorded scope and the bound it
+  defines SHALL be supplied to the assessor with the extraction request, and
+  a fresh extraction SHALL retain every recorded criterion whose recorded
+  inventory identity proves it was extracted from that source revision. A
+  rejected extraction SHALL name the recorded scope it fell short of.
+  When the recorded size or union of revision-bound identities exceeds the
+  extraction limit, Paid SHALL retain that complete scope and reject a capped
+  extraction; the limit SHALL NOT remove obligations or permit closure.
+  Deterministic code validates inventory
   identity and completeness;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.

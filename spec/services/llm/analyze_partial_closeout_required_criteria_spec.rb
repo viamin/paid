@@ -43,6 +43,21 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
   end
 
+  context "when legacy recorded scope exceeds the extraction limit" do
+    let(:with_mapping) { false }
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "rejects a capped extraction rather than dropping recorded obligations" do
+      keys = Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Obligation #{index}" }
+      create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "criteria" => response(keys).fetch("criteria")
+      } })
+
+      expect(service.send(:valid_inventory_payload?, "criteria" => keys[0...-1])).to be(false)
+    end
+  end
+
   it "accepts the exact required identity without deciding satisfaction" do
     expect(service.send(:valid_assessment?, response([ criterion ]))).to be(true)
   end
@@ -263,6 +278,81 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       issue.update!(body: "Revised approved intent includes all native contracts and a containing release")
 
       expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+    end
+
+    context "with a recorded scope for the unchanged source intent" do
+      before do
+        historical = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        historical.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(source_criteria)
+        } })
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "supplies the recorded scope and its floor to the assessor" do
+        prompt = service.send(:inventory_prompt)
+
+        expect(prompt).to include("at least #{source_criteria.size} distinct nonblank entries")
+        expect(prompt).to include(%("minItems":#{source_criteria.size}))
+        expect(prompt).to include(source_criteria.to_json)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects an extraction that substitutes a recorded criterion at the same size" do
+        substituted = source_criteria[0..-2] + [ "Substituted criterion" ]
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => substituted }.to_json)
+        )
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure) do |error|
+          expect(error.diagnostic[:invalid_fields]).to include(
+            include(path: "criteria.recorded_scope", expected: "#{source_criteria.size} recorded criteria retained")
+          )
+        end
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "accepts a refreshed inventory that retains the recorded criteria and adds one" do
+        refreshed = source_criteria + [ "Publish an operator adoption notice" ]
+        allow(Llm::Request).to receive(:call) do |prompt:, **|
+          criteria = prompt.start_with?("Inventory source criteria") ? refreshed : nil
+          payload = if criteria
+            { "criteria" => criteria }
+          else
+            { "gaps" => [], "criteria" => refreshed.map do |key|
+              { "criterion" => key, "criterion_id" => PartialCloseouts::Assessment.inventory_id(issue:,
+                intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: key), "state" => "satisfied" }
+            end }
+          end
+          Struct.new(:output).new(payload.to_json)
+        end
+
+        result = service.call
+
+        expect(result.fetch("criterion_inventory").pluck("criterion")).to eq(refreshed)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "names the recorded scope floor in the rejection diagnostics" do
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => [ source_criteria.first ] }.to_json)
+        )
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure) do |error|
+          expect(error.diagnostic[:invalid_fields]).to include(
+            include(path: "criteria.size", expected: "at least #{source_criteria.size} criteria", actual: 1)
+          )
+        end
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "states no floor for a source intent without a recorded scope" do
+      prompt = service.send(:inventory_prompt)
+
+      expect(prompt).to include("at most #{described_class::MAX_GAPS} distinct nonblank entries")
+      expect(prompt).not_to include("minItems")
     end
 
     context "when the verdict contains every source criterion" do

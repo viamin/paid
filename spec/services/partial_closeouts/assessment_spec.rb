@@ -9,6 +9,35 @@ RSpec.describe PartialCloseouts::Assessment do
     create(:issue, :pull_request, project:, github_state: "closed", pr_review_phase: "merged", parent_issue: issue)
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "preserves a legacy recorded scope larger than the extraction limit" do
+    keys = Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Obligation #{index}" }
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "intent_revision" => described_class.intent_revision_for(issue),
+      "criteria" => keys.map { |key| { "criterion" => key, "state" => "unknown" } }
+    } })
+
+    expect(described_class.recorded_scope_for(issue).size).to eq(keys.size)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "preserves an oversized union of revision-bound recorded identities" do
+    keys = Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Obligation #{index}" }
+    revision = described_class.intent_revision_for(issue)
+    [ keys[0...-1], keys.last(1) ].each do |group|
+      inventory = group.map do |key|
+        { "id" => described_class.inventory_id(issue:, intent_revision: revision, criterion: key), "criterion" => key }
+      end
+      create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+        "intent_revision" => revision, "criterion_inventory" => inventory
+      } })
+    end
+
+    scope = described_class.recorded_scope_for(issue)
+    expect(scope.criteria).to match_array(keys)
+    expect(scope.size).to eq(keys.size)
+  end
+
   # @spec PARTIAL-CLOSEOUT-048
   it "treats a JSON null persisted assessment as an empty assessment" do
     run = create(:agent_run, :completed, project:, issue:)
@@ -221,6 +250,52 @@ RSpec.describe PartialCloseouts::Assessment do
 
     expect(result.closeout_state).to eq("unmet_criteria")
     expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment: result.assessment).fetch("disposition")).to eq("track")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "records the scope recorded for the current intent revision" do
+    intent_revision = described_class.intent_revision_for(issue)
+    run = create(:agent_run, :completed, project:, issue:)
+    run.update!(reconciliation: { "assessment" => {
+      "intent_revision" => intent_revision,
+      "criterion_inventory" => [ { "id" => described_class.inventory_id(issue:, intent_revision:,
+        criterion: "Measure latency"), "criterion" => "Measure latency" } ]
+    } })
+
+    scope = described_class.recorded_scope_for(issue)
+
+    expect(scope.criteria).to eq([ "Measure latency" ])
+    expect(scope.size).to eq(1)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "does not bind a recorded inventory extracted for another source revision" do
+    other_revision = Digest::SHA256.hexdigest("another approved intent")
+    run = create(:agent_run, :completed, project:, issue:)
+    run.update!(reconciliation: { "assessment" => {
+      "intent_revision" => described_class.intent_revision_for(issue),
+      "criterion_inventory" => [ { "id" => described_class.inventory_id(issue:, intent_revision: other_revision,
+        criterion: "Measure latency"), "criterion" => "Measure latency" } ]
+    } })
+
+    scope = described_class.recorded_scope_for(issue)
+
+    expect(scope.criteria).to be_empty
+    expect(scope.size).to eq(1)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "records no scope for a changed source intent revision" do
+    run = create(:agent_run, :completed, project:, issue:)
+    run.update!(reconciliation: { "assessment" => {
+      "intent_revision" => Digest::SHA256.hexdigest("another approved intent"),
+      "criterion_inventory" => [ { "id" => "latency", "criterion" => "Measure latency" } ]
+    } })
+
+    scope = described_class.recorded_scope_for(issue)
+
+    expect(scope.criteria).to be_empty
+    expect(scope.size).to eq(0)
   end
 
   # @spec PARTIAL-CLOSEOUT-023 — defense-in-depth: a `criteria` array that
