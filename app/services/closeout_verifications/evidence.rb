@@ -198,9 +198,12 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
-      if RetryPolicy.version_bound?(mapping) &&
-          row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
-        reasons << "receipt_integrity_unavailable_or_changed"
+      if RetryPolicy.version_bound?(mapping)
+        if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_unavailable_or_changed"
+        end
+        native = evidence.dig("technical_evidence", "native")
+        reasons << "native_evidence_unavailable" unless native.is_a?(Hash) && native["exit_code"].is_a?(Integer)
       end
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,

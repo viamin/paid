@@ -31,7 +31,9 @@ reviewed criterion, recipe version and digest, environment identity, and
 retained receipt integrity must all still match, but elapsed wall time alone
 does not invalidate it. Approval requires a recorded environment identity.
 Native terminal persistence retains a canonical digest beside the receipt;
-missing or changed receipt integrity prevents version-bound currentness. This
+missing or changed receipt integrity prevents version-bound currentness. A
+terminal envelope without a retained native result and numeric exit status is
+not a version-bound artifact. This
 checksum detects changes to retained content, not an independent provider
 attestation. Live observations remain time-bound. A policy may also
 separately bound successful-observation renewals and failed-check attempts;
