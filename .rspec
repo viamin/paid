@@ -1,4 +1,6 @@
 --require spec_helper
+--pattern .ephemeral-tests/6320-history-retention_spec.rb
+--seed 6320
 --format progress
---color
---profile 5
+--format json
+--out tmp/test_prof/delivered-scope.json
