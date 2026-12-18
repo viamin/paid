@@ -46,6 +46,9 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     run.update!(runners_attempted: [ { "success" => false, "error_type" => "timeout", "execution_kind" => "main_agent" } ])
     expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("missing")
 
+    run.update!(runners_attempted: [ { "success" => false, "error_type" => "provider_error", "execution_kind" => "main_agent", "output_chars" => 1 } ])
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("missing")
+
     run.update!(runners_attempted: [])
     expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("unknown")
   end

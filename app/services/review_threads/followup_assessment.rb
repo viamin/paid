@@ -117,7 +117,7 @@ module ReviewThreads
       end
       return "unknown" if attempts.empty?
 
-      attempts.any? { |attempt| attempt["output_chars"].to_i.positive? } ? "recorded" : "missing"
+      attempts.any? { |attempt| run.observable_main_agent_execution?(attempt) } ? "recorded" : "missing"
     end
     private :agent_answer_for
 
