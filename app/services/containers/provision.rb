@@ -3770,7 +3770,8 @@ module Containers
 
     # True when a managed RunnerCredential with a remote-safe materializer
     # carries this provider's subscription auth, so the run does not need a host
-    # bind mount. Today only Claude has a remote-safe managed materializer.
+    # bind mount. The provider also needs a remote-safe materializer in the
+    # registry (Claude, Gemini, Copilot, Codex).
     def managed_remote_safe_for?(runner_key)
       return false unless Runners::SubscriptionAuthMaterializers.remote_safe?(runner_key)
 

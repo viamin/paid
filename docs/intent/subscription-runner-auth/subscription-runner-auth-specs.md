@@ -8,11 +8,11 @@
 - [x] **SUBSCRIPTION-RUNNER-AUTH-001** — The managed subscription-auth
   registry SHALL expose canonical provider facts for materialization mode,
   rotation risk, and remote-safety, including remote-safe managed Codex
-  native-file credentials. Host-forwarded
-  Codex credentials SHALL remain restricted to host-path-capable backends.
-  Remote eligibility SHALL reject expired, revoked or refresh-failed credentials;
-  materialization and generation-checked harvest SHALL preserve the selected
-  canonical identity without copying host credential directories.
+  native-file credentials. Host-forwarded Codex credentials SHALL remain
+  restricted to host-path-capable backends. Remote eligibility SHALL reject
+  expired, revoked or refresh-failed credentials; materialization and
+  generation-checked harvest SHALL preserve the selected canonical identity
+  without copying host credential directories.
   *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
   `spec/services/runners/subscription_auth_materializers_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`,
