@@ -585,7 +585,17 @@
   carrying stable Paid ownership tags whose `paid.run_id` has no corresponding
   active `AgentRun`; and
   3. retry transient cleanup failures from a durable database-backed queue with
-  backoff until cleanup succeeds or an operator intervenes.
+  backoff until cleanup succeeds or an operator intervenes. The scheduled job
+  SHALL also reconcile due `ExecutionResource` environment cleanup records from the legacy
+  ledger, without replacing the newer provisioning-intent cleanup queue.
+  Active owners, retention holds and future retry deadlines SHALL be preserved.
+  Legacy retries SHALL revalidate provider, resource state and ownership under
+  the owner lock, use the recorded container identity when direct references
+  were cleared, and refuse conflicting current container identities. They SHALL
+  skip busy owners without waiting, preserve durable failure backoff and limit
+  each pass to 25 attempts. A modern
+  discovery failure SHALL NOT suppress legacy retries or become a successful
+  job result; job deadline exceptions SHALL stop processing.
   *Tests:* `spec/jobs/execution_resource_reconciliation_job_spec.rb`,
   `spec/models/execution_resource_cleanup_spec.rb`
   *Code:* `ExecutionResourceCleanup`,
