@@ -16,8 +16,8 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     issue
   end
 
-  def record(reason: "SDK reservation can time out")
-    described_class.record!(issue:, actor:, key: "safe_worker_adoption", head_sha: head,
+  def record(reason: "SDK reservation can time out", head_sha: head)
+    described_class.record!(issue:, actor:, key: "safe_worker_adoption", head_sha:,
       reason:, owner_issue_id: owner.id, release_condition: "Pass the real finite-attempt SDK controls")
   end
 
@@ -92,6 +92,16 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     }.to raise_error(ArgumentError, /changed/)
 
     expect(described_class.entries(issue.reload)).to include(refreshed)
+  end
+
+  it "resolves an observed stop recorded before the current reviewed head" do # @spec TDD-PR-010
+    entry = record(head_sha: "a" * 40)
+
+    described_class.resolve_observed!(issue:, actor:, key: entry.fetch("key"), version: entry.fetch("version"),
+      head_sha: "b" * 40, evidence: "Current-head test-contract review was clean")
+
+    expect(described_class.entries(issue.reload)).to be_empty
+    expect(account.account_activity_events.last.metadata).to include("blocker" => entry, "head_sha" => "b" * 40)
   end
 
   it "refuses backend writes from a viewer" do

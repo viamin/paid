@@ -119,9 +119,7 @@ module PullRequests
 
     def resolve!(issue:, actor:, key:, version:, head_sha:, evidence:)
       authorize!(issue, actor)
-      validate_key!(key)
-      validate_head!(head_sha)
-      validate_text!(evidence, "resolution evidence", 1000)
+      validate_resolution!(key:, head_sha:, evidence:)
       inspected = writable_entries!(issue.reload).find { |item| item.fetch("key") == key }
       raise ArgumentError, "Technical blocker changed; inspect the current entry" unless inspected && inspected["version"] == version
 
@@ -130,13 +128,7 @@ module PullRequests
       raise ArgumentError, "PR head changed; revalidate the resolution" unless current_head == head_sha
 
       issue.with_lock do
-        current = writable_entries!(issue)
-        entry = current.find { |item| item.fetch("key") == key }
-        raise ArgumentError, "Technical blocker changed; inspect the current entry" unless entry && entry["version"] == version
-
-        issue.update!(technical_merge_blockers: current.reject { |item| item.fetch("key") == key })
-        Audit::RecordEvent.call(action: "pull_request.technical_blocker_resolved", actor:, subject: issue,
-          metadata: { blocker: entry, head_sha:, evidence: })
+        resolve_entry_locked!(issue:, actor:, key:, version:, head_sha:, evidence:)
       end
       entries(issue)
     end
@@ -146,20 +138,10 @@ module PullRequests
     # older observation cannot clear a refreshed stop.
     def resolve_observed!(issue:, actor:, key:, version:, head_sha:, evidence:)
       authorize!(issue, actor)
-      validate_key!(key)
-      validate_head!(head_sha)
-      validate_text!(evidence, "resolution evidence", 1000)
+      validate_resolution!(key:, head_sha:, evidence:)
 
       issue.with_lock do
-        current = writable_entries!(issue)
-        entry = current.find { |item| item.fetch("key") == key }
-        unless entry && entry["version"] == version && entry["head_sha"] == head_sha
-          raise ArgumentError, "Technical blocker changed; inspect the current entry"
-        end
-
-        issue.update!(technical_merge_blockers: current.reject { |item| item.fetch("key") == key })
-        Audit::RecordEvent.call(action: "pull_request.technical_blocker_resolved", actor:, subject: issue,
-          metadata: { blocker: entry, head_sha:, evidence: })
+        resolve_entry_locked!(issue:, actor:, key:, version:, head_sha:, evidence:)
       end
       entries(issue)
     end
@@ -177,6 +159,12 @@ module PullRequests
       raise ArgumentError, "A full observed head SHA is required" unless head.is_a?(String) && head.match?(/\A[0-9a-f]{40}\z/)
     end
 
+    def validate_resolution!(key:, head_sha:, evidence:)
+      validate_key!(key)
+      validate_head!(head_sha)
+      validate_text!(evidence, "resolution evidence", 1000)
+    end
+
     def validate_text!(value, name, limit)
       raise ArgumentError, "Invalid #{name} (1–#{limit} characters)" unless value.is_a?(String) && value.present? && value.length <= limit
     end
@@ -186,6 +174,16 @@ module PullRequests
       raise ArgumentError, "Technical blocker state is unavailable" if result.include?(UNAVAILABLE)
 
       result
+    end
+
+    def resolve_entry_locked!(issue:, actor:, key:, version:, head_sha:, evidence:)
+      current = writable_entries!(issue)
+      entry = current.find { |item| item.fetch("key") == key }
+      raise ArgumentError, "Technical blocker changed; inspect the current entry" unless entry && entry["version"] == version
+
+      issue.update!(technical_merge_blockers: current.reject { |item| item.fetch("key") == key })
+      Audit::RecordEvent.call(action: "pull_request.technical_blocker_resolved", actor:, subject: issue,
+        metadata: { blocker: entry, head_sha:, evidence: })
     end
 
     def valid_entry?(entry)

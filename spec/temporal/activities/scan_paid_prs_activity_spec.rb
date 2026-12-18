@@ -14144,6 +14144,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(resolution.metadata.fetch("evidence")).to include("6313449567", "test_contract")
     end
 
+    it "resolves a capability stop recorded before the clean current-head review" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_id: 6313449567)
+      blocker = PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
+    end
+
     it "retains a capability stop when the clean review is not purpose-bound" do # @spec TDD-PR-010
       project.update!(tdd_mode: "non_strict")
       project.effective_owner.add_role(:owner, project.account)

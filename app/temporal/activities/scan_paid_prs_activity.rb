@@ -1103,7 +1103,7 @@ module Activities
       return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
 
       entry = PullRequests::TechnicalMergeBlockers.entries(issue)
-        .find { |item| item["key"] == "tdd_review_capability" && item["head_sha"] == head_sha }
+        .find { |item| item["key"] == "tdd_review_capability" }
       return unless entry
 
       PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
