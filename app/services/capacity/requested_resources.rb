@@ -6,9 +6,10 @@ module Capacity
 
     class << self
       def for_context(user:, project:, external_metadata: nil, container_host: nil)
-        container_host = nil if external_metadata&.dig("requested_resources", "memory_bytes").to_i.positive?
+        request = request_from(external_metadata)
+        container_host = nil if request&.dig("memory_bytes").to_i.positive?
         defaults = defaults_for(user: user, project: project, container_host: container_host)
-        normalize(external_metadata&.dig("requested_resources"), defaults: defaults) || defaults
+        normalize(request, defaults: defaults) || defaults
       end
 
       def for_agent_run(agent_run)
@@ -16,19 +17,20 @@ module Capacity
         # Older in-flight runs without a snapshot keep their original user-based
         # estimate. New host defaults apply only to unstarted candidates.
         host = agent_run.workspace_volume_host if agent_run.queued? && agent_run.temporal_workflow_id.blank? && agent_run.container_id.blank?
-        host = nil if agent_run.external_metadata&.dig("requested_resources", "memory_bytes").to_i.positive?
+        request = request_from(agent_run.external_metadata)
+        host = nil if request&.dig("memory_bytes").to_i.positive?
         defaults = defaults_for(user: owner, project: agent_run.project, container_host: host)
-        normalize(agent_run.external_metadata&.dig("requested_resources"), defaults: defaults, agent_run: agent_run) || defaults
+        normalize(request, defaults: defaults, agent_run: agent_run) || defaults
       end
 
       def persistable_for(agent_run)
         for_agent_run(agent_run).transform_keys(&:to_s).merge(
-          "workload_requested" => workload_requested?(agent_run.external_metadata&.fetch("requested_resources", nil))
+          "workload_requested" => workload_requested?(request_from(agent_run.external_metadata))
         )
       end
 
       def workload_requested?(request)
-        return false if request.blank?
+        return false unless request.is_a?(Hash) && request.present?
         return request["workload_requested"] if request.key?("workload_requested")
 
         request["profile"].present? || %w[cpu_quota memory_bytes disk_bytes].any? { |key| request[key].to_i.positive? }
@@ -53,6 +55,13 @@ module Capacity
       end
 
       private
+
+      def request_from(external_metadata)
+        return unless external_metadata.is_a?(Hash)
+
+        request = external_metadata["requested_resources"]
+        request if request.is_a?(Hash)
+      end
 
       def defaults_for(user:, project:, container_host: nil)
         {

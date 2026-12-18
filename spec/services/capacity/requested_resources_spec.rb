@@ -3,6 +3,26 @@
 require "rails_helper"
 
 RSpec.describe Capacity::RequestedResources do
+  describe "malformed workload requests" do
+    let(:project) { create(:project) }
+    let(:owner) { project.effective_owner }
+
+    # @spec CONTAINER-RUNTIME-027
+    it "treats non-object requested resources as absent" do
+      [ "large", 42, [ "large" ] ].each do |malformed|
+        metadata = { "requested_resources" => malformed }
+        run = create(:agent_run, project: project, external_metadata: metadata)
+
+        expect(described_class.for_context(user: owner, project: project, external_metadata: metadata)).to eq(
+          described_class.for_context(user: owner, project: project)
+        )
+        expect(described_class.for_agent_run(run)).to eq(described_class.for_context(user: owner, project: project))
+        expect(described_class.persistable_for(run)).to include("workload_requested" => false)
+        expect(described_class.workload_requested?(malformed)).to be(false)
+      end
+    end
+  end
+
   describe "host memory defaults" do
     let(:project) { create(:project) }
     let(:owner) { project.effective_owner }
