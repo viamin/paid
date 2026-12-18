@@ -351,3 +351,15 @@
   retained lookup and ordered-history plans with representative selective data.
   *Tests:* `spec/migrations/remove_redundant_outcome_feedback_history_index_for_pg_hero6411_spec.rb`.
   *Code:* `RemoveRedundantOutcomeFeedbackHistoryIndexForPgHero6411`.
+
+- [x] **POSTGRESQL-PERSISTENCE-AB-TEST-COHORT-INDEX-001** — When removing
+  the redundant `ab_test_cohorts.ab_test_id` index, the migration SHALL require
+  the original nonunique full default-btree prefix and a valid full unique btree
+  coverer on `(ab_test_id, issue_id)` before concurrent removal. It SHALL retain
+  the coverer and its uniqueness contract, preserve rows and unrelated indexes,
+  restore the original prefix on rollback, reject incompatible target or coverer
+  definitions without mutation, and permit reapplication. Isolated-schema tests
+  SHALL preserve the public catalog and verify the retained `ab_test_id` lookup path.
+  *Issue:* #6431.
+  *Tests:* `spec/migrations/remove_redundant_ab_test_cohort_ab_test_id_index_spec.rb`.
+  *Code:* `RemoveRedundantAbTestCohortAbTestIdIndex`.
