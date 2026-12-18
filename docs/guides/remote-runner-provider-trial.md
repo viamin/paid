@@ -338,8 +338,10 @@ fails the gate. Preserve pushed work and use normal bounded recovery rather than
 resetting counters or rerunning coding blindly.
 
 Next, complete the real runtime network-isolation checks and review the draft
-PR. Remote Codex refresh/rotation acceptance, DigitalOcean acceptance, merged-PR
-measurement, and the month-long comparison remain open.
+PR. Remote Codex refresh/rotation acceptance, merged-PR measurement, and the
+month-long comparison remain open, as do the DigitalOcean accounting gaps: its
+admission rate is unset and OpenCode usage telemetry is missing, with upstream
+follow-up in viamin/agent-harness#632.
 
 ### Native subscription login checks
 
