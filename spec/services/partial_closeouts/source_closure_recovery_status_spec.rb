@@ -29,14 +29,17 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryStatus do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
-  it "keeps terminal runs that did not complete inactive with preserved-work guidance" do
+  it "keeps failed and cancelled runs inactive with preserved-work guidance" do
     status_for("failure_category" => "timeout")
+    run.update!(status: "failed")
+    failed = described_class.for(agent_run: run.reload, actor: operator)
     run.update!(status: "cancelled")
+    cancelled = described_class.for(agent_run: run.reload, actor: operator)
 
-    inactive = described_class.for(agent_run: run.reload, actor: operator)
-
-    expect(inactive).to have_attributes(state: "inactive", automatic_retry: false, action: "none")
-    expect(inactive.guidance).to include("cancelled", "Preserved work remains", "no recovery action is available")
+    expect(failed).to have_attributes(state: "inactive", automatic_retry: false, action: "none")
+    expect(failed.guidance).to include("failed", "Preserved work remains", "no recovery action is available")
+    expect(cancelled).to have_attributes(state: "inactive", automatic_retry: false, action: "none")
+    expect(cancelled.guidance).to include("cancelled", "Preserved work remains", "no recovery action is available")
   end
 
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-072
