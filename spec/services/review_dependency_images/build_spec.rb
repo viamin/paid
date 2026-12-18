@@ -228,7 +228,6 @@ RSpec.describe ReviewDependencyImages::Build do # @spec CONTAINER-RUNTIME-064 CO
       build.instance_variable_set(:@storage_failure, "Preparation monitoring failed or execution was disabled")
     end
     allow(backend).to receive(:delete_container).and_raise(Docker::Error::ConflictError.new("already deleting"))
-    allow(backend).to receive(:get_container).and_raise(Docker::Error::NotFoundError.new("gone"))
 
     expect { build.call }.not_to raise_error
 
