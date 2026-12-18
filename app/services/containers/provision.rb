@@ -1818,7 +1818,8 @@ module Containers
         user: project.effective_owner, project: project,
         external_metadata: agent_run&.external_metadata, container_host: backend.identifier
       ).fetch(:memory_bytes)
-      return default_memory if settings.container_memory_limit_manual? || agent_run&.external_metadata&.dig("requested_resources").present?
+      request = agent_run&.external_metadata&.dig("requested_resources")
+      return default_memory if settings.container_memory_limit_manual? || Capacity::RequestedResources.workload_requested?(request)
 
       resolution = AgentRunResourceProfiles::Resolve.call(
         project: project,
