@@ -1079,8 +1079,9 @@ module Activities
         return tdd_rejection_trigger(project, client, issue, tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
       end
 
-      latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
-      if latest_paid_agent_review && completed_tdd_test_contract_review_at(project, issue, reviews)
+      review, run = completed_tdd_test_contract_review(project, issue, reviews)
+      if review
+        reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
         issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
@@ -1095,6 +1096,24 @@ module Activities
         trigger.merge(tdd_review_purpose: "test_contract")
       end
       draft_trigger_payload(issue, pending_review) if pending_review.any?
+    end
+
+    # @spec TDD-PR-010
+    def reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+      head_sha = pr_head_sha(pr_data)
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+
+      entry = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |item| item["key"] == "tdd_review_capability" }
+      return unless entry
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
+        key: entry.fetch("key"), version: entry.fetch("version"), head_sha:,
+        evidence: "Native clean test_contract review #{review[:id]} from run #{run.id} verified on the current PR head.")
+    rescue ArgumentError => error
+      logger.warn(message: "tdd_review.capability_stop_unchanged", project_id: project.id,
+        issue_id: issue.id, error_class: error.class.name)
+      nil
     end
 
     def current_tdd_test_review_verdicts(project, issue, reviews, pr_data: nil)
@@ -1112,7 +1131,7 @@ module Activities
     # @spec TDD-PR-006 TDD-PR-008
     def current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data: nil)
       paid_agent_logins = tdd_paid_agent_review_logins
-      clean_review_at = completed_tdd_test_contract_review_at(project, issue, reviews)
+      clean_review_at = completed_tdd_test_contract_review(project, issue, reviews)&.first&.fetch(:submitted_at)
 
       unresolved_threads.map do |thread|
         comments = thread[:comments].reject do |comment|
@@ -1130,12 +1149,12 @@ module Activities
       created_at.is_a?(String) ? Time.parse(created_at) : created_at
     end
 
-    def completed_tdd_test_contract_review_at(project, issue, reviews)
+    def completed_tdd_test_contract_review(project, issue, reviews)
       latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
       return unless review_bot_review_status_from(reviews, latest) == :clean
 
       run = tracked_tdd_test_contract_review_run(project, issue, latest[:id])
-      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? latest[:submitted_at] : nil
+      [ latest, run ] if run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE
     end
 
     # GitHub rounds submitted_at to seconds, while posting paths record their

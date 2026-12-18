@@ -245,6 +245,13 @@ recoverable assessment failure, its separately-budgeted operator claim does not
 suppress the already-authorized automatic chain: the retry timestamp and queued
 automatic retry remain paired while automatic capacity is available.
 
+Failed isolated assessments retain a bounded diagnostic packet on the original
+run. The packet distinguishes setup, provider execution, and cleanup timing and
+includes only the executor's safe exit, signal, memory, OOM, and collection
+status fields. It never retains provider output, request payloads, or
+credentials. Older runs without this packet remain diagnostically unknown;
+their stop reason is not evidence of a provider, image, or harness cause.
+
 The confirmed `retry_source_closure` chat/MCP tool queues the same recovery job
 as run detail, under the same run policy and tenant scope. It requires an
 existing waiting run and never creates a replacement AgentRun. The authorized
@@ -330,11 +337,13 @@ report-only and cannot authorize implementation, repair, or issue closure.
 
 The same diagnostic carries a bounded route trace for a raised request. It
 contains only the owned candidate identity, resolved provider/model when known,
-ordinal, allocated and elapsed time, phase, normalized outcome, and correlation
-identifiers. A skipped candidate did not execute. The selected terminal failure
-points to the actual producing entry; configured-primary routing remains
-separate context, never observed fallback provenance. Legacy rows may have no
-trace and remain readable.
+ordinal, allocated and elapsed time, phase, normalized outcome, correlation
+identifiers, the per-phase setup, provider, and cleanup durations, and the
+executor's safe exit, signal, memory, OOM, and diagnostic-status fields. A
+skipped candidate did not execute. The selected terminal failure points to the
+actual producing entry; configured-primary routing remains separate context,
+never observed fallback provenance. Legacy rows may have no trace and remain
+readable.
 
 Report-only audits, pre-publication source assessment, post-PR reconciliation,
 and legacy reconciliation persist the same bounded diagnostic projection.
