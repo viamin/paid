@@ -12,8 +12,9 @@ class AbTest < ApplicationRecord
   belongs_to :control_version, class_name: "PromptVersion"
   belongs_to :winner_variant, class_name: "AbTestVariant", optional: true
 
-  has_many :ab_test_variants, dependent: :destroy
   has_many :ab_test_assignments, dependent: :destroy
+  has_many :ab_test_cohorts, dependent: :destroy
+  has_many :ab_test_variants, dependent: :destroy
 
   accepts_nested_attributes_for :ab_test_variants, allow_destroy: true,
     reject_if: ->(attrs) { attrs["prompt_version_id"].blank? && !ActiveModel::Type::Boolean.new.cast(attrs["_destroy"]) }
@@ -22,6 +23,9 @@ class AbTest < ApplicationRecord
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :min_samples_per_variant, numericality: { only_integer: true, greater_than_or_equal_to: 2 }
   validates :confidence_threshold, numericality: { greater_than: 0, less_than_or_equal_to: 1 }
+  validates :assignment_unit, inclusion: { in: %w[agent_run issue] }
+  validates :observation_window_days, numericality: { only_integer: true, in: 1..90 }
+  validate :issue_experiment_configuration
   validate :variant_count_within_limit
   validate :control_version_belongs_to_prompt
   validate :winner_variant_belongs_to_test
@@ -108,11 +112,34 @@ class AbTest < ApplicationRecord
     ab_test_variants.where(is_control: false)
   end
 
+  def issue_cohort?
+    assignment_unit == "issue"
+  end
+
   def sufficient_samples?
+    return false if issue_cohort?
+
     ab_test_variants.all? { |v| v.sample_count >= min_samples_per_variant }
   end
 
   private
+
+  def issue_experiment_configuration
+    if issue_cohort? && !(prompt&.project_id.present? && prompt.slug == "coding.issue_implementation")
+      errors.add(:prompt, "must be a project implementation prompt for issue experiments")
+    end
+    if persisted? && (status_in_database != "draft" || ab_test_cohorts.exists?) &&
+        (will_save_change_to_assignment_unit? || will_save_change_to_observation_window_days? || will_save_change_to_prompt_id?)
+      errors.add(:base, "experiment configuration is frozen after start")
+    end
+    if issue_cohort? && running?
+      variants = ab_test_variants.to_a
+      unless variants.size >= 2 && variants.count(&:is_control?) == 1 &&
+          variants.find(&:is_control?)&.prompt_version_id == control_version_id && variants.all?(&:valid?)
+        errors.add(:ab_test_variants, "must include a control and treatment with valid paired repair versions")
+      end
+    end
+  end
 
   def samples_key
     total_samples = ab_test_variants.sum(&:sample_count)

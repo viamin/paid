@@ -111,6 +111,7 @@ class Issue < ApplicationRecord
   has_many :sub_issues, class_name: "Issue", foreign_key: :parent_issue_id,
                         inverse_of: :parent_issue, dependent: :nullify
   has_many :agent_runs, dependent: :nullify
+  has_many :ab_test_cohorts, dependent: :destroy
   has_many :bounded_delegated_actions, dependent: :destroy
   has_many :trusted_measurement_attempts, dependent: :destroy
   has_many :agent_planning_holds, dependent: :destroy
