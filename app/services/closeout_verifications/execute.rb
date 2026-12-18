@@ -171,6 +171,15 @@ module CloseoutVerifications
         deployed_revision: agent_run.closeout_target_revision)
     end
 
+    # @spec STAGED-CLOSEOUT-ADOPTION-016
+    def paused?
+      project = agent_run.project
+      project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused? ||
+        Issue.where(id: agent_run.issue_id, project_id: project.id, paused: true).exists?
+    end
+
+    def budget = @budget ||= CostBudgets::Check.call(agent_run.project, agent_run:)
+
     def finish!(result, command:)
       agent_run.with_lock do
         return if persist_cancelled!(command:, technical_evidence: result.evidence)
