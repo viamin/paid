@@ -953,6 +953,51 @@ def value = 1
     end
 
     # @spec TEST-SUITE-035
+    it "retains full scope when a load-time call passes a constant to a mutating required parameter" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = {}
+
+def seed(value)
+  value[:retries] = 1
+end
+
+seed(DEFAULTS)
+', 'DEFAULTS = {}
+
+def seed(value)
+  value[:retries] = 2
+end
+
+seed(DEFAULTS)
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    {
+      "optional positional parameter" => [ "value = {}", "seed(DEFAULTS)" ],
+      "required keyword parameter" => [ "value:", "seed(value: DEFAULTS)" ],
+      "optional keyword parameter" => [ "value: {}", "seed(value: DEFAULTS)" ]
+    }.each do |description, (parameter, invocation)|
+      # @spec TEST-SUITE-035
+      it "retains full scope when a load-time call overrides a mutating #{description}" do
+        source = <<~RUBY
+          DEFAULTS = {}
+
+          def seed(#{parameter})
+            value[:retries] = 1
+          end
+
+          #{invocation}
+        RUBY
+        plan = plan_for_change("app/a.rb", source, source.sub("value[:retries] = 1", "value[:retries] = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+          "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
     it "retains full scope when a method mutates a constant element through a read" do
       plan = plan_for_change("app/a.rb", 'WORDS = ["alpha"]
 def m = WORDS[0].upcase!

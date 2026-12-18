@@ -478,7 +478,8 @@ the constant directly, or builds on stored-part reads of it (`WORDS[0]`,
 `WORDS[0].upcase!`); a copy or derived value (`dup`, `deep_dup`, `merge`,
 `match`, `keys`) severs the chain, so a mutation of a copy's container stays
 eligible. A receiver also reaches the constant through a local variable,
-block parameter, `for` index or defaulted method parameter: an assignment
+block parameter, `for` index, defaulted method parameter or method parameter
+supplied by a same-scope load-time call: an assignment
 aliases the constant itself, a stored part selected through the closed
 part-read calls, or a container literal holding it, while iteration
 parameters receive whatever the receiver yields — and a shallow copy shares
@@ -486,7 +487,8 @@ elements, so that residual path stays accepted. A symbol-to-proc argument
 runs its name on every yielded element, so a non-read-only name counts as a
 mutation of the receiver's constant. Each reference resolves
 through the lexical scope chain, innermost first, and a reference that
-reaches the constant only as a call argument does not mark it. A call is
+reaches the constant only as a call argument does not mark it unless that
+argument flows into a parameter of a same-scope load-time call. A call is
 exempt only when its name is one of the closed read-only method forms —
 method names that cannot modify a receiver of any value class the static
 grammar can produce, with the pure method forms above, comparisons, negation
