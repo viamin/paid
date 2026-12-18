@@ -31,7 +31,9 @@ RSpec.describe ProcessRunQueueJob do
       request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes }
       host.update!(default_agent_memory_gib: 4)
       allow(temporal_client).to receive(:start_workflow) do
-        expect(run.reload.external_metadata["requested_resources"]).to eq(request.stringify_keys)
+        expect(run.reload.external_metadata["requested_resources"]).to eq(
+          request.stringify_keys.merge("workload_requested" => false)
+        )
         expect(run.provisioning_started_at).to be_nil
         workflow_handle
       end

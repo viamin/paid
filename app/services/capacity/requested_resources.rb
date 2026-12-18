@@ -22,7 +22,16 @@ module Capacity
       end
 
       def persistable_for(agent_run)
-        for_agent_run(agent_run).transform_keys(&:to_s)
+        for_agent_run(agent_run).transform_keys(&:to_s).merge(
+          "workload_requested" => workload_requested?(agent_run.external_metadata&.fetch("requested_resources", nil))
+        )
+      end
+
+      def workload_requested?(request)
+        return false if request.blank?
+        return request["workload_requested"] if request.key?("workload_requested")
+
+        request["profile"].present? || %w[cpu_quota memory_bytes disk_bytes].any? { |key| request[key].to_i.positive? }
       end
 
       def sum_for(scope)

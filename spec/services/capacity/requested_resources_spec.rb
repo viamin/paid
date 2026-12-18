@@ -47,6 +47,14 @@ RSpec.describe Capacity::RequestedResources do
     end
 
     # @spec CONTAINER-RUNTIME-027
+    it "marks a resolved default snapshot as not explicitly requested" do
+      snapshot = described_class.persistable_for(run)
+
+      expect(snapshot).to include("workload_requested" => false)
+      expect(described_class.workload_requested?(snapshot)).to be(false)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
     it "uses named workload presets ahead of the host default" do
       run.update!(external_metadata: run.external_metadata.merge("requested_resources" => { "profile" => "large" }))
       expected = ExecutionRunners::ExecutionResources.profile("large").memory_bytes

@@ -95,6 +95,18 @@ RSpec.describe Containers::Provision do
     stdout
   end
 
+  def create_learned_memory_profile(recommended_memory_limit_bytes)
+    create(:agent_run_resource_profile,
+      project: project,
+      account: project.account,
+      profile_level: "specific",
+      runner_key: agent_run.resource_profile_runner_key,
+      goal: agent_run.goal,
+      sample_count: 5,
+      recommended_memory_limit_bytes: recommended_memory_limit_bytes
+    )
+  end
+
   def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
     backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
@@ -969,6 +981,27 @@ RSpec.describe Containers::Provision do
 
       expect(svc.options[:memory_bytes]).to eq(3 * 1024 * 1024 * 1024)
       expect(settings.reload.container_memory_limit_mode).to eq(UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "applies a learned profile when the queued snapshot contains only resolved defaults" do
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        "requested_resources" => {
+          "cpu_quota" => 200_000,
+          "memory_bytes" => 6.gigabytes,
+          "disk_bytes" => Capacity::RequestedResources::DISK_BYTES_DEFAULT,
+          "profile" => nil,
+          "workload_requested" => false
+        }
+      ))
+      create(:user_setting,
+        user: project.created_by,
+        container_memory_limit_mode: UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO,
+        container_memory_bytes: 6.gigabytes
+      )
+      create_learned_memory_profile(3.gigabytes)
+
+      expect(described_class.new(agent_run: agent_run, worktree_path: worktree_path).options[:memory_bytes]).to eq(3.gigabytes)
     end
 
     it "falls back to container_memory_bytes when auto mode has no profile" do

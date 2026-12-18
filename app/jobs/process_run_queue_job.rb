@@ -1367,7 +1367,11 @@ class ProcessRunQueueJob < ApplicationJob
 
     if requested_resources.present?
       update_attributes[:external_metadata] = update_attributes[:external_metadata].merge(
-        "requested_resources" => requested_resources.stringify_keys
+        "requested_resources" => requested_resources.stringify_keys.merge(
+          "workload_requested" => Capacity::RequestedResources.workload_requested?(
+            agent_run.external_metadata["requested_resources"]
+          )
+        )
       )
     end
 
