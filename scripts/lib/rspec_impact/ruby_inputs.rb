@@ -86,12 +86,14 @@ module Paid
 
       def constant_inventory(result)
         assignment_nodes = []
+        definitions = []
+        load_time_calls = []
         mutations = []
         sources = []
         offsets = []
-        nodes = [ [ result.value, [], false ] ]
+        nodes = [ [ result.value, [], false, false ] ]
         until nodes.empty?
-          node, namespace, conditional = nodes.pop
+          node, namespace, conditional, in_method = nodes.pop
           namespace = namespace + [ [ node.type, namespace_name(node) ] ] if namespace_node?(node)
           if ASSIGNMENTS.include?(node.type)
             assignment_nodes << [ node, namespace, conditional ]
@@ -99,10 +101,14 @@ module Paid
           elsif mutating_call?(node)
             mutations << [ node, namespace ]
           end
+          definitions << [ node, namespace ] if node.type == :def_node
+          load_time_calls << [ node, namespace ] if node.type == :call_node && !in_method
           sources.concat(local_alias_sources(node, namespace))
           conditional ||= CONDITIONAL_NODES.include?(node.type)
-          node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, conditional ] }
+          in_method ||= node.type == :def_node
+          node.compact_child_nodes.reverse_each { |child| nodes << [ child, namespace, conditional, in_method ] }
         end
+        sources.concat(load_time_argument_sources(definitions, load_time_calls))
         local_constants = assignment_nodes.filter_map { |node, namespace, _| assigned_constant(node, namespace) }.to_set
         aliases = local_aliases(sources, local_constants)
         mutated = mutations.flat_map do |node, namespace|
@@ -248,6 +254,41 @@ module Paid
           end
         else
           []
+        end
+      end
+
+      # Call arguments can replace defaults or supply parameters with no default.
+      # Connect only same-scope, implicit-receiver load-time calls; runtime calls
+      # trace the defining method, while load-time calls do not.
+      def load_time_argument_sources(definitions, calls)
+        definitions.flat_map do |definition, namespace|
+          next [] if definition.receiver || !definition.parameters
+
+          calls.flat_map do |call, call_namespace|
+            next [] unless call_namespace == namespace && call.receiver.nil? && call.name == definition.name
+
+            parameter_argument_sources(definition.parameters, call.arguments&.arguments || [], namespace)
+          end
+        end
+      end
+
+      def parameter_argument_sources(parameters, arguments, namespace)
+        keyword_hash = arguments.last if arguments.last&.type == :keyword_hash_node
+        positional = parameters.requireds + parameters.optionals
+        sources = positional.zip(arguments.reject { |argument| argument.equal?(keyword_hash) }).filter_map do |parameter, argument|
+          [ [ parameter.name ], namespace, argument, true ] if argument && parameter.respond_to?(:name)
+        end
+        return sources unless keyword_hash
+
+        keywords = keyword_hash.elements.filter_map do |element|
+          next unless element.type == :assoc_node
+
+          key = element.key
+          [ key.value.to_sym, element.value ] if key.type == :symbol_node
+        end.to_h
+        sources + parameters.keywords.filter_map do |parameter|
+          argument = keywords[parameter.name]
+          [ [ parameter.name ], namespace, argument, true ] if argument
         end
       end
 
