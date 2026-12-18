@@ -5,17 +5,20 @@ module Capacity
     DISK_BYTES_DEFAULT = ExecutionRunners::WorkspaceStrategy.default_writable_dirs.sum(&:size_bytes)
 
     class << self
-      def for_context(user:, project:, external_metadata: nil)
-        normalize(external_metadata&.dig("requested_resources"), user: user, project: project) ||
-          defaults_for(user: user, project: project)
+      def for_context(user:, project:, external_metadata: nil, container_host: nil)
+        container_host = nil if external_metadata&.dig("requested_resources", "memory_bytes").to_i.positive?
+        defaults = defaults_for(user: user, project: project, container_host: container_host)
+        normalize(external_metadata&.dig("requested_resources"), defaults: defaults) || defaults
       end
 
       def for_agent_run(agent_run)
         owner = agent_run.project&.effective_owner
-        normalize(
-          agent_run.external_metadata&.dig("requested_resources"),
-          user: owner, project: agent_run.project, agent_run: agent_run
-        ) || defaults_for(user: owner, project: agent_run.project)
+        # Older in-flight runs without a snapshot keep their original user-based
+        # estimate. New host defaults apply only to unstarted candidates.
+        host = agent_run.workspace_volume_host if agent_run.queued? && agent_run.temporal_workflow_id.blank? && agent_run.container_id.blank?
+        host = nil if agent_run.external_metadata&.dig("requested_resources", "memory_bytes").to_i.positive?
+        defaults = defaults_for(user: owner, project: agent_run.project, container_host: host)
+        normalize(agent_run.external_metadata&.dig("requested_resources"), defaults: defaults, agent_run: agent_run) || defaults
       end
 
       def persistable_for(agent_run)
@@ -42,16 +45,24 @@ module Capacity
 
       private
 
-      def defaults_for(user:, project:)
+      def defaults_for(user:, project:, container_host: nil)
         {
           cpu_quota: Containers::Provision::DEFAULTS[:cpu_quota].to_i,
-          memory_bytes: user&.settings&.container_memory_bytes.presence || Containers::Provision::DEFAULTS[:memory_bytes].to_i,
+          memory_bytes: host_memory_bytes(account_id: project&.account_id || user&.account_id, identifier: container_host) ||
+            user&.settings&.container_memory_bytes.presence || Containers::Provision::DEFAULTS[:memory_bytes].to_i,
           disk_bytes: DISK_BYTES_DEFAULT,
           profile: nil
         }
       end
 
-      def normalize(raw, user: nil, project: nil, agent_run: nil)
+      def host_memory_bytes(account_id:, identifier:)
+        return if account_id.blank? || identifier.blank?
+
+        host = DockerHost.select(:metadata).find_by(account_id: account_id, identifier: identifier)
+        host&.default_agent_memory_bytes
+      end
+
+      def normalize(raw, defaults:, agent_run: nil)
         return if raw.blank?
 
         profile_name = raw["profile"].to_s.presence
@@ -60,9 +71,9 @@ module Capacity
         end
 
         {
-          cpu_quota: raw["cpu_quota"].to_i.nonzero? || preset&.cpu_quota.to_i,
-          memory_bytes: raw["memory_bytes"].to_i.nonzero? || preset&.memory_bytes.to_i,
-          disk_bytes: raw["disk_bytes"].to_i.nonzero? || preset&.disk_bytes.to_i,
+          cpu_quota: raw["cpu_quota"].to_i.nonzero? || preset&.cpu_quota || defaults[:cpu_quota],
+          memory_bytes: raw["memory_bytes"].to_i.nonzero? || preset&.memory_bytes || defaults[:memory_bytes],
+          disk_bytes: raw["disk_bytes"].to_i.nonzero? || preset&.disk_bytes || defaults[:disk_bytes],
           profile: profile_name
         }
       rescue ArgumentError => e
@@ -72,7 +83,7 @@ module Capacity
           error: e.message,
           agent_run_id: agent_run&.id
         )
-        requested_with_default_fallback(raw, user: user, project: project)
+        requested_with_default_fallback(raw, defaults: defaults)
       end
 
       # An unknown profile must not zero out the request: admission and
@@ -80,8 +91,7 @@ module Capacity
       # the provisioner defaults. Explicit numeric overrides survive; fields
       # the requester left unset fall back to the usual default request
       # (CONTAINER-RUNTIME-027).
-      def requested_with_default_fallback(raw, user:, project:)
-        defaults = defaults_for(user: user, project: project)
+      def requested_with_default_fallback(raw, defaults:)
         {
           cpu_quota: raw["cpu_quota"].to_i.nonzero? || defaults[:cpu_quota],
           memory_bytes: raw["memory_bytes"].to_i.nonzero? || defaults[:memory_bytes],

@@ -96,7 +96,7 @@ RSpec.describe Containers::Provision do
   end
 
   def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
-    backend = instance_double(Containers::Backends::Base)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder&.push(environment)
@@ -121,7 +121,7 @@ RSpec.describe Containers::Provision do
   # directory so relative preparation targets resolve as they would inside a
   # container whose working directory is the checkout.
   def chdir_preparation_service(repository, env_recorder)
-    backend = instance_double(Containers::Backends::Base)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder.push(environment)
@@ -504,7 +504,7 @@ RSpec.describe Containers::Provision do
           ]
         }
       })
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
 
       expect(described_class).not_to receive(:new)
 
@@ -517,7 +517,7 @@ RSpec.describe Containers::Provision do
     # @spec EXEC-INGRESS-001
     it "treats an ordinary run with no ingress metadata as default-deny compatible" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
 
       allow(described_class).to receive(:new).with(
@@ -562,7 +562,7 @@ RSpec.describe Containers::Provision do
     # @spec CONTAINER-RUNTIME-043
     it "returns an incompatible result when deriving default capability requirements hits a retired image reference" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
       error = Containers::RuntimeImageCatalog::UnknownReferenceError.new("unknown image reference")
 
@@ -699,7 +699,7 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#make_workspace_read_only!" do
-    let(:backend) { instance_double(Containers::Backends::Base) }
+    let(:backend) { instance_double(Containers::Backends::Base, identifier: "local") }
 
     before do
       service.instance_variable_set(:@container, mock_container)
@@ -930,6 +930,15 @@ RSpec.describe Containers::Provision do
       expect(Containers::RuntimeImageSelector).not_to have_received(:select)
     end
 
+    # @spec CONTAINER-RUNTIME-027
+    it "uses the selected backend memory default for direct provisioning" do
+      create(:docker_host, :local, account: project.account, identifier: "local", default_agent_memory_gib: 3)
+      svc = described_class.new(agent_run: agent_run, worktree_path: worktree_path)
+
+      expect(svc.options[:memory_bytes]).to eq(3.gigabytes)
+      expect(svc.send(:host_config)).to include("Memory" => 3.gigabytes, "MemorySwap" => 3.gigabytes)
+    end
+
     it "applies container_memory_bytes from user settings" do
       create(:user_setting, user: project.created_by, container_memory_bytes: 2 * 1024 * 1024 * 1024)
 
@@ -1099,7 +1108,7 @@ RSpec.describe Containers::Provision do
 
   describe ".ensure_network!" do
     it "delegates to NetworkPolicy.ensure_network! so the network is created when missing" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       network = instance_double(Docker::Network)
 
       expect(NetworkPolicy).to receive(:ensure_network!)
@@ -3224,7 +3233,7 @@ RSpec.describe Containers::Provision do
 
     # @spec CONTAINER-RUNTIME-061
     it "rejects a failed restricted remote firewall in the legacy provisioning path" do
-      remote_backend = instance_double(Containers::Backends::Base, remote?: true)
+      remote_backend = instance_double(Containers::Backends::Base, remote?: true, identifier: "remote")
       service.instance_variable_set(:@container, mock_container)
       allow(agent_run).to receive(:log!)
       allow(service).to receive_messages(backend: remote_backend, firewall_service_destinations: [],
@@ -4959,7 +4968,7 @@ RSpec.describe Containers::Provision do
 
     # @spec CONTAINER-RUNTIME-054
     it "keeps the original failure and invalidates when the rollback exec raises a connection error" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       allow(backend).to receive(:exec_in_container).and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
       preparation_service = described_class.new(agent_run: agent_run, worktree_path: worktree_path, backend: backend)
       preparation_service.instance_variable_set(:@container, mock_container)
@@ -6573,7 +6582,7 @@ RSpec.describe Containers::Provision do
         create(:runner_credential, account: project.account, created_by: project.created_by,
           runner_key: "claude", auth_kind: "oauth_token",
           token: file_fixture("claude_credentials_expired.json").read)
-        backend = instance_double(Containers::Backends::Base)
+        backend = instance_double(Containers::Backends::Base, identifier: "local")
         allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
         provisioner = described_class.new(agent_run: agent_run, backend: backend)
 
