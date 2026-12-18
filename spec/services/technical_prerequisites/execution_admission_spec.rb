@@ -9,6 +9,16 @@ RSpec.describe TechnicalPrerequisites::ExecutionAdmission do
       external_metadata: { "retained" => "evidence", TechnicalPrerequisites::RECIPE_KEY => { "command" => "true" } })
   end
 
+  # @spec CONTAINER-RUNTIME-027
+  it "records the admitted request before handing native work to its execution job" do
+    request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes, profile: "small" }
+
+    described_class.dispatch(agent_run: run, host: "remote", requested_resources: request)
+
+    expect(run.reload.external_metadata["requested_resources"]).to eq(request.stringify_keys)
+    expect(Capacity::RequestedResources.for_agent_run(run)[:memory_bytes]).to eq(3.gigabytes)
+  end
+
   # @spec PARTIAL-CLOSEOUT-067
   it "reserves the selected host and durably enqueues the same native identity" do
     expect { described_class.dispatch(agent_run: run, host: "remote") }

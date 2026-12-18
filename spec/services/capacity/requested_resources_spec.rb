@@ -3,6 +3,64 @@
 require "rails_helper"
 
 RSpec.describe Capacity::RequestedResources do
+  describe "host memory defaults" do
+    let(:project) { create(:project) }
+    let(:owner) { project.effective_owner }
+    let!(:host) { create(:docker_host, account: project.account, default_agent_memory_gib: 3) }
+    let(:run) { create(:agent_run, project: project, container_host: nil, external_metadata: { "planned_container_host" => host.identifier }) }
+
+    # @spec CONTAINER-RUNTIME-027
+    it "uses the planned host default instead of the user default" do
+      owner.settings.update!(container_memory_bytes: 4.gigabytes)
+      expect(described_class.for_agent_run(run)[:memory_bytes]).to eq(3.gigabytes)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "evaluates each candidate without changing the queued request" do
+      local = create(:docker_host, :local, account: project.account, default_agent_memory_gib: 4)
+      remote = described_class.for_context(user: owner, project: project, container_host: host.identifier)
+      expect(remote[:memory_bytes]).to eq(3.gigabytes)
+      expect(described_class.for_context(user: owner, project: project, container_host: local.identifier)[:memory_bytes]).to eq(4.gigabytes)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "does not read another account's identically named host" do
+      other = create(:project)
+      other.effective_owner.settings.update!(container_memory_bytes: 6.gigabytes)
+      request = described_class.for_context(user: other.effective_owner, project: other, container_host: host.identifier)
+      expect(request[:memory_bytes]).to eq(6.gigabytes)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "preserves an explicit larger request and fills missing dimensions" do
+      run.update!(external_metadata: run.external_metadata.merge("requested_resources" => { "memory_bytes" => 5.gigabytes }))
+      request = described_class.for_agent_run(run)
+      expect(request).to include(memory_bytes: 5.gigabytes, cpu_quota: 200_000, disk_bytes: described_class::DISK_BYTES_DEFAULT)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "preserves a recorded request when host defaults change" do
+      run.update!(external_metadata: run.external_metadata.merge("requested_resources" => described_class.persistable_for(run)))
+      host.update!(default_agent_memory_gib: 4)
+      expect(described_class.for_agent_run(run)[:memory_bytes]).to eq(3.gigabytes)
+      expect(ExecutionRunners::RunSpec.from_agent_run(run).resources.memory_bytes).to eq(3.gigabytes)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "uses named workload presets ahead of the host default" do
+      run.update!(external_metadata: run.external_metadata.merge("requested_resources" => { "profile" => "large" }))
+      expected = ExecutionRunners::ExecutionResources.profile("large").memory_bytes
+      expect(described_class.for_agent_run(run)[:memory_bytes]).to eq(expected)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "does not apply new defaults to an older running run without a resource snapshot" do
+      owner.settings.update!(container_memory_bytes: 4.gigabytes)
+      run.update!(status: "running")
+      expect(described_class.for_agent_run(run)[:memory_bytes]).to eq(4.gigabytes)
+    end
+  end
+
   describe ".for_agent_run" do
     def requested_resources_with_unknown_profile
       {

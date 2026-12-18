@@ -563,6 +563,41 @@ current orchestration phase keys while still labeling older persisted
   currently always returns `LocalDockerRunner`, since every existing backend
   (local Docker, remote Docker, Swarm) is a Docker transport.
 
+### Host-specific default agent memory
+
+Each account's Docker host owns an optional default agent memory request,
+editable alongside its capacity settings. The initial configured defaults are
+3 GiB for `hetzner-trial` and `digitalocean-trial`, and 4 GiB for `local`.
+Host identifiers are account-scoped; resolving one account's default must not
+read another account's configuration. Hosts without a configured default retain
+the existing user memory setting and provisioner fallback.
+
+Resource resolution applies explicit workload values and named presets before
+the host default. An explicit larger workload request remains larger and must
+pass ordinary capacity admission. Partial workload requests inherit only their
+missing dimensions. CPU, disk, service-container limits, and learned workload
+profiles retain their existing contracts.
+
+Capacity admission resolves the candidate request separately for each eligible
+host. Once a host wins admission, the queue records the complete resolved
+resource tuple with the planned host before starting the workflow. Provisioning,
+retries, and reservation accounting consume that recorded tuple. Editing host
+defaults affects future admissions; it does not resize running containers or
+change an admitted run's requirements. Provisioning timestamps and spend
+accounting still begin only after Temporal accepts the workflow start.
+
+The same resolved memory value reaches the provider-neutral `ExecutionResources`
+and Docker's hard memory limit. This supports later workload-specific requests
+without adding a workload estimator. Host concurrency limits remain independent
+ceilings: increasing a remote ceiling to two does not override memory admission,
+OS headroom, shared service consumption, or explicit resource requirements.
+
+Acceptance covers differing host defaults, tenant isolation, partial and explicit
+requests, named presets, unchanged admitted requests after a settings edit, and
+agreement between admission, reservations, `RunSpec`, and container limits.
+Operating acceptance records each configured host default and verifies actual
+container limits before claiming two-run capacity on either remote host.
+
 ### Persisted handle and recovery (historical execution-runner workstream)
 
 A `runner_handle` jsonb column on `agent_runs` (alongside, not replacing,
