@@ -188,4 +188,21 @@ RSpec.describe StagedCiWorkflow, :no_db do
     end
     expect(jobs.fetch("test").fetch("if")).to include("needs.mcp-write-tool-inventory.result != 'skipped'")
   end
+
+  # CodeQL aborts analysis when the steps of one workflow run different
+  # releases, so a dependency update that moves a single step breaks every
+  # language job and the ready gate behind it.
+  #
+  # @spec STAGED-CI-013
+  it "pins every CodeQL action step to one release and groups their updates" do
+    steps = workflow("codeql").fetch("jobs").fetch("analyze").fetch("steps")
+    pins = steps.filter_map { |step| step["uses"] }.grep(%r{\Agithub/codeql-action/}).map { |uses| uses.split("@").last }
+    expect(pins).not_to be_empty
+    expect(pins.uniq.size).to eq(1)
+
+    dependabot = Psych.safe_load_file(File.expand_path("../../.github/dependabot.yml", __dir__))
+    actions = dependabot.fetch("updates").find { |update| update["package-ecosystem"] == "github-actions" }
+    patterns = actions.fetch("groups").values.flat_map { |group| group.fetch("patterns") }
+    expect(patterns).to include("github/codeql-action/*")
+  end
 end
