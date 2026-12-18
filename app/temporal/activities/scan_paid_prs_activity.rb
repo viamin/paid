@@ -119,6 +119,7 @@ module Activities
       @failure_streak_feedback_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
+      @check_run_results = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -1078,8 +1079,9 @@ module Activities
         return tdd_rejection_trigger(project, client, issue, tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
       end
 
-      latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
-      if latest_paid_agent_review && completed_tdd_test_contract_review_at(project, issue, reviews)
+      review, run = completed_tdd_test_contract_review(project, issue, reviews)
+      if review
+        reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
         issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
@@ -1094,6 +1096,24 @@ module Activities
         trigger.merge(tdd_review_purpose: "test_contract")
       end
       draft_trigger_payload(issue, pending_review) if pending_review.any?
+    end
+
+    # @spec TDD-PR-010
+    def reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+      head_sha = pr_head_sha(pr_data)
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+
+      entry = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |item| item["key"] == "tdd_review_capability" }
+      return unless entry
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
+        key: entry.fetch("key"), version: entry.fetch("version"), head_sha:,
+        evidence: "Native clean test_contract review #{review[:id]} from run #{run.id} verified on the current PR head.")
+    rescue ArgumentError => error
+      logger.warn(message: "tdd_review.capability_stop_unchanged", project_id: project.id,
+        issue_id: issue.id, error_class: error.class.name)
+      nil
     end
 
     def current_tdd_test_review_verdicts(project, issue, reviews, pr_data: nil)
@@ -1111,7 +1131,7 @@ module Activities
     # @spec TDD-PR-006 TDD-PR-008
     def current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data: nil)
       paid_agent_logins = tdd_paid_agent_review_logins
-      clean_review_at = completed_tdd_test_contract_review_at(project, issue, reviews)
+      clean_review_at = completed_tdd_test_contract_review(project, issue, reviews)&.first&.fetch(:submitted_at)
 
       unresolved_threads.map do |thread|
         comments = thread[:comments].reject do |comment|
@@ -1129,12 +1149,12 @@ module Activities
       created_at.is_a?(String) ? Time.parse(created_at) : created_at
     end
 
-    def completed_tdd_test_contract_review_at(project, issue, reviews)
+    def completed_tdd_test_contract_review(project, issue, reviews)
       latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
       return unless review_bot_review_status_from(reviews, latest) == :clean
 
       run = tracked_tdd_test_contract_review_run(project, issue, latest[:id])
-      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? latest[:submitted_at] : nil
+      [ latest, run ] if run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE
     end
 
     # GitHub rounds submitted_at to seconds, while posting paths record their
@@ -2888,7 +2908,13 @@ module Activities
     # --- CI checks ---
 
     def fetch_check_runs(client, project, pr_data)
-      pull_request_collector(project).fetch_check_runs(pr_data:)
+      return [] unless pr_data
+
+      key = [ project.id, pr_data.number, pr_data.head.sha, pr_data.draft ]
+      @check_run_results ||= {}
+      return @check_run_results[key] if @check_run_results.key?(key)
+
+      @check_run_results[key] = pull_request_collector(project).fetch_check_runs(pr_data:)
     end
 
     # Cooldown period after requesting a CI retry. Prevents triggering another
@@ -3262,9 +3288,24 @@ module Activities
           project: project, pr_number: issue.github_number, head_sha: head_sha, input_client: client
         )
       end
-      return [] unless @review_environment_recoveries[key]
+      return check_paid_agent_review_status(project, issue, environment_recovery: true) if @review_environment_recoveries[key]
 
-      check_paid_agent_review_status(project, issue, environment_recovery: true)
+      context = current_head_ci_recovery_context(project, issue, client, head_sha)
+      return [] unless context
+
+      check_paid_agent_review_status(project, issue, environment_recovery: true, ci_validation_context: context)
+    end
+
+    # A successful current-head CI attempt makes validation evidence available
+    # to a new reviewer; it does not decide the review or merge outcome.
+    # @spec CONTAINER-RUNTIME-081
+    def current_head_ci_recovery_context(project, issue, client, head_sha)
+      checks = fetch_check_runs(client, project, live_pr_states.dig(issue.id, :pr_data))
+      context = Reviews::CurrentHeadCiRecovery.context(checks:, head_sha:)
+      return unless context
+      return if Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: issue.github_number, context:)
+
+      context
     end
 
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
@@ -3280,7 +3321,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false, ci_validation_context: nil)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -3317,7 +3358,8 @@ module Activities
       end
 
       if environment_recovery
-        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container" } ]
+        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container",
+                   ci_validation_context: ci_validation_context }.compact ]
       end
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the

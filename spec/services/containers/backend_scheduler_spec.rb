@@ -83,6 +83,52 @@ RSpec.describe Containers::BackendScheduler do
     end
     let(:agent_run) { create(:agent_run, :queued, project: project, runner: runner) }
 
+    # @spec LLM-ROUTING-015
+    AgentRun::TEXT_ONLY_GOALS.each do |goal|
+      it "admits #{goal} only on its actual default text backend" do
+        agent_run.update!(goal: goal)
+        result = described_class.call(agent_run: agent_run, registry: registry)
+        expect(result.requested_host).to eq("local")
+        expect(result.candidate_hosts).to eq([ "local" ])
+      end
+    end
+
+    it "keeps enhancement on the API runner's ordinary host selection" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "enhance_issue")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("elguapo")
+      expect(result.candidate_hosts).to include("elguapo")
+    end
+
+    it "honors an explicit remote enhancement host" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "enhance_issue", external_metadata: { container_host_selection: { explicit_host: "elguapo" } })
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.candidate_hosts).to eq([ "elguapo" ])
+    end
+
+    it "accepts a configured alias of the actual text backend" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "analyze_issue")
+      alias_registry = Containers::HostRegistry::Registry.new(
+        default_host: "text-alias", api_key_default_host: "elguapo", fallback_policy: "first_healthy",
+        hosts: [
+          Containers::HostRegistry::HostDefinition.new(identifier: "text-alias", backend: local_backend, max_concurrent_runs: 2, fallback_enabled: true),
+          Containers::HostRegistry::HostDefinition.new(identifier: "elguapo", backend: elguapo_backend, max_concurrent_runs: 4, fallback_enabled: true)
+        ])
+      result = described_class.call(agent_run: agent_run, registry: alias_registry)
+      expect(result.candidate_hosts).to eq([ "text-alias" ])
+    end
+
+    it "does not silently move an explicitly remote text request to local execution" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "analyze_issue", external_metadata: { container_host_selection: { explicit_host: "elguapo" } })
+      result = described_class.call(agent_run: agent_run, registry: registry)
+      expect(result.candidate_hosts).to be_empty
+      expect(result.compatibility_failures["elguapo"]).to include("default backend local")
+    end
+
     it "uses API authentication rather than the provider name for default placement" do
       result = described_class.call(agent_run: agent_run, registry: registry)
 

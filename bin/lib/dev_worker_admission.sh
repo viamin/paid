@@ -34,7 +34,14 @@ worker_admission_discover() {
 }
 
 worker_admission_status() {
-  python3 -c 'import json,sys; value=json.loads(sys.argv[1]); assert value.get("status")==sys.argv[2]' "$1" "$2"
+  python3 -c '
+import json,sys
+value=json.loads(sys.argv[1])
+if value.get("status") != sys.argv[2]:
+    reason=value.get("reason") or ("unexpected status: " + str(value.get("status")))
+    print("Worker admission: " + json.dumps(reason), file=sys.stderr)
+    sys.exit(1)
+' "$1" "$2"
 }
 
 worker_admission_command() {
@@ -82,9 +89,10 @@ worker_admission_begin() {
   WORKER_ADMISSION_DEADLINE="$(python3 -c '
 import math,sys,time
 count=int(sys.argv[1]); interval=float(sys.argv[2]); budget=count*interval
-assert count>0 and interval>0 and math.isfinite(budget)
+if not (count>0 and interval>0 and math.isfinite(budget) and budget<=3600):
+    raise SystemExit("Worker drain budget must be positive, finite, and at most one hour")
 print(time.monotonic()+budget)
-' "${WORKER_DRAIN_POLL_COUNT:-${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-120}}" \
+' "${WORKER_DRAIN_POLL_COUNT:-${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-2700}}" \
     "${OVERMIND_POLL_INTERVAL:-${DEV_UPDATE_OVERMIND_POLL_INTERVAL:-1}}")" || return 1
   if [ "$mode" = recover ]; then
     worker_admission_load_context || return 1

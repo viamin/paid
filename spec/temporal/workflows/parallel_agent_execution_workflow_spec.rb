@@ -132,6 +132,19 @@ RSpec.describe Workflows::ParallelAgentExecutionWorkflow do
       expect(result[:success]).to be false
       expect(result[:error]).to eq("project_not_found")
     end
+
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "checks capacity on the selected host" do
+      stub_no_capacity
+
+      workflow.execute(two_task_input.merge(container_host: "remote"))
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckProjectRunCapacityActivity,
+        { project_id: 1, container_host: "remote" },
+        timeout: 30
+      )
+    end
   end
 
   describe "parallel execution" do
@@ -154,6 +167,30 @@ RSpec.describe Workflows::ParallelAgentExecutionWorkflow do
         batch_count: 1,
         batch_sizes: [ 2 ],
         max_parallelism_observed: 2
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "propagates the selected host to agent children" do
+      stub_full_capacity
+      stub_no_conflicts
+      result = { success: true, agent_run_id: 42 }
+      future = Struct.new(:done?, :failure?, :failure, :result, keyword_init: true)
+        .new("done?": true, "failure?": false, failure: nil, result: result)
+      all_done = Struct.new(:wait).new(nil)
+      allow(Temporalio::Workflow::Future).to receive(:new) do |&block|
+        block.call
+        future
+      end
+      allow(Temporalio::Workflow::Future).to receive(:try_all_of).and_return(all_done)
+      allow(Temporalio::Workflow).to receive(:execute_child_workflow).and_return(result)
+
+      workflow.execute(two_task_input.merge(container_host: "remote"))
+
+      expect(Temporalio::Workflow).to have_received(:execute_child_workflow).twice.with(
+        Workflows::AgentExecutionWorkflow,
+        hash_including(container_host: "remote"),
+        anything
       )
     end
 

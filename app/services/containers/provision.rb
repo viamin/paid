@@ -402,13 +402,15 @@ module Containers
       Result.success(container_id: container.id, container_host: backend.container_host_for(container))
     rescue Docker::Error::DockerError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise ProvisionError, "Docker error: #{e.message}"
     rescue StandardError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     rescue SignalException => e
       # Cancellation signal (typically Interrupt from Thread#raise in the
@@ -417,8 +419,9 @@ module Containers
       # workspace volume are not orphaned, then re-raise so the worker
       # thread exits with the original signal.
       log_system("container.provision.interrupted", signal: e.class.name)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     end
 

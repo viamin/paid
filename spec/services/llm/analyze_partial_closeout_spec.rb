@@ -45,6 +45,26 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   describe ".call" do
+    # @spec LLM-ROUTING-015
+    it "identifies a failed criterion inventory in the safe diagnostic" do
+      allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError)
+
+      expect { described_class.call(agent_run:) }.to raise_error(described_class::AssessmentFailure) do |error|
+        expect(PartialCloseouts::AcceptanceAuditFailure.safe_diagnostic(error.diagnostic)).to include(
+          "category" => "timeout", "stage" => "inventory")
+      end
+    end
+
+    # @spec LLM-ROUTING-015
+    it "identifies a failed verdict in the safe diagnostic" do
+      allow(provider).to receive(:send_message).and_raise(AgentHarness::TimeoutError)
+
+      expect { described_class.call(agent_run:) }.to raise_error(described_class::AssessmentFailure) do |error|
+        expect(PartialCloseouts::AcceptanceAuditFailure.safe_diagnostic(error.diagnostic)).to include(
+          "category" => "timeout", "stage" => "assessment")
+      end
+    end
+
     # @spec RUNNER-FALLBACK-016 LLM-ROUTING-008
     it "excludes configured audit fallbacks when the run is selected-only" do
       fallback = create(:runner, user: project.effective_owner, runner_key: "gemini")

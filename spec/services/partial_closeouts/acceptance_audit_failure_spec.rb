@@ -9,6 +9,21 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
   let(:project) { create(:project, account:, created_by: owner) }
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "completed") }
   let(:run) { create(:agent_run, project:, issue:, goal: "analyze_issue", status: "failed") }
+  let(:executor_reconciliation) do
+    {
+      "acceptance_audit_failure" => {
+        "category" => "timeout", "provider" => "gemini", "attempt_trace" => {
+          "selected_attempt_ordinal" => 2,
+          "attempts" => [ { "ordinal" => 1, "runner_id" => 1, "provider" => "codex", "model" => "primary",
+            "outcome" => "timeout", "elapsed_ms" => 12, "allocated_ms" => 60_000, "phase" => "unknown",
+            "phase_elapsed_ms" => { "setup" => 3, "provider" => 9, "private" => "nope" },
+            "process_exit_code" => 137, "termination_signal" => 9, "oom_killed" => true,
+            "memory_peak_bytes" => 123, "memory_limit_bytes" => 456, "diagnostic_status" => "collected",
+            "secret" => "nope" } ]
+        }
+      }
+    }
+  end
 
   def failing_run(status:, category: nil, error_message: nil)
     reconciliation = category ? { "acceptance_audit_failure" => { "category" => category } } : {}
@@ -39,25 +54,36 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
     )
   end
 
-  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
-  it "projects only the bounded allowlisted attempt trace for legacy-safe diagnostics" do
-    run.update!(reconciliation: {
-      "acceptance_audit_failure" => {
-        "category" => "timeout", "provider" => "gemini", "attempt_trace" => {
-          "selected_attempt_ordinal" => 2,
-          "attempts" => [ { "ordinal" => 1, "runner_id" => 1, "provider" => "codex", "model" => "primary",
-            "outcome" => "timeout", "elapsed_ms" => 12, "allocated_ms" => 60_000, "phase" => "unknown", "secret" => "nope" } ]
-        }
-      }
-    })
+  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-073
+  it "projects bounded phase and executor diagnostics without provider output" do
+    run.update!(reconciliation: executor_reconciliation)
 
     diagnostic = described_class.diagnostic_for(run)
 
     expect(diagnostic.dig("attempt_trace", "selected_attempt_ordinal")).to eq("2")
     expect(diagnostic.dig("attempt_trace", "attempts", 0)).to eq(
       "ordinal" => "1", "runner_id" => "1", "provider" => "codex", "model" => "primary",
-      "outcome" => "timeout", "elapsed_ms" => "12", "allocated_ms" => "60000", "phase" => "unknown"
+      "outcome" => "timeout", "elapsed_ms" => "12", "allocated_ms" => "60000", "phase" => "unknown",
+      "phase_elapsed_ms" => { "setup" => "3", "provider" => "9" }, "process_exit_code" => "137",
+      "termination_signal" => "9", "oom_killed" => "true", "memory_peak_bytes" => "123",
+      "memory_limit_bytes" => "456", "diagnostic_status" => "collected"
     )
+  end
+
+  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-073
+  it "records a clean exit as not OOM-killed" do
+    run.update!(reconciliation: {
+      "acceptance_audit_failure" => {
+        "category" => "timeout", "attempt_trace" => {
+          "attempts" => [ { "ordinal" => 1, "outcome" => "timeout", "process_exit_code" => 1,
+            "oom_killed" => false, "diagnostic_status" => "available" } ]
+        }
+      }
+    })
+
+    attempt = described_class.diagnostic_for(run).dig("attempt_trace", "attempts", 0)
+
+    expect(attempt).to include("oom_killed" => "false", "process_exit_code" => "1", "diagnostic_status" => "available")
   end
 
   # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059
