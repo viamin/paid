@@ -1768,9 +1768,18 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   intent revision and the named occurrence under lock, and SHALL atomically
   retain its audit record. Mixed notifications SHALL retain unrelated
   occurrences. A bare release marker SHALL be rejected. A valid withdrawal
-  after generic resolution SHALL recheck admission.
+  after generic resolution SHALL recheck admission. Paid SHALL deliver the
+  withdrawal through an owner-authorized project-scoped action reachable from
+  the partial-closeout Inbox detail, which SHALL show the per-occurrence
+  withdrawal control only to the project's effective owner with project
+  update authority and SHALL return argument failures to the originating
+  entry.
   *Tests:* `spec/models/notification_spec.rb`,
-  `spec/services/partial_closeouts/withdraw_requirement_spec.rb`.
+  `spec/services/partial_closeouts/withdraw_requirement_spec.rb`,
+  `spec/requests/projects/closeout_requirement_withdrawals_spec.rb`,
+  `spec/requests/inbox_spec.rb`.
   *Code:* `app/services/partial_closeouts/withdraw_requirement.rb`,
   `app/models/notification.rb`,
+  `app/controllers/projects/closeout_requirement_withdrawals_controller.rb`,
+  `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
   `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.

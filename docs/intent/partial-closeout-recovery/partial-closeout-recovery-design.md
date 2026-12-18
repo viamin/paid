@@ -1510,3 +1510,12 @@ occurrence; a mixed notification remains held for its other occurrences. The
 last withdrawal binds its release to the audit event and exact remaining
 occurrence set. An unaudited marker is invalid. Upgrading a generic resolved
 notification to an authorized withdrawal must also recheck eligibility.
+
+The Inbox partial-closeout detail offers the withdrawal next to the evidence
+submission for each occurrence, visible only to the project's effective owner
+with project update authority. The form carries the notification, the named
+occurrence, the current intent revision at render time and the owner's reason;
+the revision binding keeps the decision attached to the intent the owner
+reviewed. The action posts to a project-scoped owner-authorized route that
+invokes the withdrawal command; argument failures return to the entry with the
+reason, and authorization failures keep the generic not-authorized response.
