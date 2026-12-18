@@ -184,24 +184,10 @@ queue_as :within_5_minutes
 
   # Phase 5: Remove orphaned workspace volumes.
   # Skips volumes for runs with an unexpired retention TTL.
+  # @spec CONTAINER-RUNTIME-091
   def cleanup_volumes(backend:)
     volumes = list_all_managed_volumes(backend: backend)
     return { found: 0, removed: 0, failed: 0, active: 0, retained: 0 } if volumes.empty?
-
-    numeric_agent_run_ids = volumes
-                              .map { |v| v.id.delete_prefix(VOLUME_PREFIX) }
-                              .select { |id| id.match?(/\A\d+\z/) }
-    active_ids = agent_runs_for_backend(backend, AgentRun.capacity_inflight)
-      .where(id: numeric_agent_run_ids)
-      .pluck(:id)
-      .map(&:to_s)
-      .to_set
-    retained_ids = agent_runs_for_backend(backend, AgentRun.all)
-      .where(id: numeric_agent_run_ids)
-      .where("container_retained_until > ?", Time.current)
-      .pluck(:id)
-      .map(&:to_s)
-      .to_set
 
     removed = 0
     failed = 0
@@ -243,23 +229,32 @@ queue_as :within_5_minutes
         next
       end
 
-      agent_run_id = volume.id.delete_prefix(VOLUME_PREFIX)
-      if active_ids.include?(agent_run_id)
-        active += 1
-        next
-      end
-      if retained_ids.include?(agent_run_id)
-        retained += 1
-        next
-      end
-
-      if remove_volume(volume, agent_run_id, backend: backend)
-        removed += 1
-      else
-        failed += 1
+      case cleanup_agent_workspace(volume, backend: backend)
+      when :active then active += 1
+      when :retained then retained += 1
+      when :removed then removed += 1
+      when :failed then failed += 1
       end
     end
     { found: volumes.size, removed: removed, failed: failed, active: active, retained: retained }
+  end
+
+  def cleanup_agent_workspace(volume, backend:)
+    run_id = volume.id.delete_prefix(VOLUME_PREFIX)
+    run = AgentRun.find_by(id: run_id)
+    return remove_volume(volume, run_id, backend: backend) ? :removed : :failed unless run
+
+    # Keep the owner locked through deletion so a resume cannot race the check.
+    run.with_lock do
+      host = run.workspace_volume_host
+      owns_workspace = host.blank? || backend.all_host_identifiers.include?(host) || backend.owns_host?(host)
+      if owns_workspace
+        return :active if run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
+        return :retained if run.container_retained?
+      end
+
+      remove_volume(volume, run_id, backend: backend) ? :removed : :failed
+    end
   end
 
   def cleanup_preview_tunnel_reservations(backend:)
