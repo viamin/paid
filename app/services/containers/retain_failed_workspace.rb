@@ -45,6 +45,8 @@ module Containers
       end
     rescue Docker::Error::NotFoundError
       false
+    rescue Docker::Error::DockerError
+      false
     end
 
     def self.reserve_locked(agent_run:, container_id:, reason:, pool_entry:)

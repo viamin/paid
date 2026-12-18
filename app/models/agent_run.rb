@@ -3437,17 +3437,20 @@ class AgentRun < ApplicationRecord
   # @param preserve_workspace_volume [Boolean] Skip removing the shared
   #   workspace volume — see Containers::Provision#cleanup for why a caller
   #   tearing down a stale container reference needs this.
+  # @param target_container_id [String, nil] Park-time container identifier to
+  #   remove without changing a possibly redispatched row.
   # @param persist [Boolean] Record cleanup lifecycle state when the run row
   #   remains available; false permits an in-memory resource handle to clean up
   #   after the row was deleted.
   # @return [void]
-  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, persist: true)
+  # @spec EXEC-DISABLE-006, CONTAINER-RUNTIME-092
+  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, target_container_id: nil, persist: true)
     # Snapshot up front: a caller operating on a stale id (e.g.
-    # ExecutionControlParkCleanupJob, which assigns a park-time snapshot
+    # ExecutionControlParkCleanupJob, which supplies a park-time snapshot
     # before calling this method) must tear down *that* container without
     # the row write below clobbering a container_id the run may have picked
     # up in the meantime via redispatch.
-    target_container_id = container_id
+    target_container_id ||= container_id
     target_runner_handle = runner_handle.presence
     rehydrate_runner_handle_for_cleanup(target_runner_handle)
     target_container_host = workspace_volume_host
@@ -3481,7 +3484,7 @@ class AgentRun < ApplicationRecord
         persist:
       )
     else
-      ensure_container_service!
+      ensure_container_service!(container_id: target_container_id)
       cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
       unless cleaned
         cleanup_failed!(target_container_id, target_container_host)
@@ -4407,7 +4410,7 @@ class AgentRun < ApplicationRecord
 
   # Ensures @container_service is available, reconnecting from persisted
   # container_id if needed (e.g., when called from a different Temporal activity).
-  def ensure_container_service!
+  def ensure_container_service!(container_id: self.container_id)
     return if @container_service
 
     raise Containers::Provision::ProvisionError, "Container not provisioned" if container_id.blank?

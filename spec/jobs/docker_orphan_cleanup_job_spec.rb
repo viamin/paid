@@ -944,6 +944,21 @@ RSpec.describe DockerOrphanCleanupJob do
         expect(volume2).to have_received(:remove)
       end
 
+      # @spec CONTAINER-RUNTIME-092
+      it "continues sweeping after a failed workspace reservation probe" do
+        failed_run = create(:agent_run, :failed, started_at: 1.minute.ago, container_host: "local")
+        completed_run = create(:agent_run, :completed)
+        failed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{failed_run.id}")
+        completed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{completed_run.id}", remove: true)
+        allow(backend).to receive(:get_volume).with(failed_volume.id, host: "local")
+          .and_raise(Docker::Error::ServerError, "daemon unavailable")
+        allow(backend).to receive(:list_volumes).and_return([ failed_volume, completed_volume ])
+
+        expect { job.perform }.not_to raise_error
+
+        expect(completed_volume).to have_received(:remove)
+      end
+
       it "handles Docker errors when listing volumes" do
         allow(backend).to receive(:list_volumes).and_raise(Docker::Error::DockerError, "daemon error")
 
