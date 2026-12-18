@@ -195,7 +195,7 @@ RSpec.describe StagedCiWorkflow, :no_db do
   #
   # @spec STAGED-CI-013
   it "pins every CodeQL action step to one release and groups their updates" do
-    steps = workflow("codeql").fetch("jobs").fetch("analyze").fetch("steps")
+    steps = workflow("codeql").fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }
     pins = steps.filter_map { |step| step["uses"] }.grep(%r{\Agithub/codeql-action/}).map { |uses| uses.split("@").last }
     expect(pins).not_to be_empty
     expect(pins.uniq.size).to eq(1)
