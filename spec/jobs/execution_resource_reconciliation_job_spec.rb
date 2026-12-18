@@ -354,10 +354,19 @@ RSpec.describe ExecutionResourceReconciliationJob do
       expect(legacy_resource.reload).to be_cleanup_pending
     end
 
+    it "skips a busy or removed owner without querying Docker" do
+      allow(finished_run).to receive(:with_lock).with("FOR UPDATE SKIP LOCKED")
+        .and_raise(ActiveRecord::RecordNotFound)
+
+      expect(job.send(:retry_legacy_cleanup, legacy_resource)).to be(false)
+      expect(legacy_resource.reload).to be_cleanup_pending
+      expect(backend).not_to have_received(:get_container)
+    end
+
     def change_at_owner_lock(&change)
-      allow(finished_run).to receive(:with_lock).and_wrap_original do |lock, &operation|
+      allow(finished_run).to receive(:with_lock).and_wrap_original do |lock, *arguments, &operation|
         change.call
-        lock.call(&operation)
+        lock.call(*arguments, &operation)
       end
     end
   end

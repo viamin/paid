@@ -592,7 +592,8 @@
   Legacy retries SHALL revalidate provider, resource state and ownership under
   the owner lock, use the recorded container identity when direct references
   were cleared, and refuse conflicting current container identities. They SHALL
-  preserve durable failure backoff and limit each pass to 25 attempts. A modern
+  skip busy owners without waiting, preserve durable failure backoff and limit
+  each pass to 25 attempts. A modern
   discovery failure SHALL NOT suppress legacy retries or become a successful
   job result; job deadline exceptions SHALL stop processing.
   *Tests:* `spec/jobs/execution_resource_reconciliation_job_spec.rb`,

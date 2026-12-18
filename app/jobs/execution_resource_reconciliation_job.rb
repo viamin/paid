@@ -54,7 +54,7 @@ queue_as :within_30_seconds
     run = resource.agent_run
     return false unless run
 
-    run.with_lock do
+    run.with_lock("FOR UPDATE SKIP LOCKED") do
       resource.reload
       next false unless due_legacy_resource?(resource) && resource.agent_run_id == run.id
       next false unless run.finished? && !run.container_retained?
@@ -69,6 +69,8 @@ queue_as :within_30_seconds
       perform_legacy_cleanup(resource, run)
       true
     end
+  rescue ActiveRecord::RecordNotFound
+    false # The owner was removed or is locked by another operation.
   end
 
   def perform_legacy_cleanup(resource, run)

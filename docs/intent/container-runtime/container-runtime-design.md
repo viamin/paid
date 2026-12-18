@@ -1048,7 +1048,8 @@ restarts.
   container identity when the run's direct reference has already been cleared.
   Cleanup failures retain durable backoff, including non-Docker errors.
 - Each pass attempts at most 25 legacy cleanups; skipped records do not consume
-  that limit. A modern discovery failure does not suppress legacy retries, and
+  that limit. Owners already locked by another operation are skipped without
+  waiting. A modern discovery failure does not suppress legacy retries, and
   is still reported as a job failure. Job deadline exceptions stop either pass.
   Missing owners, ambiguous host provenance, other providers and standalone
   workspace records remain outside this Docker environment retry path. The
