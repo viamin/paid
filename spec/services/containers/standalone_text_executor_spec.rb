@@ -92,10 +92,13 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
   end
 
-  # @spec LLM-ROUTING-014
+  # @spec LLM-ROUTING-014 LLM-ROUTING-016
   it "collects bounded failure diagnostics before cleanup without changing exit 247" do
     receipt = { exec_exit_code: 247, process_exit_code: -9, termination_signal: 9,
       oom_killed: true, memory_peak_bytes: 1_073_741_824, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      memory_observed_peak_file_bytes: 80_000, memory_observed_peak_shmem_bytes: 7_000,
+      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
       secret: "must not escape" }.to_json
     stub_text_exec do |_selected, command, _options, _stream|
       command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
@@ -106,10 +109,32 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     expect(result.exit_code).to eq(247)
     expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: -9,
-      termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824)
+      termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789)
     expect(executor.diagnostics.to_json).not_to include("secret", "must not escape")
     executor.close
     expect(backend).to have_received(:delete_container).with(container, force: true)
+  end
+
+  # @spec LLM-ROUTING-016
+  it "records bounded cgroup component observations and input sizes without content" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33, stdin_bytes: 3,
+        preparation_bytes: 8, preparation: [ { path: "/tmp/input", content: "prepared", mode: 0o600 } ], diagnostic_path: path }.to_json
+      _stdout, _stderr, status = Open3.capture3(
+        { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+        "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\nabc")
+
+      receipt = JSON.parse(File.read(path))
+      expect(status.exitstatus).to eq(247)
+      expect(receipt).to include("stdin_bytes" => 3, "command_bytes" => 33, "preparation_bytes" => 8)
+      expect(receipt).to include("memory_baseline_bytes" => be_a(Integer),
+        "memory_observed_peak_anon_bytes" => be_a(Integer), "memory_observed_peak_file_bytes" => be_a(Integer),
+        "memory_observed_peak_shmem_bytes" => be_a(Integer))
+      expect(receipt.to_json).not_to include("prepared", "abc", "raise SystemExit")
+    end
   end
 
   # @spec LLM-ROUTING-014
