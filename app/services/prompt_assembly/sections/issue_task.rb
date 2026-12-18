@@ -164,7 +164,8 @@ class PromptAssembly::Sections::IssueTask
   end
 
   def selected_prompt_version
-    version = agent_run&.prompt_version
+    assignment = agent_run&.ab_test_assignments&.where&.not(ab_test_cohort_id: nil)&.first
+    version = assignment ? AbTests::AssignIssueCohort.prompt_version_for(agent_run) : agent_run&.prompt_version
     return unless version&.prompt&.slug == PROMPT_SLUG
 
     version
@@ -172,7 +173,8 @@ class PromptAssembly::Sections::IssueTask
 
   def render_task_template
     normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
-    return selected_prompt_version.render(variables, &normalizer) if selected_prompt_version
+    version = selected_prompt_version
+    return version.render(variables, &normalizer) if version
 
     Prompts::Render.call(
       slug: PROMPT_SLUG,

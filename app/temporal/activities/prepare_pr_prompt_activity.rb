@@ -73,6 +73,7 @@ module Activities
         review_thread_ids = prompt_builder.unresolved_review_thread_ids
         phase_metadata[:review_thread_versions] = includes_review_threads ? prompt_builder.unresolved_review_thread_versions : {}
 
+        prompt_version = prompt_builder.effective_prompt_version
         agent_run.update!(custom_prompt: prompt, prompt_version: prompt_version)
         record_prompt_builder(agent_run, prompt_builder_path)
 

@@ -250,7 +250,7 @@ module QualityMetrics
     end
 
     def update_experiment_variant_stats(metric)
-      agent_run.ab_test_assignments.find_each do |assignment|
+      agent_run.ab_test_assignments.where(ab_test_cohort_id: nil).find_each do |assignment|
         variant = assignment.ab_test_variant
 
         # Lock variant first, then reload assignment inside the lock to get
