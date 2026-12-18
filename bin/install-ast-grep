@@ -37,14 +37,11 @@ case "$(dpkg --print-architecture)" in
     ;;
 esac
 
+CACHE_ENTRY="${AST_GREP_CACHE_DIR}/ast-grep-${AST_GREP_VERSION}-${RUST_TRIPLE}"
 ZIPFILE="app-${RUST_TRIPLE}.zip"
 URL="https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/${ZIPFILE}"
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "${TMPDIR}"' EXIT
-
-cache_entry() {
-  printf '%s/ast-grep-%s-%s\n' "${AST_GREP_CACHE_DIR}" "${AST_GREP_VERSION}" "${RUST_TRIPLE}"
-}
 
 # A cached entry is trusted only after it executes on this OS and
 # architecture and reports the pinned version, so a stale or foreign entry
@@ -54,15 +51,13 @@ cache_entry() {
 # body, so every fallible step returns its own failure.
 restore_cached_binary() {
   [ -n "${AST_GREP_CACHE_DIR}" ] || return 1
-  local entry
-  entry="$(cache_entry)"
-  [ -f "${entry}" ] && [ -x "${entry}" ] || return 1
-  if ! "${entry}" --version 2>/dev/null | grep -Eq "ast-grep ${AST_GREP_VERSION//./\\.}([^0-9]|\$)"; then
+  [ -f "${CACHE_ENTRY}" ] && [ -x "${CACHE_ENTRY}" ] || return 1
+  if ! "${CACHE_ENTRY}" --version 2>/dev/null | grep -Eq "ast-grep ${AST_GREP_VERSION//./\\.}([^0-9]|\$)"; then
     return 1
   fi
-  install -m 0755 "${entry}" "${INSTALL_DIR}/ast-grep" || return 1
+  install -m 0755 "${CACHE_ENTRY}" "${INSTALL_DIR}/ast-grep" || return 1
   ln -sf "${INSTALL_DIR}/ast-grep" "${INSTALL_DIR}/sg" || return 1
-  echo "Restored ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} from ${entry}"
+  echo "Restored ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} from ${CACHE_ENTRY}"
 }
 
 # A cache write failure must not fail the install: the cache is an
@@ -70,11 +65,11 @@ restore_cached_binary() {
 store_cached_binary() {
   [ -n "${AST_GREP_CACHE_DIR}" ] || return 0
   if ! mkdir -p "${AST_GREP_CACHE_DIR}" ||
-     ! install -m 0755 "${INSTALL_DIR}/ast-grep" "$(cache_entry)"; then
+     ! install -m 0755 "${INSTALL_DIR}/ast-grep" "${CACHE_ENTRY}"; then
     echo "Could not cache ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} in ${AST_GREP_CACHE_DIR}" >&2
     return 0
   fi
-  echo "Cached ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} at $(cache_entry)"
+  echo "Cached ast-grep ${AST_GREP_VERSION} for ${RUST_TRIPLE} at ${CACHE_ENTRY}"
 }
 
 if restore_cached_binary; then

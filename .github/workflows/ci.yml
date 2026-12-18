@@ -547,8 +547,12 @@ jobs:
       - name: Prepare workspace cache directories
         run: |
           export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
-          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
-          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
+          {
+            echo "TMPDIR=$TMPDIR"
+            echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/retry-with-process-group bin/install-temporal-build-tools
@@ -606,7 +610,7 @@ jobs:
         env:
           AST_GREP_INSTALLER_HASH: ${{ hashFiles('bin/install-ast-grep') }}
         with:
-          path: ${{ env.XDG_CACHE_HOME }}/ast-grep
+          path: ${{ env.AST_GREP_CACHE_DIR }}
           key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
 
       - name: Install ast-grep
@@ -619,7 +623,6 @@ jobs:
           # out curl cannot survive to contend with the next fresh connection.
           export AST_GREP_DOWNLOAD_CONNECT_TIMEOUT=15
           export AST_GREP_DOWNLOAD_MAX_TIME=60
-          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
           DEPENDENCY_SETUP_TIMEOUT=90s \
             DEPENDENCY_SETUP_BACKOFF_SECONDS=10 \
             bin/retry-with-process-group bash -c 'INSTALL_DIR="$HOME/.local/bin" bin/install-ast-grep'
@@ -983,8 +986,12 @@ jobs:
       - name: Prepare workspace cache directories
         run: |
           export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
-          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
-          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
+          {
+            echo "TMPDIR=$TMPDIR"
+            echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/retry-with-process-group bin/install-temporal-build-tools
@@ -1038,7 +1045,7 @@ jobs:
         env:
           AST_GREP_INSTALLER_HASH: ${{ hashFiles('bin/install-ast-grep') }}
         with:
-          path: ${{ env.XDG_CACHE_HOME }}/ast-grep
+          path: ${{ env.AST_GREP_CACHE_DIR }}
           key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
 
       - name: Install ast-grep
@@ -1050,7 +1057,6 @@ jobs:
           # supervised release download contract as the matrix shards.
           export AST_GREP_DOWNLOAD_CONNECT_TIMEOUT=15
           export AST_GREP_DOWNLOAD_MAX_TIME=60
-          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
           DEPENDENCY_SETUP_TIMEOUT=90s \
             DEPENDENCY_SETUP_BACKOFF_SECONDS=10 \
             bin/retry-with-process-group bash -c 'INSTALL_DIR="$HOME/.local/bin" bin/install-ast-grep'

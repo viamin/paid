@@ -428,12 +428,14 @@ RSpec.describe CiWorkflowFile, :no_db do
         "AST_GREP_INSTALLER_HASH" => "${{ hashFiles('bin/install-ast-grep') }}"
       )
       with = cache_step.fetch("with")
-      expect(with.fetch("path")).to eq("${{ env.XDG_CACHE_HOME }}/ast-grep")
+      expect(with.fetch("path")).to eq("${{ env.AST_GREP_CACHE_DIR }}")
       expect(with.fetch("key")).to eq(
         "ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}"
       )
 
-      expect(install_step.fetch("run")).to include('export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"')
+      prepare_step = steps.find { |step| step["name"] == "Prepare workspace cache directories" }
+      expect(prepare_step.fetch("run")).to include('echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"')
+      expect(install_step.fetch("run")).not_to include("AST_GREP_CACHE_DIR=")
     end
   end
 
