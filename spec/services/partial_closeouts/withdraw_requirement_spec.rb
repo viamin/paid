@@ -41,8 +41,9 @@ RSpec.describe PartialCloseouts::WithdrawRequirement do # @spec PARTIAL-CLOSEOUT
     other = { "identity" => "other", "criterion" => "Independent existing requirement" }
     notification.update!(metadata: { "prerequisites" => [ occurrence, other ] })
 
-    withdraw
+    result = withdraw
 
+    expect(result).to have_attributes(outcome: :still_blocked, remaining_occurrences: 1)
     expect(notification.reload).to be_active
     expect(notification.metadata.fetch("prerequisites")).to eq([ other ])
     expect(issue.agent_runs.where(status: "queued")).not_to exist
@@ -84,6 +85,17 @@ RSpec.describe PartialCloseouts::WithdrawRequirement do # @spec PARTIAL-CLOSEOUT
     withdraw
     expect { withdraw }.not_to change(AccountActivityEvent, :count)
     expect(issue.agent_runs.where(status: "queued").count).to eq(1)
+  end
+
+  it "reports an already released notification without recording a withdrawal" do
+    notification.update!(resolved_at: Time.current, metadata: notification.metadata.merge(
+      "released_by" => "reconciled_attribution", "released_at" => Time.current.iso8601
+    ))
+
+    result = withdraw
+
+    expect(result).to have_attributes(outcome: :already_released, remaining_occurrences: 1)
+    expect(notification.reload.metadata).not_to have_key("withdrawn_prerequisites")
   end
 
   it "does not let a valid receipt release a different notification" do

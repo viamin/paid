@@ -6,6 +6,8 @@ module PartialCloseouts
   # An owner decision changes requirements; it does not attest missing evidence.
   # @spec PARTIAL-CLOSEOUT-072
   class WithdrawRequirement
+    Result = Data.define(:outcome, :remaining_occurrences)
+
     def self.call(...) = new(...).call
 
     def initialize(notification:, actor:, prerequisite_identity:, expected_intent_revision:, reason:)
@@ -25,7 +27,7 @@ module PartialCloseouts
           authorize!(issue)
           raise ArgumentError, "issue intent changed" unless expected_revision == Assessment.intent_revision_for(issue)
           raise ArgumentError, "withdrawal reason is required" if reason.blank?
-          return notification if already_released?
+          return already_released_result if already_released?
 
           PrerequisiteOccurrences.upgrade!(notification)
           occurrences = PrerequisiteOccurrences.for(notification)
@@ -33,13 +35,12 @@ module PartialCloseouts
             raise ArgumentError, "prerequisite occurrences are malformed"
           end
           occurrence = occurrences.find { |item| item["identity"] == identity }
-          return notification if !occurrence && withdrawn_occurrences.any? { |item| item["identity"] == identity }
+          return already_released_result if !occurrence && withdrawn_occurrences.any? { |item| item["identity"] == identity }
           raise ArgumentError, "prerequisite occurrence is no longer current" unless occurrence
 
           withdraw!(issue, occurrences, occurrence)
         end
       end
-      notification
     end
 
     private
@@ -56,12 +57,21 @@ module PartialCloseouts
 
     def already_released?
       return false unless notification.resolved_at.present?
-      return withdrawn_occurrences.any? { |item| item["identity"] == identity } if notification.metadata["released_by"] == "owner_requirement_withdrawn"
+      return already_withdrawn? if notification.metadata["released_by"] == "owner_requirement_withdrawn"
 
       notification.metadata["released_by"].in?(Notification::PREREQUISITE_RELEASE_REASONS)
     end
 
     def withdrawn_occurrences = Array(notification.metadata["withdrawn_prerequisites"])
+
+    def already_withdrawn?
+      withdrawn_occurrences.any? { |item| item["identity"] == identity }
+    end
+
+    def already_released_result
+      outcome = already_withdrawn? ? :already_withdrawn : :already_released
+      Result.new(outcome:, remaining_occurrences: PrerequisiteOccurrences.for(notification).size)
+    end
 
     def withdraw!(issue, occurrences, occurrence)
       remaining = occurrences.reject { |item| item["identity"] == identity }
@@ -84,6 +94,7 @@ module PartialCloseouts
           "owner_decision" => decision)
       end
       notification.update!(metadata:, resolved_at: remaining.empty? ? (notification.resolved_at || Time.current) : nil)
+      Result.new(outcome: remaining.empty? ? :released : :still_blocked, remaining_occurrences: remaining.size)
     end
   end
 end

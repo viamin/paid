@@ -41,6 +41,7 @@ RSpec.describe "Project closeout requirement withdrawals" do
 
     expect(response).to redirect_to(inbox_entry_path("partial_closeout:#{issue.id}"))
     expect(flash[:alert]).to be_nil
+    expect(flash[:notice]).to eq("Requirement withdrawn. Scheduling admission was rechecked.")
     expect(notification.reload).not_to be_active
     expect(notification.metadata.fetch("withdrawn_prerequisites").sole).to include(occurrence)
     expect(issue.reload.github_state).to eq("open")
@@ -56,8 +57,22 @@ RSpec.describe "Project closeout requirement withdrawals" do
 
     expect(response).to redirect_to(inbox_entry_path("partial_closeout:#{issue.id}"))
     expect(flash[:alert]).to be_nil
+    expect(flash[:notice]).to eq("Requirement withdrawn; 1 requirement(s) still block scheduling.")
     expect(notification.reload).to be_active
     expect(notification.metadata.fetch("prerequisites")).to eq([ other ])
+  end
+
+  it "alerts when scheduling was already released for another reason" do # @spec PARTIAL-CLOSEOUT-072
+    notification.update!(resolved_at: Time.current, metadata: notification.metadata.merge(
+      "released_by" => "reconciled_attribution", "released_at" => Time.current.iso8601
+    ))
+
+    post project_closeout_requirement_withdrawals_path(project), params: withdrawal_params
+
+    expect(response).to redirect_to(inbox_entry_path("partial_closeout:#{issue.id}"))
+    expect(flash[:notice]).to be_nil
+    expect(flash[:alert]).to eq("Requirement was not withdrawn because scheduling was already released.")
+    expect(notification.reload.metadata).not_to have_key("withdrawn_prerequisites")
   end
 
   it "returns a stale intent to the originating entry without withdrawing" do # @spec PARTIAL-CLOSEOUT-072
