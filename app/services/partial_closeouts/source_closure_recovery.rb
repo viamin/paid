@@ -15,6 +15,7 @@ module PartialCloseouts
     def self.release_claim!(...) = new(...).release_claim!
     def self.record_assessment_request!(...) = new(...).record_assessment_request!
     def self.operator_admission(...) = new(...).operator_admission
+    def self.claim_active?(...) = new(...).claim_active?
 
     def self.record_denial!(agent_run:, reason:)
       new(agent_run:).record_denial!(reason)
@@ -106,6 +107,8 @@ module PartialCloseouts
 
       SourceClosureRecoveryAdmission.read_only(agent_run:, operator: @operator, operator_claim: true)
     end
+
+    def claim_active? = !claim_available?
 
     def release_claim!
       released = agent_run.with_lock do

@@ -58,10 +58,12 @@ queue_as :within_5_minutes
 
   def blocked_source_closure_runs(projects)
     key = PartialCloseouts::SourceClosureRecovery::KEY
+    claim_cutoff = PartialCloseouts::SourceClosureRecovery::RETRY_DELAY.ago.iso8601
     AgentRun.includes(project: :account).where(project: projects, status: "waiting_recovery")
       .where.not(id: source_closure_notification_subject_ids)
       .where("reconciliation ? :key", key:)
-      .where("reconciliation -> ? ->> 'claimed_at' IS NULL", key)
+      .where("(reconciliation -> ? ->> 'claimed_at' IS NULL OR reconciliation -> ? ->> 'claimed_at' <= ?)",
+        key, key, claim_cutoff)
       .where("reconciliation -> ? ->> 'next_retry_at' IS NULL", key)
       .limit(@recovery_inbox_remaining)
   end

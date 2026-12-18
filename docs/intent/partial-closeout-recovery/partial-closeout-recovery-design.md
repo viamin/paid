@@ -276,10 +276,12 @@ recovery.
 ### Recovery visibility
 
 The original run is the authoritative recovery subject. Its bounded recovery
-projection distinguishes a scheduled automatic retry, an actively claimed
-assessment, a blocked or exhausted record, a branch/head mismatch, a waiting
-legacy record with incomplete metadata, and a completed run lifecycle. An
-absent retry timestamp is never completion evidence. The projection reports
+projection distinguishes a scheduled automatic retry, a lease-current claim,
+a blocked or exhausted record, a branch/head mismatch, a waiting legacy record
+with incomplete metadata, an authoritatively completed run lifecycle, and an
+inactive run that ended without completing recovery. An expired claim remains
+historical metadata and does not hide current operator admission. An absent
+retry timestamp is never completion evidence. The projection reports
 the preserved branch and revision, automatic and operator allowances, whether
 automation will retry, and only the next action currently permitted by the
 same authorization and admission boundaries. A queued operator request remains

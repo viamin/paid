@@ -61,6 +61,19 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
       .not_to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE).count }
   end
 
+  # @spec PARTIAL-CLOSEOUT-045 OPERATOR-INBOX-031
+  it "surfaces a source-closure blocker after its claim lease expires" do
+    run = create(:agent_run, status: "waiting_recovery")
+    run.update_columns(reconciliation: { "source_closure_recovery" => {
+      "failure_category" => "timeout",
+      "claimed_at" => (PartialCloseouts::SourceClosureRecovery::RETRY_DELAY + 1.second).ago.iso8601
+    } })
+
+    expect { described_class.perform_now }
+      .to change { Notification.where(source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE, subject: run).count }
+      .from(0).to(1)
+  end
+
   it "bounds legacy blocker reconciliation across the whole sweep" do
     stub_const("#{described_class}::RECOVERY_INBOX_BATCH_LIMIT", 1)
     2.times do

@@ -564,10 +564,12 @@
 
 - [x] **PARTIAL-CLOSEOUT-072** — When a source-closure recovery record is
   rendered or inspected, Paid SHALL distinguish a scheduled automatic retry,
-  an active claim, a blocked or exhausted record, a branch/head mismatch, an
-  unscheduled legacy record, and an authoritatively completed run lifecycle.
-  A missing `next_retry_at` or `stop_reason` SHALL NOT prove completion. The
-  web detail and `get_agent_run` SHALL show preserved-work status, automatic and
+  a lease-current claim, a blocked or exhausted record, a branch/head mismatch,
+  an unscheduled legacy record, an authoritatively completed run lifecycle, and
+  an inactive run that ended without completing recovery. An expired claim
+  SHALL remain historical metadata and SHALL NOT hide current operator
+  admission. A missing `next_retry_at` or `stop_reason` SHALL NOT prove
+  completion. The web detail and `get_agent_run` SHALL show preserved-work status, automatic and
   operator allowance remaining, whether automation will retry, and only the
   currently supported next action. A confirmed retry request SHALL recheck
   current admission before queueing, SHALL refuse a spent allowance or active

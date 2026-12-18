@@ -35,8 +35,9 @@ module PartialCloseouts
     def operator_remaining = [ SourceClosureRecovery::MAX_OPERATOR_RECOVERY_ATTEMPTS - operator_attempts, 0 ].max
 
     def state
-      return "completed" unless agent_run.waiting_recovery?
-      return "claimed" if recovery["claimed_at"].present?
+      return "completed" if agent_run.successful?
+      return "inactive" unless agent_run.waiting_recovery?
+      return "claimed" if SourceClosureRecovery.claim_active?(agent_run:)
       return "scheduled" if recovery["next_retry_at"].present?
       return "branch_mismatch" if recovery["failure_category"] == "branch_mismatch"
       return "blocked" if recovery["stop_reason"].present?
@@ -45,7 +46,7 @@ module PartialCloseouts
     end
 
     def action
-      return "none" if state == "completed"
+      return "none" if state.in?(%w[completed inactive])
       return "wait" if state.in?(%w[scheduled claimed])
       return "none" unless operator_recovery_available?
 
@@ -70,6 +71,7 @@ module PartialCloseouts
 
     def guidance
       return "Recovery completed authoritatively from the run lifecycle." if state == "completed"
+      return "Recovery is inactive because the run is #{agent_run.status.humanize.downcase}. Preserved work remains on the original run; no recovery action is available." if state == "inactive"
       return "Automatic recovery is scheduled; wait for the scheduled assessment attempt." if state == "scheduled"
       return "A recovery assessment is actively claimed; wait for the owner to finish or release it." if state == "claimed"
       return "The operator recovery allowance is exhausted. Preserved work remains on the original run." if operator_remaining.zero?

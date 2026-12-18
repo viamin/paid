@@ -41,4 +41,16 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryInbox do
     described_class.reconcile!(agent_run: run.reload)
     expect(Notification.find_by!(source: described_class::SOURCE, subject: run).resolved_at).to be_present
   end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-072 OPERATOR-INBOX-031
+  it "keeps an expired claim actionable" do
+    set_recovery("failure_category" => "timeout",
+      "claimed_at" => (PartialCloseouts::SourceClosureRecovery::RETRY_DELAY + 1.second).ago.iso8601)
+
+    described_class.reconcile!(agent_run: run.reload)
+
+    notification = Notification.find_by!(source: described_class::SOURCE, subject: run)
+    expect(notification.resolved_at).to be_nil
+    expect(notification.metadata).to include("recovery_state" => "waiting")
+  end
 end

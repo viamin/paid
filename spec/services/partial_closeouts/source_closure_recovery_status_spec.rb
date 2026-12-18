@@ -29,6 +29,27 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryStatus do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "keeps terminal runs that did not complete inactive with preserved-work guidance" do
+    status_for("failure_category" => "timeout")
+    run.update!(status: "cancelled")
+
+    inactive = described_class.for(agent_run: run.reload, actor: operator)
+
+    expect(inactive).to have_attributes(state: "inactive", automatic_retry: false, action: "none")
+    expect(inactive.guidance).to include("cancelled", "Preserved work remains", "no recovery action is available")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-072
+  it "treats an expired claim as historical and exposes current operator admission" do
+    expired = status_for("failure_category" => "timeout",
+      "claimed_at" => (PartialCloseouts::SourceClosureRecovery::RETRY_DELAY + 1.second).ago.iso8601)
+
+    expect(expired).to have_attributes(state: "waiting", automatic_retry: false,
+      action: "request_operator_recovery", admission_reason: nil)
+    expect(expired.guidance).to include("No automatic retry is scheduled")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "keeps a branch mismatch and legacy partial metadata waiting rather than inferring completion" do
     mismatch = status_for({ "failure_category" => "branch_mismatch", "next_retry_at" => nil, "stop_reason" => nil })
     scheduled_mismatch = status_for({ "failure_category" => "branch_mismatch", "next_retry_at" => 10.minutes.from_now.iso8601 })
