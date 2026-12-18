@@ -329,9 +329,9 @@ RSpec.describe CloseoutVerifications::Admit do
       approve_hosted_mapping(retry_policy: { "max_attempts" => 2 })
       prior = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
       prior.update!(status: "failed", completed_at: 2.minutes.ago)
-      expect(client).to receive(:default_branch_head).and_return(branch: "main", sha: "d" * 40, repository_id: 17)
+      expect(client).not_to receive(:default_branch_head)
       expect(client).to receive(:workflow_definition).and_return(
-        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "d" * 40)
+        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "b" * 40)
 
       admitted = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
 
@@ -345,7 +345,7 @@ RSpec.describe CloseoutVerifications::Admit do
       prior = described_class.call(source_pr:, merge_commit_sha: merge_sha).runs.fetch(0)
       prior.update!(status: "failed", completed_at: 2.minutes.ago)
       allow(client).to receive(:workflow_definition).and_return(
-        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "f" * 40, source_sha: "d" * 40)
+        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "f" * 40, source_sha: "b" * 40)
       expect(client).not_to receive(:pull_request_ci_context)
       expect(client).not_to receive(:full_verification_runs)
 
@@ -363,9 +363,9 @@ RSpec.describe CloseoutVerifications::Admit do
       sibling = approve_hosted_mapping(criterion_key: "Second merged check")
       prior = described_class.call(source_pr:, merge_commit_sha: merge_sha, mapping_ids: [ exhausted.id ]).runs.fetch(0)
       prior.update!(status: "failed", completed_at: 2.minutes.ago)
-      expect(client).to receive(:default_branch_head).once.and_return(branch: "main", sha: "d" * 40, repository_id: 17)
+      expect(client).not_to receive(:default_branch_head)
       expect(client).to receive(:workflow_definition).once.and_return(
-        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "d" * 40)
+        workflow_id: 123, path: ".github/workflows/ci.yml", definition_sha: "e" * 40, source_sha: "b" * 40)
 
       outcome = described_class.call(source_pr:, merge_commit_sha: merge_sha)
 
