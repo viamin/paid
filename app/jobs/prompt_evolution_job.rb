@@ -168,7 +168,7 @@ queue_as :within_1_hour
   def track_running_recovery_test(recovery_action_id)
     action = QualityRecoveryAction.find_by(id: recovery_action_id)
     prompt = Prompt.find_by(id: prompt_id)
-    ab_test = prompt&.ab_tests&.running&.first
+    ab_test = prompt&.ab_tests&.running&.where(assignment_unit: "agent_run")&.first
     return false unless action && ab_test
 
     action.update!(result: { status: "already_running", ab_test_id: ab_test.id, prompt_id: prompt.id })
