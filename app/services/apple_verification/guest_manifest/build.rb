@@ -6,6 +6,7 @@ module AppleVerification
     # approved digest; callers cannot provide ad-hoc operations.
     # @spec APPLE-WORKER-013
     # @spec APPLE-RESULT-006
+    # @spec APPLE-VERIFY-006
     class Build
       def self.call(attempt:)
         new(attempt:).call
@@ -30,7 +31,8 @@ module AppleVerification
       end
 
       def profile_operations
-        selected_profiles.flat_map { |profile| operations_for(profile) }
+        profiles = selected_profiles
+        [ *generation_operations(profiles), *profiles.flat_map { |profile| operations_for(profile) } ]
       end
 
       def configuration
@@ -52,6 +54,10 @@ module AppleVerification
 
       def package_operations(profile)
         [ operation("resolve_swift_packages") ] if profile.bootstrap == "spm"
+      end
+
+      def generation_operations(profiles)
+        [ operation("generate_xcode_project", { "spec" => "project.yml" }) ] if profiles.any? { |profile| profile.bootstrap == "xcodegen" }
       end
 
       def build_operation(profile)

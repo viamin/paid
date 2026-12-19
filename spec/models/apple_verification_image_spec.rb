@@ -7,9 +7,36 @@ RSpec.describe AppleVerificationImage, type: :model do # @spec APPLE-VERIFY-001,
 
   it "records the immutable toolchain, capacity, network, GUI, and smoke-test facts" do
     expect(image).to be_valid
-    expect(image.toolchain).to include("macos_version" => "26.6.2", "xcode_version" => "26.6")
+    expect(image.toolchain).to include("macos_version" => "26.6.2", "xcode_version" => "26.6", "xcodegen_version" => "2.42.0")
     expect(image.resources).to include("cpu_count" => 4, "memory_gib" => 8, "disk_gib" => 100)
     expect(image.gui_account).to include("admin" => false, "apple_id" => false, "persistent_secret_keychain" => false)
+  end
+
+  it "requires the image to pin the xcodegen version" do # @spec APPLE-VERIFY-006
+    image.toolchain.delete("xcodegen_version")
+
+    expect(image).not_to be_valid
+    expect(image.errors[:toolchain]).to include("must pin the XcodeGen version")
+  end
+
+  it "preserves lifecycle updates for images published before XcodeGen support" do
+    image = create(:apple_verification_image, :active)
+    image.update_column(:toolchain, image.toolchain.except("xcodegen_version"))
+
+    retirement_at = 2.weeks.from_now
+    expect { image.deprecate!(reason: "Xcode successor", retirement_at: retirement_at) }
+      .to change { image.reload.status }.from("active").to("deprecated")
+
+    travel_to(retirement_at + 1.second) do
+      expect { image.retire!(reason: "migration complete") }
+        .to change { image.reload.status }.from("deprecated").to("retired")
+    end
+
+    revoked = create(:apple_verification_image, :active)
+    revoked.update_column(:toolchain, revoked.toolchain.except("xcodegen_version"))
+
+    expect { revoked.revoke!(reason: "security incident") }
+      .to change { revoked.reload.status }.from("active").to("revoked")
   end
 
   it "requires immutable credential-free HTTPS guest-executor provenance" do

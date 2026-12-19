@@ -126,6 +126,29 @@ RSpec.describe AppleVerificationWorkflowRevisions::SyncFromConfiguration do
       .to raise_error(described_class::NoCompatibleWorkerProfileError, /worker\.simulator: iOS 26\.6/)
   end
 
+  it "rejects xcodegen configuration until the worker profile advertises xcodegen" do # @spec APPLE-WORKER-014
+    xcodegen_yaml = <<~YAML
+      version: 1
+      profiles:
+        ios-app:
+          platform: ios
+          xcode:
+            project: App.xcodeproj
+            scheme: App
+          bootstrap: xcodegen
+    YAML
+
+    expect { described_class.call(project:, content: xcodegen_yaml) }
+      .to raise_error(described_class::NoCompatibleWorkerProfileError, /capability: xcodegen/)
+
+    image = create(:apple_verification_image, account:)
+    create(:apple_worker_profile, account:, name: "ios-xcodegen", image_digest: image.digest,
+      capabilities: { "capabilities" => %w[build test launch ui_flow screenshot xcodegen] },
+      constraints: { "platforms" => [ "ios" ], "xcode_version" => ">= 26.0" })
+
+    expect(described_class.call(project:, content: xcodegen_yaml).apple_worker_profile.capabilities.fetch("capabilities")).to include("xcodegen")
+  end
+
   it "propagates a configuration parsing error without creating a revision" do # @spec APPLE-WORKER-013
     expect { described_class.call(project:, content: "version: 2\nprofiles: {}\n") }
       .to raise_error(AppleVerification::ConfigurationParser::ConfigurationError)

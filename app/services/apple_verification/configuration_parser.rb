@@ -8,11 +8,12 @@ module AppleVerification
   # vocabulary with a deterministic diagnostic before any worker is
   # provisioned.
   # @spec APPLE-WORKER-011
+  # @spec APPLE-VERIFY-006
   class ConfigurationParser
     CONFIG_PATH = ".paid/apple-verification.yml"
     SUPPORTED_VERSION = 1
     PLATFORMS = AppleVerificationWorkers::PLATFORMS
-    SUPPORTED_BOOTSTRAP_SYSTEMS = %w[spm].freeze
+    SUPPORTED_BOOTSTRAP_SYSTEMS = %w[spm xcodegen].freeze
     UNSUPPORTED_BOOTSTRAP_SYSTEMS = %w[cocoapods carthage bazel tuist].freeze
     FLOW_OPERATIONS = %w[
       launch_app wait_for_process wait_for_window wait_for_accessibility_id

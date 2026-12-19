@@ -25,6 +25,24 @@ RSpec.describe AppleVerification::GuestManifest::Build do
     expect(operations[3].fetch("payload")).to eq("workspace" => "Mac.xcworkspace", "scheme" => "Mac")
   end
 
+  it "rejects Xcode generation before the guest executor ships it" do # @spec APPLE-VERIFY-006
+    attempt = attempt_for(<<~YAML)
+      version: 1
+      profiles:
+        mac-app:
+          platform: macos
+          xcode:
+            project: ColorMatching.xcodeproj
+            scheme: ColorMatching
+          bootstrap: xcodegen
+          tests:
+            required: true
+    YAML
+
+    expect { described_class.call(attempt:) }
+      .to raise_error(AppleVerification::ConfigurationParser::ConfigurationError, /unsupported guest operation/)
+  end
+
   # @spec APPLE-WORKER-013
   it "dispatches the approved Xcode project and test plan with build and test operations" do
     attempt = attempt_for(project_with_test_plan_yaml)
