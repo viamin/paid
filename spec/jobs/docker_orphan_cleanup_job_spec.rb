@@ -952,6 +952,7 @@ RSpec.describe DockerOrphanCleanupJob do
         completed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{completed_run.id}", remove: true)
         allow(backend).to receive(:get_volume).with(failed_volume.id, host: "local")
           .and_raise(Docker::Error::ServerError, "daemon unavailable")
+        allow(failed_volume).to receive(:remove).and_raise(Docker::Error::ServerError, "daemon unavailable")
         allow(backend).to receive(:list_volumes).and_return([ failed_volume, completed_volume ])
 
         expect { job.perform }.not_to raise_error
