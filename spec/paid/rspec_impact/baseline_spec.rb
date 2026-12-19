@@ -15,6 +15,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
   let(:sha) { fixture_state.fetch(:sha) }
   let(:recipe) { Paid::RspecImpact.recipe(root, sha) }
   let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb spec/d_spec.rb spec/config/structure_spec.rb] }
+  let(:map_dependencies) { {} }
   let(:policy) do
     Paid::RspecImpact::Policy.new("mode" => "shadow", "max_age_seconds" => 604_800,
       "required_workflows" => { ".github/workflows/ci.yml" => [ "test" ], ".github/workflows/system_tests.yml" => [ "system" ] },
@@ -27,7 +28,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
           "event" => "push", "repository" => { "full_name" => "viamin/paid" }, "status" => "completed", "conclusion" => "success" }
       end
       artifacts = scope.each_with_index.map do |file, index|
-        map = Crystalball::ExecutionMap.new(metadata: { commit: source_sha }, example_groups: { "#{file}[1:1]" => [ "app/#{index.zero? ? 'a' : 'b'}.rb" ] })
+        map = Crystalball::ExecutionMap.new(metadata: { commit: source_sha }, example_groups: { "#{file}[1:1]" => map_dependencies.fetch(file, [ "app/#{index.zero? ? 'a' : 'b'}.rb" ]) })
         collection = { source_sha: source_sha, recipe: recipe, collection_id: "41:1", shard_index: index, shard_count: 5, expected_spec_files: scope.sort, passed_example_ids: [ "#{file}[1:1]" ] }
         json_path = File.join(directory, "source-#{index}.json")
         Crystalball::CI::MapArtifact.write(path: json_path, map: map, collection: collection, executed_spec_files: [ file ])
@@ -552,7 +553,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
 
     expect(plan).to include("status" => "selected", "spec_files" => %w[spec/a_spec.rb spec/config/structure_spec.rb])
     expect(plan.fetch("changed_paths")).to include("docs/intent/example/example-specs.md")
-    expect(plan.fetch("known_document_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
+    expect(plan.fetch("known_inputs")).to eq([ "docs/intent/example/example-specs.md" ])
   end
 
   { "an intent-only change" => "# Design\n", "an empty intent document" => "" }.each do |description, content|
@@ -578,7 +579,7 @@ RSpec.describe Paid::RspecImpact::Baseline do
       plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
 
       expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ],
-        "known_document_inputs" => [ path ])
+        "known_inputs" => [ path ])
     end
   end
 
@@ -596,7 +597,21 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ])
   end
 
-  %w[docs/intent/example/settings.yml docs/api/schema.md config/settings.yml].each do |path|
+  %w[docs/rdrs/RDR-001-example.md docs/guides/operator-guide.md docs/PRODUCTION_CONFIG.md docs/api/schema.md].each do |path|
+    # @spec TEST-SUITE-057
+    it "keeps always-run readers for documentation Markdown outside intent: #{path}" do
+      api = published_client
+      write(path, "# Documentation\n")
+      git("add", "--", path)
+      git("commit", "-qm", "documentation change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ],
+        "known_inputs" => [ path ])
+    end
+  end
+
+  %w[docs/intent/example/settings.yml docs/api/openapi.yaml README.md app/views/README.md config/settings.yml].each do |path|
     # @spec TEST-SUITE-057
     it "retains full scope for unreviewed document or configuration inputs: #{path}" do
       api = published_client
@@ -607,6 +622,67 @@ RSpec.describe Paid::RspecImpact::Baseline do
 
       expect(plan).to include("status" => "fallback", "execution_scope" => "full", "reasons" => [ "conservative_input" ])
     end
+  end
+
+  %w[.devcontainer/devcontainer.json .github/workflows/codeql.yml .github/workflows/release-please.yaml package.json yarn.lock].each do |path|
+    # @spec TEST-SUITE-057
+    it "keeps always-run readers for an audited non-code input: #{path}" do
+      api = published_client
+      write(path, "{}\n")
+      git("add", "--", path)
+      git("commit", "-qm", "audited non-code change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/config/structure_spec.rb" ], "known_inputs" => [ path ])
+    end
+  end
+
+  # @spec TEST-SUITE-057
+  it "keeps an executable development-container script as an audited input" do
+    api = published_client
+    write(".devcontainer/post-create.sh", "#!/bin/sh\necho ready\n")
+    git("add", "--", ".devcontainer/post-create.sh")
+    git("update-index", "--chmod=+x", ".devcontainer/post-create.sh")
+    git("commit", "-qm", "devcontainer script")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "selected", "known_inputs" => [ ".devcontainer/post-create.sh" ])
+  end
+
+  {
+    "a required verification workflow" => { ".github/workflows/system_tests.yml" => "name: system\n" },
+    "a workflow called by a required workflow" => { ".github/workflows/system_tests.yml" => "jobs:\n  system:\n    uses: ./.github/workflows/reusable-setup.yml\n",
+                                                    ".github/workflows/reusable-setup.yml" => "on: workflow_call\n" },
+    "a composite action" => { ".github/actions/setup/action.yml" => "runs:\n  using: composite\n" },
+    "a nested workflow path" => { ".github/workflows/archive/old.yml" => "name: old\n" }
+  }.each do |description, files|
+    # @spec TEST-SUITE-057
+    it "retains full scope for #{description}" do
+      files.each { |path, content| write(path, content) }
+      git("add", "--", *files.keys)
+      git("commit", "-qm", "workflow baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      changed = files.keys.last
+      write(changed, "#{files.fetch(changed)}# changed\n")
+      git("add", "--", changed)
+      git("commit", "-qm", "workflow change")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "execution_scope" => "full", "reasons" => [ "conservative_input" ])
+    end
+  end
+
+  # @spec TEST-SUITE-057
+  it "retains full scope for a symlinked development-container file" do
+    api = published_client
+    FileUtils.mkdir_p(File.join(root, ".devcontainer"))
+    File.symlink("../app/a.rb", File.join(root, ".devcontainer/linked.rb"))
+    git("add", "--", ".devcontainer/linked.rb")
+    git("commit", "-qm", "symlinked devcontainer file")
+    plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+    expect(plan).to include("status" => "fallback", "execution_scope" => "full")
   end
 
   %w[executable oversized binary nul symlink].each do |kind|
@@ -731,6 +807,597 @@ RSpec.describe Paid::RspecImpact::Baseline do
     expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
   end
 
+  describe "constant inventory" do
+    let(:static_constants) do
+      <<~'RUBY'
+        # frozen_string_literal: true
+
+        module Parent
+          DEFAULT = "default"
+        end
+
+        class Child < Parent
+          NAME = "worker"
+          LABELS = %w[alpha beta].freeze
+          LIMITS = { retries: 3, window: 5.minutes, cap: 2.megabytes }.freeze
+          SECONDS = 60 * 60
+          RANGE = (1..10)
+          PATTERN = /\Aworker-\d+\z/
+          COMBINED = Regexp.union("a", PATTERN)
+          GREETING = "hello #{NAME}"
+          ALIASED = ::Parent::DEFAULT
+          MEMBERS = Set.new(LABELS)
+          ORDER = Arel.sql("created_at DESC")
+          RULES = <<~TEXT.squish
+            Keep the body stable.
+          TEXT
+          WORDS = "a b".split(" ")
+          Result = Data.define(:status, :reason) do
+            def ok? = status == "ok"
+          end
+          Pair = Struct.new(:left, :right, keyword_init: true)
+
+          def value = 1
+        end
+      RUBY
+    end
+
+    def plan_for_change(path, before_source, after_source)
+      write(path, before_source)
+      git("add", "--", path)
+      git("commit", "-qm", "constant inventory baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      write(path, after_source)
+      git("add", "--", path)
+      git("commit", "-qm", "constant inventory change")
+      Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible when every constant is unchanged and statically evaluable" do
+      plan = plan_for_change("app/a.rb", static_constants, static_constants.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible with absolute core factory receivers" do
+      source = <<~RUBY
+        Profile = ::Data.define(:name)
+        Pair = ::Struct.new(:left, :right)
+        MEMBERS = ::Set.new(%w[a])
+        PATTERN = ::Regexp.new("a")
+        UNION = ::Regexp.union("a", "b")
+        ESCAPED = ::Regexp.escape("a")
+        QUERY = ::Arel.sql("SELECT 1")
+
+        def value = 1
+      RUBY
+      plan = plan_for_change("app/a.rb", source, source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible when the file reads its constant only through read-only methods" do
+      source = <<~'RUBY'
+        LABELS = %w[alpha beta]
+        LIMITS = { retries: 3 }
+        Result = Data.define(:status) do
+          def ok? = status == "ok"
+        end
+
+        def value = 1
+
+        def valid?(label) = LABELS.include?(label)
+
+        def limit = LIMITS.fetch(:retries)
+
+        def default = LIMITS[:retries]
+
+        def names = LABELS.map(&:upcase)
+
+        def build(status) = Result.new(status:)
+
+        def joined = LABELS.join(", ")
+      RUBY
+      plan = plan_for_change("app/a.rb", source, source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible when iteration blocks and element reads only read the constant" do
+      source = <<~'RUBY'
+        WORDS = %w[alpha beta]
+        def names = WORDS.map { |word| word.upcase }
+        def first = WORDS[0].to_sym
+        def snapshot = WORDS.dup
+      RUBY
+      plan = plan_for_change("app/a.rb", source, source.sub("def first = WORDS[0].to_sym", "def first = WORDS[1].to_sym"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a constant is mutated after its assignment" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = { "retries" => 1 }
+DEFAULTS["retries"] = 5
+', 'DEFAULTS = { "retries" => 1 }
+DEFAULTS["retries"] = 9
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope for a method-only edit in a file that mutates its constant" do
+      source = 'DEFAULTS = { "retries" => 1 }
+DEFAULTS["retries"] = 5
+
+def value = 1
+'
+      plan = plan_for_change("app/a.rb", source, source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a load-time call mutates a constant inside a method" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = {}
+
+def seed
+  DEFAULTS["retries"] = 5
+end
+
+seed
+
+def value = 1
+', 'DEFAULTS = {}
+
+def seed
+  DEFAULTS["retries"] = 9
+end
+
+seed
+
+def value = 1
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a load-time call passes a constant to a mutating required parameter" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = {}
+
+def seed(value)
+  value[:retries] = 1
+end
+
+seed(DEFAULTS)
+', 'DEFAULTS = {}
+
+def seed(value)
+  value[:retries] = 2
+end
+
+seed(DEFAULTS)
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    {
+      "singleton-class method called implicitly" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          class << self
+            def seed(value)
+              value[:retries] = 1
+            end
+          end
+
+          seed(DEFAULTS)
+        end
+      RUBY
+      "explicit-receiver method and call" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+
+          self.seed(DEFAULTS)
+        end
+      RUBY
+      "explicit-receiver method called implicitly" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+
+          seed(DEFAULTS)
+        end
+      RUBY
+      "qualified call inside its class" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+
+          Foo.seed(DEFAULTS)
+        end
+      RUBY
+      "qualified call after its class" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+        end
+
+        Foo.seed(Foo::DEFAULTS)
+      RUBY
+      "singleton class and qualified call" => <<~RUBY
+        class Foo
+          DEFAULTS = {}
+        end
+
+        class << Foo
+          def seed(value)
+            value[:retries] = 1
+          end
+        end
+
+        Foo.seed(Foo::DEFAULTS)
+      RUBY
+    }.each do |description, source|
+      # @spec TEST-SUITE-035
+      it "retains full scope when a #{description}" do
+        plan = plan_for_change("app/a.rb", source, source.sub("value[:retries] = 1", "value[:retries] = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+          "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    {
+      "optional positional parameter" => [ "value = {}", "seed(DEFAULTS)" ],
+      "required keyword parameter" => [ "value:", "seed(value: DEFAULTS)" ],
+      "optional keyword parameter" => [ "value: {}", "seed(value: DEFAULTS)" ]
+    }.each do |description, (parameter, invocation)|
+      # @spec TEST-SUITE-035
+      it "retains full scope when a load-time call overrides a mutating #{description}" do
+        source = <<~RUBY
+          DEFAULTS = {}
+
+          def seed(#{parameter})
+            value[:retries] = 1
+          end
+
+          #{invocation}
+        RUBY
+        plan = plan_for_change("app/a.rb", source, source.sub("value[:retries] = 1", "value[:retries] = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+          "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a method mutates a constant element through a read" do
+      plan = plan_for_change("app/a.rb", 'WORDS = ["alpha"]
+def m = WORDS[0].upcase!
+', 'WORDS = ["alpha"]
+def m = WORDS[0].sub!("a", "b")
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a method mutates a constant through an iteration block" do
+      plan = plan_for_change("app/a.rb", 'WORDS = ["alpha"]
+def m = WORDS.each { |word| word.upcase! }
+', 'WORDS = ["alpha"]
+def m = WORDS.each { |word| word.concat(" ") }
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a method mutates a constant through a local alias" do
+      plan = plan_for_change("app/a.rb", 'DEFAULTS = {}
+def seed
+  d = DEFAULTS
+  d["retries"] = 5
+end
+', 'DEFAULTS = {}
+def seed
+  d = DEFAULTS
+  d["retries"] = 9
+end
+')
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    {
+      "indexed write" => [ 'DEFAULTS = {}', 'DEFAULTS["retries"] = 5' ],
+      "indexed operator write" => [ "DEFAULTS = {}", "DEFAULTS[\"retries\"] += 1" ],
+      "attribute write" => [ "DEFAULTS = {}", "DEFAULTS.timeout = 5" ],
+      "mutating method" => [ "DEFAULTS = {}", "DEFAULTS.merge!(retries: 5)" ],
+      "set-ambiguous merge" => [ "MEMBERS = Set.new(%w[a])", "MEMBERS.merge(%w[b])" ],
+      "appended element" => [ "NAMES = %w[a]", 'NAMES << "worker"' ],
+      "custom class method" => [ "Result = Data.define(:status)", "Result.parse(\"ok\")" ],
+      "element mutation through a read" => [ 'WORDS = ["alpha"]', 'WORDS[0].upcase!' ],
+      "nested element write" => [ 'DEFAULTS = { "a" => {} }', 'DEFAULTS["a"]["retries"] = 5' ],
+      "iteration block mutation" => [ "WORDS = %w[alpha]", 'WORDS.each { |word| word.upcase! }' ],
+      "symbol-to-proc mutation" => [ "WORDS = %w[alpha]", "WORDS.each(&:upcase!)" ],
+      "numbered parameter mutation" => [ "WORDS = %w[alpha]", "WORDS.each { _1.upcase! }" ],
+      "for index mutation" => [ "WORDS = %w[alpha]", 'for word in WORDS; word.concat("!"); end' ],
+      "local alias mutation" => [ 'DEFAULTS = {}', 'd = DEFAULTS; d["retries"] = 5' ],
+      "nested namespace mutation" => [ "DEFAULTS = {}", "module Demo\n  DEFAULTS[:retries] = 5\nend" ]
+    }.each do |description, (assignment, mutation)|
+      # @spec TEST-SUITE-035
+      it "retains full scope for a constant mutated after assignment: #{description}" do
+        before_source = "#{assignment}\n#{mutation}\n\ndef value = 1\n"
+        plan = plan_for_change("app/a.rb", before_source, before_source.sub("def value = 1", "def value = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when unchanged constants depend on a project-computed constant" do
+      write("app/a.rb", "class Helper\n  VALUE = Parent::DEFAULT\n  LABEL = Parent::DEFAULT.to_s\n  def self.compute = 1\nend\n")
+      write("app/b.rb", "class Parent\n  DEFAULT = Helper.compute\nend\n")
+      git("add", "--", "app/a.rb", "app/b.rb")
+      git("commit", "-qm", "cross-file constant baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      write("app/a.rb", "class Helper\n  VALUE = Parent::DEFAULT\n  LABEL = Parent::DEFAULT.to_s\n  def self.compute = 2\nend\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "change constant helper")
+
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+        "reasons" => [ "constant_defining_ruby_input" ])
+    end
+
+    {
+      "project method call" => "TIMEOUT = Settings.claimed_timeout",
+      "block" => "BOTS = %w[a b].flat_map { |name| [ name ] }",
+      "block argument" => "BOTS = %w[a b].map(&:upcase)",
+      "source line" => "LINE = __LINE__",
+      "dynamic constant path" => "VALUE = settings::DEFAULT",
+      "conditional write" => "SETTING ||= 1",
+      "compound write" => "COUNT += 1",
+      "multiple targets" => "FIRST, SECOND = 1, 2",
+      "chained assignment" => "FIRST = SECOND = 1",
+      "dynamic interpolation" => "LABEL = \"worker-\#{Process.pid}\"",
+      "instance variable interpolation" => "LABEL = \"worker-\#@name\"",
+      "shell command" => "REVISION = `git rev-parse HEAD`",
+      "splat" => "ALL = [ *OTHER ]",
+      "factory block with class-body call" => "Result = Data.define(:status) { include Comparable }",
+      "factory block with parameters" => "Result = Data.define(:status) { |klass| def ok? = true }",
+      "unknown factory" => "Client = Service.new(:status)",
+      "class method named like a pure method" => "NAMES = Child.join(\"a\")",
+      "class receiver conversion" => "NAME = Child.to_s"
+    }.each do |description, constant|
+      # @spec TEST-SUITE-035
+      it "retains full scope for an unchanged constant that is not statically evaluable: #{description}" do
+        before_source = "class Child\n  #{constant}\n  def value = 1\nend\n"
+        plan = plan_for_change("app/a.rb", before_source, before_source.sub("def value = 1", "def value = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+        expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+      end
+    end
+
+    {
+      "re-valued constant" => [ "SETTING = 1\n", "SETTING = 2\n" ],
+      "renamed constant" => [ "SETTING = 1\n", "OTHER_SETTING = 1\n" ],
+      "moved constant" => [ "module First\n  SETTING = 1\nend\nmodule Second; end\n", "module First; end\nmodule Second\n  SETTING = 1\nend\n" ],
+      "reordered assignments" => [ "A = 1\nB = A + 1\n", "B = A + 1\nA = 1\n" ],
+      "conditional write at top level" => [ "FLAG = true\nSETTING = 1 if FLAG\n", "FLAG = true\nSETTING = 1 if OTHER\n" ],
+      "conditional write in a class body" => [ "class Child\n  FLAG = true\n  SETTING = 1 if FLAG\nend\n",
+        "class Child\n  FLAG = true\n  SETTING = 1 if OTHER\nend\n" ],
+      "edited heredoc body" => [ "RULES = <<~TEXT.strip\n  first\nTEXT\n", "RULES = <<~TEXT.strip\n  second\nTEXT\n" ],
+      "edited factory method" => [ "Result = Data.define(:status) do\n  def ok? = true\nend\n", "Result = Data.define(:status) do\n  def ok? = false\nend\n" ],
+      "toggled frozen string literal" => [ "# frozen_string_literal: true\nNAME = \"worker\"\n", "# frozen_string_literal: false\nNAME = \"worker\"\n" ],
+      "added shareable constant value" => [ "NAMES = [ \"worker\" ]\n", "# shareable_constant_value: literal\nNAMES = [ \"worker\" ]\n" ],
+      "moved shareable constant value" => [ "NAMES = [ \"worker\" ]\n# shareable_constant_value: literal\nOTHERS = [ \"bot\" ]\n",
+        "# shareable_constant_value: literal\nNAMES = [ \"worker\" ]\nOTHERS = [ \"bot\" ]\n" ],
+      "added constant" => [ "def value = 1\n", "SETTING = 1\ndef value = 1\n" ]
+    }.each do |description, (before_source, after_source)|
+      # @spec TEST-SUITE-035
+      it "retains full scope when the constant inventory changes: #{description}" do
+        plan = plan_for_change("app/a.rb", before_source, after_source)
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope when a file containing constants is deleted" do
+      write("app/a.rb", "SETTING = 1\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "constant baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      api = published_client
+      git("rm", "-q", "--", "app/a.rb")
+      git("commit", "-qm", "delete constant file")
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
+    end
+  end
+
+  describe "mapped templates, test support and routing" do
+    let(:map_dependencies) do
+      { "spec/b_spec.rb" => [ "app/b.rb", "app/views/items/show.html.erb" ],
+        "spec/c_spec.rb" => [ "app/b.rb", "spec/support/item_helpers.rb", "app/services/link_builder.rb" ] }
+    end
+    let(:support) do
+      <<~RUBY
+        module ItemHelpers
+          def item_label(item) = item.name
+        end
+
+        RSpec.configure { |config| config.include ItemHelpers }
+      RUBY
+    end
+
+    def commit_baseline(files)
+      files.each { |path, content| write(path, content) }
+      git("add", "--", *files.keys)
+      git("commit", "-qm", "mapped input baseline")
+      fixture_state[:sha] = git("rev-parse", "HEAD")
+      published_client
+    end
+
+    def plan_after(api, files)
+      files.each { |path, content| write(path, content) }
+      git("add", "--", *files.keys)
+      git("commit", "-qm", "mapped input change")
+      Paid::RspecImpact::Plan.new(root:, client: api, candidate: git("rev-parse", "HEAD")).call
+    end
+
+    # @spec TEST-SUITE-060
+    it "selects the specs that rendered a changed ERB template" do
+      api = commit_baseline("app/views/items/show.html.erb" => "<p><%= item.name %></p>\n")
+      plan = plan_after(api, "app/views/items/show.html.erb" => "<p><%= item.title %></p>\n")
+
+      expect(plan).to include("status" => "selected", "spec_files" => %w[spec/b_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-060
+    it "falls back for a template without recorded dependencies" do
+      api = published_client
+      plan = plan_after(api, "app/views/items/new_panel.html.erb" => "<p>New</p>\n")
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "unknown_inputs" ])
+    end
+
+    # @spec TEST-SUITE-060 TEST-SUITE-035
+    it "selects the specs that called a changed test-support helper method" do
+      api = commit_baseline("spec/support/item_helpers.rb" => support)
+      plan = plan_after(api, "spec/support/item_helpers.rb" => support.sub("item.name", "item.title"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => %w[spec/c_spec.rb spec/config/structure_spec.rb])
+    end
+
+    {
+      "changed configuration" => [ "config.include ItemHelpers", "config.include ItemHelpers, type: :request" ],
+      "changed shared example registration" => [ "RSpec.configure", "RSpec.shared_examples(\"an item\") { it { is_expected.to be_valid } }\nRSpec.configure" ]
+    }.each do |description, (before, after)|
+      # @spec TEST-SUITE-060 TEST-SUITE-035
+      it "retains full scope for a load-time test-support change: #{description}" do
+        api = commit_baseline("spec/support/item_helpers.rb" => support)
+        plan = plan_after(api, "spec/support/item_helpers.rb" => support.sub(before, after))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "retains full scope for a changed top-level call in application Ruby" do
+      api = commit_baseline("app/b.rb" => "require \"json\"\n\nclass B\n  def value = 1\nend\n")
+      plan = plan_after(api, "app/b.rb" => "require \"set\"\n\nclass B\n  def value = 1\nend\n")
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+    end
+
+    {
+      "top-level compound write" => [ "Settings.defaults[\"retries\"] += 1\n\nclass B\n  def value = 1\nend\n",
+        "Settings.defaults[\"retries\"] += 2\n\nclass B\n  def value = 1\nend\n" ],
+      "top-level or write" => [ "Settings.defaults[\"retries\"] ||= 1\n\nclass B\n  def value = 1\nend\n",
+        "Settings.defaults[\"retries\"] ||= 2\n\nclass B\n  def value = 1\nend\n" ],
+      "class-body compound write" => [ "class B\n  Settings.defaults[\"retries\"] += 1\n\n  def value = 1\nend\n",
+        "class B\n  Settings.defaults[\"retries\"] += 2\n\n  def value = 1\nend\n" ]
+    }.each do |description, (before_source, after_source)|
+      # @spec TEST-SUITE-035
+      it "retains full scope for a changed load-time write in application Ruby: #{description}" do
+        api = commit_baseline("app/b.rb" => before_source)
+        plan = plan_after(api, "app/b.rb" => after_source)
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "ruby_binding_changed" ])
+      end
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps a method-only edit eligible in a file with a load-time write" do
+      source = "Settings.defaults[\"retries\"] += 1\n\nclass B\n  def value = 1\nend\n"
+      api = commit_baseline("app/b.rb" => source)
+      plan = plan_after(api, "app/b.rb" => source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected",
+        "spec_files" => %w[spec/b_spec.rb spec/c_spec.rb spec/config/structure_spec.rb spec/d_spec.rb])
+    end
+
+    # @spec TEST-SUITE-035
+    it "keeps changed spec files with top-level calls eligible" do
+      api = commit_baseline("spec/a_spec.rb" => "RSpec.describe A do\n  it { expect(1).to eq(1) }\nend\n")
+      plan = plan_after(api, "spec/a_spec.rb" => "RSpec.describe A do\n  it { expect(2).to eq(2) }\nend\n")
+
+      expect(plan).to include("status" => "selected", "spec_files" => %w[spec/a_spec.rb spec/config/structure_spec.rb])
+    end
+
+    # @spec TEST-SUITE-060
+    it "retains full scope for factories and other non-support test files" do
+      api = published_client
+      plan = plan_after(api, "spec/fixtures/items.json" => "{}\n")
+
+      expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "conservative_input" ])
+    end
+
+    context "with routing consumers" do
+      let(:scope) { %w[spec/a_spec.rb spec/b_spec.rb spec/c_spec.rb spec/requests/items_spec.rb spec/config/structure_spec.rb] }
+
+      def routes = "Rails.application.routes.draw do\n  resources :items\nend\n"
+
+      def link_builder = "class LinkBuilder\n  include Rails.application.routes.url_helpers\n\n  def call(item) = item_path(item)\nend\n"
+
+      { "config/routes.rb" => "config/routes.rb", "a drawn route file" => "config/routes/admin.rb" }.each do |description, path|
+        # @spec TEST-SUITE-061
+        it "selects web specs and url-helper consumers for #{description}" do
+          api = commit_baseline(path => routes, "app/services/link_builder.rb" => link_builder)
+          plan = plan_after(api, path => routes.sub("resources :items", "resources :items, only: :show"))
+
+          expect(plan).to include("status" => "selected", "routing_inputs" => [ path ],
+            "spec_files" => %w[spec/c_spec.rb spec/config/structure_spec.rb spec/requests/items_spec.rb])
+        end
+      end
+
+      # @spec TEST-SUITE-061
+      it "keeps prediction for other changes alongside a routing change" do
+        api = commit_baseline("config/routes.rb" => routes, "app/services/link_builder.rb" => link_builder)
+        plan = plan_after(api, "config/routes.rb" => routes.sub("items", "products"), "app/a.rb" => "# implementation change\n")
+
+        expect(plan).to include("status" => "selected",
+          "spec_files" => %w[spec/a_spec.rb spec/c_spec.rb spec/config/structure_spec.rb spec/requests/items_spec.rb])
+      end
+    end
+  end
+
   # @spec TEST-SUITE-035
   it "falls back when a mapped Ruby source cannot be safely parsed within the input budget" do
     api = published_client
@@ -747,12 +1414,14 @@ RSpec.describe Paid::RspecImpact::Baseline do
   # @spec TEST-SUITE-034 TEST-SUITE-035
   it "classifies literal committed Ruby paths containing spaces, tabs or glob characters" do
     paths = [ "app/space name.rb", "app/tab\tname.rb", "app/name[abc].rb" ]
+    baseline_revision = git("rev-parse", "HEAD")
     paths.each { |path| write(path, "SETTING = 'original'\n") }
     git("add", "--", *paths)
     git("commit", "-qm", "literal Ruby paths")
+    revisions = [ baseline_revision, git("rev-parse", "HEAD") ]
 
     paths.each do |path|
-      expect(Paid::RspecImpact::RubyInputs.fallback_reason(root: root, revisions: [ git("rev-parse", "HEAD") ], paths: [ path ])).to eq("constant_defining_ruby_input"), path
+      expect(Paid::RspecImpact::RubyInputs.fallback_reason(root: root, revisions: revisions, paths: [ path ])).to eq("constant_defining_ruby_input"), path
     end
   end
 
