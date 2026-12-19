@@ -1,26 +1,58 @@
 # EARS Specs: Container Runtime
 
-- [x] **CONTAINER-RUNTIME-089** — When `API_RUNNER_CONTAINER_HOST` names a
-  configured backend, queued runs using an API-key-authenticated runner SHALL
+- [x] **CONTAINER-RUNTIME-089** — When an account API-runner host preference or
+  the legacy `API_RUNNER_CONTAINER_HOST` default names a configured backend,
+  queued runs using an API-key-authenticated runner SHALL
   default to that backend after runner binding and before host admission.
   Subscription and unconfigured defaults SHALL remain unchanged. Explicit and
   stored preferred hosts SHALL take precedence. Invalid configuration SHALL
   fail clearly; normal compatibility, execution controls, capacity and quotas
   SHALL remain enforced, and existing running ownership SHALL NOT change.
-  Runs using the API default SHALL snapshot selected-runner-only execution and
-  disable host fallback; explicit or stored preferred selections SHALL retain
+  Runs using the API default SHALL snapshot selected-runner-only execution,
+  preserve that admitted runner through automatic workflow startup and resume,
+  and disable host fallback; explicit or stored preferred selections SHALL retain
   their existing runner policy and preflight rerouting, and the lightweight
   goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
   Existing container ownership SHALL remain pinned.
-  *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
-  `ProcessRunQueueJob`.
+  Account owners and administrators SHALL manage the API preference through
+  account Docker-host placement settings. It SHALL persist in the database,
+  reference an enabled host belonging to that account, take precedence over
+  the deployment default, and apply to subsequent dispatch without requiring
+  an environment reload. Other runner preferences SHALL remain unchanged.
+  *Code:* `TenantSetting`, `Containers::HostRegistry`,
+  `Containers::ApiRunnerHost`, `Containers::BackendScheduler`,
+  `ProcessRunQueueJob`, `Activities::CreateAgentRunActivity`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,
+  `spec/services/containers/api_runner_host_spec.rb`,
   `spec/services/containers/backend_scheduler_spec.rb`,
-  `spec/jobs/process_run_queue_job_spec.rb`.
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/models/tenant_setting_spec.rb`,
+  `spec/requests/account_docker_host_preferences_spec.rb`,
+  `spec/requests/tenant_configurations_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`.
 
 > Testable claims for the shipped container execution, routing, service, and
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
+
+- [x] **CONTAINER-RUNTIME-091** — Remote workspace deletion SHALL use the
+  owning backend connection and SHALL NOT delete a same-name volume on the
+  default daemon. Remote missing/error responses SHALL retain their existing
+  idempotency/failure behavior. Workspace janitors SHALL preserve queued,
+  running, paused, rate-limited and recovery-waiting owners and unexpired
+  retention on their owning backend, including planned-host ownership after
+  container references are cleared. Recorded host SHALL take precedence;
+  unfinished work with unknown placement SHALL remain protected. Cleanup SHALL
+  reread and lock an existing owner through deletion, preserve mounted-volume
+  protection, and retain pool/collector behavior and tenant boundaries. Per-run
+  cleanup SHALL apply the same lifecycle protection and SHALL treat the persisted
+  `/workspace` mount as a named volume, preserving actual host bind mounts.
+  *Tests:* `spec/services/containers/backends/remote_docker_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/jobs/agent_run_resource_janitor_job_spec.rb`,
+  `spec/models/agent_run_spec.rb`.
+  *Code:* `Containers::Backends::RemoteDocker`, `DockerOrphanCleanupJob`,
+  `AgentRunResourceJanitorJob`, `AgentRun`.
 
 - [x] **CONTAINER-RUNTIME-088** — When provisioning a new ordinary agent container,
   Paid SHALL default Bundler dependencies and Cargo registry/cache state beneath the
@@ -1474,3 +1506,15 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
   `spec/services/containers/git_operations_spec.rb`.
   *Code:* `Containers::GitOperations#validate_staged_files!`.
+
+- [x] **CONTAINER-RUNTIME-090** — Queue dispatch SHALL evaluate and cache capacity
+  policy per candidate backend. Exhausted memory and sampling-budget failures
+  SHALL deny only that backend, including during manual fallback, while eligible
+  work on another host remains dispatchable in the same bounded pass.
+  Automatic-mode downgrades and unavailable-policy manual fallback SHALL apply
+  per backend, and an automatic owner's downgraded backend SHALL retain its
+  sampled memory ceiling. Manual-only passes SHALL retain lazy policy sampling; a cached
+  host-safety denial SHALL remain effective for later owners on that host.
+  Existing placement constraints and global policy limits SHALL remain enforced.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
+  *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.

@@ -69,20 +69,19 @@ RSpec.describe Containers::HostRegistry, :no_db do
 
   # @spec CONTAINER-RUNTIME-089
   describe "API_RUNNER_CONTAINER_HOST" do
-    it "defaults only API-key authentication to the configured host" do
+    it "loads the configured host as the API default while keeping the shared default" do
       env["API_RUNNER_CONTAINER_HOST"] = "elguapo"
       registry = described_class.load(env: env)
 
-      expect(registry.default_host_for(auth_type: "api_key")).to eq("elguapo")
-      expect(registry.default_host_for(auth_type: "subscription")).to eq("local")
-      expect(registry.default_host_for(auth_type: nil)).to eq("local")
+      expect(registry.api_key_default_host).to eq("elguapo")
+      expect(registry.default_host).to eq("local")
       expect(registry.host_limit_for("elguapo")).to eq(4)
     end
 
-    it "preserves the shared default when not configured" do
+    it "exposes no API default when not configured" do
       registry = described_class.load(env: env)
 
-      expect(registry.default_host_for(auth_type: "api_key")).to eq("local")
+      expect(registry.api_key_default_host).to be_nil
     end
 
     it "rejects an unknown API host rather than silently falling back" do

@@ -56,29 +56,18 @@
   <%= render "agent_runs/assessment_diagnostics", diagnostic: PartialCloseouts::AcceptanceAuditFailure.diagnostic_for(agent_run) %>
 
   <% if (recovery = agent_run.reconciliation.to_h["source_closure_recovery"]).present? %>
-    <% recovery_state = if agent_run.waiting_recovery?
-                          recovery["claimed_at"].present? ? "Retrying" : "Waiting for recovery"
-                        else
-                          "Recovered"
-                        end %>
-    <% recovery_stop_reason = recovery["stop_reason"].presence %>
-    <% recovery_timing_label = recovery_stop_reason ? "Stop reason" : agent_run.waiting_recovery? ? "Next retry" : "Recovery" %>
-    <% recovery_timing = if recovery_stop_reason
-                           recovery_stop_reason.humanize
-                         elsif agent_run.waiting_recovery? && recovery["next_retry_at"].present?
-                           local_time(Time.zone.parse(recovery["next_retry_at"]))
-                         else
-                           "Completed"
-                         end %>
+    <% recovery_status = PartialCloseouts::SourceClosureRecoveryStatus.for(agent_run:, actor: current_user) %>
     <div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/30">
-      <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-200"><%= recovery_state %>: source-closure assessment</h2>
-      <dl class="mt-2 grid gap-2 text-sm text-amber-800 dark:text-amber-300 sm:grid-cols-3">
+      <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-200"><%= recovery_status.state.humanize %>: source-closure assessment</h2>
+      <p class="mt-1 text-sm text-amber-800 dark:text-amber-300"><%= recovery_status.guidance %></p>
+      <dl class="mt-2 grid gap-2 text-sm text-amber-800 dark:text-amber-300 sm:grid-cols-4">
         <div><dt class="font-medium">Failed step</dt><dd><%= recovery["failed_step"].to_s.humanize %></dd></div>
         <div><dt class="font-medium">Category</dt><dd><%= recovery["failure_category"].to_s.humanize %></dd></div>
         <div>
-          <dt class="font-medium"><%= recovery_timing_label %></dt>
-          <dd><%= recovery_timing %></dd>
+          <dt class="font-medium">Automatic recovery</dt>
+          <dd><%= recovery_status.automatic_retry ? "Scheduled" : "Not scheduled" %></dd>
         </div>
+        <div><dt class="font-medium">Allowances</dt><dd>Automatic <%= recovery_status.automatic_remaining %>; operator <%= recovery_status.operator_remaining %></dd></div>
       </dl>
     </div>
   <% end %>

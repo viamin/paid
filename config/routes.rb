@@ -278,6 +278,8 @@ Rails.application.routes.draw do
   # Projects management
   resources :projects do
     resources :closeout_evidence, only: :create, controller: "projects/closeout_evidence"
+    # @spec PARTIAL-CLOSEOUT-072
+    resources :closeout_requirement_withdrawals, only: :create, controller: "projects/closeout_requirement_withdrawals"
     resource :apple_verification, only: [ :show, :update ], controller: "projects/apple_verifications" do
       get :compare
       get :artifact

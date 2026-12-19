@@ -32,8 +32,12 @@ matches the implementation rather than the older worktree-first design text.
 
 ### API-runner default placement
 
-`API_RUNNER_CONTAINER_HOST` optionally names a configured backend to use as the
-default for API-key-authenticated runners. Subscription runners and unbound
+Account Docker-host placement settings store an optional API-runner host in
+`TenantSetting.api_runner_docker_host_identifier`. Owners and administrators can select an
+enabled host belonging to the account. Dispatch reads this preference from the
+database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
+deployment default and does not depend on a supervisor environment reload.
+Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.
@@ -98,6 +102,12 @@ Before a fresh execution-runner provision, retain an explicit admitted host as
 planned-host metadata. The runner resolves its backend from that reservation;
 the ownership column remains unset until a real resource is created or claimed.
 Persisting the plan must retain unrelated metadata and current workspace affinity.
+
+Queue capacity policy is evaluated and cached per candidate backend, lazily for
+automatic concurrency. Memory exhaustion and sampling-budget failures deny only
+that backend, including during manual fallback. Automatic-mode downgrades also
+apply only to the measured backend and retain that backend's sampled memory
+ceiling; a policy lookup failure uses manual limits.
 
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.
@@ -245,6 +255,19 @@ resource.
 that rule: before a real container records ownership, per-host admission and
 workspace-volume cleanup both route by the planned host metadata instead of
 charging blank rows to the local backend.
+
+Remote volume deletion explicitly uses the owning backend connection; a Docker
+volume handle alone does not select the deletion daemon. A missing volume on
+another daemon is not evidence of cleanup. Workspace janitors preserve queued,
+running, paused, rate-limited and recovery-waiting owners, plus unexpired
+diagnostic retention. Recorded host ownership takes precedence over planned
+placement; unknown ownership remains protected for unfinished work. Before
+deleting a terminal run's volume, the janitor locks and rereads its owner and
+holds that lock through deletion so a concurrent resume cannot lose its
+workspace. The per-run janitor applies the same lifecycle guard. Cleanup uses
+the existing workspace strategy to distinguish the persisted `/workspace`
+container mount from host bind mounts. Mounted volumes retain Docker's in-use
+protection.
 
 Cancellation first asks Temporal to stop the workflow and then tears down its
 execution environment. Because teardown clears persisted execution references

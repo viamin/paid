@@ -1410,7 +1410,13 @@ jobs:
 
       - name: Check combined coverage
         if: success() && steps.execution.outputs.execution_scope == 'full'
-        run: bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+        run: |
+          shopt -s nullglob
+          reports=(tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json)
+          if [ -f tmp/rspec-shards/coverage/.resultset.json ]; then
+            reports+=(tmp/rspec-shards/coverage/.resultset.json)
+          fi
+          bin/rspec-coverage "${reports[@]}"
 
       - name: Report selected coverage
         if: success() && steps.execution.outputs.execution_scope == 'selected'
@@ -1418,7 +1424,11 @@ jobs:
           RSPEC_COVERAGE_INDICES: ${{ steps.execution.outputs.coverage_indices }}
         run: |
           shopt -s nullglob
-          bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+          reports=(tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json)
+          if [ -f tmp/rspec-shards/coverage/.resultset.json ]; then
+            reports+=(tmp/rspec-shards/coverage/.resultset.json)
+          fi
+          bin/rspec-coverage "${reports[@]}"
 
       - name: Upload combined coverage
         if: always()

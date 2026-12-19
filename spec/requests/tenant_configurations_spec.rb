@@ -76,6 +76,18 @@ RSpec.describe "TenantConfigurations" do
       expect(setting.features["test_feature_flag"]).to be(true)
     end
 
+    # @spec CONTAINER-RUNTIME-089
+    it "preserves the account API runner host when replacing runner preferences" do
+      api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+      setting = account.tenant_setting!
+      setting.update_column(:api_runner_docker_host_identifier, "remote")
+
+      patch tenant_configuration_path, params: tenant_configuration_params(api_key)
+
+      expect(response).to redirect_to(edit_tenant_configuration_path)
+      expect(setting.reload.api_runner_docker_host_identifier).to eq("remote")
+    end
+
     it "records account activity when tenant configuration changes" do
       api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
 

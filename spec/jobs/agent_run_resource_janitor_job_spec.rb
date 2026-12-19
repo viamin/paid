@@ -54,6 +54,33 @@ RSpec.describe AgentRunResourceJanitorJob do # @spec CONTAINER-RUNTIME-032
         expect(backend).to have_received(:delete_volume).with(volume)
       end
 
+      it "removes the named volume when the persisted path is the container mount" do # @spec CONTAINER-RUNTIME-091
+        agent_run.update_columns(worktree_path: "/workspace")
+        volume = instance_double(Docker::Volume)
+        allow(backend).to receive(:get_volume).and_return(volume)
+        expect(backend).to receive(:delete_volume).with(volume)
+
+        described_class.new.perform(agent_run.id)
+      end
+
+      it "preserves an owner that resumed after it was loaded" do # @spec CONTAINER-RUNTIME-091
+        stale_run = AgentRun.find(agent_run.id)
+        agent_run.update_columns(status: "waiting_recovery")
+        allow(AgentRun).to receive(:find_by).with(id: agent_run.id).and_return(stale_run)
+        expect(backend).not_to receive(:get_volume)
+        expect(backend).not_to receive(:get_container)
+
+        described_class.new.perform(agent_run.id)
+      end
+
+      it "preserves rate-limited workspaces" do # @spec CONTAINER-RUNTIME-091
+        agent_run.update_columns(status: "rate_limited")
+        expect(backend).not_to receive(:get_volume)
+        expect(backend).not_to receive(:get_container)
+
+        described_class.new.perform(agent_run.id)
+      end
+
       it "cleans up the volume on the planned host when container_host is blank" do
         agent_run.update_columns(
           container_id: nil,
