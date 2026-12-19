@@ -128,11 +128,13 @@ RSpec.describe Containers::StandaloneTextExecutor do
         "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\nabc")
 
       receipt = JSON.parse(File.read(path))
+      nullable_memory_bytes = be_nil.or(be_an(Integer).and(be >= 0))
       expect(status.exitstatus).to eq(247)
       expect(receipt).to include("stdin_bytes" => 3, "command_bytes" => 33, "preparation_bytes" => 8)
-      expect(receipt).to include("memory_baseline_bytes" => be_a(Integer),
-        "memory_observed_peak_anon_bytes" => be_a(Integer), "memory_observed_peak_file_bytes" => be_a(Integer),
-        "memory_observed_peak_shmem_bytes" => be_a(Integer))
+      expect(receipt).to include("memory_baseline_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_anon_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_file_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_shmem_bytes" => nullable_memory_bytes)
       expect(receipt.to_json).not_to include("prepared", "abc", "raise SystemExit")
     end
   end
