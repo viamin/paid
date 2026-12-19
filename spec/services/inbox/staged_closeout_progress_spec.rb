@@ -131,4 +131,67 @@ RSpec.describe Inbox::StagedCloseoutProgress do
   ensure
     ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
   end
+
+  # @spec HOSTED-CI-EVIDENCE-008 HOSTED-CI-EVIDENCE-010
+  it "shows hosted outcomes, counts and provider identity through the shared progress projection" do
+    prepare_hosted_source
+    target = { key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
+    allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(target)
+    mapping = StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: criterion, stage: "merged_revision", phase: "release_deployment", target_shape: "source_pr_merged_revision",
+      execution_path: "hosted_ci", target_key: target.fetch(:key), freshness_seconds: 60 })
+    run = create(:agent_run, project:, issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, agent_type: "internal_agent",
+      synthetic: true, status: "completed", completed_at: Time.current, source_pull_request_number: 42,
+      base_commit_sha: "a" * 40, closeout_mapping_id: mapping.id, closeout_criterion_key: criterion,
+      closeout_recipe_version: mapping.target_version, closeout_recipe_digest: mapping.target_digest)
+    record = hosted_progress_record(run, mapping)
+    allow(CloseoutVerifications::Evidence).to receive(:records_for).with(issue).and_return([ record ])
+
+    entry = verification.evidence.sole
+
+    expect(entry.fetch(:observed_values)).to include("provider_outcome" => "success", "coverage_outcome" => "complete",
+      "run_id" => 51, "attempt" => 2, "source_head_sha" => "b" * 40, "tested_candidate_sha" => "e" * 40,
+      "example_count" => 14, "passed_example_count" => 12, "pending_count" => 2)
+    expect(entry.fetch(:observed_at)).to eq(record.fetch("hosted_observed_at"))
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-010
+  it "shows why a hosted observation is unavailable instead of only its outcome" do
+    prepare_hosted_source
+    target = { key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
+    allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(target)
+    mapping = StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: criterion, stage: "merged_revision", phase: "release_deployment", target_shape: "source_pr_merged_revision",
+      execution_path: "hosted_ci", target_key: target.fetch(:key), freshness_seconds: 60 })
+    run = create(:agent_run, project:, issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, agent_type: "internal_agent",
+      synthetic: true, status: "failed", completed_at: Time.current, source_pull_request_number: 42,
+      base_commit_sha: "a" * 40, closeout_mapping_id: mapping.id, closeout_criterion_key: criterion,
+      closeout_recipe_version: mapping.target_version, closeout_recipe_digest: mapping.target_digest)
+    record = hosted_progress_record(run, mapping).merge(
+      "outcome" => "unavailable", "hosted_ci" => hosted_progress_record(run, mapping).fetch("hosted_ci")
+        .merge("provider_outcome" => "unknown", "coverage_outcome" => "unverified", "collection_reason" => "artifact_redirect_not_approved")
+        .except("summary"))
+    allow(CloseoutVerifications::Evidence).to receive(:records_for).with(issue).and_return([ record ])
+
+    expect(verification.evidence.sole.fetch(:observed_values)).to include("collection_reason" => "artifact_redirect_not_approved")
+  end
+
+  def hosted_progress_record(run, mapping)
+    { "verification_run_id" => run.id, "mapping_id" => mapping.id, "kind" => "hosted_ci", "current" => true,
+      "outcome" => "passed", "hosted_observed_at" => Time.current.utc.iso8601(6),
+      "hosted_ci" => { "provider_outcome" => "success", "coverage_outcome" => "complete",
+        "workflow" => { "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40 }, "summary" => {
+          "context" => { "candidate_sha" => "e" * 40 }, "example_count" => 14,
+          "passed_example_count" => 12, "failed_example_count" => 0, "pending_count" => 2,
+          "full_rspec_execution_complete" => true } } }
+  end
+
+  def prepare_hosted_source
+    create(:issue, :pull_request, project:, parent_issue: issue, github_state: "closed", pr_review_phase: "merged",
+      merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+    run = issue.agent_runs.completed.order(:id).last
+    assessment = run.reconciliation.fetch("assessment")
+    assessment["source_revision"] = PartialCloseouts::Assessment.source_revision_for(issue)
+    run.update!(reconciliation: { "assessment" => assessment })
+  end
 end

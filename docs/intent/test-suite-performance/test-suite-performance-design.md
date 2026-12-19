@@ -88,6 +88,12 @@ headroom for hosted-runner contention beyond the normal shard duration and the
 bounded setup retries; reaching the boundary still cancels the shard and fails
 the stable final check.
 
+Required pull-request jobs whose checkout failure would directly fail or fan
+out into stable aggregate checks make one additional pinned checkout action
+attempt after the action exhausts its built-in transport attempts. The recovery
+uses the same revision, history depth and credential policy. It does not bypass
+the checkout or any later validation, and exhaustion remains a failed job.
+
 The shard matrix and dropped-shard recovery retry JavaScript dependency setup
 at most five times, bounding each attempt to twenty minutes with increasing
 delays. Each attempt runs in an isolated process group so timeout termination

@@ -6,6 +6,7 @@ module CloseoutVerifications
   # @spec STAGED-CLOSEOUT-ADOPTION-011 STAGED-CLOSEOUT-ADOPTION-012 PARTIAL-CLOSEOUT-057
   class Execute
     EVIDENCE_KEY = "closeout_verification".freeze
+    HOSTED_COLLECTION_TIMEOUT = 120
     TERMINAL_STATUSES = %w[completed failed cancelled].freeze
     Claim = Data.define(:requirement, :reason, :terminal) do
       def ready? = requirement.present?
@@ -29,6 +30,7 @@ module CloseoutVerifications
       return if terminal?
 
       return execute_live_target if live_target?
+      return execute_hosted_target if hosted_target?
 
       claim = claim!
       return unless claim
@@ -82,7 +84,16 @@ module CloseoutVerifications
       return deferred("project authority is paused") if paused?
       return stale("automatic release policy is no longer permitted") unless policy_permitted?(mapping)
       return deferred("budget is unavailable: #{budget[:reason]}") unless budget[:allowed]
+      if mapping.execution_path == "hosted_ci" && @hosted_target_error
+        return deferred(@hosted_target_error)
+      end
       return claim_for_eligibility unless eligibility.eligible?
+      if mapping.execution_path == "hosted_ci"
+        if agent_run.status == "running" && !local_hosted_dispatch?
+          return deferred("hosted_collector_requires_local_capacity")
+        end
+        return Claim.new(mapping, nil, false)
+      end
 
       requirement = PreCommitRequirement.resolve(project: agent_run.project, user: nil)
         .find { |candidate| candidate.id.to_s == mapping.target_key }
@@ -111,7 +122,7 @@ module CloseoutVerifications
 
     def claim_for_eligibility
       reason = "reviewed mapping is stale: #{eligibility.reason}"
-      eligibility.reason == "closeout assessment is stale" ? deferred(reason) : stale(reason)
+      %w[hosted_target_observation_expired].include?(eligibility.reason) || eligibility.reason == "closeout assessment is stale" ? deferred(reason) : stale(reason)
     end
 
     def stale(reason) = Claim.new(nil, reason, true)
@@ -119,10 +130,82 @@ module CloseoutVerifications
 
     def pinned_mapping?(mapping)
       mapping.issue_id == agent_run.issue_id && mapping.stage == "merged_revision" &&
-        mapping.execution_path == "technical_prerequisite" &&
+        mapping.execution_path.in?(%w[technical_prerequisite hosted_ci]) &&
+        (mapping.execution_path != "hosted_ci" || hosted_request_valid?) &&
         mapping.criterion_key == agent_run.closeout_criterion_key &&
         mapping.target_version == agent_run.closeout_recipe_version &&
         mapping.target_digest == agent_run.closeout_recipe_digest
+    end
+
+    def hosted_target?
+      agent_run.project.staged_closeout_mappings.where(id: agent_run.closeout_mapping_id,
+        issue_id: agent_run.issue_id, execution_path: "hosted_ci").exists?
+    end
+
+    def local_hosted_dispatch?
+      host = agent_run.external_metadata.dig(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY, "host")
+      Containers.host_registry.host(host)&.backend.is_a?(Containers::Backends::LocalDocker)
+    end
+
+    def hosted_request
+      agent_run.external_metadata.dig("closeout_verification", "hosted_ci")
+    end
+
+    def hosted_request_valid?
+      request = hosted_request
+      request.is_a?(Hash) && request.keys.sort == %w[attempt base_ref expected_head_sha run_id] &&
+        %w[run_id attempt].all? { |key| request[key].is_a?(Integer) && request[key].positive? } &&
+        request["expected_head_sha"].is_a?(String) && request["expected_head_sha"].match?(/\A[0-9a-f]{40}\z/) &&
+        request["expected_head_sha"] == agent_run.expected_remote_head_sha &&
+        request["base_ref"].is_a?(String) && request["base_ref"].bytesize.between?(1, 255) &&
+        agent_run.closeout_environment == "github_actions"
+    end
+
+    # Provider target resolution and artifact I/O happen outside claim/finish
+    # locks. Local authority is checked against a fresh typed observation twice.
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-007 HOSTED-CI-EVIDENCE-011
+    def execute_hosted_target
+      prepare_hosted_observation
+      mapping = claim!
+      return unless mapping
+
+      request = hosted_request
+      result = CollectHostedCi.call(client: agent_run.project.client, repository: agent_run.project.full_name,
+        target: { key: mapping.target_key, version: mapping.target_version, digest: mapping.target_digest },
+        run_id: request.fetch("run_id"), attempt: request.fetch("attempt"),
+        expected_head_sha: request.fetch("expected_head_sha"), source_pr_number: agent_run.source_pull_request_number,
+        expected_base_ref: request.fetch("base_ref"),
+        deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + HOSTED_COLLECTION_TIMEOUT)
+      prepare_hosted_observation
+      schedule_audit_if_new_evidence(finish_hosted_target!(result))
+    end
+
+    def prepare_hosted_observation
+      @eligibility = nil
+      @budget = nil
+      @hosted_target_observation = nil
+      @hosted_target_error = nil
+      @hosted_observed_at = nil
+      mapping = agent_run.project.staged_closeout_mappings.find_by(id: agent_run.closeout_mapping_id, issue_id: agent_run.issue_id)
+      return unless mapping
+
+      @hosted_target_observation = StagedCloseoutAdoption::Mappings.observe_target(mapping:, project: agent_run.project)
+      age = Process.clock_gettime(Process::CLOCK_MONOTONIC) - @hosted_target_observation.observed_at
+      @hosted_observed_at = Time.current - age
+    rescue StagedCloseoutAdoption::Error => error
+      @hosted_target_error = error.message
+    end
+
+    def finish_hosted_target!(result)
+      agent_run.with_lock do
+        return if persist_cancelled!(hosted_evidence: result.evidence)
+        return if terminal?
+
+        authority = admitted_requirement
+        outcome = authority.ready? ? result.outcome : "stale"
+        record_terminal!(outcome, hosted_evidence: result.evidence, error: authority.reason || result.reason)
+        outcome
+      end
     end
 
     def live_target? = agent_run.closeout_target_revision.present?
@@ -212,8 +295,12 @@ module CloseoutVerifications
     def budget = @budget ||= CostBudgets::Check.call(agent_run.project, agent_run:)
 
     def eligibility
-      @eligibility ||= StagedCloseoutAdoption::Mappings.eligible_for(mapping: StagedCloseoutMapping.find(agent_run.closeout_mapping_id),
-        project: agent_run.project, issue: agent_run.issue, observed_merge: true)
+      @eligibility ||= begin
+        mapping = StagedCloseoutMapping.find(agent_run.closeout_mapping_id)
+        options = mapping.execution_path == "hosted_ci" ? { target_observation: @hosted_target_observation } : {}
+        StagedCloseoutAdoption::Mappings.eligible_for(mapping:, project: agent_run.project,
+          issue: agent_run.issue, observed_merge: true, **options)
+      end
     end
 
     def finish!(result, command:)
@@ -288,13 +375,15 @@ module CloseoutVerifications
         agent_run.verification_result.dig(TechnicalPrerequisites::EVIDENCE_KEY, "cleanup", "completed") == false
     end
 
-    def record_terminal!(outcome, command: nil, technical_evidence: nil, error: nil)
+    def record_terminal!(outcome, command: nil, technical_evidence: nil, hosted_evidence: nil, error: nil)
       now = Time.current
       evidence = identity_evidence.merge(
         "outcome" => outcome,
         "recorded_at" => now.iso8601,
         "command" => command,
         "technical_evidence" => technical_evidence,
+        "hosted_ci" => hosted_evidence,
+        "hosted_observed_at" => (hosted_evidence && @hosted_observed_at&.utc&.iso8601(6)),
         "error" => error
       ).compact
       agent_run.update!(

@@ -17,10 +17,11 @@ module CloseoutVerifications
 
     Row = Data.define(:id, :issue_id, :pr_number, :base_sha, :criterion_key,
       :recipe_version, :recipe_digest, :mapping_id, :completed_at, :verification_result,
-      :target_revision, :environment_class, :measurement_attempt_id, :generation)
-    PLUCK_COLUMNS = %i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
+      :target_revision, :environment_class, :measurement_attempt_id, :generation, :expected_head_sha, :provider_request)
+    PLUCK_COLUMNS = [ *%i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
       closeout_recipe_version closeout_recipe_digest closeout_mapping_id completed_at verification_result
-      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation].freeze
+      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation expected_remote_head_sha],
+      Arel.sql("external_metadata #> '{closeout_verification,hosted_ci}'") ].freeze
 
     def self.records_for(issue)
       records_for_issues([ issue ]).fetch(issue.id, [])
@@ -37,7 +38,7 @@ module CloseoutVerifications
 
     def self.audit_ready_records?(records)
       complete = records.none? { |record| incomplete?(record) }
-      outcomes = %w[passed observed failed unavailable timeout setup_failed cleanup_failed]
+      outcomes = %w[passed observed failed unavailable timeout setup_failed cleanup_failed partial missing]
       complete && records.any? { |record| record["current"] && record["outcome"].in?(outcomes) }
     end
 
@@ -69,14 +70,15 @@ module CloseoutVerifications
         issue_id: records.keys, project_id: issues.map(&:project_id)).index_by(&:id)
       live_revision = TrustedMeasurements::DeploymentSignal.current if rows.any? { |row| row.target_revision.present? }
       observed_at = Time.current
-      latest_ids = rows.to_h { |row| [ [ row.issue_id, row.criterion_key ], row.id ] }
+      latest_ids = rows.reject { |row| mappings[row.mapping_id]&.execution_path == "hosted_ci" }
+        .to_h { |row| [ [ row.issue_id, row.criterion_key ], row.id ] }
       rows.each do |row|
         records[row.issue_id] << present(row, mapping: mappings[row.mapping_id],
           merged_sha: merged_shas[[ row.issue_id, row.pr_number ]], issue: issues_by_id.fetch(row.issue_id),
-          superseded: latest_ids[[ row.issue_id, row.criterion_key ]] != row.id, observed_at:,
+          superseded: mappings[row.mapping_id]&.execution_path != "hosted_ci" && latest_ids[[ row.issue_id, row.criterion_key ]] != row.id, observed_at:,
           measurement: measurements[row.measurement_attempt_id], live_revision:)
       end
-      records
+      records.transform_values { |entries| deduplicate_hosted_records(entries) }
     end
     private_class_method :project_records
 
@@ -84,8 +86,38 @@ module CloseoutVerifications
       records ||= records_for(issue)
       return if records.empty?
 
-      Digest::SHA256.hexdigest(JSON.generate(records.map { |record| record.except("recorded_at") }))
+      Digest::SHA256.hexdigest(JSON.generate(revision_records(records)))
     end
+
+    HOSTED_WRAPPER_FIELDS = %w[verification_run_id generation recorded_at completed_at expires_at
+      hosted_observed_at receipt_digest].freeze
+
+    # @spec HOSTED-CI-EVIDENCE-009
+    def self.revision_records(records)
+      return records.map { |record| record.except("recorded_at") } unless records.any? { |record| record["kind"] == "hosted_ci" }
+
+      native, hosted = records.partition { |record| record["kind"] != "hosted_ci" }
+      native.map { |record| record.except("recorded_at") } + hosted.map { |record| canonical(record.except(*HOSTED_WRAPPER_FIELDS)) }
+        .uniq.sort_by { |record| JSON.generate(record) }
+    end
+    private_class_method :revision_records
+
+    def self.deduplicate_hosted_records(records)
+      native, hosted = records.partition { |record| record["kind"] != "hosted_ci" }
+      unique = hosted.group_by { |record| canonical(record.except(*HOSTED_WRAPPER_FIELDS, "current", "stale_reasons")) }
+        .values.map { |group| group.max_by { |record| [ record["current"] ? 1 : 0, record["verification_run_id"] ] } }
+      (native + unique).sort_by { |record| record["verification_run_id"] }
+    end
+    private_class_method :deduplicate_hosted_records
+
+    def self.canonical(value)
+      case value
+      when Hash then value.keys.sort.to_h { |key| [ key, canonical(value[key]) ] }
+      when Array then value.map { |entry| canonical(entry) }
+      else value
+      end
+    end
+    private_class_method :canonical
 
     def self.fetch_rows(issues)
       scopes = issues.group_by(&:project_id).map do |project_id, group|
@@ -153,6 +185,13 @@ module CloseoutVerifications
         "stale_reasons" => reasons
       }
       record.merge!(measurement_fields(row, evidence, record)) if live_target?(row, mapping)
+      if mapping&.execution_path == "hosted_ci" || evidence["hosted_ci"].is_a?(Hash)
+        hosted = HostedCiEvidence.call(row:, mapping:, issue:, evidence:, observed_at:)
+        record.except!("native", "command", "cleanup_completed")
+        record.merge!(hosted.fields)
+        record["stale_reasons"] = (reasons + hosted.reasons).uniq
+        record["current"] = record["stale_reasons"].empty?
+      end
       record
     end
     private_class_method :present
@@ -176,7 +215,7 @@ module CloseoutVerifications
 
       reasons = []
       reasons << "recipe_changed" if mapping.target_version != row.recipe_version || mapping.target_digest != row.recipe_digest ||
-        !StagedCloseoutAdoption::Mappings.target_current?(mapping:, project: mapping.project)
+        (mapping.execution_path != "hosted_ci" && !StagedCloseoutAdoption::Mappings.target_current?(mapping:, project: mapping.project))
       if live_target?(row, mapping)
         reasons.concat(live_stale_reasons(row, mapping:, issue:, evidence:, measurement:, live_revision:))
       else
@@ -275,7 +314,7 @@ module CloseoutVerifications
     private_class_method :omission_fields
 
     def self.omission_revision(records)
-      Digest::SHA256.hexdigest(JSON.generate(records.map { |record| record.except("recorded_at") }))
+      Digest::SHA256.hexdigest(JSON.generate(revision_records(records)))
     end
     private_class_method :omission_revision
   end
