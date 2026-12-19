@@ -20,6 +20,8 @@ import sys
 import time
 import uuid
 
+MAX_DRAIN_TIMEOUT_SECONDS = 3600
+
 
 class AdmissionError(RuntimeError):
     """The complete worker cohort cannot be proved safe to replace."""
@@ -262,8 +264,8 @@ class Drain:
     def acquire(self, timeout):
         if self.stopped:
             raise AdmissionError("an empty cohort is only valid for explicit recovery")
-        if not 0 < timeout <= 120:
-            raise AdmissionError("invalid existing drain budget")
+        if not 0 < timeout <= MAX_DRAIN_TIMEOUT_SECONDS:
+            raise AdmissionError("drain budget must be positive and at most one hour")
         deadline = time.monotonic() + timeout
         try:
             self.serialize()
@@ -347,8 +349,8 @@ class Drain:
             self.close()
 
     def recover(self, timeout):
-        if not 0 < timeout <= 120:
-            raise AdmissionError("invalid existing drain budget")
+        if not 0 < timeout <= MAX_DRAIN_TIMEOUT_SECONDS:
+            raise AdmissionError("drain budget must be positive and at most one hour")
         deadline = time.monotonic() + timeout
         try:
             self.serialize()

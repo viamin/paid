@@ -11,6 +11,14 @@ prefix: PAID
 > project grows. For deeper narrative on any topic below, see the linked
 > long-form docs under `docs/`.
 
+## Autonomous factory operation
+
+Paid can complete software-factory work without mandatory human input. Human
+feedback and reference evaluations may improve outcomes but are optional;
+their absence must not become a delivery or closeout prerequisite. Preserve
+explicit owner-imposed holds until the owner withdraws them, and preserve
+truthful evidence rather than manufacturing human validation.
+
 ## Problem
 
 Shipping software with AI coding agents is no longer bottlenecked by code
@@ -19,7 +27,7 @@ have moved elsewhere:
 
 - **Trust.** An agent that writes code is also an agent that can exfiltrate
   secrets, mutate state, and merge its own work. Running it safely means
-  isolating it, scoping its credentials, and keeping a human at the merge gate.
+  isolating it, scoping its credentials, and enforcing the configured merge policy.
 - **Repeatability.** Each agent session starts with no memory of the last one.
   Prompt, model, and workflow choices made in one session do not carry forward
   unless they are captured as data.

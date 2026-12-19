@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe "Source-closure recovery" do
   let(:user) { create(:user) }
   let(:project) { create(:project, account: user.account, created_by: user) }
-  let(:run) { create(:agent_run, project:, status: "waiting_recovery") }
+  let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery") }
 
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-065
   it "loads the run, queues recovery, and records the accepted request for an authorized operator" do
@@ -108,8 +108,9 @@ RSpec.describe "Source-closure recovery" do
     get project_agent_run_path(project, run)
 
     expect(response).to have_http_status(:ok)
-    expect(response.body).to include("Waiting Recovery", "Waiting for recovery: source-closure assessment")
-    expect(response.body).to include("Assess source closure", "Timeout", "Retry source-closure assessment")
+    expect(response.body).to include("Waiting Recovery", "Scheduled: source-closure assessment")
+    expect(response.body).to include("Assess source closure", "Timeout", "Automatic recovery", "Scheduled")
+    expect(response.body).not_to include("Request source-closure assessment retry")
   end
 
   # @spec PARTIAL-CLOSEOUT-061
@@ -124,6 +125,21 @@ RSpec.describe "Source-closure recovery" do
 
     expect(response.body).to include("Automatic recovery budget exhausted")
     expect(response.body).not_to include("Next retry</dt><dd>Completed")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "shows an unscheduled branch mismatch as preserved work with an eligible operator action" do
+    sign_in user
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "failed_step" => "assess_source_closure", "failure_category" => "branch_mismatch",
+      "next_retry_at" => nil, "stop_reason" => nil
+    } })
+
+    get project_agent_run_path(project, run)
+
+    expect(response.body).to include("Branch mismatch: source-closure assessment", "Automatic recovery", "Not scheduled",
+      "Request source-closure assessment retry")
+    expect(response.body).not_to include("Completed")
   end
 
   # @spec PARTIAL-CLOSEOUT-066
