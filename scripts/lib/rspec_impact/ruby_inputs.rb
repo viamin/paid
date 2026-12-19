@@ -284,7 +284,25 @@ module Paid
         singleton = scope.pop.last if scope.last&.first == :singleton_class_node
         receiver_name = receiver&.slice || singleton
         receiver_name = nil if receiver_name == "self"
-        [ scope, receiver_name&.delete_prefix("::") ]
+        lexical_scope = namespace_segments(scope)
+        return lexical_scope unless receiver_name
+        return [ lexical_scope, receiver_name ] unless constant_callable_receiver?(receiver, receiver_name)
+
+        receiver_scope(receiver_name, lexical_scope)
+      end
+
+      def constant_callable_receiver?(receiver, receiver_name)
+        expression = receiver || parse(receiver_name).value.statements.body.first
+        constant_path?(expression)
+      end
+
+      def receiver_scope(receiver_name, lexical_scope)
+        explicit_scope = receiver_name.delete_prefix("::").split("::")
+        return explicit_scope if receiver_name.start_with?("::") || lexical_scope.empty?
+        return explicit_scope if lexical_scope.first == explicit_scope.first
+        return lexical_scope + explicit_scope.drop(1) if lexical_scope.last == explicit_scope.first
+
+        lexical_scope + explicit_scope
       end
 
       def parameter_argument_sources(parameters, arguments, namespace)
