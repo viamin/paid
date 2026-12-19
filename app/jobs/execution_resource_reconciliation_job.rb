@@ -57,7 +57,7 @@ queue_as :within_30_seconds
     run.with_lock("FOR UPDATE SKIP LOCKED") do
       resource.reload
       next false unless due_legacy_resource?(resource) && resource.agent_run_id == run.id
-      next false unless run.finished? && !run.container_retained?
+      next false unless run.finished? && !run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES) && !run.container_retained?
 
       if resource.host != run.workspace_volume_host ||
           (run.container_id.present? && run.container_id != resource.identifier)

@@ -166,6 +166,20 @@ RSpec.describe ExecutionResourceReconciliationJob do
       expect(backend).not_to have_received(:get_volume)
     end
 
+    it "skips rate-limited owners without consuming the legacy cleanup limit" do
+      stub_const("ExecutionResourceReconciliationJob::LEGACY_CLEANUP_BATCH_SIZE", 1)
+      finished_run.update!(status: "rate_limited")
+      other_run = create(:agent_run, :completed, project: project, container_host: nil,
+        external_metadata: { "planned_container_host" => "remote-a" })
+      other_resource = create(:execution_resource, project: project, account: project.account, agent_run: other_run,
+        host: "remote-a", state: "cleanup_pending", next_cleanup_at: 1.hour.ago)
+
+      job.perform
+
+      expect(legacy_resource.reload).to be_cleanup_pending
+      expect(other_resource.reload).to be_cleaned
+    end
+
     it "preserves legacy resources retained for diagnostics" do
       finished_run.update!(container_retained_until: 1.hour.from_now)
 
@@ -363,9 +377,9 @@ RSpec.describe ExecutionResourceReconciliationJob do
       expect(backend).not_to have_received(:get_container)
     end
 
-    def change_at_owner_lock(&change)
+    def change_at_owner_lock
       allow(finished_run).to receive(:with_lock).and_wrap_original do |lock, *arguments, &operation|
-        change.call
+        yield
         lock.call(*arguments, &operation)
       end
     end
