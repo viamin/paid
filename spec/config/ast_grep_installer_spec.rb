@@ -185,6 +185,25 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-06
       expect(pinned_cache_entry).to be_executable
     end
 
+    # @spec TEST-SUITE-024, TEST-SUITE-063
+    it "installs from the bounded release download without a cache directory" do
+      install_dir.mkpath
+
+      output, _error, status = run_installer(
+        { "CURL_MODE" => "serve", "RELEASE_ARCHIVE" => release_archive.to_s },
+        installer: patched_installer,
+        cache_directory: nil
+      )
+
+      expect(status).to be_success
+      expect(output).to include("Installing ast-grep #{pinned_version}")
+      expect(curl_arguments).to include("--connect-timeout", "15", "--max-time", "300")
+      expect(install_dir.join("ast-grep")).to be_executable
+      expect(install_dir.join("sg")).to be_symlink
+      expect(install_dir.join("sg").readlink).to eq(install_dir.join("ast-grep"))
+      expect(cache_dir).not_to exist
+    end
+
     it "restores the cache entry on the next run without another transfer" do
       verified_download
       second_install_dir = directory.join("installed-again")
@@ -290,14 +309,13 @@ RSpec.describe AstGrepInstaller, :no_db do # @spec TEST-SUITE-024, TEST-SUITE-06
     JSON.parse(directory.join("curl-arguments.json").read)
   end
 
-  def run_installer(settings, installer: nil, install_dir: nil, cache_directory: nil)
+  def run_installer(settings, installer: nil, install_dir: nil, cache_directory: cache_dir)
     installer ||= Rails.root.join("bin/install-ast-grep")
     install_dir ||= directory.join("installed")
-    cache_directory ||= cache_dir
     environment = settings.merge("PATH" => "#{directory}/bin:#{ENV.fetch("PATH")}",
       "INSTALL_DIR" => install_dir.to_s,
-      "AST_GREP_CACHE_DIR" => cache_directory.to_s,
       "CURL_ARGUMENTS" => directory.join("curl-arguments.json").to_s)
+    environment["AST_GREP_CACHE_DIR"] = cache_directory&.to_s
     Open3.popen3(environment, "bash", installer.to_s, pgroup: true) do |input, output, error, waiter|
       input.close
       output_reader = Thread.new { output.read }
