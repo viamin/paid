@@ -25,7 +25,7 @@ implementation status:
 | Feature-flagged rollout (`managed_subscription_runner_auth` in `FeatureFlags::DEFINITIONS`) | Implemented | `app/services/feature_flags.rb`; tenant-scoped via `FeatureFlags.enabled?` |
 | Production-style auth-attempt telemetry (`runner_auth_attempts`) | Implemented | `db/migrate/20260720200906_create_runner_auth_attempts.rb`; analytics queries in `app/services/analytics/runner_auth_attempts/` |
 | Canonical materialization contract (provider-neutral adapter/materializer registry) | Implemented | `app/services/runners/subscription_auth_materializers.rb`; `app/services/runners/subscription_auth_providers.rb` |
-| Codex managed subscription auth (device-code login, `auth.json` materialization, refresh/harvest, lease-through-run) | Implemented (#2962) | Device-code login, canonical secret storage, lease-through-run refresh/harvest, and managed `auth.json` materialization ship in `app/services/runners/subscription_auth_providers.rb`, `app/services/codex_credentials/secret.rb`, `app/services/codex_login_sessions/device_flow.rb`, and `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`; remote placement intentionally stays gated by `remote_safe: false` in `app/services/runners/subscription_auth_materializers.rb` until later hardening proves it should be broadened |
+| Codex managed subscription auth (device-code login, `auth.json` materialization, refresh/harvest, lease-through-run) | Implemented (#2962) | Device-code login, canonical secret storage, lease-through-run refresh/harvest, and managed `auth.json` materialization ship in `app/services/runners/subscription_auth_providers.rb`, `app/services/codex_credentials/secret.rb`, `app/services/codex_login_sessions/device_flow.rb`, and `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`; remote placement is enabled for managed native-file credentials (`remote_safe: true`) in `app/services/runners/subscription_auth_materializers.rb`, with generation-, identity- and billing-checked harvest writeback, while host-forwarded auth stays host-path-bound |
 | Gemini and Copilot remote-safe native config materializers | Implemented (#2964) | Remote-safe native config materializers ship in `spec/services/containers/provision_managed_subscription_auth_2964_spec.rb` and the provisioning path in `Containers::Provision`; provider-owned login flows and lease-through-run refresh/harvest are follow-on enhancements, not part of this RDR's acceptance scope |
 | RDR-048 scheduler/readiness integration | Implemented | `app/services/runners/subscription_auth_eligibility.rb`; `app/services/runners/subscription_auth_host_paths.rb`; `app/services/containers/host_readiness.rb` |
 
@@ -34,10 +34,11 @@ implementation status:
 These items remain useful future work, but they do not block this RDR from
 being `Implemented`:
 
-- **Codex remote placement** is gated at `remote_safe: false` in the
-  materializer registry until refresh/writeback is proven by tests and
-  telemetry. Once flipped to `true`, all RDR-048 host-eligibility wiring
-  picks it up automatically.
+- **Codex host-forwarded credentials remain host-path-bound.** Remote Codex
+  placement uses the managed native-file materializer (`remote_safe: true`),
+  whose harvest writeback rejects a changed subscription account and API-key
+  billing substitution. Unattended renewal across actual access-token expiry
+  stays open (#5208/#5280/#5262).
 - **Gemini and Copilot provider login flows and lease-through-run harvest**
   are deferred until telemetry proves managed-auth reliability. The
   materializer registry entries are `remote_safe: true`, and provisioning
@@ -50,7 +51,7 @@ being `Implemented`:
 | Provider | Managed auth | Remote-safe | Login flow | Refresh/harvest |
 |----------|-------------|-------------|------------|-----------------|
 | Claude Code | Managed `CLAUDE_CODE_OAUTH_TOKEN` or native `.credentials.json` | Yes | Browser capture + keep-warm refresh | Server-side refresh only |
-| Codex | Managed `auth.json` from device-code login | No (gated) | Device-code Connect Codex flow | Lease-through-run + harvest |
+| Codex | Managed `auth.json` from device-code login | Yes (managed native-file materialization; gated at the August 2026 snapshot) | Device-code Connect Codex flow | Lease-through-run + harvest |
 | Gemini | Managed native `oauth_creds.json` from `RunnerCredential` | Yes | Deferred | Deferred |
 | Copilot | Managed native `config.json` from `RunnerCredential` | Yes | Deferred | Deferred |
 
@@ -100,7 +101,7 @@ RDR-048 makes this urgent. Multi-host Docker placement can only send a subscript
 | Provider | Current local behavior | Current remote behavior | Managed-auth status | Required next step |
 |----------|------------------------|--------------------------|---------------------|--------------------|
 | Claude Code | Host `.credentials.json`, managed `CLAUDE_CODE_OAUTH_TOKEN`, or captured native credential | Works when managed `RunnerCredential` exists; host file is not required | Implemented | Continue hardening behind the provider-neutral contract as telemetry accumulates |
-| Codex | Host `auth.json` bind mount with lock/writeback, or managed `auth.json` materialized from `RunnerCredential` | Managed auth works for the shipped path; remote placement remains gated by `remote_safe: false` until later hardening widens eligibility | Implemented (#2962) | Prove remote-safe broadening with additional tests and telemetry before enabling remote placement |
+| Codex | Host `auth.json` bind mount with lock/writeback, or managed `auth.json` materialized from `RunnerCredential` | Managed auth works for the shipped path; remote placement is enabled for managed native-file credentials, while host-forwarded auth stays host-path-bound | Implemented (#2962) | Prove unattended renewal across actual access-token expiry before claiming an always-on remote Codex credential (#5208/#5280/#5262) |
 | Gemini | Host `oauth_creds.json`/config copy, or managed native `oauth_creds.json` from `RunnerCredential` | Works when managed `RunnerCredential` exists; host file is not required | Implemented (#2964) | Add provider login flow and lease-through-run harvest once telemetry proves reliability |
 | Copilot | Host `config.json`/local config copy, or managed native `config.json` from `RunnerCredential` | Works when managed `RunnerCredential` exists; host file is not required | Implemented (#2964) | Add provider login flow and lease-through-run harvest once telemetry proves reliability |
 
@@ -357,7 +358,7 @@ the Implementation Status table above for evidence traces per criterion.
 - Store Codex OAuth state in `RunnerCredential`.
 - Generate native `auth.json` inside the agent container.
 - Implement refresh-before-run and, if needed, lease-through-run plus post-run harvest.
-- Keep remote placement disabled for Codex until refresh/writeback is proven by tests and telemetry.
+- Keep remote placement disabled for Codex until refresh/writeback is proven by tests and telemetry; managed native-file credentials are now remote-eligible, while unattended renewal across actual access-token expiry stays open (#5208/#5280/#5262).
 
 ### Phase 5: RDR-048 Scheduler Integration
 
