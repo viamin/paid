@@ -3293,7 +3293,6 @@ class AgentRun < ApplicationRecord
 
     (attempt["success"] || attempt["error_type"] == "timeout") && attempt["output_chars"].to_i.positive?
   end
-  private :observable_main_agent_execution?
 
   # Logs a runner switch and increments the switch counter.
   #

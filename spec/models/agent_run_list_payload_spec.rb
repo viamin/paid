@@ -19,9 +19,9 @@ RSpec.describe AgentRun do
   let(:outcome_cases) do
     base = { resolved_count: 0, failed_count: 0 }
     [
-      [ nil, nil ],
-      [ "invalid", nil ],
-      [ {}, nil ],
+      [ nil, base.merge(status: "not_run") ],
+      [ "invalid", base.merge(status: "not_run") ],
+      [ {}, base.merge(status: "unknown") ],
       [ { "status" => "pending" }, base.merge(status: "pending") ],
       [ { "status" => "unavailable" }, base.merge(status: "unavailable") ],
       [ { "status" => "inconclusive" }, base.merge(status: "inconclusive") ],

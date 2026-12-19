@@ -12,6 +12,7 @@ module ReviewThreads
       command_bytes preparation_bytes stdin_bytes diagnostic_status].freeze
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
+    PRESENTATION_STATUSES = %w[pending inconclusive unavailable authorized skipped].freeze
     RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
 
     module_function
@@ -46,19 +47,17 @@ module ReviewThreads
       end
     end
 
-    # @spec FOCUSED-RUN-017
+    # @spec FOCUSED-RUN-017 FOCUSED-RUN-018
     def summary_for(run)
-      return unless run.status == "no_output" && run.error_message == "no_changes" &&
-        run.goal == "create_pr" && run.source_pull_request_number.present?
+      return unless no_change_existing_pr_run?(run)
 
-      state = if run.has_attribute?(KEY)
-        run[KEY]
-      else
-        run.external_metadata[KEY]
-      end
-      return unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
+      state = assessment_state_for(run)
+      return { status: "not_run", resolved_count: 0, failed_count: 0 } unless state.is_a?(Hash)
 
-      result = { status: state["status"], resolved_count: 0, failed_count: 0 }
+      status = state["status"]
+      return { status: "unknown", resolved_count: 0, failed_count: 0 } unless PRESENTATION_STATUSES.include?(status)
+
+      result = { status: status, resolved_count: 0, failed_count: 0 }
       resolution = state["resolution"]
       return result unless state["status"] == "authorized" && resolution.is_a?(Hash) &&
         state["head_sha"].present? && resolution["head_sha"] == state["head_sha"]
@@ -72,6 +71,19 @@ module ReviewThreads
         result[:status] = "resolution_failed"
       end
       result
+    end
+
+    # @spec FOCUSED-RUN-018
+    def outcome_for(run)
+      return unless no_change_existing_pr_run?(run)
+
+      reconciliation = summary_for(run)
+      {
+        git_changes: "none",
+        agent_answer: agent_answer_for(run),
+        verification: reconciliation.fetch(:status),
+        review_reconciliation: reconciliation
+      }
     end
 
     def safe_requests(requests)
@@ -89,6 +101,27 @@ module ReviewThreads
         result
       end
     end
+
+    def no_change_existing_pr_run?(run)
+      run.status == "no_output" && run.error_message == "no_changes" &&
+        run.goal == "create_pr" && run.source_pull_request_number.present?
+    end
+    private :no_change_existing_pr_run?
+
+    def assessment_state_for(run)
+      run.has_attribute?(KEY) ? run[KEY] : run.external_metadata[KEY]
+    end
+    private :assessment_state_for
+
+    def agent_answer_for(run)
+      attempts = Array(run.runners_attempted).select do |attempt|
+        attempt["execution_kind"].blank? || attempt["execution_kind"] == AgentRun::MAIN_AGENT_EXECUTION_KIND
+      end
+      return "unknown" if attempts.empty?
+
+      attempts.any? { |attempt| run.observable_main_agent_execution?(attempt) } ? "recorded" : "missing"
+    end
+    private :agent_answer_for
 
     def safe_trace(trace)
       source = trace.stringify_keys
