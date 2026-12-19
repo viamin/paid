@@ -1,12 +1,12 @@
 # Claude subscription runners on remote Docker
 
-This guide covers using Claude Code subscription credentials with Paid's remote Docker backend, including the Hetzner trial setup.
+This guide covers using Claude Code subscription credentials with Paid's remote Docker backend.
 
 ## Prerequisites
 
 - Paid configured for remote Docker with mTLS (see [Remote Docker Setup](remote-docker-setup.md))
 - A Claude subscription runner selected in the agent workflow
-- Operations > Runner Logins access to manage credentials
+- Operations → Runner Logins access to manage credentials
 - `PAID_PROXY_EXTERNAL_URL` configured and reachable from remote containers (see `paid_internal` network requirements below)
 
 ## Managed Claude credentials
@@ -26,8 +26,9 @@ Managed Claude credentials work on remote Docker without bind mounts because Pai
 **Important:** A successful API-based agent run does not prove the subscription path was used. API-key fallback and proxy modes are distinct authentication mechanisms. To verify that Claude subscription authentication is actually active:
 
 1. Open **Operations → Runners** and use **Test Runner** for the Claude Code runner.
-2. Confirm the result reports **managed credential** as the authentication source. This confirms the OAuth flow was used.
-3. A successful test does not prove the credential stays usable: if the stored access token expires between runs, later runs fail even though the earlier one succeeded.
+2. Confirm the result reports **managed credential** as the authentication source. This establishes only that the smoke test materialized a managed credential: the report is a source category plus standalone-readiness, and it does not identify which credential was selected. If the account holds multiple managed Claude credentials (for example a setup token alongside the credential just captured), the test may have materialized a different record, so a passing result does not confirm the login you just completed.
+3. To verify the specific captured credential, revoke the other managed records in **Operations → Runner Logins** so the new credential is the only candidate, then retest. A trial subscription run on the remote host is the separate end-to-end acceptance step for remote operation.
+4. A successful test does not prove the credential stays usable: if the stored access token expires between runs, later runs fail even though the earlier one succeeded.
 
 Paid does not renew this managed credential for you. The Runner Logins credential is materialized into the container exactly as stored; the keep-warm refresh exchange only maintains host-forwarded `.credentials.json` files. When you see `credential_expired` in the readiness layer diagnostics or in run logs, start a fresh login to capture a new token. Renewal of the stored managed credential is tracked by [#5931](https://github.com/viamin/paid/issues/5931).
 
