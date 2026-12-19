@@ -148,6 +148,7 @@ class DockerHostsController < ApplicationController
       :image_tag,
       :fallback_eligible,
       :manual_concurrency_limit,
+      :default_agent_memory_gib,
       :enabled
     ]
     permitted.unshift(:identifier) unless action_name == "update"

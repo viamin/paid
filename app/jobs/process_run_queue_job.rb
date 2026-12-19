@@ -321,7 +321,8 @@ class ProcessRunQueueJob < ApplicationJob
           skipped_ids.add(next_run.id)
           log_host_selection(next_run, host_selection, selected_host, admission, host_placement_decision: host_placement_decision)
           begin
-            if TechnicalPrerequisites::ExecutionAdmission.dispatch(agent_run: next_run, host: selected_host)
+            if TechnicalPrerequisites::ExecutionAdmission.dispatch(agent_run: next_run, host: selected_host,
+              requested_resources: admission[:requested_resources])
               record_started_capacity(next_run, selected_host, admission, capacity_accounting)
               starts_count += 1
               consecutive_failures = 0
@@ -426,7 +427,8 @@ class ProcessRunQueueJob < ApplicationJob
         result = start_claimed_run(
           agent_run,
           planned_container_host: selected_host,
-          host_placement_decision: host_placement_decision
+          host_placement_decision: host_placement_decision,
+          requested_resources: admission[:requested_resources]
         )
         if result == :budget_blocked
           # Budget-blocked is not a workflow failure and not a real start —
@@ -1285,7 +1287,7 @@ class ProcessRunQueueJob < ApplicationJob
       .mark_probe_dispatched!(agent_run_id: agent_run.id)
   end
 
-  def start_claimed_run(agent_run, planned_container_host: nil, host_placement_decision: nil)
+  def start_claimed_run(agent_run, planned_container_host: nil, host_placement_decision: nil, requested_resources: nil)
     admission = FeatureIntents::RunAdmission.call(issue: agent_run.issue) if agent_run.create_pr_goal? && agent_run.issue
     # @spec CONFIDENCE-DELIVERY-009 — a queued confidence-delivery run retains
     # its immutable admission snapshot. A revised scope must get a fresh run
@@ -1363,6 +1365,16 @@ class ProcessRunQueueJob < ApplicationJob
       end
     end
 
+    if requested_resources.present?
+      update_attributes[:external_metadata] = update_attributes[:external_metadata].merge(
+        "requested_resources" => requested_resources.stringify_keys.merge(
+          "workload_requested" => Capacity::RequestedResources.workload_requested?(
+            agent_run.external_metadata["requested_resources"]
+          )
+        )
+      )
+    end
+
     # Write the planned workflow_id before starting the workflow so
     # StaleRunDetectorJob can cancel an orphaned workflow even if the
     # process crashes between start_workflow and the DB write.
@@ -1417,7 +1429,7 @@ class ProcessRunQueueJob < ApplicationJob
   end
 
   # @spec OBSERVABILITY-002 — record provisioning_started_at and
-  # requested_resources only after Temporal accepted the workflow start so
+  # spend metadata only after Temporal accepted the workflow start so
   # failed dispatch attempts do not create phantom infrastructure spend.
   # @spec TEMPORAL-ORCHESTRATION-019
   def record_provisioning_start!(agent_run, planned_container_host)
