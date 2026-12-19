@@ -106,4 +106,12 @@ RSpec.describe Issues::ParseDependencies, :no_db do
 
     expect(result.fetch(:local).fetch(41).fetch(:milestone)).to eq("acceptance")
   end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  [ "<!--paid:dependencies:start-->", "<!-- PAID:DEPENDENCIES:START -->", "<!-- paid:dependencies start -->" ].each do |marker|
+    it "rejects the malformed marker #{marker.inspect} instead of treating it as no dependencies" do
+      expect { described_class.extract(body: "#{marker}\n- Acceptance of #41") }
+        .to raise_error(Issues::DependencyBlock::Invalid, /marker/)
+    end
+  end
 end

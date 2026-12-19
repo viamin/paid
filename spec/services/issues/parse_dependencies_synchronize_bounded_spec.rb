@@ -72,4 +72,39 @@ RSpec.describe Issues::ParseDependencies do
     expect(issue.issue_dependencies.sole.depends_on_issue).to eq(target)
     expect(issue.ready_to_work?).to be(false)
   end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "keeps a newly synchronized malformed issue out of readiness and automatic selection" do
+    issue.update!(body: "<!-- paid:dependencies:start -->\n- Acceptance of #999999")
+
+    expect { described_class.call(issue:) }.to raise_error(Issues::DependencyBlock::Invalid)
+
+    expect(issue.reload.ready_to_work?).to be(false)
+    expect(Issue.ready_for_work(project)).not_to include(issue)
+    expect(issue.dependency_declaration_error).to include("end marker")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "retains a technical error for malformed trusted comments even when the body is valid" do
+    issue.update!(body: bounded)
+    comment = "<!-- paid:dependencies:start -->\n- Acceptance of #999999"
+
+    expect { described_class.call(issue:, comments: [ comment ]) }.to raise_error(Issues::DependencyBlock::Invalid)
+
+    expect(issue.reload.ready_to_work?).to be(false)
+    expect(Issue.ready_for_work(project)).not_to include(issue)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "clears only its parse error after a complete corrected declaration is synchronized" do
+    issue.update!(body: "<!-- paid:dependencies:start -->")
+    expect { described_class.call(issue:) }.to raise_error(Issues::DependencyBlock::Invalid)
+    issue.update!(body: bounded)
+
+    described_class.call(issue:)
+
+    expect(issue.reload.dependency_declaration_error).to be_nil
+    expect(issue.ready_to_work?).to be(true)
+    expect(Issue.ready_for_work(project)).to include(issue)
+  end
 end
