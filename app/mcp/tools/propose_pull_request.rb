@@ -168,8 +168,9 @@ module Tools
       end
     end
 
-    def render_pull_request_body(body, dependency_refs)
+    def render_pull_request_body(body, dependency_refs) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
       stripped_body = body.to_s.rstrip
+      Issues::DependencyBlock.call(stripped_body, for_append: dependency_refs.any?)
       dependency_lines = dependency_refs.map { |ref| "Acceptance of #{ref}" }
       return stripped_body if dependency_lines.empty?
 

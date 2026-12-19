@@ -26,6 +26,7 @@ module Activities
         project = agent_run.project
         client = resolve_client(project, target_repo)
 
+        Issues::DependencyBlock.call(body) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
         gh_issue = client.create_issue(
           target_repo,
           title: title,

@@ -675,7 +675,7 @@ class Issue < ApplicationRecord
       pr_auto_continue_token_limit_override_allowance.to_i
   end
 
-  def ready_to_work?
+  def ready_to_work? # @spec DEPENDENCY-DECLARATIONS-014
     dependency_declaration_error.nil? && blocking_issues.none? &&
       blocking_deployment_dependencies.none? &&
       blocking_external_dependencies.none?
@@ -738,7 +738,7 @@ class Issue < ApplicationRecord
 
   # Compute lifecycle statuses for a collection of issues.
   # Returns a Hash of issue_id => :blocked | :in_progress | :eligible
-  def self.lifecycle_statuses(issues) # @spec AUTO-PICK-QUEUE-005
+  def self.lifecycle_statuses(issues) # @spec AUTO-PICK-QUEUE-005, DEPENDENCY-DECLARATIONS-014
     issues = issues.to_a
     return {} if issues.empty?
 

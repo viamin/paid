@@ -120,7 +120,7 @@ module Activities
       project.issues.where(parent_issue_id: parent_issue.id, title: title).first
     end
 
-    def validate_sub_tasks!(sub_tasks)
+    def validate_sub_tasks!(sub_tasks) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
       raise Temporalio::Error::ApplicationError.new(
         "sub_tasks must be an Array", type: "InvalidInput", non_retryable: true
       ) unless sub_tasks.is_a?(Array)
@@ -133,6 +133,10 @@ module Activities
         raise Temporalio::Error::ApplicationError.new(
           "sub_tasks[#{index}] must have a non-blank title", type: "InvalidInput", non_retryable: true
         ) if task[:title].to_s.blank?
+
+        body = task[:body].presence || task[:description]
+        Issues::DependencyBlock.call(body.to_s.truncate(50_000), for_append: Array(task[:dependencies]).any?)
+        ProjectConventions::IssueDependencies.task_milestones(task:)
       end
 
       sub_tasks
