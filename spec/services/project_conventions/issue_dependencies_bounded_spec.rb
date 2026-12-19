@@ -111,4 +111,11 @@ RSpec.describe ProjectConventions::IssueDependencies, :no_db do
     expect { described_class.task_dependency_line(project:, task: { dependencies: [ 0 ], dependency_milestones: { "0" => "done" } }, index: 0, github_number: 41, resolved:) }
       .to raise_error(ArgumentError, /Unsupported dependency milestone/)
   end
+
+  # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+  it "refuses to hide generated prerequisites inside an unclosed code fence" do
+    expect do
+      described_class.append_dependency_lines(project:, github_numbers: [ 41 ], body: "```ruby\nexample", resolved:)
+    end.to raise_error(Issues::DependencyBlock::Invalid, /code fence/)
+  end
 end
