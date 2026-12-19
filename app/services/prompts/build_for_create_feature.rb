@@ -204,13 +204,17 @@ module Prompts
       @feature_flags_pattern = feature_flags_pattern
     end
 
-    def build
-      Prompts::Render.call(
+    def build # @spec DEPENDENCY-DECLARATIONS-016
+      rendered = Prompts::Render.call(
         slug: PROMPT_SLUG,
         project: nil,
         variables: variables,
         fallback: -> { fallback_prompt }
       )
+      guidance = ProjectConventions::InjectIntoPrompt::DEPENDENCY_GUIDANCE
+      return rendered if rendered.rstrip.end_with?(guidance.rstrip)
+
+      "#{rendered.rstrip}\n\n#{guidance}"
     end
 
     private
