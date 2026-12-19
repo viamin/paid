@@ -68,7 +68,7 @@ module Issues
           inside = false
           @block_range = @block_start...offset
         else
-          if stripped.start_with?("<!-- paid:dependencies:")
+          if stripped.match?(/\A<!--\s*paid:dependencies\b/i)
             raise Invalid, "Invalid dependency block marker"
           end
           content << line if inside

@@ -303,7 +303,7 @@ class Issue < ApplicationRecord
       .where(issues: { project_id: project.id })
       .select(:issue_id)
 
-    where(project: project, github_state: "open", is_pull_request: false, paused: false)
+    where(project: project, github_state: "open", is_pull_request: false, paused: false, dependency_declaration_error: nil)
       .where.not(id: blocked_by_local_open)
       .where.not(id: blocked_by_local_deployment_pending)
       .where.not(id: blocked_by_external)
@@ -676,7 +676,7 @@ class Issue < ApplicationRecord
   end
 
   def ready_to_work?
-    blocking_issues.none? &&
+    dependency_declaration_error.nil? && blocking_issues.none? &&
       blocking_deployment_dependencies.none? &&
       blocking_external_dependencies.none?
   end

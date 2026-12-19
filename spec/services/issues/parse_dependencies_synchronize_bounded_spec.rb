@@ -107,4 +107,18 @@ RSpec.describe Issues::ParseDependencies do
     expect(issue.ready_to_work?).to be(true)
     expect(Issue.ready_for_work(project)).to include(issue)
   end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "does not let a stale successful parser clear a newer source's technical error" do
+    issue.update!(body: "<!-- paid:dependencies:start -->")
+    expect { described_class.call(issue:) }.to raise_error(Issues::DependencyBlock::Invalid)
+    issue.update!(body: bounded)
+    stale = described_class.new(issue:)
+    issue.update!(body: "<!-- paid:dependencies:start -->\n- Acceptance of #999999")
+
+    stale.call
+
+    expect(issue.reload.dependency_declaration_error).to be_present
+    expect(issue.ready_to_work?).to be(false)
+  end
 end
