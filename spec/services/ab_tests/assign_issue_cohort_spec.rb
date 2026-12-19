@@ -84,6 +84,17 @@ RSpec.describe AbTests::AssignIssueCohort do
   end
 
   # @spec PROMPT-EVOLUTION-007
+  it "retains cohort membership without stamping custom or external followup work" do
+    implementation
+
+    [ { custom_prompt: "Explicit operator instructions" }, { execution_origin: "external" } ].each do |attributes|
+      run = implementation(**attributes)
+      expect(run.ab_test_assignments).to be_present
+      expect(run.reload.prompt_version_id).to be_nil
+    end
+  end
+
+  # @spec PROMPT-EVOLUTION-007
   it "rejects a cohort attached to another project's issue" do
     run = implementation
     cohort = run.ab_test_assignments.sole.ab_test_cohort
@@ -120,6 +131,18 @@ RSpec.describe AbTests::AssignIssueCohort do
     report = AbTests::DeliveryReport.call(ab_test: experiment, now: cohort.observation_ends_at + 1.second)
     expect(report[:variants].find { |v| v[:id] == treatment.id }).to include(cohorts: 1, merged: 0, observing: 0, runs: 1, tokens: 120)
     expect(report[:cohorts].sole).to include(outcome: "closed_unmerged", merged_at: nil)
+  end
+
+  # @spec PROMPT-EVOLUTION-008
+  it "attributes a persisted pull request URL rather than a colliding repository number" do
+    run = implementation
+    run.update!(pull_request_number: 78, pull_request_url: "https://github.com/fork/repo/pull/78")
+    create(:issue, project:, github_number: 78, is_pull_request: true, github_state: "open",
+      github_html_url: "https://github.com/fork/repo/pull/78")
+    create(:issue, project:, github_number: 78, is_pull_request: true, github_state: "closed",
+      github_html_url: "https://github.com/upstream/repo/pull/78", pr_review_phase: "merged", closed_at: Time.current)
+
+    expect(AbTests::DeliveryReport.call(ab_test: experiment)[:cohorts].sole).to include(outcome: "open", merged_at: nil)
   end
 
   # @spec PROMPT-EVOLUTION-008

@@ -2,6 +2,7 @@
 
 module AbTests
   # Persists randomization once per issue; subsequent runs only inherit membership.
+  # @spec PROMPT-EVOLUTION-007
   class AssignIssueCohort
     def self.call(agent_run:)
       new(agent_run).assign
@@ -40,7 +41,7 @@ module AbTests
           row.ab_test_variant = cohort.ab_test_variant
           row.ab_test_cohort = cohort
         end
-        version = self.class.prompt_version_for(run)
+        version = run.custom_prompt.present? || run.external_execution? ? nil : self.class.prompt_version_for(run)
         # Preserve creation saved_changes for the run’s after_commit scheduling hooks.
         if version
           run.prompt_version = version

@@ -2,6 +2,7 @@
 
 module AbTests
   # Fixed-window, intention-to-treat counts. No quality-based winner selection.
+  # @spec PROMPT-EVOLUTION-008
   class DeliveryReport
     def self.call(ab_test:, now: Time.current)
       new(ab_test, now).report
@@ -40,12 +41,12 @@ module AbTests
     def summarize(cohort)
       cutoff = [ now, cohort.observation_ends_at ].min
       runs = runs_by_cohort.fetch(cohort.id, []).select { |run| run.created_at <= cutoff }
-      numbers = runs.flat_map { |run| [ run.pull_request_number, run.source_pull_request_number ] }.compact.uniq
-      prs = pull_requests.values_at(*numbers).compact.select { |pr| pr.github_created_at.nil? || pr.github_created_at <= cutoff }
+      prs = pull_requests_for(runs)
+        .select { |pr| pr.github_created_at.nil? || pr.github_created_at <= cutoff }
       merged_prs = prs.select { |pr| pr.pr_review_phase == "merged" }
       merged_at = merged_prs.filter_map(&:closed_at).select { |date| date <= cutoff }.min
       completed = runs.select { |run| run.completed_at && run.completed_at <= cutoff }
-      timed = completed.select { |run| run.duration_seconds }
+      timed = completed.select(&:duration_seconds)
       metered = completed.select { |run| run.tokens_input && run.tokens_output }
       outcome = if merged_at
         "merged"
@@ -75,17 +76,35 @@ module AbTests
         .where(ab_test_assignments: { ab_test_id: test.id }).select(
           "agent_runs.id", "agent_runs.created_at", "agent_runs.completed_at", "agent_runs.status",
           "agent_runs.duration_seconds", "agent_runs.tokens_input", "agent_runs.tokens_output",
-          "agent_runs.pull_request_number", "agent_runs.source_pull_request_number",
+          "agent_runs.pull_request_number", "agent_runs.source_pull_request_number", "agent_runs.pull_request_url",
           "ab_test_assignments.ab_test_cohort_id"
         ).group_by(&:ab_test_cohort_id)
     end
 
     def pull_requests
       @pull_requests ||= begin
-        ids = runs_by_cohort.values.flatten.flat_map { |run| [ run.pull_request_number, run.source_pull_request_number ] }.compact.uniq
-        Issue.where(project_id: test.prompt.project_id, is_pull_request: true, github_number: ids)
-          .select(:id, :github_number, :pr_review_phase, :closed_at, :github_created_at, :github_state).index_by(&:github_number)
+        runs = runs_by_cohort.values.flatten
+        urls = runs.filter_map(&:pull_request_url).uniq
+        numbers = runs.flat_map { |run| [ run.pull_request_number, run.source_pull_request_number ] }.compact.uniq
+        prs = Issue.where(project_id: test.prompt.project_id, is_pull_request: true)
+          .where(github_html_url: urls).or(Issue.where(project_id: test.prompt.project_id, is_pull_request: true, github_number: numbers))
+          .select(:id, :github_number, :github_html_url, :pr_review_phase, :closed_at, :github_created_at, :github_state)
+        { urls: prs.index_by { |pr| pull_request_url(pr) }, numbers: prs.index_by(&:github_number) }
       end
+    end
+
+    def pull_requests_for(runs)
+      runs.flat_map do |run|
+        if run.pull_request_url.present?
+          pull_requests[:urls].values_at(run.pull_request_url)
+        else
+          pull_requests[:numbers].values_at(run.pull_request_number, run.source_pull_request_number)
+        end
+      end.compact.uniq
+    end
+
+    def pull_request_url(pr)
+      pr.github_html_url.presence || "#{test.prompt.project.github_url}/pull/#{pr.github_number}"
     end
 
     def mean(rows, key)
