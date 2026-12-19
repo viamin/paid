@@ -50,7 +50,7 @@ module Api
     def refresh_managed_credential!(credential)
       readiness = Runners::ManagedCredentialLifecycle.readiness(credential, runner_key: runner.runner_key)
       if runner.runner_key == "claude" && identity[:credential_id]
-        return readiness == :fresh && credential.updated_at.iso8601(6) == identity[:credential_generation]
+        return readiness == :fresh
       end
       return true if readiness == :fresh
       return false unless readiness == :refreshable

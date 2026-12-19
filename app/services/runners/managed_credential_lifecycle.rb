@@ -264,7 +264,8 @@ module Runners
           end
         end
       rescue AgentHarness::AuthenticationError, AgentHarness::Error, Error, ArgumentError,
-             JSON::ParserError, SystemCallError, ActiveRecord::StatementInvalid, RefreshClaudeCredential::Error => e
+             JSON::ParserError, SystemCallError, ActiveRecord::RecordNotFound, ActiveRecord::StatementInvalid,
+             Redis::BaseError, RedisClient::Error, RefreshClaudeCredential::Error => e
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.refresh_failed",
           runner_key: runner_key, credential_id: credential&.id, error_class: e.class.name)
         :refresh_failed

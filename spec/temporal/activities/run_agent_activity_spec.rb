@@ -1138,12 +1138,10 @@ RSpec.describe Activities::RunAgentActivity do
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
         expect(config["model"]).to eq("openrouter/moonshotai/kimi-k2-0905")
-        # Unattended runs inside the container sandbox approve every tool, so a
-        # write outside the working directory no longer stalls on an approval
-        # request the run cannot answer.
-        expect(config["permission"]).to eq("*" => "allow")
-        expect(config.dig("permission", "external_directory")).to be_nil
-        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq(config["permission"])
+        expect(config["permission"]).to eq(
+          "external_directory" => { "/home/agent/**" => "allow", "/tmp/**" => "allow" }
+        )
+        expect(env["OPENCODE_PERMISSION"]).to be_nil
       end
 
       it "preserves multi-line prompts when wrapping the harness runtime command" do

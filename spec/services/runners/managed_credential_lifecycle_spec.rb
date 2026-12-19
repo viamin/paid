@@ -366,6 +366,41 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(outcome).to eq(:not_needed)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    it "classifies a shared lease acquisition failure as refresh_failed" do
+      credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_expired.json").read,
+        expires_at: 1.minute.ago)
+      allow(managed_auth_redis).to receive(:set).and_raise(RedisClient::CannotConnectError)
+
+      expect(described_class.refresh_if_near_expiry!(credential, runner_key: "claude"))
+        .to eq(:refresh_failed)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    it "classifies a shared lease release failure as refresh_failed" do
+      credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_expired.json").read,
+        expires_at: 1.minute.ago)
+      allow(managed_auth_redis).to receive(:eval) do |script, **|
+        raise RedisClient::CannotConnectError if script == described_class::SharedManagedAuthLease::RELEASE_SCRIPT
+
+        1
+      end
+      allow(Runners::RefreshClaudeCredential).to receive(:call).and_return(true)
+
+      expect(described_class.refresh_if_near_expiry!(credential, runner_key: "claude"))
+        .to eq(:refresh_failed)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    it "classifies deletion during refresh as refresh_failed" do
+      credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_expired.json").read,
+        expires_at: 1.minute.ago)
+      allow(credential).to receive(:reload).and_raise(ActiveRecord::RecordNotFound)
+
+      expect(described_class.refresh_if_near_expiry!(credential, runner_key: "claude"))
+        .to eq(:refresh_failed)
+    end
+
     it "serializes OMP exchanges across different credentials" do
       first_credential = create_omp_credential(account: account, fixture: "claude_credentials_valid.json")
       second_credential = create_omp_credential(account: create(:account), fixture: "claude_credentials_expired.json")
