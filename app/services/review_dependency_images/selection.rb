@@ -27,7 +27,7 @@ module ReviewDependencyImages
         parent_inputs == manifest.fetch("inputs")
 
       selection.merge("selection_mode" => "local_snapshot")
-    rescue GithubClient::Error
+    rescue GithubClient::Error, Faraday::Error
       raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent"
     end
 

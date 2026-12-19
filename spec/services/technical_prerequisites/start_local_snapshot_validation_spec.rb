@@ -411,6 +411,17 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   end
 
   # @spec PARTIAL-CLOSEOUT-072
+  it "reports unavailable prepared inputs when the repository transport fails" do
+    FeatureFlags.enable!(:prepared_review_dependencies, project:)
+    image = prepared_image
+    allow(project.client).to receive(:file_content).and_raise(Faraday::ConnectionFailed, "upstream unavailable")
+
+    result = submit(prepared_image_id: image.id)
+
+    expect(result.message).to eq("Prepared dependency inputs are unavailable for the snapshot parent")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
   it "rejects a prepared image when the patch changes dependency inputs" do
     FeatureFlags.enable!(:prepared_review_dependencies, project:)
     image = prepared_image
