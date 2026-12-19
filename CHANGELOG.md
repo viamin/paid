@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.18.0](https://github.com/viamin/paid/compare/v1.17.0...v1.18.0) (2026-12-19)
+
+
+### Features
+
+* [pghero] Remove redundant outcome feedback history foreign-key index ([#6412](https://github.com/viamin/paid/issues/6412)) ([fbc322b](https://github.com/viamin/paid/commit/fbc322b8f88f5d9138e5db625ca6867b47c5208f))
+* [RDR-087] Qualify an independent Paid self-adoption executor and journal ([#6305](https://github.com/viamin/paid/issues/6305)) ([fc05467](https://github.com/viamin/paid/commit/fc054678ec113089147aaf84823bcee47155b6da))
+* **dev:** automatically adopt opted-in local worker snapshots ([#6358](https://github.com/viamin/paid/issues/6358)) ([96cd83f](https://github.com/viamin/paid/commit/96cd83f4c1899b82cab7d3bc842feef6fedc8856))
+* **integrations:** publish issues and PRs through project-scoped Paid tokens ([#6311](https://github.com/viamin/paid/issues/6311)) ([de60250](https://github.com/viamin/paid/commit/de60250cd3354a841aa6c3094f9746f63c5f60ee))
+* RDR-082 P02: Persist revision-bound outcome feedback and expose authorized actions ([#6271](https://github.com/viamin/paid/issues/6271)) ([8c7ac67](https://github.com/viamin/paid/commit/8c7ac675c4194dbdc9d9a74eb1f9bf3a3cd23d21))
+* **runtime:** add selected-only API runner host defaults ([#6324](https://github.com/viamin/paid/issues/6324)) ([6e89136](https://github.com/viamin/paid/commit/6e89136396ed586c052759a7436d74c1bdab14e8))
+* Scope hardware concurrency to the selected execution host ([#5962](https://github.com/viamin/paid/issues/5962)) ([9f39409](https://github.com/viamin/paid/commit/9f39409c1901a3b260ece57b7826e3cabdbc6615))
+* **ui:** show agent run execution environments ([#6316](https://github.com/viamin/paid/issues/6316)) ([47a8038](https://github.com/viamin/paid/commit/47a8038c4707794ec248c00a4d3f3b40c6ce5cf4))
+
+
+### Bug Fixes
+
+* **agents:** keep local validation focused and preserve prompt content ([#6327](https://github.com/viamin/paid/issues/6327)) ([e82eed2](https://github.com/viamin/paid/commit/e82eed2d278870ff4c15103d9c08a20b53d071a3))
+* **agents:** prevent unattended OpenCode permission stalls ([#6360](https://github.com/viamin/paid/issues/6360)) ([617ea64](https://github.com/viamin/paid/commit/617ea64049c2c931d0a704afce2c174068742a5d))
+* **auth:** make legacy Claude keep-warm safe and truthful ([#6386](https://github.com/viamin/paid/issues/6386)) ([9f5f023](https://github.com/viamin/paid/commit/9f5f023ec51e8f4e0d8f2f3ba67cea79177b82ff))
+* **autonomy:** make human reference evaluation optional ([#6406](https://github.com/viamin/paid/issues/6406)) ([a0f03c9](https://github.com/viamin/paid/commit/a0f03c919349ab00375122b2877c7fb3acc11f22))
+* **ci:** use matching public cache for required service images ([#6393](https://github.com/viamin/paid/issues/6393)) ([a983f05](https://github.com/viamin/paid/commit/a983f056b8df8326c0ae046a3b1e2c2a0afc2b5c))
+* **closeout:** diagnose exhausted source-closure assessments and recover preserved deliveries ([#6378](https://github.com/viamin/paid/issues/6378)) ([61e7291](https://github.com/viamin/paid/commit/61e729105776f393ddf367ac20f914e6ea784c5d))
+* **closeout:** preserve distinct native criteria during capacity recovery ([#6321](https://github.com/viamin/paid/issues/6321)) ([69f7434](https://github.com/viamin/paid/commit/69f7434166b6c971bfb8d5f4cf162b5f33f7f7be))
+* **closeout:** retain bounded source-assessment executor diagnostics ([#6403](https://github.com/viamin/paid/issues/6403)) ([b231644](https://github.com/viamin/paid/commit/b231644a50d6e435528ba9ed362259792277e711))
+* **dashboard:** reduce tile queries and redirect standalone tile visits ([#6303](https://github.com/viamin/paid/issues/6303)) ([15589e2](https://github.com/viamin/paid/commit/15589e2542579c53c0b7f355579d91c2d5b75c26))
+* **dev:** allow agent-length worker drain grace periods ([#6424](https://github.com/viamin/paid/issues/6424)) ([1e47daf](https://github.com/viamin/paid/commit/1e47dafb86effa5242765a39e2d700df3b256d28))
+* **devcontainer:** prune obsolete editor caches on startup ([#6333](https://github.com/viamin/paid/issues/6333)) ([99edec4](https://github.com/viamin/paid/commit/99edec42ba30ac47161e8b0099f4b53bb53ba6c9))
+* **labels:** clarify paused label description ([#6332](https://github.com/viamin/paid/issues/6332)) ([6e1b2ea](https://github.com/viamin/paid/commit/6e1b2eabd1e888346a311b9800b179e288550b9e)), refs [#6317](https://github.com/viamin/paid/issues/6317)
+* **llm:** diagnose standalone MiniMax acceptance text OOM at 1 GiB ([#6434](https://github.com/viamin/paid/issues/6434)) ([b470f2a](https://github.com/viamin/paid/commit/b470f2af38788c634ba63bac7bc332d4b8430311))
+* **prompts:** align verification capability claims with the provisioned runtime ([#6345](https://github.com/viamin/paid/issues/6345)) ([8b2d257](https://github.com/viamin/paid/commit/8b2d25741e28264784d83d8c09439806b98f694e))
+* **queue:** scope capacity policy to each execution host ([#6369](https://github.com/viamin/paid/issues/6369)) ([507ac15](https://github.com/viamin/paid/commit/507ac159be5f463980e4f3faed24c9947c7cbab6))
+* **recovery:** prevent manual issue runs from silently stranding outside auto-pick ([#6331](https://github.com/viamin/paid/issues/6331)) ([0540599](https://github.com/viamin/paid/commit/05405997c95cb43ec2b83c7c6e5a6480f40bd38d))
+* **recovery:** surface blocked source-closure runs with truthful status and actionable Inbox items ([#6385](https://github.com/viamin/paid/issues/6385)) ([7f7098f](https://github.com/viamin/paid/commit/7f7098fb3ff6c6eac0aab9d7b5149d6ce2b50e8f))
+* retain approved PgHero intent through scanner recurrence ([#6308](https://github.com/viamin/paid/issues/6308)) ([4343033](https://github.com/viamin/paid/commit/4343033303ced55f7f3acc825d418d65b78813ec))
+* **review:** recover limited reviews when current-head CI becomes usable ([#6389](https://github.com/viamin/paid/issues/6389)) ([37e52e9](https://github.com/viamin/paid/commit/37e52e9eecc87a1a8379945f40ba1a1cbed1d800))
+* **review:** repair conflicts while draft review environment is unavailable ([#6438](https://github.com/viamin/paid/issues/6438)) ([f90c03d](https://github.com/viamin/paid/commit/f90c03d1b49653431f125019fec303a2102a2247))
+* **runtime:** detect and recover a live GoodJob worker that stops dispatching queued work ([#6329](https://github.com/viamin/paid/issues/6329)) ([1cebbe8](https://github.com/viamin/paid/commit/1cebbe82bf65ed563a4b5ad75a832815bee3336a))
+* **runtime:** keep native dependency builds off bounded tmpfs ([#6314](https://github.com/viamin/paid/issues/6314)) ([1645c08](https://github.com/viamin/paid/commit/1645c08b1ba0337994ec6cdbb4ae04314d94749a))
+* **runtime:** persist API runner placement in account settings ([#6338](https://github.com/viamin/paid/issues/6338)) ([15a90f3](https://github.com/viamin/paid/commit/15a90f3b374a260effac1e7382a52503c0cf35ad))
+* **runtime:** preserve unpublished work across timeout cleanup ([#6415](https://github.com/viamin/paid/issues/6415)) ([9cffab4](https://github.com/viamin/paid/commit/9cffab453620401ff277d3e86bf585737a95d2e3))
+* **runtime:** restore assessment fallback and adopt OpenCode stdin ([#6387](https://github.com/viamin/paid/issues/6387)) ([59f7a2e](https://github.com/viamin/paid/commit/59f7a2e953943fb59739de13e5b1b5c307820bbc))
+* **storage:** clean workspace volumes on their owning daemon ([#6396](https://github.com/viamin/paid/issues/6396)) ([2139558](https://github.com/viamin/paid/commit/2139558174145eb75e52767c07b283c2b8c3a4ae))
+* **tdd:** consume completed approvals without blocking uncertain work ([#6383](https://github.com/viamin/paid/issues/6383)) ([cfe89c1](https://github.com/viamin/paid/commit/cfe89c19f26ad5027030b742b1f8aa6f2fdf019c))
+* **tdd:** preserve phase and runner on queued startup ([#6346](https://github.com/viamin/paid/issues/6346)) ([8e6cc88](https://github.com/viamin/paid/commit/8e6cc884f02efc578e6e26c311874444b30ec1d6))
+* **tdd:** reconcile verified review recovery and stop technical-stop no-op repair loops ([#6339](https://github.com/viamin/paid/issues/6339)) ([ff50dfb](https://github.com/viamin/paid/commit/ff50dfbc3d49e1def38f150e9a8b21a23899d729))
+* **verification:** collect receipts from agent workspaces ([#6352](https://github.com/viamin/paid/issues/6352)) ([ba8126f](https://github.com/viamin/paid/commit/ba8126facf8366b5785bad379acd900c684043e3))
+
 ## [1.17.0](https://github.com/viamin/paid/compare/v1.16.0...v1.17.0) (2026-12-11)
 
 
