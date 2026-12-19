@@ -70,6 +70,11 @@ deployment-aware wording for both reference forms. The renderer reads and change
 and scope wording, and leaves surrounding content byte-identical. A reference
 in prose or a fenced example cannot suppress a new declaration. Existing
 qualified bindings are not rewritten into local same-number dependencies.
+Multi-issue plans carry optional `dependency_milestones` keyed by declared task
+index through parsing and publication. Invalid milestones or undeclared indices
+are rejected; an absent mapping retains conservative acceptance and its existing
+plan identity. Retrying a plan with different milestone choices changes its
+fingerprint instead of reusing the previous publication receipt.
 Authoritative parsing resolves those declarations through the same issue-target
 repository identity. If multiple Paid projects read the same repository, the
 qualified declaration keeps an existing tracked edge bound to its project
