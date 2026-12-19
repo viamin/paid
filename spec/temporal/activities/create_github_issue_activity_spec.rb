@@ -823,7 +823,7 @@ RSpec.describe Activities::CreateGithubIssueActivity do
 
         expect(github_client).to receive(:create_issue).with(
           project.full_name,
-          hash_including(body: a_string_matching(/Blocked by viamin\/agent-harness#5/))
+          hash_including(body: a_string_matching(/Acceptance of viamin\/agent-harness#5/))
         ).and_return(issue_response)
 
         activity.execute(agent_run_id: agent_run.id, upstream_issue: upstream_ref)

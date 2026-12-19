@@ -117,7 +117,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
 
     expect(result).to include("status" => "pending_sync")
     expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number,
-      body: bounded_dependency_fixture("## Child Issues\n- #999 — Depends on ##{target.github_number} sequencing note\n\n## Dependencies\n"))
+      body: bounded_dependency_fixture("## Child Issues\n- #999 — Depends on ##{target.github_number} sequencing note\n\n## Dependencies\n", empty: true))
   end
 
   # @spec AUTO-PICK-QUEUE-019
@@ -190,7 +190,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
   end
 
   # @spec AUTO-PICK-QUEUE-019
-  it "preserves prose around an inline declaration by leaving it for an operator" do
+  it "does not treat an unbounded inline reference as a removable declaration" do
     _user, cycle, run = cycle_run
     target = Issue.find(cycle.effective_edges.first.to_id)
     body = "Depends on ##{target.github_number} because its API must land first\n"
@@ -199,7 +199,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
 
-    expect(result).to include("status" => "needs_operator_action", "reason" => "live_declaration_not_removable")
+    expect(result).to include("status" => "needs_operator_action", "reason" => "live_declaration_missing")
     expect(client).not_to have_received(:update_issue)
   end
 
@@ -214,12 +214,12 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
       user: GithubClient::CommentAuthor.new(login: "viamin")
     )
     client = instance_double(GithubClient,
-      issue: { body: bounded_dependency_fixture("Depends on ##{target.github_number} because its API must land first\n") }, issue_comments: [ comment ])
+      issue: { body: ProjectConventions::IssueDependencies.block(lines: [ "Acceptance of ##{target.github_number} because its API must land first" ]) }, issue_comments: [ comment ])
     allow(client).to receive(:update_comment)
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
 
-    expect(result).to include("status" => "needs_operator_action", "reason" => "live_declaration_not_removable")
+    expect(result).to include("status" => "needs_operator_action", "reason" => "dependency_declaration_invalid")
     expect(client).not_to have_received(:update_comment)
   end
 
@@ -259,7 +259,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
 
     expect(result).to include("status" => "pending_sync", "changed_edge_ids" => [ edge.id ])
     expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number,
-      body: bounded_dependency_fixture("Human note.\n\n## Dependencies\n"))
+      body: bounded_dependency_fixture("Human note.\n\n## Dependencies\n", empty: true))
   end
 
   # @spec AUTO-PICK-QUEUE-019

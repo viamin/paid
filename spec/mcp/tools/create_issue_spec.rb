@@ -151,7 +151,7 @@ RSpec.describe Tools::CreateIssue do
         label_struct = Struct.new(:name)
         Struct.new(:id, :number, :html_url, :title, :body, :user, :state, :labels, :created_at, :updated_at).new(
           12_345, 42, "https://github.com/owner/repo/issues/42",
-          "Test issue", "Depends on viamin/foo#42",
+          "Test issue", bounded_dependency_fixture("Depends on viamin/foo#42"),
           user_struct, "open",
           [ label_struct.new("bug") ],
           Time.current, Time.current
@@ -167,7 +167,7 @@ RSpec.describe Tools::CreateIssue do
         result = tool.call(
           project_id: project.id,
           title: "Test issue",
-          body: "Depends on viamin/foo#42",
+          body: bounded_dependency_fixture("Depends on viamin/foo#42"),
           confirmed: true
         )
 
@@ -175,7 +175,7 @@ RSpec.describe Tools::CreateIssue do
 
         local = Issue.find_by(github_issue_id: 12_345, project:)
         expect(local).to be_present
-        expect(local.body).to include("Depends on viamin/foo#42")
+        expect(local.body).to include(bounded_dependency_fixture("Depends on viamin/foo#42"))
         expect(local.issue_dependencies.count).to eq(1)
         dep = local.issue_dependencies.first
         expect(dep).to be_external
