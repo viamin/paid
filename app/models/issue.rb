@@ -795,7 +795,8 @@ class Issue < ApplicationRecord
       .pluck(:parent_issue_id)
       .to_set
 
-    blocked_ids = blocked_by_local | blocked_by_deployment_pending | blocked_by_external | blocked_by_open_subissues
+    blocked_by_declaration_error = issues.filter_map { |issue| issue.id unless issue.dependency_declaration_error.nil? }.to_set
+    blocked_ids = blocked_by_local | blocked_by_deployment_pending | blocked_by_external | blocked_by_open_subissues | blocked_by_declaration_error
 
     active_run_ids = AgentRun
       .where(issue_id: issue_ids, status: AgentRun::UNFINISHED_STATUSES)
