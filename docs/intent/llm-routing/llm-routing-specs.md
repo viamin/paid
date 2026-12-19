@@ -151,3 +151,18 @@
   `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`.
   *Code:* `ProcessRunQueueJob`, `Containers::BackendScheduler`,
   `Llm::AnalyzePartialCloseout`, `Activities::RunAcceptanceAuditActivity`.
+
+- [x] **LLM-ROUTING-016** — When a standalone text child fails, Paid SHALL
+  retain only bounded, secret-free evidence sufficient to distinguish the
+  wrapper's pre-child cgroup baseline, sampled anonymous, file-cache and
+  shared-memory usage during child execution, and command, preparation and
+  stdin byte counts. These observations SHALL remain distinct from the cgroup
+  total peak and SHALL NOT be represented as process attribution or provider
+  output. The existing memory, CPU, PID, input, output and deadline limits,
+  routing, fallback and retry policy SHALL remain unchanged. The request trace
+  and persisted acceptance receipt SHALL allowlist the observations end to end.
+  *Code:* `Containers::StandaloneTextExecutor`, `Llm::Request`,
+  `PartialCloseouts::AcceptanceAuditFailure`.
+  *Tests:* `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/services/llm/request_spec.rb`,
+  `spec/services/partial_closeouts/acceptance_audit_failure_spec.rb`.
