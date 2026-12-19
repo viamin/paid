@@ -1,22 +1,35 @@
 # EARS Specs: Container Runtime
 
-- [x] **CONTAINER-RUNTIME-089** — When `API_RUNNER_CONTAINER_HOST` names a
-  configured backend, queued runs using an API-key-authenticated runner SHALL
+- [x] **CONTAINER-RUNTIME-089** — When an account API-runner host preference or
+  the legacy `API_RUNNER_CONTAINER_HOST` default names a configured backend,
+  queued runs using an API-key-authenticated runner SHALL
   default to that backend after runner binding and before host admission.
   Subscription and unconfigured defaults SHALL remain unchanged. Explicit and
   stored preferred hosts SHALL take precedence. Invalid configuration SHALL
   fail clearly; normal compatibility, execution controls, capacity and quotas
   SHALL remain enforced, and existing running ownership SHALL NOT change.
-  Runs using the API default SHALL snapshot selected-runner-only execution and
-  disable host fallback; explicit or stored preferred selections SHALL retain
+  Runs using the API default SHALL snapshot selected-runner-only execution,
+  preserve that admitted runner through automatic workflow startup and resume,
+  and disable host fallback; explicit or stored preferred selections SHALL retain
   their existing runner policy and preflight rerouting, and the lightweight
   goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
   Existing container ownership SHALL remain pinned.
-  *Code:* `Containers::HostRegistry`, `Containers::BackendScheduler`,
-  `ProcessRunQueueJob`.
+  Account owners and administrators SHALL manage the API preference through
+  account Docker-host placement settings. It SHALL persist in the database,
+  reference an enabled host belonging to that account, take precedence over
+  the deployment default, and apply to subsequent dispatch without requiring
+  an environment reload. Other runner preferences SHALL remain unchanged.
+  *Code:* `TenantSetting`, `Containers::HostRegistry`,
+  `Containers::ApiRunnerHost`, `Containers::BackendScheduler`,
+  `ProcessRunQueueJob`, `Activities::CreateAgentRunActivity`.
   *Tests:* `spec/services/containers/host_registry_spec.rb`,
+  `spec/services/containers/api_runner_host_spec.rb`,
   `spec/services/containers/backend_scheduler_spec.rb`,
-  `spec/jobs/process_run_queue_job_spec.rb`.
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/models/tenant_setting_spec.rb`,
+  `spec/requests/account_docker_host_preferences_spec.rb`,
+  `spec/requests/tenant_configurations_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`.
 
 > Testable claims for the shipped container execution, routing, service, and
 > capacity model.
