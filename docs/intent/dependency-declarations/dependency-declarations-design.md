@@ -35,6 +35,11 @@ A missing block declares nothing new. Synchronization refuses to discard
 persisted prerequisites from an item whose body has not been backfilled; it
 reports the missing migration rather than falling back to prose parsing.
 Malformed, nested, duplicate or unmatched bounds fail before any edge mutation.
+A parse error is retained as an issue technical gate, excluding the issue from
+readiness, automatic selection and dequeue until a complete successful parse
+clears it. It is visible on the issue row, uses no human-intervention label,
+and cannot be cleared by a stale source revision. Marker-like misspellings
+are errors rather than silent declarations of no dependencies.
 An explicit empty block declares an empty set. Trusted comment blocks apply in
 chronological order: additions retain deployment requirements, removals win
 within a comment, later directives may re-add an edge, and an explicit empty

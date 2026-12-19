@@ -100,6 +100,8 @@ module Issues
       @adjacency = adjacency
       @comments = comments || []
       @body = body || issue&.body
+      @source_body = issue&.body
+      @source_updated_at = issue.github_updated_at if issue.respond_to?(:github_updated_at)
       @reconcile = reconcile
       @legacy = legacy
     end
@@ -135,10 +137,31 @@ module Issues
     def call
       raise ArgumentError, "issue is required" if issue.nil?
 
-      IssueDependency.transaction { synchronize_dependencies }
+      IssueDependency.transaction do
+        changed = synchronize_dependencies
+        record_declaration_error(nil) unless @legacy
+        changed
+      end
+    rescue DependencyBlock::Invalid => error
+      record_declaration_error(error.message.truncate(500)) unless @legacy
+      raise
     end
 
     private
+
+    # Errors are a technical gate, independent of labels and human holds.
+    # A stale parser may not change the status of a newer source revision.
+    def record_declaration_error(message) # @spec DEPENDENCY-DECLARATIONS-014
+      return if message.nil? && issue.dependency_declaration_error.nil?
+
+      changed = Issue.where(id: issue.id, body: @source_body, github_updated_at: @source_updated_at)
+        .where("dependency_declaration_error IS DISTINCT FROM ?", message)
+        .update_all(dependency_declaration_error: message, updated_at: Time.current)
+      return unless changed.positive?
+
+      issue.reload
+      Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::LISTS_SCOPE)
+    end
 
     def synchronize_dependencies
       local_deps, cross_deps, provenance = resolve_dependencies
