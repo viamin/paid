@@ -197,7 +197,12 @@ on the current instance, so host-auth reprovisioning can acquire its normal row
 lock. Unrelated pending changes remain dirty, and a concurrent replacement's
 persisted references remain untouched. An auth-provenance write on an instance
 that lost cleanup ownership must be refused, preserving the replacement's
-references and authentication snapshot.
+references and authentication snapshot. The write binds to the environment
+ownership the instance last observed, so the refusal also holds once the
+replacement's own cleanup clears its persisted reference while deliberately
+retaining its snapshot; the acknowledged clear left by the instance's own
+successful compare-and-set keeps the reprovision that follows it eligible to
+record fresh provenance.
 
 ### Remote setup probes
 
