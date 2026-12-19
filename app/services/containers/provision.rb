@@ -286,6 +286,7 @@ module Containers
         options.delete(:network)
       end
       @agent_run = agent_run
+      @codex_host_auth_snapshot = agent_run&.external_metadata&.dig("codex_host_auth_snapshot")&.deep_dup
       @project = project || agent_run&.project
       @worktree_path = worktree_path
       @pool_entry = pool_entry
@@ -4576,10 +4577,14 @@ module Containers
 
       agent_run.with_lock do
         return if agent_run.container_id.present? && agent_run.container_id != container.id
+        return if agent_run.container_id.blank? &&
+          agent_run.external_metadata["codex_host_auth_snapshot"] != @codex_host_auth_snapshot
 
+        snapshot = { "container_id" => container.id, "digest" => digest }
         agent_run.update!(external_metadata: agent_run.external_metadata.merge(
-          "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
+          "codex_host_auth_snapshot" => snapshot
         ))
+        @codex_host_auth_snapshot = snapshot
       end
     end
 
