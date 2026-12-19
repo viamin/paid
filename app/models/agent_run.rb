@@ -3454,6 +3454,7 @@ class AgentRun < ApplicationRecord
     target_runner_handle = runner_handle.presence
     rehydrate_runner_handle_for_cleanup(target_runner_handle)
     target_container_host = workspace_volume_host
+    persist_cleanup_state = persist && (container_id.blank? || container_id == target_container_id)
 
     # Safety net for a worker killed mid-provision: the workspace volume
     # may exist with no container_id to drive a normal cleanup. Run before
@@ -3462,16 +3463,20 @@ class AgentRun < ApplicationRecord
 
     return if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
-    pool_cleanup = Containers::PoolManager.cleanup_claimed_container(agent_run: self, force: force)
+    pool_cleanup = Containers::PoolManager.cleanup_claimed_container(
+      agent_run: self,
+      force: force,
+      container_id: target_container_id
+    )
     return false if pool_cleanup.in?(%i[retained superseded])
 
-    ExecutionResource.schedule_cleanup_for!(agent_run: self) if persist
+    ExecutionResource.schedule_cleanup_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
 
     if pool_cleanup
       @container_service = nil
       @current_handle = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
-      ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+      ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
       record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
       return
     end
@@ -3500,7 +3505,7 @@ class AgentRun < ApplicationRecord
       return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
     end
 
-    ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+    ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
     true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
