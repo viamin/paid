@@ -702,7 +702,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     # @spec CONTAINER-RUNTIME-089
-    it "keeps API-default work on its selected runner when preflight fails" do
+    it "reroutes unclaimed API-default work when its tentative runner fails preflight" do
       project = create(:project)
       user = project.created_by
       subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
@@ -716,8 +716,53 @@ RSpec.describe ProcessRunQueueJob do
 
       described_class.new.perform
 
-      expect(run.reload.runner_id).to eq(runner.id)
-      expect(run).to be_selected_runner_only
+      expect(run.reload.runner_id).to eq(subscription.id)
+      expect(run).not_to be_selected_runner_only
+      expect(run.external_metadata["planned_container_host"]).to eq("local")
+      expect(run.container_host_selection).not_to have_key("preferred_host")
+      expect(run.temporal_workflow_id).to be_present
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "preserves the admitted API pair when account placement changes after the claim" do
+      project = create(:project)
+      user = project.created_by
+      runner = create(:runner, :api_key, user:, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user:, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      run = create(:agent_run, :queued, project:, runner:)
+      create(:docker_host, account: project.account, identifier: "aws-runner-1")
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      allow(AgentRun).to receive(:claim_next_queued_run).and_wrap_original do |original, **args|
+        claimed = original.call(**args)
+        project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "aws-runner-1")
+        claimed
+      end
+
+      described_class.new.perform
+
+      expect(run.reload).to be_selected_runner_only
+      expect(run.container_host_selection).to include("preferred_host" => "elguapo", "fallback" => "disabled")
+      expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      expect(run.temporal_workflow_id).to be_present
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "does not persist a strict runner or derived host when API admission is deferred" do
+      project = create(:project)
+      user = project.created_by
+      runner = create(:runner, :api_key, user:, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user:, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      run = create(:agent_run, :queued, project:, runner:)
+      stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
+      allow(Capacity::RunAdmission).to receive(:preview).and_return(
+        backing_storage_reserve_denied_admission(available_at: 1.minute.from_now))
+
+      described_class.new.perform
+
+      expect(run.reload).not_to be_selected_runner_only
+      expect(run.container_host_selection).not_to have_key("preferred_host")
       expect(run.temporal_workflow_id).to be_nil
     end
 
