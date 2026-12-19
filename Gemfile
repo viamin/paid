@@ -97,8 +97,10 @@ gem "aws-sdk-s3", require: false
 # classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex/OpenCode
 # stdin transport (#600/#608) without CLI pin changes.
 # OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
-gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "4cd258ce647ea110f274a03a1c7198fab4bbd30b"
+# Native Claude token request correction atop the current OpenCode runtime:
+# viamin/agent-harness#630.
+gem "agent-harness", "0.46.9", git: "https://github.com/viamin/agent-harness.git",
+  ref: "5649b5ed27dd54ec2f9858203f58bf8aa1cda2aa"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
