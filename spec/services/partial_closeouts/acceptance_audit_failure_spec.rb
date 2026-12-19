@@ -18,7 +18,10 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
             "outcome" => "timeout", "elapsed_ms" => 12, "allocated_ms" => 60_000, "phase" => "unknown",
             "phase_elapsed_ms" => { "setup" => 3, "provider" => 9, "private" => "nope" },
             "process_exit_code" => 137, "termination_signal" => 9, "oom_killed" => true,
-            "memory_peak_bytes" => 123, "memory_limit_bytes" => 456, "diagnostic_status" => "collected",
+            "memory_peak_bytes" => 123, "memory_limit_bytes" => 456, "memory_baseline_bytes" => 12,
+            "memory_observed_peak_anon_bytes" => 34, "memory_observed_peak_file_bytes" => 56,
+            "memory_observed_peak_shmem_bytes" => 78, "command_bytes" => 90, "preparation_bytes" => 12,
+            "stdin_bytes" => 34, "diagnostic_status" => "collected",
             "secret" => "nope" } ]
         }
       }
@@ -54,7 +57,7 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
     )
   end
 
-  # @spec LLM-ROUTING-012 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-073
+  # @spec LLM-ROUTING-012 LLM-ROUTING-016 PARTIAL-CLOSEOUT-059 PARTIAL-CLOSEOUT-073
   it "projects bounded phase and executor diagnostics without provider output" do
     run.update!(reconciliation: executor_reconciliation)
 
@@ -66,7 +69,10 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
       "outcome" => "timeout", "elapsed_ms" => "12", "allocated_ms" => "60000", "phase" => "unknown",
       "phase_elapsed_ms" => { "setup" => "3", "provider" => "9" }, "process_exit_code" => "137",
       "termination_signal" => "9", "oom_killed" => "true", "memory_peak_bytes" => "123",
-      "memory_limit_bytes" => "456", "diagnostic_status" => "collected"
+      "memory_limit_bytes" => "456", "memory_baseline_bytes" => "12",
+      "memory_observed_peak_anon_bytes" => "34", "memory_observed_peak_file_bytes" => "56",
+      "memory_observed_peak_shmem_bytes" => "78", "command_bytes" => "90", "preparation_bytes" => "12",
+      "stdin_bytes" => "34", "diagnostic_status" => "collected"
     )
   end
 
