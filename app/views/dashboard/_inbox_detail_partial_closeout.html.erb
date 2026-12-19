@@ -398,6 +398,9 @@
             what the run should do with the evidence.
           </p>
           <p class="text-xs text-amber-800">Evidence is submitted for validation; it does not dismiss this blocker, attest acceptance, or retry work.</p>
+          <%# @spec PARTIAL-CLOSEOUT-072 %>
+          <% owner_may_withdraw = entry.project.effective_owner&.id == current_user.id && policy(entry.project).update? %>
+          <% intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue) %>
           <% if policy(entry.project).run_agent? %>
             <% PartialCloseouts::PrerequisiteOccurrences.for(human_prerequisite).each do |prerequisite| %>
               <% identity = prerequisite.fetch("identity") %>
@@ -421,6 +424,24 @@
                   <p>Submitted by user #<%= submission["actor_id"] %> at <%= submission["submitted_at"] %> — <%= submission["outcome"] %></p>
                   <p><%= submission["reason"] %></p>
                 </div>
+              <% end %>
+              <% if owner_may_withdraw %>
+                <%= form_with url: project_closeout_requirement_withdrawals_path(entry.project), class: "space-y-2" do |form| %>
+                  <%= hidden_field_tag :notification_id, human_prerequisite.id, id: "withdrawal_notification_id_#{identity}" %>
+                  <%= hidden_field_tag :prerequisite_identity, identity, id: "withdrawal_prerequisite_identity_#{identity}" %>
+                  <%= hidden_field_tag :expected_intent_revision, intent_revision, id: "withdrawal_intent_revision_#{identity}" %>
+                  <%= hidden_field_tag :inbox_entry_id, entry.id, id: "withdrawal_inbox_entry_id_#{identity}" %>
+                  <%= form.label :reason, "Withdraw this requirement", for: "withdrawal_reason_#{identity}", class: "text-xs font-medium text-amber-900" %>
+                  <%= form.text_area :reason, id: "withdrawal_reason_#{identity}", required: true, rows: 2,
+                        placeholder: "Why this requirement no longer applies",
+                        class: "block w-full rounded border-gray-300 text-sm" %>
+                  <p class="text-xs text-amber-800">
+                    An owner decision that removes this requirement. It does not attest missing evidence, accept
+                    the issue, or close it on GitHub; scheduling admission is rechecked when the last requirement
+                    is withdrawn.
+                  </p>
+                  <%= form.submit "Withdraw requirement", class: "rounded bg-amber-700 px-3 py-2 text-sm font-semibold text-white" %>
+                <% end %>
               <% end %>
             <% end %>
           <% end %>

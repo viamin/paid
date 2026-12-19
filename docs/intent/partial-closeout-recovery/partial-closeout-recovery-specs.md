@@ -1776,3 +1776,30 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   tenant isolation, and every existing admission exclusion.
   *Code:* `app/models/issue.rb`, `app/services/issues/stalled_closeouts.rb`.
   *Test:* `spec/services/issues/stalled_closeouts_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When an authenticated owner explicitly
+  withdraws a prerequisite from current intent and that decision resolves the
+  prerequisite notification with `owner_requirement_withdrawn`, Paid SHALL
+  release that notification's admission hold and recheck normal issue
+  eligibility. It SHALL preserve historical evidence, unrelated holds and
+  existing budgets, and SHALL NOT infer acceptance or closure from withdrawal.
+  Generic notification resolution and dismissal SHALL remain insufficient.
+  Withdrawal SHALL require current owner authority, a reason, the current
+  intent revision and the named occurrence under lock, and SHALL atomically
+  retain its audit record. Mixed notifications SHALL retain unrelated
+  occurrences. A bare release marker SHALL be rejected. A valid withdrawal
+  after generic resolution SHALL recheck admission. Paid SHALL deliver the
+  withdrawal through an owner-authorized project-scoped action reachable from
+  the partial-closeout Inbox detail, which SHALL show the per-occurrence
+  withdrawal control only to the project's effective owner with project
+  update authority and SHALL return argument failures to the originating
+  entry.
+  *Tests:* `spec/models/notification_spec.rb`,
+  `spec/services/partial_closeouts/withdraw_requirement_spec.rb`,
+  `spec/requests/projects/closeout_requirement_withdrawals_spec.rb`,
+  `spec/requests/inbox_spec.rb`.
+  *Code:* `app/services/partial_closeouts/withdraw_requirement.rb`,
+  `app/models/notification.rb`,
+  `app/controllers/projects/closeout_requirement_withdrawals_controller.rb`,
+  `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
+  `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.
