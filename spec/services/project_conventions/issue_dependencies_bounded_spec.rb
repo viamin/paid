@@ -118,4 +118,13 @@ RSpec.describe ProjectConventions::IssueDependencies, :no_db do
       described_class.append_dependency_lines(project:, github_numbers: [ 41 ], body: "```ruby\nexample", resolved:)
     end.to raise_error(Issues::DependencyBlock::Invalid, /code fence/)
   end
+
+  # @spec DEPENDENCY-DECLARATIONS-016
+  it "can update an existing authoritative block before an unfinished fenced note" do
+    body = bounded("- Implementation of #41") + "\n```ruby\nunfinished"
+    result = described_class.append_dependency_lines(project:, github_numbers: [ 42 ], body:, resolved:)
+
+    expect(result).to end_with("\n```ruby\nunfinished")
+    expect(Issues::ParseDependencies.extract(body: result)).to eq([ { 41 => false, 42 => false }, {} ])
+  end
 end

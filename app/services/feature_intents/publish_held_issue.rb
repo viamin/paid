@@ -125,14 +125,16 @@ module FeatureIntents
       [ Issues::UpsertFromGithub.call(project:, github_issue: remote), true ]
     end
 
-    def create_remote_issue
+    def create_remote_issue # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+      publication_body = composed_body
+      Issues::DependencyBlock.call(publication_body)
       receipt = reserve_publication!
       return reconcile_receipted_issue if receipt.remote_issue_number
 
       remote = client.create_issue(
         project.full_name,
         title: title.truncate(255),
-        body: composed_body,
+        body: publication_body,
         labels: planning_hold_required? ? [ PLANNING_LABEL ] : []
       )
       verify_read_back(remote)

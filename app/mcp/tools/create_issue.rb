@@ -47,6 +47,7 @@ module Tools
       project = project_for(project_id)
       client = require_github_client!(project)
       repo = project.full_name
+      Issues::DependencyBlock.call(body) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
 
       validate_labels!(client, repo, labels) if labels.any?
 

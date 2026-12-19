@@ -147,3 +147,8 @@ legacy migration preview retains prior heading and contextual-attribution rules
 only to compare effective graphs during a reviewed conversion. Writers use one
 shared renderer for additions and selected removals, preserve scope and other
 references, and leave surrounding content unchanged.
+
+Description publication validates every input body before the first remote write.
+A multi-issue plan validates all task bodies and milestone maps before creating
+any task. Appending declarations is refused when an unclosed Markdown code fence
+would hide the generated block; ordinary fenced examples remain non-authoritative.

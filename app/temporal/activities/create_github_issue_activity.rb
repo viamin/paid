@@ -67,6 +67,7 @@ module Activities
         body = append_dependency_text(body, upstream_issue, project: project, resolved: resolved_dependencies) if upstream_issue
         body = append_blocked_by_text(body, agent_run, project: project, resolved: resolved_dependencies) if agent_run.blocked_by_issue_ids.present?
 
+        Issues::DependencyBlock.call(body) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
         issue_labels = project.auto_add_labels_enabled? ? [ project.generated_label_name ] : []
         priority_label = priority_label_for(agent_run)
         issue_labels << priority_label if priority_label.present?

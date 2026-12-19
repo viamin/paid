@@ -63,9 +63,9 @@ module ProjectConventions
     end
 
     def append_lines(project:, lines:, body:, resolved: nil)
+      existing = Issues::DependencyBlock.call(body, for_append: lines.any?)
       return body if lines.empty?
 
-      existing = Issues::DependencyBlock.call(body)
       requirements = Issues::ParseDependencies.extract_requirements(body:)
       additions = Issues::DependencyBlock.call(block(lines:)).entries
       additions.each do |entry|

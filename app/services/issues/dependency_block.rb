@@ -15,12 +15,13 @@ module Issues
 
     class Invalid < ArgumentError; end
 
-    def self.call(text) # @spec DEPENDENCY-DECLARATIONS-014
-      new(text).call
+    def self.call(text, for_append: false) # @spec DEPENDENCY-DECLARATIONS-014
+      new(text, for_append:).call
     end
 
-    def initialize(text)
+    def initialize(text, for_append: false)
       @text = text.to_s
+      @for_append = for_append
       raise Invalid, "Dependency text must be valid UTF-8" unless @text.valid_encoding?
     end
 
@@ -75,6 +76,9 @@ module Issues
         end
       end
       raise Invalid, "Dependency block has no end marker" if inside
+      if @for_append && fence && content.nil?
+        raise Invalid, "Close the Markdown code fence before adding dependency declarations"
+      end
 
       content
     end

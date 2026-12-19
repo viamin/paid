@@ -130,7 +130,7 @@ module Activities
       )
     end
 
-    def validate_tasks!(tasks)
+    def validate_tasks!(tasks) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
       raise Temporalio::Error::ApplicationError.new(
         "tasks must be a non-empty Array", type: "InvalidInput", non_retryable: true
       ) unless tasks.is_a?(Array) && tasks.any?
@@ -143,6 +143,9 @@ module Activities
         raise Temporalio::Error::ApplicationError.new(
           "tasks[#{i}] must have a non-blank title", type: "InvalidInput", non_retryable: true
         ) if task[:title].to_s.blank?
+
+        Issues::DependencyBlock.call(task[:body].to_s.truncate(50_000), for_append: Array(task[:dependencies]).any?)
+        ProjectConventions::IssueDependencies.task_milestones(task:)
       end
 
       tasks
