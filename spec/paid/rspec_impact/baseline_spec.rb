@@ -1017,7 +1017,7 @@ seed(DEFAULTS)
           self.seed(DEFAULTS)
         end
       RUBY
-      "explicit-receiver method called implicitly" => <<~RUBY
+      "explicit-receiver method called implicitly" => <<~RUBY,
         class Foo
           DEFAULTS = {}
 
@@ -1027,6 +1027,41 @@ seed(DEFAULTS)
 
           seed(DEFAULTS)
         end
+      RUBY
+      "qualified call inside its class" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+
+          Foo.seed(DEFAULTS)
+        end
+      RUBY
+      "qualified call after its class" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+        end
+
+        Foo.seed(Foo::DEFAULTS)
+      RUBY
+      "singleton class and qualified call" => <<~RUBY
+        class Foo
+          DEFAULTS = {}
+        end
+
+        class << Foo
+          def seed(value)
+            value[:retries] = 1
+          end
+        end
+
+        Foo.seed(Foo::DEFAULTS)
       RUBY
     }.each do |description, source|
       # @spec TEST-SUITE-035
