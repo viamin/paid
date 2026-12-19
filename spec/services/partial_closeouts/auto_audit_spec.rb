@@ -61,6 +61,26 @@ RSpec.describe PartialCloseouts::AutoAudit do
     expect(described_class::MAX_ATTEMPTS).to eq(3)
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "shares one recorded-scope lookup across a current automatic sweep" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory,
+        "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }, "gaps" => []
+      }) })
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+    result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      described_class.call(issue:)
+    end
+
+    expect(result.code).to eq(:assessment_current)
+    expect(queries.grep(/jsonb_path_query_array/).size).to eq(1)
+  end
+
   # @spec PARTIAL-CLOSEOUT-037
   it "queues one automatic report-only audit after merge and never repeats it for the same evidence" do
     first = described_class.call(issue:)

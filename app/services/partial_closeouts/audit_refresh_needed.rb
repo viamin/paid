@@ -6,7 +6,7 @@ module PartialCloseouts
   # rewriting its captured authority or closing from the obsolete request.
   # @spec STAGED-CLOSEOUT-ADOPTION-015
   class AuditRefreshNeeded
-    def self.call(issue:, assessment: Assessment.call(issue), recovery: nil, continuing_recovery: false)
+    def self.call(issue:, assessment: Assessment.call(issue), recovery: nil, continuing_recovery: false, recorded_scope: nil)
       return true if assessment.stale?
 
       recovery ||= RecoveredAuditInput.call(issue:, assessment:, continuing_recovery:)
@@ -18,11 +18,13 @@ module PartialCloseouts
       # without any inventory keeps the refusal below.
       return true if Assessment.provenance_mismatch?(assessment.assessment)
       return true if Assessment.current_inventory?(assessment.assessment) &&
-        !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment)
+        !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment, recorded_scope:)
       return true if binding_repair?(issue:, assessment:)
       return true if recovery.recovered?
       return false unless assessment.closeout_state == "accepted_awaiting_github_closure"
-      return false unless SourceClosureDisposition.call(issue:, assessment: assessment.assessment)["disposition"] == SourceClosureDisposition::CLOSE
+      return false unless SourceClosureDisposition.call(
+        issue:, assessment: assessment.assessment, recorded_scope:
+      )["disposition"] == SourceClosureDisposition::CLOSE
 
       signature = Issues::AutoResolveCloseout.authority_signature(issue)
       return false if signature.blank?

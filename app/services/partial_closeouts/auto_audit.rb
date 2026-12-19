@@ -30,14 +30,15 @@ module PartialCloseouts
         return result(:issue_closed) unless issue.github_state == "open"
         status = Issues::CloseoutStatus.call(issue, acceptance_audit: true)
         return result(:not_stalled) unless stalled_or_refreshable?(status)
+        recorded_scope = Assessment.recorded_scope_for(issue)
         assessment = Assessment.call(
-          issue, evidence: status.evidence, technical_evidence: status.technical_evidence
+          issue, evidence: status.evidence, technical_evidence: status.technical_evidence, recorded_scope:
         )
         recovery = RecoveredAuditInput.call(issue:, assessment:)
-        return result(:assessment_current) unless AuditRefreshNeeded.call(issue:, assessment:, recovery:)
+        return result(:assessment_current) unless AuditRefreshNeeded.call(issue:, assessment:, recovery:, recorded_scope:)
         return result(:blocked) if status.blockers.any? { |blocker| blocker.code != :human_prerequisite_notification }
 
-        decision = retry_decision(assessment.current_source_revision, recovery)
+        decision = retry_decision(assessment.current_source_revision, recovery, recorded_scope)
         return result(decision) if decision.is_a?(Symbol)
         return claim_retry(decision) if decision
 
@@ -107,11 +108,11 @@ module PartialCloseouts
     # through the shared mechanism, or nil for a fresh request under the
     # current approved intent.
     # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070 PARTIAL-CLOSEOUT-071
-    def retry_decision(source_revision, recovery = nil)
+    def retry_decision(source_revision, recovery = nil, recorded_scope = nil)
       requests = acceptance_audit_requests(source_revision)
       intent_runs = audit_runs(requests, intent_revision: Assessment.intent_revision_for(issue))
-      current_assessment = Assessment.call(issue)
-      refresh_snapshot = current_assessment.assessment if refreshable_assessment?(current_assessment)
+      current_assessment = Assessment.call(issue, recorded_scope:)
+      refresh_snapshot = current_assessment.assessment if refreshable_assessment?(current_assessment, recorded_scope)
       recovered = recovery&.recovered? || false
       repeatable = intent_runs.all? do |run|
         retryable_failure?(run) || refreshable_completion?(run, refresh_snapshot) || deferred_attempt?(run)
@@ -169,11 +170,11 @@ module PartialCloseouts
       snapshot.present? && run.status == "completed" && run.reconciliation["assessment"] == snapshot
     end
 
-    def refreshable_assessment?(assessment)
+    def refreshable_assessment?(assessment, recorded_scope)
       AuditRefreshNeeded.binding_repair?(issue:, assessment:) ||
         Assessment.provenance_mismatch?(assessment.assessment) ||
         (Assessment.current_inventory?(assessment.assessment) &&
-          !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment))
+          !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment, recorded_scope:))
     end
 
     def retryable_failure?(run)

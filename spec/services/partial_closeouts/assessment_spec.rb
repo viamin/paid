@@ -79,6 +79,26 @@ RSpec.describe PartialCloseouts::Assessment do
     expect(queries.grep(/SELECT "agent_runs"\.\*|SELECT .*"agent_runs"\."reconciliation"/)).to be_empty
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "treats padded inventory and assessment criteria as one recorded obligation" do
+    criterion = " Publish the containing release "
+    revision = described_class.intent_revision_for(issue)
+    run = create(:agent_run, :completed, project:, issue:)
+    snapshot = described_class.snapshot(run, {
+      "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => [ { "id" => "release", "criterion" => criterion } ],
+      "criteria" => [ { "criterion" => criterion, "state" => "satisfied" } ], "gaps" => []
+    })
+    run.update!(reconciliation: { "assessment" => snapshot })
+
+    result = described_class.call(issue)
+
+    expect(described_class.recorded_scope_for(issue)).to eq([ criterion.strip ])
+    expect(described_class.recorded_scope_complete?(issue:, assessment: snapshot)).to be(true)
+    expect(result.criteria).to contain_exactly(include("criterion" => criterion, "state" => "satisfied"))
+    expect(result.closeout_state).to eq("accepted_awaiting_github_closure")
+  end
+
   # @spec OPERATOR-INBOX-016
   it "reads assessment data without loading agent run transcripts or requerying supplied evidence" do
     pull_request

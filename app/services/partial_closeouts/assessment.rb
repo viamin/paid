@@ -74,7 +74,7 @@ module PartialCloseouts
       inventory.is_a?(Array) && inventory.present? && inventory.all? do |entry|
         entry.is_a?(Hash) && entry["id"].to_s.strip.present? && entry["criterion"].to_s.strip.present?
       end && inventory.map { |entry| entry["id"] }.uniq.size == inventory.size &&
-        inventory.map { |entry| entry["criterion"] }.uniq.size == inventory.size
+        normalized_criteria(inventory).size == inventory.size
     end
 
     def self.inventory_complete?(assessment)
@@ -99,7 +99,7 @@ module PartialCloseouts
       AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(id: :desc).each do |run|
         assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
         next unless assessment["intent_revision"] == intent_revision && current_inventory?(assessment)
-        next unless (required_scope - assessment["criterion_inventory"].pluck("criterion")).empty?
+        next unless (required_scope - recorded_inventory(assessment)).empty?
 
         return assessment["criterion_inventory"]
       end
@@ -108,10 +108,10 @@ module PartialCloseouts
 
     # A self-consistent recent record cannot retire another recorded obligation.
     # @spec PARTIAL-CLOSEOUT-066
-    def self.recorded_scope_complete?(issue:, assessment:)
+    def self.recorded_scope_complete?(issue:, assessment:, recorded_scope: nil)
       return false unless current_inventory?(assessment)
 
-      (recorded_scope_for(issue) - assessment["criterion_inventory"].pluck("criterion")).empty?
+      ((recorded_scope || recorded_scope_for(issue)) - recorded_inventory(assessment)).empty?
     end
 
     # Unchanged intent retains every recorded obligation. Neither a newer
@@ -146,13 +146,21 @@ module PartialCloseouts
     end
 
     def self.recorded_scope(assessment)
-      inventory = valid_inventory?(assessment["criterion_inventory"]) ?
-        assessment["criterion_inventory"].pluck("criterion") : []
-      (inventory + recorded_criteria(assessment)).uniq
+      (recorded_inventory(assessment) + recorded_criteria(assessment)).uniq
+    end
+
+    def self.recorded_inventory(assessment)
+      return [] unless valid_inventory?(assessment["criterion_inventory"])
+
+      normalized_criteria(assessment["criterion_inventory"])
     end
 
     def self.recorded_criteria(assessment)
-      Array(assessment["criteria"]).filter_map { |criterion|
+      normalized_criteria(assessment["criteria"])
+    end
+
+    def self.normalized_criteria(criteria)
+      Array(criteria).filter_map { |criterion|
         text = criterion["criterion"].to_s.strip if criterion.is_a?(Hash)
         text if text.present?
       }.uniq
@@ -248,13 +256,14 @@ module PartialCloseouts
 
     # @spec OPERATOR-INBOX-016
     def initialize(issue, evidence: nil, technical_evidence: nil, trusted_measurement_evidence: nil,
-      closeout_verification_evidence: nil, persisted_assessment: nil)
+      closeout_verification_evidence: nil, persisted_assessment: nil, recorded_scope: nil)
       @issue = issue
       @evidence = evidence
       @technical_evidence = technical_evidence
       @trusted_measurement_evidence = trusted_measurement_evidence
       @closeout_verification_evidence = closeout_verification_evidence
       @persisted_assessment = persisted_assessment
+      @recorded_scope = recorded_scope
     end
 
     def call
@@ -301,7 +310,7 @@ module PartialCloseouts
     end
 
     def missing_scope
-      @missing_scope ||= self.class.recorded_scope_for(issue) - self.class.recorded_criteria(assessment)
+      @missing_scope ||= (@recorded_scope || self.class.recorded_scope_for(issue)) - self.class.recorded_criteria(assessment)
     end
 
     def raw_criteria
