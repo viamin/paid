@@ -1,5 +1,23 @@
 # Apple Worker Operator Guide (RDR-068 / issue #3941)
 
+> See "Deployment status" immediately below before following any step in
+> this guide.
+
+## Deployment status
+
+This checkout contains the control-plane lifecycle contract and guest
+client, but no deployable macOS host-service daemon or versioned
+guest-executor implementation, and no command here installs either. Run
+preflight to record gaps; do not register, enable, or treat a manually
+booted Tart VM as a Paid worker, and do not substitute SSH, a personal login
+session, copied keychains, a host workspace mount, or a hand-run project
+command. A future reviewed deployment's declaration excludes token values,
+home-directory paths, and bulk VM prune; see
+[`apple-worker-setup-design.md`](../intent/apple-worker-setup/apple-worker-setup-design.md#deployment-truth-and-portable-declaration)
+for the full contract. Until then, preflight's `guest_executor_deployment`
+gap is the expected result, and a passing readiness or smoke result requires
+the reviewed deployment plus actual host evidence.
+
 This guide is the **only** Markdown operator guide for the Apple
 verification worker. It is generated from the same plan format
 `bin/apple-worker-setup --plan` prints, so the canonical operator actions
@@ -46,21 +64,23 @@ from the control plane.
 bin/setup --skip-server
 
 # 2. Confirm the control plane can reach the host service and that the
-#    host service can reach the egress proxy.
+#    host service can reach the egress proxy. Obtain the bearer token from
+#    the reviewed service-manager package's secret store — this checkout
+#    does not ship that package or a token file.
 APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle \
-APPLE_VERIFICATION_HOST_TOKEN="$(cat /etc/paid/host-token)" \
+APPLE_VERIFICATION_HOST_TOKEN="<from the reviewed service-manager package's secret store>" \
 bin/apple-worker-setup --preflight
 
 # 3. Run the automated smoke scenarios against a published image.
 APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle \
-APPLE_VERIFICATION_HOST_TOKEN="$(cat /etc/paid/host-token)" \
+APPLE_VERIFICATION_HOST_TOKEN="<from the reviewed service-manager package's secret store>" \
 bin/apple-worker-setup --smoke \
   --project <paid-project-id> \
   --image <active-image-digest>
 
 # 4. Archive the report.
 APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle \
-APPLE_VERIFICATION_HOST_TOKEN="$(cat /etc/paid/host-token)" \
+APPLE_VERIFICATION_HOST_TOKEN="<from the reviewed service-manager package's secret store>" \
 bin/apple-worker-setup --all \
   --project <paid-project-id> \
   --image <active-image-digest> \
@@ -218,59 +238,31 @@ configure `AutoLoginUser` under
 records this expectation so the smoke test can probe it through the
 guest executor diagnostics endpoint.
 
-## 6. Register the host service
+## 6. Deploy the missing host and guest services
 
-The trusted host service is the **only** Paid-controlled process that
-runs on the macOS worker host. Its API surface is the
-`AppleVerification::HostService` fixed vocabulary (`readiness`, `clone`,
-`start`, `inspect`, `stop`, `destroy`, `inventory`) and it deliberately
-cannot express commands, paths, or mounts.
+No daemon, launchd plist, token-minting command, or guest executor is shipped
+in this checkout. Do not copy the historical command examples from prior
+guides: they refer to artifacts that are absent here. A future reviewed
+deployment must install a normally supervised, dedicated service identity and
+expose only `AppleVerification::HostService` v1 (`readiness`, `clone`,
+`start`, `inspect`, `stop`, `destroy`, `inventory`), with no command, path,
+or mount input. It must deploy a matching versioned guest executor in the
+approved immutable image.
 
-1. Drop the launchd plist under `/Library/LaunchDaemons/`:
-   ```bash
-   sudo cp config/com.paid.macos-host.plist /Library/LaunchDaemons/
-   sudo launchctl load /Library/LaunchDaemons/com.paid.macos-host.plist
-   ```
-2. Mint a bearer token and store it at `/etc/paid/host-token` (mode
-   `0600`, owner `root`):
-   ```bash
-   sudo mkdir -p /etc/paid
-   sudo install -m 0600 /dev/null /etc/paid/host-token
-   bin/paid host-service rotate-token | sudo tee /etc/paid/host-token
-   ```
-3. Export `APPLE_VERIFICATION_HOST_URL` and
-   `APPLE_VERIFICATION_HOST_TOKEN` on **every** web and job process
-   that talks to the host service (the same set that exports
-   `DATABASE_URL`):
-   ```bash
-   export APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle
-   export APPLE_VERIFICATION_HOST_TOKEN="$(cat /etc/paid/host-token)"
-   export APPLE_VERIFICATION_GUEST_EXECUTOR_TOKEN="$(cat /etc/paid/guest-token)"
-   ```
-4. Confirm the host service is reachable from the control plane:
-   ```bash
-   bin/apple-worker-setup --preflight
-   ```
+Its declarative inputs exclude token values, home-directory paths, and bulk
+VM prune; see
+[`apple-worker-setup-design.md`](../intent/apple-worker-setup/apple-worker-setup-design.md#deployment-truth-and-portable-declaration)
+for the full declaration contract. On upgrade or reboot, drain new work,
+retain active Paid-owned VMs until normal closeout, restart the service, run
+preflight, and then run one disposable clone smoke. Rotate credentials by
+replacing their references and repeating that sequence. Do not stop or prune
+foreign or active VMs.
 
-## 7. Configure proxy enforcement
+`docs/intent/apple-verification-network-policy/` owns the network contract.
+Until the missing services ship, `bin/apple-worker-setup --preflight` must
+report `guest_executor_deployment` and must not be used as registration proof.
 
-The guest network path runs only through the Paid-controlled egress
-proxy. Tart's network namespace is wired to the proxy identifier
-(`paid-egress`) declared in the `AppleVerification::HostService`
-readiness payload; the host service refuses to provision a VM with any
-other network profile.
-
-```bash
-bin/paid host-service set network.proxy-relay paid-egress
-bin/apple-worker-setup --preflight  # confirm "proxy relay=paid-egress"
-```
-
-`docs/intent/apple-verification-network-policy/` describes the policy
-contract; the smoke test proves the boundary live through the
-`network-direct-ip`, `network-alternate-dns`, `network-proxy-override`,
-and `network-unsupported-protocol` probes.
-
-## 8. Publish the immutable worker profile
+## 7. Publish the immutable worker profile
 
 The worker profile binds the project's Xcode and Simulator constraints
 to a published image. Profiles are immutable; a constraint change
@@ -296,7 +288,7 @@ constraints match every declared `worker.xcode` and `worker.simulator`
 constraint. RDR-068's `AppleVerificationWorkers::VersionRequirement`
 parser rejects mismatches at sync time before any worker is provisioned.
 
-## 9. Run the automated smoke tests
+## 8. Run the automated smoke tests
 
 The smoke suite proves the four acceptance criteria the operator needs
 to see before enabling the feature for a pilot project:
@@ -323,7 +315,7 @@ Anything the live host cannot execute records a **gap**, never a pass;
 the smoke test is the only path to a passing isolation or dependency
 evidence row.
 
-## 10. Routine operation
+## 9. Routine operation
 
 After first-time setup, routine project use and workflow approval
 require no guest login. The control plane drives the lifecycle, the
@@ -338,31 +330,14 @@ Operator responsibilities are limited to:
   the old profile after the migration window. The setup command's
   preflight reports the active profile and warns when the published
   image no longer matches.
-- **Deprecation / revocation** — run `bin/paid apple-worker profile
-  deprecate <id> --reason "<reason>" --retirement <iso8601>` to mark a
-  profile deprecated. New approvals are blocked once deprecated;
-  `retire` finalizes it once the retirement time arrives; `revoke`
-  immediately deactivates the profile and quarantines every host that
-  has provisioned it within the last hour.
-- **Quarantine and return-to-service** — the worker host quarantines
-  itself after repeated health failures. To return it to service:
-  ```bash
-  bin/apple-worker-setup --smoke \
-    --project <paid-project-id> --image <active-image-digest> \
-    --guest-diagnostics https://<guest-executor-host>/diagnostics
-  bin/paid apple-worker profile return-to-service <id>
-  ```
-  The quarantine is lifted only after the isolation smoke scenario
-  passes.
-- **Recovery** — after a host restart, control-plane restart,
-  cancellation, or timeout, `bin/apple-worker-setup --preflight` reports
-  the current capacity and the host service's per-tag inventory; the
-  shipped reconciler converges orphaned VMs through the host service
-  `destroy` call.
-- **Cleanup** — `bin/paid apple-worker reconcile --destroy-orphans`
-  destroys every VM that is no longer bound to an in-flight run; the
-  retention sweep deletes the source bundle and quarantine record once
-  their retention windows elapse.
+- **Deprecation / revocation** — use the existing control-plane profile
+  lifecycle only after a deployable worker exists; keep the rollout flag off
+  otherwise.
+- **Quarantine and return-to-service** — only a deployed worker that has
+  passed a real isolation smoke can return to service.
+- **Recovery and Cleanup** — the future reconciler must use ownership tags and
+  destroy only Paid-owned terminal VMs. It must leave foreign and active VMs
+  untouched.
 
 ## Troubleshooting
 
@@ -375,9 +350,10 @@ Operator responsibilities are limited to:
 | Preflight reports a `gap` on `xcode_toolchain`. | Xcode license not accepted, or `xcode-select` points at a non-developer directory. | `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer && sudo xcodebuild -license accept`. |
 | Preflight reports a `gap` on `simulator_runtimes`. | The iOS Simulator runtime has not been downloaded for the current Xcode. | `xcodebuild -downloadPlatform iOS`; repeat for every runtime the worker profile declares. |
 | Preflight reports a `gap` on `guest_gui_account`. | The `paidguest` account is missing, has admin group membership, or is iCloud-linked. | Re-create the account via `sysadminctl -addUser` (no Apple ID, no admin group), re-run `--preflight`. |
-| Preflight reports a `gap` on `host_service_authentication`. | `APPLE_VERIFICATION_HOST_TOKEN` is unset or stale, or the host service is not running. | Restart launchd (`sudo launchctl kickstart -k system/com.paid.macos-host`), rotate the token, re-export the env var on every web and job process, re-run `--preflight`. |
-| Preflight reports a `gap` on `proxy_enforcement`. | `network.proxy_relay` is not `paid-egress` in the host service readiness payload. | Run `bin/paid host-service set network.proxy-relay paid-egress`, re-run `--preflight`. |
-| Preflight reports a `gap` on `capacity`. | Free host disk is below the operator minimum, free memory is below 25%, or more than one Apple VM is active. | Free disk (`df -g /`); reconcile orphan VMs (`bin/paid apple-worker reconcile --destroy-orphans`); verify free memory (`vm_stat \| awk '/free/ {print $3}'`); stop other workloads on the host, then re-run `--preflight`. |
+| Preflight reports a `gap` on `guest_executor_deployment`. | This checkout has no deployable guest executor. | Do not register the VM. Supply a reviewed executor deployment and immutable image facts, then re-run preflight. |
+| Preflight reports a `gap` on `host_service_authentication`. | This checkout has no deployable host-service daemon. | Do not invent a launchd command. Supply the reviewed service-manager package, its secret references, and bounded readiness evidence. |
+| Preflight reports a `gap` on `proxy_enforcement`. | No deployed host service has published `network.proxy_relay=paid-egress`. | Keep the worker disabled until the reviewed service proves proxy-only egress. |
+| Preflight reports a `gap` on `capacity`. | Free host disk is below the operator minimum, free memory is below 25%, or more than one Apple VM is active. | Free disk (`df -g /`); verify free memory (`vm_stat \| awk '/free/ {print $3}'`); use only a deployed ownership-aware reconciler for Paid-owned terminal VMs, then re-run preflight. |
 | Smoke `host-isolation-probes` records a `gap`. | The guest executor diagnostics endpoint was not configured (the harness never shells into the guest). | Pass `--guest-diagnostics https://<guest-executor-host>/diagnostics` so the harness can record live evidence. |
 | Smoke `build-test-colormatching-ios` records a `gap`. | The executor has not been wired into the guest image yet (covered by issue #3937). | Re-run `--smoke` once the executor ships; until then the scenario records a gap, never a pass. |
 | Smoke `permitted-dependency-access` records a `gap`. | The image digest does not match an active, schedulable image in the account. | Confirm `--image` matches `AppleVerificationImage.active.first.digest`. |

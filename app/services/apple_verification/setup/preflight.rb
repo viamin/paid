@@ -107,17 +107,12 @@ module AppleVerification
           :check_xcode_toolchain,
           :check_simulator_runtimes,
           :check_guest_gui_account,
+          :check_guest_executor_deployment,
           :check_host_service_authentication,
           :check_proxy_enforcement,
           :check_capacity
         ]
       end
-
-      Result::IDS = %i[
-        virtualization_permission tart_binary softnet approved_image
-        xcode_toolchain simulator_runtimes guest_gui_account
-        host_service_authentication proxy_enforcement capacity
-      ].freeze
 
       def check_virtualization_permission
         result = shell.run("sysctl", "-n", "kern.hv_vmm_present")
@@ -229,11 +224,21 @@ module AppleVerification
         end
       end
 
+      # The control plane owns only the closed guest protocol and HTTPS client.
+      # Do not emulate an executor: that would turn unavailable deployment into
+      # a misleading readiness claim.
+      # @spec APPLE-SETUP-008
+      def check_guest_executor_deployment
+        gap(:guest_executor_deployment,
+          "no deployable versioned guest-executor implementation is shipped with this checkout",
+          "Do not register or enable this worker. Deploy a reviewed executor that implements GuestProtocol v#{AppleVerification::GuestProtocol::VERSION}, publish its immutable image facts, then re-run preflight.")
+      end
+
       def check_host_service_authentication
         if host_url.blank? || host_token.blank?
           return gap(:host_service_authentication,
             "APPLE_VERIFICATION_HOST_URL or APPLE_VERIFICATION_HOST_TOKEN is not set",
-            "Register the host service as a launchd daemon, export APPLE_VERIFICATION_HOST_URL (https://macos-worker.internal/lifecycle) and APPLE_VERIFICATION_HOST_TOKEN (the bearer token from /etc/paid/host-token), then re-run preflight.")
+            "Supply the reviewed service-manager package and its secret references, export APPLE_VERIFICATION_HOST_URL (https://macos-worker.internal/lifecycle) and APPLE_VERIFICATION_HOST_TOKEN from that secret store, then re-run preflight.")
         end
 
         client = AppleVerification::HostClient.new(endpoint: host_url)
@@ -245,11 +250,11 @@ module AppleVerification
         else
           gap(:host_service_authentication,
             "host service reachable but readiness payload missing capacity keys",
-            "Confirm the host service version is #{AppleVerification::HostService::API_VERSION} and the launchd daemon is running: launchctl print system/com.paid.macos-host.")
+            "Confirm the host service version is #{AppleVerification::HostService::API_VERSION} and the reviewed service-manager package is running, then re-run preflight.")
         end
       rescue AppleVerification::HostService::AuthenticationError
         gap(:host_service_authentication, "host service rejected the configured bearer token",
-          "Rotate the bearer token: bin/paid host-service rotate-token, then export the new APPLE_VERIFICATION_HOST_TOKEN on every web and job process and re-run preflight.")
+          "Rotate the credential by replacing its secret reference in the reviewed service-manager package, then export the new APPLE_VERIFICATION_HOST_TOKEN on every web and job process and re-run preflight.")
       rescue StandardError => error
         gap(:host_service_authentication, "host service unreachable: #{error.class.name}: #{error.message}",
           "Confirm the host service is reachable from the control plane: curl -H 'Authorization: Bearer ***' #{host_url} with operation=readiness, then re-run preflight.")
@@ -303,7 +308,7 @@ module AppleVerification
         vms_result =
           if active > max_active_vms
             gap(:capacity, "#{active} active Apple VMs > operator maximum #{max_active_vms}",
-              "Destroy the surplus VMs: bin/paid apple-worker reconcile --destroy-orphans, then re-run preflight.")
+              "Use only a deployed ownership-aware reconciler to destroy Paid-owned terminal VMs, then re-run preflight.")
           else
             pass(:capacity, "#{active} active Apple VM(s) ≤ #{max_active_vms}")
           end

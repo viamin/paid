@@ -99,7 +99,22 @@ RSpec.describe AppleVerification::Setup::Preflight do
       expect(report.results).to all(be_a(AppleVerification::Setup::Preflight::Result))
       expect(report.results.map(&:id)).to include(:virtualization_permission, :tart_binary, :softnet,
         :approved_image, :xcode_toolchain, :simulator_runtimes, :guest_gui_account,
-        :host_service_authentication, :proxy_enforcement, :capacity)
+        :guest_executor_deployment, :host_service_authentication, :proxy_enforcement, :capacity)
+    end
+
+    # @spec APPLE-SETUP-008
+    it "does not report a deployable executor as ready when this checkout ships only the protocol client" do
+      report = described_class.call(
+        shell:,
+        approved_image_digests: [ approved_image_digest ],
+        host_url: "https://macos-worker.example/lifecycle",
+        host_token: "host-token"
+      )
+
+      check = report.results.find { |result| result.id == :guest_executor_deployment }
+      expect(check.status).to eq(:gap)
+      expect(check.detail).to include("no deployable versioned guest-executor")
+      expect(report).to be_gapped
     end
 
     it "records a gap and the exact fix-it command when virtualization permission is missing" do
@@ -280,6 +295,23 @@ RSpec.describe AppleVerification::Setup::Preflight do
       expect(check.status).to eq(:gap)
       expect(check.fix).to include("APPLE_VERIFICATION_HOST_URL")
       expect(check.fix).to include("APPLE_VERIFICATION_HOST_TOKEN")
+      expect(check.fix).not_to include("launchd", "/etc/paid/host-token")
+    end
+
+    it "records a gap when the readiness payload is missing capacity keys" do
+      stub_host_service(readiness: { "network" => { "proxy_relay" => "paid-egress" } })
+
+      report = described_class.call(
+        shell:,
+        approved_image_digests: [],
+        host_url: "https://macos-worker.example/lifecycle",
+        host_token: "host-token"
+      )
+
+      check = report.results.find { |result| result.id == :host_service_authentication }
+      expect(check.status).to eq(:gap)
+      expect(check.fix).to include("reviewed service-manager package")
+      expect(check.fix).not_to include("launchctl")
     end
 
     it "records a gap when host service authentication is rejected" do
@@ -298,7 +330,8 @@ RSpec.describe AppleVerification::Setup::Preflight do
 
       check = report.results.find { |result| result.id == :host_service_authentication }
       expect(check.status).to eq(:gap)
-      expect(check.fix).to include("rotate-token")
+      expect(check.fix).to include("Rotate the credential by replacing its secret reference")
+      expect(check.fix).not_to include("bin/paid")
     end
 
     it "records a gap when the host service does not declare the Paid-controlled proxy relay" do
@@ -374,7 +407,23 @@ RSpec.describe AppleVerification::Setup::Preflight do
       expect(check.detail).to include("300 GiB")
     end
 
-    it "marks the report ready when every check passes" do
+    it "records a gap with a reconciler-only fix when active VMs exceed the operator maximum" do
+      command_responses[[ "tart", "list" ]] = [ "paid-vm-1\npaid-vm-2\n", "", status(0) ]
+
+      report = described_class.call(
+        shell:,
+        approved_image_digests: [],
+        host_url: "https://macos-worker.example/lifecycle",
+        host_token: "host-token"
+      )
+
+      check = report.results.find { |result| result.id == :capacity }
+      expect(check.status).to eq(:gap)
+      expect(check.fix).to include("ownership-aware reconciler")
+      expect(check.fix).not_to include("bin/paid")
+    end
+
+    it "keeps the report gapped until a deployable executor exists" do
       report = described_class.call(
         shell:,
         approved_image_digests: [ approved_image_digest ],
@@ -382,8 +431,8 @@ RSpec.describe AppleVerification::Setup::Preflight do
         host_token: "host-token"
       )
 
-      expect(report.status).to eq(:ready)
-      expect(report.ready?).to be(true)
+      expect(report.status).to eq(:gap)
+      expect(report.ready?).to be(false)
     end
 
     it "prefers the host service readiness memory.free_percent over a local vm_stat parse" do

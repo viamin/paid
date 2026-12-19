@@ -28,7 +28,7 @@ RSpec.describe "Apple worker operator guide contract" do
   it "covers initial install, profile updates, deprecation/revocation, quarantine, recovery, cleanup, and troubleshooting" do
     expect(guide_body).to include('## 1. Grant virtualization permission')
     expect(guide_body).to include('## 2. Install Tart and Softnet')
-    expect(guide_body).to include('## 8. Publish the immutable worker profile')
+    expect(guide_body).to include('## 7. Publish the immutable worker profile')
     expect(guide_body).to include('Profile updates')
     expect(guide_body).to match(/Deprecation\s*\/\s*revocation/i)
     expect(guide_body).to include('Quarantine and return-to-service')
