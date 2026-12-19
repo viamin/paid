@@ -52,6 +52,20 @@ RSpec.describe Tools::ProposePullRequest do
     )
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+  it "rejects a malformed dependency body before pushing or opening a PR" do
+    tool = described_class.new(user:, session:)
+    allow(tool).to receive(:project_for_manifest_entry).and_return(project)
+    with_github_origin(repo:, full_name: project.full_name)
+    expect(tool).not_to receive(:push_branch!)
+    expect(github_client).not_to receive(:create_pull_request)
+
+    expect do
+      tool.call(repo_path: repo.fetch(:repo_path), branch_name: "feature/pr-proposal",
+        title: "A change", body: "<!-- paid:dependencies:start -->", confirmed: true)
+    end.to raise_error(Issues::DependencyBlock::Invalid)
+  end
+
   describe "self.available_for_chat?" do
     # @spec CHAT-PR-PROPOSAL-001
     it "returns true when the container is ready and the session has cloned repos" do

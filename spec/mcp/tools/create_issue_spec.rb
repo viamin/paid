@@ -53,6 +53,16 @@ RSpec.describe Tools::CreateIssue do
       ])
     end
 
+    # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+    it "rejects a malformed dependency body before creating a remote issue" do
+      expect(github_client).not_to receive(:create_issue)
+
+      expect do
+        tool.call(project_id: project.id, title: "Test issue", confirmed: true,
+          body: "<!-- paid:dependencies:start -->\n- Acceptance of #41")
+      end.to raise_error(Issues::DependencyBlock::Invalid)
+    end
+
     # @spec CHAT-TOOL-CONFIRMATION-001
     it "raises when not confirmed" do
       expect do

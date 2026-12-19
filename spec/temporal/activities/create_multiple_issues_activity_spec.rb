@@ -44,6 +44,16 @@ RSpec.describe Activities::CreateMultipleIssuesActivity do
     allow(github_client).to receive(:issue).and_return(Struct.new(:body).new(""))
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+  it "validates malformed dependency bodies across the entire plan before any remote issue is created" do
+    invalid_tasks = tasks.map(&:dup)
+    invalid_tasks.last[:body] = "<!-- paid:dependencies:start -->"
+    expect(github_client).not_to receive(:create_issue)
+
+    expect { activity.execute(agent_run_id: agent_run.id, tasks: invalid_tasks) }
+      .to raise_error(Issues::DependencyBlock::Invalid)
+  end
+
   describe "#execute" do
     it "creates GitHub issues for each task" do
       expect(github_client).to receive(:create_issue).exactly(3).times

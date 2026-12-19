@@ -82,6 +82,7 @@ RSpec.describe Issues::ParseDependencies do
     expect(issue.reload.ready_to_work?).to be(false)
     expect(Issue.ready_for_work(project)).not_to include(issue)
     expect(issue.dependency_declaration_error).to include("end marker")
+    expect(Issue.lifecycle_statuses([ issue ])).to include(issue.id => :blocked)
   end
 
   # @spec DEPENDENCY-DECLARATIONS-014

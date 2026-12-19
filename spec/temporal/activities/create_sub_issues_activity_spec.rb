@@ -49,6 +49,16 @@ RSpec.describe Activities::CreateSubIssuesActivity do
     )
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+  it "validates malformed dependency bodies across all sub-tasks before any remote issue is created" do
+    invalid_tasks = sub_tasks.map(&:dup)
+    invalid_tasks.last[:body] = "<!-- paid:dependencies:start -->"
+    expect(github_client).not_to receive(:create_issue)
+
+    expect { activity.execute(project_id: project.id, parent_issue_id: parent_issue.id, sub_tasks: invalid_tasks) }
+      .to raise_error(Issues::DependencyBlock::Invalid)
+  end
+
   describe "#execute" do
     it "creates GitHub issues for each sub-task" do
       expect(github_client).to receive(:create_issue).twice
