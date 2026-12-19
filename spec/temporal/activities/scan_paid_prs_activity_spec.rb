@@ -445,7 +445,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       create(:issue, :pull_request,
         project: project,
         github_number: 42,
-        body: body)
+        body: bounded_dependency_fixture(body))
     end
     let(:body) { "Depends on #41" }
 

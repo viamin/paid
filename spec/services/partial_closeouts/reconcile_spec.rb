@@ -26,7 +26,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     expect(parent.issue_dependencies.find_by(depends_on_issue: owner)).to be_present
     expect(run.reload.reconciliation.fetch("status")).to eq("pending_sync")
     expect(run.reload.reconciliation.dig("sync_confirmation", "expected_body_digest")).to eq(Digest::SHA256.hexdigest(updated_body.sole))
-    expect(client).to have_received(:update_issue).with(project.full_name, parent.github_number, body: a_string_including("Depends on ##{owner.github_number}"))
+    expect(client).to have_received(:update_issue).with(project.full_name, parent.github_number, body: a_string_including("Acceptance of ##{owner.github_number}"))
   end
 
   it "does not link an untrusted issue named as an owner by the assessment" do # @spec NO-OUTPUT-ISSUE-007
@@ -586,7 +586,7 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     expect(client).to have_received(:update_issue).with(
       project.full_name, parent.github_number,
-      body: a_string_including("## Blockers").and(a_string_including("- Requires ##{owner.github_number}"))
+      body: a_string_including("## Blockers").and(a_string_including("- Acceptance of ##{owner.github_number}"))
     )
   end
 
@@ -635,7 +635,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     tracked = create(:issue, project: upstream_project, github_number: 4, github_state: "open")
     direct_target = create(:issue, project:, github_number: 4, github_state: "open")
     create(:issue_dependency, issue: parent, depends_on_issue: tracked)
-    live_body = "Human edit\n\n## Dependencies\n\n- Depends on #4"
+    live_body = bounded_dependency_fixture("Human edit\n\n## Dependencies\n\n- Depends on #4")
     allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
 
     described_class.call(agent_run: run, assessment: gaps([]))
@@ -645,7 +645,7 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     expect(direct_target).to be_present
     expect(parent.reload.dependencies).to contain_exactly(tracked)
-    expect(parent.body).to include("Depends on #{project.issue_target_repository.downcase}#4")
+    expect(parent.body).to include("Acceptance of #{project.issue_target_repository.downcase}#4")
   end
 
   # @spec DEPENDENCY-DECLARATIONS-013 PARTIAL-CLOSEOUT-039
@@ -657,13 +657,13 @@ RSpec.describe PartialCloseouts::Reconcile do
       other = create(:project, account: project.account, owner: "other", repo: "dependency")
       tracked = create(:issue, project: other, github_number: 34, github_state: "open")
       create(:issue_dependency, issue: parent, depends_on_issue: tracked)
-      local_line = requires_deployment ? "- Awaits deployment of #34" : "- Requires #34"
-      live_body = "Human edit\n\n## Blockers\n\n#{local_line}\n\n## Acceptance\n\nKeep these criteria"
+      local_line = requires_deployment ? "- Deployment of #34" : "- Acceptance of #34"
+      live_body = "Human edit\n\n## Blockers\n\n#{ProjectConventions::IssueDependencies.block(lines: [ local_line ])}\n\n## Acceptance\n\nKeep these criteria"
       allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
 
       described_class.call(agent_run: run, assessment: gaps([]))
 
-      expect(updated_body.sole).to include(local_line, "- Requires other/dependency#34", "Keep these criteria")
+      expect(updated_body.sole).to include(local_line, "- Acceptance of other/dependency#34", "Keep these criteria")
       parent.update!(body: updated_body.sole)
       Issues::ParseDependencies.call(issue: parent)
       expect(parent.reload.dependencies).to contain_exactly(local, tracked)
@@ -676,12 +676,12 @@ RSpec.describe PartialCloseouts::Reconcile do
       local = create(:issue, project:, github_number: 34, github_state: "open")
       external = create(:issue_dependency, issue: parent, depends_on_issue: nil,
         depends_on_owner: "untracked", depends_on_repo: "external", depends_on_number: 34)
-      local_line = requires_deployment ? "- Blocked by deployment of #34" : "- Depends on #34"
-      allow(client).to receive(:issue).and_return(OpenStruct.new(body: bounded_dependency_fixture("Human edit\n\n## Dependencies\n\n#{local_line}")))
+      local_line = requires_deployment ? "- Deployment of #34" : "- Acceptance of #34"
+      allow(client).to receive(:issue).and_return(OpenStruct.new(body: "Human edit\n\n## Dependencies\n\n#{ProjectConventions::IssueDependencies.block(lines: [ local_line ])}"))
 
       described_class.call(agent_run: run, assessment: gaps([]))
 
-      expect(updated_body.sole).to include(local_line, "- Depends on untracked/external#34")
+      expect(updated_body.sole).to include(local_line, "- Acceptance of untracked/external#34")
       parent.update!(body: updated_body.sole)
       Issues::ParseDependencies.call(issue: parent)
       expect(parent.reload.dependencies).to contain_exactly(local)
@@ -697,7 +697,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     crystalball = create(:project, account: project.account, owner: "viamin", repo: "crystalball")
     tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
     create(:issue_dependency, issue: parent, depends_on_issue: tracked)
-    live_body = "Human edit\n\n## Dependencies\n\n- Depends on viamin/crystalball#3"
+    live_body = bounded_dependency_fixture("Human edit\n\n## Dependencies\n\n- Depends on viamin/crystalball#3")
     allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
 
     described_class.call(agent_run: run, assessment: gaps([]))
@@ -714,7 +714,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     crystalball = create(:project, account: project.account, owner: "ViAmin", repo: "CrystalBall")
     tracked = create(:issue, project: crystalball, github_number: 3, github_state: "open")
     create(:issue_dependency, issue: parent, depends_on_issue: tracked, requires_deployment: true)
-    live_body = "Human edit\n\n## Dependencies\n\n- Blocked by deployment of viamin/crystalball#3"
+    live_body = bounded_dependency_fixture("Human edit\n\n## Dependencies\n\n- Blocked by deployment of viamin/crystalball#3")
     allow(client).to receive(:issue).and_return(OpenStruct.new(body: live_body))
 
     described_class.call(agent_run: run, assessment: gaps([]))
@@ -732,7 +732,7 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     expect(client).to have_received(:update_issue) do |_, _, body:|
       expect(body.scan("## Dependencies").count).to eq(1)
-      expect(body).to include("- Depends on ##{owner.github_number}")
+      expect(body).to include("- Acceptance of ##{owner.github_number}")
     end
   end
 
@@ -747,7 +747,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     expect(client).to have_received(:update_issue) do |_, _, body:|
       expect(body).to include("Human-edited body")
       expect(body).not_to include("Stale local body")
-      expect(body).to include("- Depends on ##{owner.github_number}")
+      expect(body).to include("- Acceptance of ##{owner.github_number}")
     end
     expect(parent.reload.body).to include("Human-edited body")
   end
@@ -755,7 +755,7 @@ RSpec.describe PartialCloseouts::Reconcile do
   # @spec NO-OUTPUT-ISSUE-007
   it "inserts new lines inside the dependencies section when later sections follow the heading" do
     allow(client).to receive(:issue).and_return(OpenStruct.new(
-      body: bounded_dependency_fixture("Original body\n\n## Dependencies\n\n- Depends on #1\n\n## Acceptance\n\n- criterion A")
+      body: "Original body\n\n## Dependencies\n\n#{ProjectConventions::IssueDependencies.block(lines: [ 'Acceptance of #1' ])}\n\n## Acceptance\n\n- criterion A"
     ))
     owner = create(:issue, project: project, github_state: "open", paid_state: "new")
 
@@ -763,7 +763,7 @@ RSpec.describe PartialCloseouts::Reconcile do
 
     expect(client).to have_received(:update_issue) do |_, _, body:|
       dependencies_section = body[/## Dependencies\n.*?(?=\n## |\z)/m]
-      expect(dependencies_section).to include("- Depends on ##{owner.github_number}")
+      expect(dependencies_section).to include("- Acceptance of ##{owner.github_number}")
       expect(body).to include("## Acceptance\n\n- criterion A")
     end
   end

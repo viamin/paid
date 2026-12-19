@@ -97,7 +97,7 @@ RSpec.describe Tools::ProposePullRequest do
         github_client:,
         project:,
         title: "Add chat PR proposal tool",
-        body: "Implements the tool.\n\nDepends on viamin/agent-harness#77"
+        body: "Implements the tool.\n\n## Dependencies\n\n#{ProjectConventions::IssueDependencies.block(lines: [ 'Acceptance of viamin/agent-harness#77' ])}"
       )
       expect_proposal_result(result:, repo:, project:, pr_number: 42)
       expect(AccountActivityEvent.last.metadata).to include("token_identity" => "project-token:#{project.github_token.name}", "pull_request_number" => 42)

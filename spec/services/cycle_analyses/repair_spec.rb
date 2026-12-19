@@ -86,7 +86,7 @@ RSpec.describe CycleAnalyses::Repair do
     comment = OpenStruct.new(id: 1, body: bounded_dependency_fixture("Depends on #2"), html_url: comment_url, user: OpenStruct.new(login: "viamin"))
     updated_comment = OpenStruct.new(id: 1, body: ProjectConventions::IssueDependencies.block(lines: [ "Remove dependency #2" ]), html_url: comment_url, user: OpenStruct.new(login: "viamin"))
     allow(client).to receive(:recent_issue_comments).and_return([ comment ], [ comment ], [ updated_comment ])
-    expect(client).to receive(:update_comment).with(project.full_name, 1, "Depends on")
+    expect(client).to receive(:update_comment).with(project.full_name, 1, ProjectConventions::IssueDependencies.block(lines: [ "Remove dependency #2" ]))
 
     result = described_class.call(agent_run: run, candidate: recommendation_for(run, edge_id: edge.fetch("id")), actor: user)
 
@@ -149,7 +149,7 @@ RSpec.describe CycleAnalyses::Repair do
     result = described_class.call(agent_run: run, candidate: recommendation, actor: user)
 
     expect(result.status).to eq(:needs_operator_action)
-    expect(first.reload.body).to eq("## Dependencies\n- #2\n- #3")
+    expect(first.reload.body).to eq(bounded_dependency_fixture("## Dependencies\n- #2\n- #3"))
   end
 
   # @spec AUTO-PICK-QUEUE-022
@@ -157,7 +157,7 @@ RSpec.describe CycleAnalyses::Repair do
     edge = run.external_metadata.fetch(CycleAnalyses::METADATA_KEY).fetch("effective_edges")
       .find { |item| item.fetch("from_issue_id") == first.id }
     recommendation = recommendation_for(run, edge_id: edge.fetch("id"))
-    changed_body = "Human edit\n\n## Dependencies\n- #2\n- #2\n- #3"
+    changed_body = bounded_dependency_fixture("Human edit\n\n## Dependencies\n- #2\n- #2\n- #3")
     allow(client).to receive(:issue).and_return(OpenStruct.new(body: first.body), OpenStruct.new(body: changed_body))
 
     expect(client).not_to receive(:update_issue)
@@ -171,7 +171,7 @@ RSpec.describe CycleAnalyses::Repair do
     edge = run.external_metadata.fetch(CycleAnalyses::METADATA_KEY).fetch("effective_edges")
       .find { |item| item.fetch("from_issue_id") == first.id }
     recommendation = recommendation_for(run, edge_id: edge.fetch("id"))
-    changed_body = "Human edit\n\n## Dependencies\n- #2\n- #3"
+    changed_body = bounded_dependency_fixture("Human edit\n\n## Dependencies\n- #2\n- #3")
     allow(client).to receive(:issue).and_return(OpenStruct.new(body: first.body), OpenStruct.new(body: changed_body))
 
     expect(client).to receive(:update_issue).with(project.full_name, first.github_number,

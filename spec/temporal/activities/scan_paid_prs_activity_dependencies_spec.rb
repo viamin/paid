@@ -17,7 +17,7 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
   end
   let(:issue) do
     Data.define(:body, :github_number).new(
-      body: body,
+      body: bounded_dependency_fixture(body),
       github_number: 42
     )
   end
