@@ -2,3 +2,7 @@
 --format progress
 --color
 --profile 5
+--pattern "{spec/models/agent_run_spec.rb,spec/services/containers/provision_spec.rb}"
+--seed 6439
+--format json
+--out tmp/test_prof/6052-cas.json
