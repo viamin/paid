@@ -984,7 +984,7 @@ RSpec.describe Containers::Provision do
     end
 
     # @spec CONTAINER-RUNTIME-027
-    it "applies a learned profile when the queued snapshot contains only resolved defaults" do
+    it "reuses a queued snapshot containing resolved defaults instead of a learned profile" do
       agent_run.update!(external_metadata: agent_run.external_metadata.merge(
         "requested_resources" => {
           "cpu_quota" => 200_000,
@@ -1001,7 +1001,7 @@ RSpec.describe Containers::Provision do
       )
       create_learned_memory_profile(3.gigabytes)
 
-      expect(described_class.new(agent_run: agent_run, worktree_path: worktree_path).options[:memory_bytes]).to eq(3.gigabytes)
+      expect(described_class.new(agent_run: agent_run, worktree_path: worktree_path).options[:memory_bytes]).to eq(6.gigabytes)
     end
 
     it "falls back to container_memory_bytes when auto mode has no profile" do
