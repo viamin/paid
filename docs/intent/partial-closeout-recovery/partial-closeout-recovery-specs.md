@@ -1700,6 +1700,33 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/staged_closeout_adoption/mappings_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-072** — When an authorized project operator submits a bounded UTF-8 unified patch
+  with a recorded immutable parent revision, digest, reviewed command, and
+  criterion, Paid SHALL retain those identities on one synthetic technical-
+  prerequisite validation run and submit it through the ordinary shared
+  scheduler. Paid SHALL reject cross-project actors or issues, parent
+  revisions that do not resolve through the project's repository credential,
+  digest mismatch,
+  traversal, credential-bearing paths, links, binary patches, unsafe modes,
+  oversized input, hunk bodies that diverge from their declared line counts,
+  and parent/patch races before execution. The isolated
+  execution environment SHALL clone the parent, recheck the patch digest,
+  apply the patch only there, retain the tested paths and command
+  capture/cleanup result, and recheck actor authorization before execution. A
+  local-snapshot pass SHALL remain private validation evidence and SHALL NOT
+  close an issue, publish source, or establish merged or operating adoption.
+  A selected prepared environment SHALL be a registered immutable image with a
+  successful project dependency build whose exact manifest inputs match the
+  submitted parent revision and remain outside the patch; missing capability SHALL
+  be reported as a technical prerequisite without rebuilding or substitution.
+  *Code:* `TechnicalPrerequisites::StartLocalSnapshotValidation`,
+  `Projects::AgentRunsController#validate_local_snapshot`,
+  `TechnicalPrerequisites::ValidateExecution`, `Containers::GitOperations`,
+  `ReviewDependencyImages::Selection`.
+  *Test:* `spec/services/technical_prerequisites/start_local_snapshot_validation_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/services/technical_prerequisites/validate_execution_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
   merged-revision native closeout checks SHALL enter ordinary
   `ProcessRunQueueJob` candidate selection and its account fairness, priority,

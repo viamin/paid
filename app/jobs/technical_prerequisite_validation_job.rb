@@ -77,7 +77,7 @@ queue_as :within_5_minutes
   end
 
   def project_operator_authorized?(agent_run)
-    return true unless recipe(agent_run)["source_kind"] == "project_revision"
+    return true unless recipe(agent_run)["source_kind"].in?(%w[project_revision local_snapshot])
     return false unless agent_run.synthetic? && agent_run.goal == AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL
     return false unless recipe(agent_run)["source_run_id"].nil? && agent_run.issue&.project_id == agent_run.project_id
 

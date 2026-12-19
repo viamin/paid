@@ -1518,6 +1518,40 @@ loading historical merged evidence across all projects for a small open-issue
 candidate set. Parent-linked and no-code evidence and admission exclusions stay
 unchanged for one project and project lists.
 
+## Private local snapshot validation
+
+An authorized project operator may submit a bounded content-addressed unified
+patch against an immutable parent revision for technical-prerequisite QA. The
+project agent-runs boundary admits the submission and persists the parent,
+patch digest and bytes, reviewed command,
+criterion, tested paths, actor, and any selected prepared-image identity on a
+synthetic native validation run. Admission resolves the submitted parent
+revision through the project's repository credential, so a well-formed SHA
+that does not exist in this project's repository is rejected before a run is
+created; execution still fetches and rechecks the pinned commit itself. It
+uses the same `ProcessRunQueueJob` admission
+and native execution job as all other technical validations; capacity deferral
+therefore retains the same queued run rather than introducing polling or a
+second executor.
+
+The control plane accepts only UTF-8 patches with safe repository-relative
+paths, rejects traversals, secret-bearing paths, links, unsafe modes and binary
+changes, and rechecks the content digest after checkout. Admission also
+verifies each hunk body against its declared line counts, counting bare empty
+lines as context the way `git apply` does, and rejects an overrunning or
+truncated body and a hunk header inside an incomplete body; such divergence
+would let a hunk swallow the file headers of a trailing traditional entry and
+hide its path from the safe-path checks, so the recorded tested paths stay
+equal to the set git would apply. The execution container clones the recorded
+parent before applying the patch, so host source, index, and unrelated edits
+are never read or changed. Selected prepared images
+must be registered for the same project and account, have a successful immutable
+build whose exact dependency-manifest inputs match the submitted parent, and
+have those inputs unchanged by the patch. Missing capability fails as a technical
+prerequisite; it neither rebuilds nor substitutes an image. Snapshot success is
+private test evidence only and cannot close or merge the source issue or claim
+operating adoption.
+
 ## Owner-withdrawn requirements
 
 An authenticated owner may explicitly withdraw a prerequisite when changing

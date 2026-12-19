@@ -12,6 +12,25 @@ module ReviewDependencyImages
       snapshot(project: project, image_id: image_id)
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def self.for_local_snapshot(project:, image_id:, parent_revision:, changed_paths:)
+      raise ArgumentError, "Prepared dependency pilot is disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: project)
+
+      selection = snapshot(project:, image_id:)
+      manifest = selection.fetch("manifest")
+      raise UnavailableError, "Prepared dependency inputs changed" if (changed_paths & manifest.fetch("inputs").keys).present?
+      client = project.client
+      raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent" unless client
+
+      parent_inputs = Requirements.inputs(project:, revision: parent_revision.downcase, client:)
+      raise UnavailableError, "Prepared dependency inputs do not match the snapshot parent" unless
+        parent_inputs == manifest.fetch("inputs")
+
+      selection.merge("selection_mode" => "local_snapshot")
+    rescue GithubClient::Error
+      raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent"
+    end
+
     def self.for_automatic_review(project:, image_id:)
       raise ArgumentError, "Automatic prepared review selection is disabled" unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
 
@@ -56,12 +75,17 @@ module ReviewDependencyImages
     def self.current!(run)
       snapshot = run.external_metadata.to_h[KEY]
       return unless snapshot
-      raise ArgumentError, "Prepared images are only available for PR review" unless run.goal == "review" && run.source_pull_request_number.present?
+      local_snapshot = run.goal == AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL &&
+        run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "source_kind") == "local_snapshot"
+      raise ArgumentError, "Prepared images are only available for PR review or local snapshot validation" unless local_snapshot || (run.goal == "review" && run.source_pull_request_number.present?)
       current = case snapshot["selection_mode"]
       when nil
         for_review(project: run.project, image_id: snapshot.fetch("agent_image_id"))
       when "automatic"
         for_automatic_review(project: run.project, image_id: snapshot.fetch("agent_image_id"))
+      when "local_snapshot"
+        for_local_snapshot(project: run.project, image_id: snapshot.fetch("agent_image_id"),
+          parent_revision: run.base_commit_sha, changed_paths: run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "tested_files"))
       else
         raise ArgumentError, "Unknown prepared image selection mode"
       end
