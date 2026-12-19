@@ -280,7 +280,18 @@ terminal lifecycle decision may request cleanup without another status update.
 Successful conditional cleanup marks only the persisted reference fields clean
 on the current instance, so host-auth reprovisioning can acquire its normal row
 lock. Unrelated pending changes remain dirty, and a concurrent replacement's
-persisted references remain untouched.
+persisted references remain untouched. An auth-provenance write on an instance
+that lost cleanup ownership must be refused, preserving the replacement's
+references and authentication snapshot. The write binds to the environment
+ownership the instance last observed, so the refusal also holds once the
+replacement's own cleanup clears its persisted reference while deliberately
+retaining its snapshot; the acknowledged clear left by the instance's own
+successful compare-and-set keeps the reprovision that follows it eligible to
+record fresh provenance.
+A model reload or a nil container reference read immediately before the write
+does not establish ownership of a retained authentication snapshot. The instance
+must retain the snapshot it observed before replacement, or after its last owned
+write, across both cleanup outcomes and model reloads.
 
 ### Remote setup probes
 

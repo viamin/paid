@@ -4570,11 +4570,21 @@ module Containers
       snapshot["digest"] if snapshot && snapshot["container_id"] == container&.id
     end
 
-    def record_codex_host_auth_digest!(digest)
+    def record_codex_host_auth_digest!(digest) # @spec CONTAINER-RUNTIME-016
       @codex_host_auth_digest = digest
       return unless agent_run&.persisted?
 
+      # Bind the write to the environment ownership this instance last observed.
+      # A cleanup CAS lost to a replacement leaves the stale reference in memory,
+      # so the write is refused whether the replacement still holds the row or
+      # its own cleanup later cleared the reference; a successful CAS
+      # acknowledges the cleared reference in memory, so the reprovision that
+      # follows it records fresh provenance.
+      expected_container_id = agent_run.container_id
       agent_run.with_lock do
+        return if agent_run.container_id != expected_container_id ||
+          agent_run.container_id.present? && agent_run.container_id != container.id
+
         agent_run.update!(external_metadata: agent_run.external_metadata.merge(
           "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
         ))
