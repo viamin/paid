@@ -9,12 +9,94 @@ RSpec.describe PartialCloseouts::Assessment do
     create(:issue, :pull_request, project:, github_state: "closed", pr_review_phase: "merged", parent_issue: issue)
   end
 
+  context "when a current assessment omits recorded scope" do
+    let(:revision) { described_class.intent_revision_for(issue) }
+    let(:names) { [ "Measure latency", "Publish measurements", "Adopt the release", "Record operator acceptance" ] }
+    let(:inventory) do
+      names.map do |name|
+        { "id" => described_class.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+      end
+    end
+    let(:run) { create(:agent_run, :completed, project:, issue:) }
+    let(:snapshot) do
+      described_class.snapshot(run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory.first(1),
+        "criteria" => [ { "criterion" => names.first, "state" => "satisfied" } ], "gaps" => [],
+        "next_action" => { "kind" => "close_on_github", "explanation" => "The recorded criterion passed." }
+      })
+    end
+
+    before do
+      create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+        "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+        "criterion_inventory" => inventory,
+        "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+      } })
+      run.update!(reconciliation: { "assessment" => snapshot })
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "presents omitted obligations as unknown without changing the persisted assessment" do
+      result = described_class.call(issue)
+
+      expect(result).not_to be_stale
+      expect(result.closeout_state).to eq("unmet_criteria")
+      expect(result.criteria.pluck("criterion")).to eq(names)
+      expect(result.criteria.drop(1).pluck("state")).to eq(Array.new(3, "unknown"))
+      expect(result.next_action.fetch("kind")).to eq("fresh_audit")
+      expect(result.assessment).to eq(snapshot)
+      expect(run.reload.reconciliation.fetch("assessment")).to eq(snapshot)
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-048
   it "treats a JSON null persisted assessment as an empty assessment" do
     run = create(:agent_run, :completed, project:, issue:)
     run.update!(reconciliation: { "assessment" => nil })
 
     expect(described_class.persisted_for([ issue ])).to eq(issue.id => {})
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066 OPERATOR-INBOX-016
+  it "loads separate current scopes in one identity-only query for a batch" do
+    other = create(:issue, project:, body: "Retain deployment approval")
+    [ issue, other ].each do |source|
+      revision = described_class.intent_revision_for(source)
+      create(:agent_run, :completed, project:, issue: source, reconciliation: { "assessment" => {
+        "intent_revision" => revision, "criteria" => [ { "criterion" => source.body, "state" => "unknown" } ]
+      } })
+    end
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+    scopes = nil
+
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      scopes = described_class.recorded_scopes_for([ issue, other ])
+    end
+
+    expect(scopes).to eq(issue.id => [ issue.body ], other.id => [ other.body ])
+    expect(queries.grep(/SELECT .*FROM "agent_runs"/).size).to eq(1)
+    expect(queries.grep(/SELECT "agent_runs"\.\*|SELECT .*"agent_runs"\."reconciliation"/)).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "treats padded inventory and assessment criteria as one recorded obligation" do
+    criterion = " Publish the containing release "
+    revision = described_class.intent_revision_for(issue)
+    run = create(:agent_run, :completed, project:, issue:)
+    snapshot = described_class.snapshot(run, {
+      "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => [ { "id" => "release", "criterion" => criterion } ],
+      "criteria" => [ { "criterion" => criterion, "state" => "satisfied" } ], "gaps" => []
+    })
+    run.update!(reconciliation: { "assessment" => snapshot })
+
+    result = described_class.call(issue)
+
+    expect(described_class.recorded_scope_for(issue)).to eq([ criterion.strip ])
+    expect(described_class.recorded_scope_complete?(issue:, assessment: snapshot)).to be(true)
+    expect(result.criteria).to contain_exactly(include("criterion" => criterion, "state" => "satisfied"))
+    expect(result.closeout_state).to eq("accepted_awaiting_github_closure")
   end
 
   # @spec OPERATOR-INBOX-016
@@ -204,6 +286,22 @@ RSpec.describe PartialCloseouts::Assessment do
 
     expect(result.closeout_state).to eq("unmet_criteria")
     expect(result.criteria.first).not_to have_key("criterion_id")
+    expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment: result.assessment).fetch("disposition")).to eq("track")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "fails closed for an inventory that is not bound to the current intent revision" do
+    pull_request
+    run = create(:agent_run, :completed, project:, issue:)
+    assessment = described_class.snapshot(run, {
+      "criterion_inventory" => [ { "id" => "latency", "criterion" => "Measure latency" } ],
+      "gaps" => [], "criteria" => [ { "criterion" => "Measure latency", "state" => "satisfied" } ]
+    })
+    run.update!(reconciliation: { "assessment" => assessment })
+
+    result = described_class.call(issue)
+
+    expect(result.closeout_state).to eq("unmet_criteria")
     expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment: result.assessment).fetch("disposition")).to eq("track")
   end
 
