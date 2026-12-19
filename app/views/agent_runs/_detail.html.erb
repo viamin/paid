@@ -52,6 +52,8 @@
     </dl>
   </div>
 
+  <%= render "agent_runs/workspace_retention", retention: Containers::RetainFailedWorkspace.summary_for(agent_run) %>
+
   <%= render "agent_runs/criterion_evidence", agent_run: agent_run %>
   <%= render "agent_runs/assessment_diagnostics", diagnostic: PartialCloseouts::AcceptanceAuditFailure.diagnostic_for(agent_run) %>
 

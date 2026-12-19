@@ -130,6 +130,16 @@ RSpec.describe ExecutionResource do
 
       expect(resource.reload.state).to eq("cleanup_pending")
     end
+
+    it "does not transition or clean a replacement environment" do
+      resource = create(:execution_resource, project: project, agent_run: agent_run,
+        state: "active", identifier: "replacement-container")
+
+      described_class.schedule_cleanup_for!(agent_run: agent_run, identifier: "stale-container")
+      described_class.mark_cleaned_for!(agent_run: agent_run, identifier: "stale-container")
+
+      expect(resource.reload.state).to eq("active")
+    end
   end
 
   describe "#mark_cleaned!" do

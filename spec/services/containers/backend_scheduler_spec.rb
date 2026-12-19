@@ -129,6 +129,36 @@ RSpec.describe Containers::BackendScheduler do
       expect(result.compatibility_failures["elguapo"]).to include("default backend local")
     end
 
+    context "with only an account-level API default" do
+      let(:api_key_default_host) { nil }
+
+      before do
+        create(:docker_host, account: project.account, identifier: "elguapo")
+        project.account.tenant_setting!.update_column(:api_runner_docker_host_identifier, "elguapo")
+      end
+
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      AgentRun::TEXT_ONLY_GOALS.each do |goal|
+        it "keeps #{goal} on the actual text backend despite the account API preference" do
+          agent_run.update!(goal: goal)
+
+          result = described_class.call(agent_run: agent_run, registry: registry)
+
+          expect(result.requested_host).to eq("local")
+          expect(result.candidate_hosts).to eq([ "local" ])
+        end
+      end
+
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      it "uses the account API preference for enhancement" do
+        agent_run.update!(goal: "enhance_issue")
+
+        result = described_class.call(agent_run: agent_run, registry: registry)
+
+        expect(result.requested_host).to eq("elguapo")
+      end
+    end
+
     it "uses API authentication rather than the provider name for default placement" do
       result = described_class.call(agent_run: agent_run, registry: registry)
 
@@ -140,6 +170,16 @@ RSpec.describe Containers::BackendScheduler do
       agent_run.update!(external_metadata: { "container_host_selection" => { "explicit_host" => "local" } })
 
       expect(described_class.call(agent_run: agent_run, registry: registry).candidate_hosts).to eq([ "local" ])
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "prefers account configuration over the deployment API default" do
+      create(:docker_host, account: project.account, identifier: "aws-runner-1")
+      project.account.tenant_setting!.update_column(:api_runner_docker_host_identifier, "aws-runner-1")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("aws-runner-1")
     end
 
     it "keeps subscription runners on the shared default" do

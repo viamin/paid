@@ -32,8 +32,12 @@ matches the implementation rather than the older worktree-first design text.
 
 ### API-runner default placement
 
-`API_RUNNER_CONTAINER_HOST` optionally names a configured backend to use as the
-default for API-key-authenticated runners. Subscription runners and unbound
+Account Docker-host placement settings store an optional API-runner host in
+`TenantSetting.api_runner_docker_host_identifier`. Owners and administrators can select an
+enabled host belonging to the account. Dispatch reads this preference from the
+database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
+deployment default and does not depend on a supervisor environment reload.
+Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.
@@ -384,6 +388,43 @@ again. Operators can explicitly
 restart an unexpired retained container on its recorded backend for debugging;
 normal cleanup still removes it when retention expires. Retention does not
 automatically restart any workload.
+
+Failed `create_pr` executions reserve their named Docker workspace before timeout or
+preparation-failure cleanup can remove it (#5287). Container teardown still stops
+execution and removes the container; the reservation protects the workspace only,
+using the existing diagnostic deadline and disk-pressure policy. Ordinary failed,
+timeout, retried and auth-expired cleanup also reserves started coding work.
+Reservation is bound to the recorded container, execution start and owning host.
+Repeated cleanup does not extend the deadline for that execution. A later
+authorized execution is a distinct reservation bound to its own start and
+container. Pre-agent failures, successful runs
+and cancellations do not create this reservation. An expired reservation is
+eligible for normal cleanup rather than automatically renewed.
+
+The run records the workspace identity, owning host, execution start, reason and
+inspection-pending disposition. Retention does not prove that a commit or useful
+changes exist. Recovery must inspect actual Git contents in isolation before
+publication or continuation; no status, attempt allowance or acceptance changes.
+Blind replacement and destructive fallback re-cloning remain held while this
+execution has an active workspace reservation. Pre-agent fallback remains available.
+Normal cleanup, runner cleanup and the no-container fallback respect the same
+reservation. Janitors retain their existing deadline and ownership checks. A
+workspace-only
+reservation must not suppress retries to stop or remove a failed container.
+Janitors that first discover a terminal run's existing workspace establish the
+same reservation before deletion, including when its container reference is
+already gone. For recorded terminal failures the period starts at completion,
+so a late sweep does not revive historical retention. Actual volume identity
+and recorded backend ownership remain
+required; a missing volume does not create a reservation. Pool cleanup holds
+the owner lock through its deletion decision. Explicit full diagnostic retention
+protects the full container before stopping it and confirms promotion only after
+a confirmed stop and a fresh claim-bound ownership check. Failed stops restore
+only their own reservation and mode, without losing the pending-work guard or
+extending its deadline.
+Retained or superseded pool cleanup does not clear resource handles or mark the
+resource pending deletion. Automatic cleanup defers for current running/claimed
+owners or full diagnostic retention, and reports that deferral truthfully.
 
 On the local backend, `docker start <container_id>` explicitly restarts a
 retained container for diagnostics; it does not extend its retention expiry.

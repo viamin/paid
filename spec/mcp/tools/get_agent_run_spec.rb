@@ -25,6 +25,19 @@ RSpec.describe Tools::GetAgentRun do
         review_reconciliation: { status: "resolved", resolved_count: 1, failed_count: 0 })
     end
 
+    # @spec CONTAINER-RUNTIME-092
+    it "exposes uninspected retained work without changing timeout status" do
+      run = create(:agent_run, :running, project: create(:project, account:), container_id: "owner")
+      Containers::RetainFailedWorkspace.call(agent_run: run, container_id: "owner", reason: "timeout")
+      run.update!(status: "timeout", completed_at: Time.current)
+
+      result = tool.call(agent_run_id: run.id)
+
+      expect(result[:status]).to eq("timeout")
+      expect(result[:workspace_retention]).to include("active" => true, "inspection_status" => "pending",
+        "workspace_volume" => "paid-workspace-#{run.id}")
+    end
+
     it "returns agent run attributes" do
       run = create(:agent_run, :completed, :with_metrics, project: create(:project, account: account))
 
