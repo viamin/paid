@@ -1228,7 +1228,10 @@ cleanup delete that races with another deletion is idempotent only after an
 independent container lookup proves absence. The receipt retains sanitized
 primary monitor and secondary cleanup failures separately; it preserves the
 original execution receipt and consumed attempt without retrying or renewing
-the build budget.
+the build budget. A capacity deferral before a container creation request has
+no allocation to prove absent and finishes with verified cleanup; once
+creation is requested, a missing container handle is an unresolved cleanup
+outcome until ownership-bound daemon evidence resolves it.
 
 Scoped Docker calls, including image commit, use their remaining budget for both
 the read timeout and monotonic request deadline. A shorter inherited read timeout
