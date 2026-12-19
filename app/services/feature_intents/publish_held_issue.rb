@@ -181,6 +181,14 @@ module FeatureIntents
 
       missing = expected_body_lines.reject { |line| verified.body.to_s.include?(line) }
       raise GithubClient::Error, "planning-held issue links were not read back" if missing.any?
+      local, cross = Issues::ParseDependencies.extract(body: verified.body.to_s)
+      repository = project.issue_target_repository.downcase
+      present = dependencies.grep(Issue).all? do |dependency|
+        local.key?(dependency.github_number) || cross.keys.any? do |owner, repo, number|
+          "#{owner}/#{repo}" == repository && number == dependency.github_number
+        end
+      end
+      raise GithubClient::Error, "planning-held prerequisites were not read back" unless present
     end
 
     def label_names(remote)
@@ -192,15 +200,16 @@ module FeatureIntents
       parts << "Sub-issue of ##{parent_issue.github_number}" if parent_issue
       lines = dependency_lines
       if lines.any?
-        parts << ProjectConventions::IssueDependencies.heading(project:, resolved: dependency_conventions)
-        parts << lines.map { |line| "- #{line}" }.join("\n")
+        parts = [ ProjectConventions::IssueDependencies.append_lines(
+          project:, lines:, body: parts.compact.join("\n\n"), resolved: dependency_conventions
+        ) ]
       end
       parts << marker
       parts.compact.join("\n\n")
     end
 
     def expected_body_lines
-      lines = dependency_lines.map { |line| "- #{line}" }
+      lines = []
       lines << "Sub-issue of ##{parent_issue.github_number}" if parent_issue
       lines
     end

@@ -121,7 +121,7 @@ RSpec.describe PullRequests::DependenciesResolved do
   end
 
   context "when the declaration names the current pull request" do
-    let(:issue) { create(:issue, :pull_request, project: project, github_number: 4824, body: "PR #4824 is blocked by #41") }
+    let(:issue) { create(:issue, :pull_request, project: project, github_number: 4824, body: bounded_dependency_fixture("PR #4824 is blocked by #41")) }
 
     it "checks the dependency" do
       expect(collector).to receive(:dependency_resolved?).with(number: 41).and_return(false)
@@ -167,7 +167,7 @@ RSpec.describe PullRequests::DependenciesResolved do
     it "matches tracked source identities case-insensitively" do
       tracked_project(owner: "Viamin", repo: "Agent-Harness")
       resolve_external(result: true)
-      issue.update!(body: "Depends on VIAMIN/AGENT-HARNESS#563")
+      issue.update!(body: bounded_dependency_fixture("Depends on VIAMIN/AGENT-HARNESS#563"))
 
       expect(call).to be(true)
     end

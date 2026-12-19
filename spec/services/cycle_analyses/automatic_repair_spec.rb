@@ -11,14 +11,14 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     target = Issue.find(edge.to_id)
     expect([ source.github_number, target.github_number ]).to eq([ 1000, 999 ])
     client = instance_double(GithubClient)
-    live = { body: "## Dependencies\n- ##{target.github_number}\n\nKeep this text." }
+    live = { body: bounded_dependency_fixture("## Dependencies\n- ##{target.github_number}\n\nKeep this text.") }
     allow(client).to receive_messages(issue: live, issue_comments: [])
     allow(client).to receive(:update_issue)
     result = described_class.call(agent_run: run, recommendation: recommendation(run, edge_id: edge.id), client_resolver: ->(_) { client })
 
     expect(result).to include("status" => "pending_sync", "changed_edge_ids" => [ edge.id ])
     expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number,
-      body: "## Dependencies\n\nKeep this text.")
+      body: bounded_dependency_fixture("## Dependencies\n\nKeep this text.", empty: true))
   end
 
   # @spec AUTO-PICK-QUEUE-019
@@ -28,14 +28,14 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     source = Issue.find(edge.from_id)
     target = Issue.find(edge.to_id)
     client = instance_double(GithubClient)
-    live = { body: "Issue ##{source.github_number} depends on ##{target.github_number}\n" }
+    live = { body: ProjectConventions::IssueDependencies.block(lines: [ "Acceptance of ##{target.github_number}" ]) }
     allow(client).to receive_messages(issue: live, issue_comments: [])
     allow(client).to receive(:update_issue)
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
 
     expect(result).to include("status" => "pending_sync", "changed_edge_ids" => [ edge.id ])
-    expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number, body: "")
+    expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number, body: ProjectConventions::IssueDependencies.block(lines: []))
   end
 
   # @spec AUTO-PICK-QUEUE-019
@@ -47,7 +47,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     comment_url = "https://github.com/#{source.project.full_name}/issues/#{source.github_number}#issuecomment-42"
     IssueDependency.find(edge.id).update_columns(declaration_source: "issue_comment", declaration_url: comment_url)
     comment = Struct.new(:id, :body, :html_url, :user, keyword_init: true).new(
-      id: 42, body: "Depends on ##{target.github_number}\n", html_url: comment_url,
+      id: 42, body: bounded_dependency_fixture("Depends on ##{target.github_number}\n"), html_url: comment_url,
       user: GithubClient::CommentAuthor.new(login: "viamin")
     )
     client = instance_double(GithubClient)
@@ -57,7 +57,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
 
     expect(result).to include("status" => "pending_sync", "changed_edge_ids" => [ edge.id ])
-    expect(client).to have_received(:update_comment).with(source.project.full_name, 42, "")
+    expect(client).to have_received(:update_comment).with(source.project.full_name, 42, ProjectConventions::IssueDependencies.block(lines: [ "Remove dependency ##{target.github_number}" ]))
   end
 
   # @spec AUTO-PICK-QUEUE-019
@@ -70,7 +70,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     comment_url = "https://github.com/#{source.project.full_name}/issues/#{source.github_number}#issuecomment-42"
     IssueDependency.find(edge.id).update_columns(declaration_source: "issue_comment", declaration_url: comment_url)
     comment = Struct.new(:id, :body, :html_url, :user, keyword_init: true).new(
-      id: 42, body: "Depends on ##{target.github_number}\n", html_url: comment_url,
+      id: 42, body: bounded_dependency_fixture("Depends on ##{target.github_number}\n"), html_url: comment_url,
       user: GithubClient::CommentAuthor.new(login: "viamin")
     )
     client = instance_double(GithubClient, issue_comments: [ comment ])
@@ -92,14 +92,14 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     source = Issue.find(edge.from_id)
     target = Issue.find(edge.to_id)
     client = instance_double(GithubClient)
-    live = { body: "Depends on #{target.project.full_name}##{target.github_number}\n" }
+    live = { body: bounded_dependency_fixture("Depends on #{target.project.full_name}##{target.github_number}\n") }
     allow(client).to receive_messages(issue: live, issue_comments: [])
     allow(client).to receive(:update_issue)
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
 
     expect(result).to include("status" => "pending_sync", "changed_edge_ids" => [ edge.id ])
-    expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number, body: "")
+    expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number, body: ProjectConventions::IssueDependencies.block(lines: []))
   end
 
   # @spec AUTO-PICK-QUEUE-019
@@ -109,7 +109,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     source = Issue.find(edge.from_id)
     target = Issue.find(edge.to_id)
     client = instance_double(GithubClient)
-    live = { body: "## Child Issues\n- #999 — Depends on ##{target.github_number} sequencing note\n\n## Dependencies\n- ##{target.github_number}\n" }
+    live = { body: bounded_dependency_fixture("## Child Issues\n- #999 — Depends on ##{target.github_number} sequencing note\n\n## Dependencies\n- ##{target.github_number}\n") }
     allow(client).to receive_messages(issue: live, issue_comments: [])
     allow(client).to receive(:update_issue)
 
@@ -117,14 +117,14 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
 
     expect(result).to include("status" => "pending_sync")
     expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number,
-      body: "## Child Issues\n- #999 — Depends on ##{target.github_number} sequencing note\n\n## Dependencies\n")
+      body: bounded_dependency_fixture("## Child Issues\n- #999 — Depends on ##{target.github_number} sequencing note\n\n## Dependencies\n"))
   end
 
   # @spec AUTO-PICK-QUEUE-019
   it "does not write when the live declaration is ambiguous or changed" do
     _user, cycle, run = cycle_run
     target = Issue.find(cycle.effective_edges.first.to_id)
-    client = instance_double(GithubClient, issue: { body: "Depends on ##{target.github_number}\nDepends on ##{target.github_number}" })
+    client = instance_double(GithubClient, issue: { body: bounded_dependency_fixture("Depends on ##{target.github_number}\nDepends on ##{target.github_number}") })
     allow(client).to receive(:update_issue)
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
@@ -139,11 +139,11 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     source = Issue.find(cycle.effective_edges.first.from_id)
     target = Issue.find(cycle.effective_edges.first.to_id)
     comment = Struct.new(:id, :body, :html_url, :user, keyword_init: true).new(
-      id: 42, body: "Depends on ##{target.github_number}\n",
+      id: 42, body: bounded_dependency_fixture("Depends on ##{target.github_number}\n"),
       html_url: "https://github.com/#{source.project.full_name}/issues/#{source.github_number}#issuecomment-42",
       user: GithubClient::CommentAuthor.new(login: "viamin")
     )
-    client = instance_double(GithubClient, issue: { body: "Depends on ##{target.github_number}\n" }, issue_comments: [ comment ])
+    client = instance_double(GithubClient, issue: { body: bounded_dependency_fixture("Depends on ##{target.github_number}\n") }, issue_comments: [ comment ])
     allow(client).to receive(:update_issue)
     allow(client).to receive(:update_comment)
 
@@ -160,11 +160,11 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     source = Issue.find(cycle.effective_edges.first.from_id)
     target = Issue.find(cycle.effective_edges.first.to_id)
     comment = Struct.new(:id, :body, :html_url, :user, keyword_init: true).new(
-      id: 42, body: "Depends on ##{target.github_number}\n",
+      id: 42, body: bounded_dependency_fixture("Depends on ##{target.github_number}\n"),
       html_url: "https://github.com/#{source.project.full_name}/issues/#{source.github_number}#issuecomment-42",
       user: GithubClient::CommentAuthor.new(login: "viamin")
     )
-    client = instance_double(GithubClient, issue: { body: "Depends on ##{target.github_number}\n" })
+    client = instance_double(GithubClient, issue: { body: bounded_dependency_fixture("Depends on ##{target.github_number}\n") })
     allow(client).to receive(:issue_comments).and_return([], [ comment ])
     allow(client).to receive(:update_issue)
     allow(client).to receive(:update_comment)
@@ -180,7 +180,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
   it "does not write when one carrier line declares the target twice" do
     _user, cycle, run = cycle_run
     target = Issue.find(cycle.effective_edges.first.to_id)
-    client = instance_double(GithubClient, issue: { body: "Depends on ##{target.github_number}, ##{target.github_number}\n" })
+    client = instance_double(GithubClient, issue: { body: bounded_dependency_fixture("Depends on ##{target.github_number}, ##{target.github_number}\n") })
     allow(client).to receive(:update_issue)
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
@@ -209,12 +209,12 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     source = Issue.find(cycle.effective_edges.first.from_id)
     target = Issue.find(cycle.effective_edges.first.to_id)
     comment = Struct.new(:id, :body, :html_url, :user, keyword_init: true).new(
-      id: 42, body: "Depends on ##{target.github_number}\n",
+      id: 42, body: bounded_dependency_fixture("Depends on ##{target.github_number}\n"),
       html_url: "https://github.com/#{source.project.full_name}/issues/#{source.github_number}#issuecomment-42",
       user: GithubClient::CommentAuthor.new(login: "viamin")
     )
     client = instance_double(GithubClient,
-      issue: { body: "Depends on ##{target.github_number} because its API must land first\n" }, issue_comments: [ comment ])
+      issue: { body: bounded_dependency_fixture("Depends on ##{target.github_number} because its API must land first\n") }, issue_comments: [ comment ])
     allow(client).to receive(:update_comment)
 
     result = described_class.call(agent_run: run, recommendation: recommendation(run), client_resolver: ->(_) { client })
@@ -231,7 +231,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     expect(target.github_number).to eq(999)
     different_issue_number = target.github_number - 1
     expect(different_issue_number).not_to eq(target.github_number)
-    client = instance_double(GithubClient, issue: { body: "## Dependencies\n- ##{different_issue_number}" })
+    client = instance_double(GithubClient, issue: { body: bounded_dependency_fixture("## Dependencies\n- ##{different_issue_number}") })
     allow(client).to receive(:issue_comments).and_return([])
     allow(client).to receive(:update_issue)
 
@@ -249,8 +249,8 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     target = Issue.find(edge.to_id)
     client = instance_double(GithubClient)
     allow(client).to receive(:issue).and_return(
-      { body: "## Dependencies\n- ##{target.github_number}\n" },
-      { body: "Human note.\n\n## Dependencies\n- ##{target.github_number}\n" }
+      { body: bounded_dependency_fixture("## Dependencies\n- ##{target.github_number}\n") },
+      { body: bounded_dependency_fixture("Human note.\n\n## Dependencies\n- ##{target.github_number}\n") }
     )
     allow(client).to receive(:issue_comments).and_return([])
     allow(client).to receive(:update_issue)
@@ -259,7 +259,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
 
     expect(result).to include("status" => "pending_sync", "changed_edge_ids" => [ edge.id ])
     expect(client).to have_received(:update_issue).with(source.project.full_name, source.github_number,
-      body: "Human note.\n\n## Dependencies\n")
+      body: bounded_dependency_fixture("Human note.\n\n## Dependencies\n"))
   end
 
   # @spec AUTO-PICK-QUEUE-019
@@ -268,7 +268,7 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     target = Issue.find(cycle.effective_edges.first.to_id)
     client = instance_double(GithubClient)
     allow(client).to receive(:issue).and_return(
-      { body: "## Dependencies\n- ##{target.github_number}\n" },
+      { body: bounded_dependency_fixture("## Dependencies\n- ##{target.github_number}\n") },
       { body: "Human edit removed the declaration.\n" }
     )
     allow(client).to receive(:issue_comments).and_return([])
@@ -286,8 +286,8 @@ RSpec.describe CycleAnalyses::AutomaticRepair do
     target = Issue.find(cycle.effective_edges.first.to_id)
     client = instance_double(GithubClient)
     allow(client).to receive(:issue).and_return(
-      { body: "## Dependencies\n- ##{target.github_number}\n" },
-      { body: "Depends on ##{target.github_number}\nDepends on ##{target.github_number}\n" }
+      { body: bounded_dependency_fixture("## Dependencies\n- ##{target.github_number}\n") },
+      { body: bounded_dependency_fixture("Depends on ##{target.github_number}\nDepends on ##{target.github_number}\n") }
     )
     allow(client).to receive(:issue_comments).and_return([])
     allow(client).to receive(:update_issue)

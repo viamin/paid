@@ -168,8 +168,9 @@ module Activities
         end
 
         if dependency_lines.any?
-          parts << ProjectConventions::IssueDependencies.heading(project: project, resolved:)
-          parts << dependency_lines.map { |line| "- #{line}" }.join("\n")
+          return ProjectConventions::IssueDependencies.append_lines(
+            project:, lines: dependency_lines, body: parts.join("\n\n"), resolved:
+          )
         end
       end
 

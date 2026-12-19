@@ -30,10 +30,10 @@ RSpec.describe Activities::CreateSubIssuesActivity do
       call_count += 1
 
       if call_count == 1
-        expect(payload[:body]).not_to include("Depends on #")
+        expect(payload[:body]).not_to include("Acceptance of #")
         gh_issue_response(number: 101, id: 200_001, title: payload[:title], body: payload[:body])
       elsif call_count == 2
-        expect(payload[:body]).to include("Depends on #101")
+        expect(payload[:body]).to include("Acceptance of #101")
         gh_issue_response(number: 102, id: 200_002, title: payload[:title], body: payload[:body])
       else
         raise "Unexpected create_issue call ##{call_count}"

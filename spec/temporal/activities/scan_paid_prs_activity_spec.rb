@@ -470,7 +470,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     context "when a dependency was removed in comments" do
-      let(:issue_comments) { [ OpenStruct.new(body: "No longer depends on #41") ] }
+      let(:issue_comments) { [ OpenStruct.new(body: bounded_dependency_fixture("No longer depends on #41")) ] }
 
       it "returns true without checking the removed PR" do
         expect(github_client).not_to receive(:pull_request).with(project.full_name, 41)
@@ -1275,7 +1275,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not re-request review when a declared dependency is unresolved" do
         project.update!(auto_merge_mode: "all", owner_reviewer_login: "viamin")
-        pr_issue.update!(pr_review_phase: "ready", body: "Depends on #41")
+        pr_issue.update!(pr_review_phase: "ready", body: bounded_dependency_fixture("Depends on #41"))
         stub_owner_approval_ready_signals
         allow(github_client).to receive(:issue_comments)
           .with(project.full_name, 42)
@@ -8378,7 +8378,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not emit owner_approved when a dependency PR is not merged" do
         issue = Issue.find_by!(project: project, github_number: 42)
-        issue.update!(body: "Depends on #41")
+        issue.update!(body: bounded_dependency_fixture("Depends on #41"))
         allow(github_client).to receive(:issue_comments)
           .with(project.full_name, 42)
           .and_return([])
@@ -8691,7 +8691,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "clears the wait when a dependency PR is unmerged" do
-        pr_issue.update_columns(awaiting_approval_since: 25.hours.ago, body: "Depends on #41")
+        pr_issue.update_columns(awaiting_approval_since: 25.hours.ago, body: bounded_dependency_fixture("Depends on #41"))
         allow(github_client).to receive(:issue_comments)
           .with(project.full_name, 42)
           .and_return([])

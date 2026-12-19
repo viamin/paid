@@ -170,11 +170,13 @@ module Tools
 
     def render_pull_request_body(body, dependency_refs)
       stripped_body = body.to_s.rstrip
-      dependency_lines = dependency_refs.map { |ref| "Depends on #{ref}" }
+      dependency_lines = dependency_refs.map { |ref| "Acceptance of #{ref}" }
       return stripped_body if dependency_lines.empty?
-      return dependency_lines.join("\n") if stripped_body.blank?
 
-      [ stripped_body, dependency_lines.join("\n") ].join("\n\n")
+      ProjectConventions::IssueDependencies.append_lines(
+        project: nil, lines: dependency_lines, body: stripped_body,
+        resolved: { "heading" => "## Dependencies" }
+      )
     end
 
     # The tool ships commits, not the live working tree. A dirty repo would

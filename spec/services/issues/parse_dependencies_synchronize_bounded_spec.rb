@@ -1,0 +1,75 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe Issues::ParseDependencies do
+  let_it_be(:project) { create(:project) }
+  let(:target) { create(:issue, project:) }
+  let(:issue) { create(:issue, project:, body: bounded("Acceptance of ##{target.github_number}")) }
+
+  def bounded(*lines)
+    ([ "<!-- paid:dependencies:start -->" ] + lines.map { |line| "- #{line}" } + [ "<!-- paid:dependencies:end -->" ]).join("\n")
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-005, DEPENDENCY-DECLARATIONS-014
+  it "persists only the authoritative block and retains declaration provenance" do
+    issue.update!(body: "Depends on #999999\n#{issue.body}\nFound during #999998")
+
+    described_class.call(issue:)
+
+    edge = issue.issue_dependencies.sole
+    expect(edge.depends_on_issue).to eq(target)
+    expect(edge.declaration_source).to eq("issue_body")
+    expect(issue.ready_to_work?).to be(false)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "keeps persisted blockers when an existing item has no migrated block" do
+    described_class.call(issue:)
+    before = issue.issue_dependencies.pluck(:id, :depends_on_issue_id)
+    issue.update!(body: "Ordinary context without an authoritative declaration")
+
+    expect { described_class.call(issue:) }.to raise_error(Issues::DependencyBlock::Invalid, /Backfill/)
+    expect(issue.issue_dependencies.pluck(:id, :depends_on_issue_id)).to eq(before)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "does not apply a valid prefix from a malformed block" do
+    described_class.call(issue:)
+    before = issue.issue_dependencies.pluck(:id, :depends_on_issue_id)
+    issue.update!(body: "<!-- paid:dependencies:start -->\n- Acceptance of #999999")
+
+    expect { described_class.call(issue:) }.to raise_error(Issues::DependencyBlock::Invalid)
+    expect(issue.issue_dependencies.pluck(:id, :depends_on_issue_id)).to eq(before)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "removes previous declarations only with an explicit valid empty block" do
+    described_class.call(issue:)
+    issue.update!(body: bounded)
+
+    described_class.call(issue:)
+
+    expect(issue.issue_dependencies).to be_empty
+    expect(issue.ready_to_work?).to be(true)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-014
+  it "ignores historical comment directives but applies bounded removals" do
+    described_class.call(issue:, comments: [ "Remove dependency ##{target.github_number}" ])
+    expect(issue.issue_dependencies.pluck(:depends_on_issue_id)).to eq([ target.id ])
+
+    described_class.call(issue:, comments: [ bounded("Remove dependency ##{target.github_number}") ])
+    expect(issue.issue_dependencies).to be_empty
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-011, DEPENDENCY-DECLARATIONS-015
+  it "does not mistake implementation wording for proof that a prerequisite is fulfilled" do
+    issue.update!(body: bounded("Implementation of ##{target.github_number} — consumed API"))
+
+    described_class.call(issue:)
+
+    expect(issue.issue_dependencies.sole.depends_on_issue).to eq(target)
+    expect(issue.ready_to_work?).to be(false)
+  end
+end

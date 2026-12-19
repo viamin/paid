@@ -169,16 +169,15 @@ module Activities
         resolved ||= ProjectConventions::IssueDependencies.convention_value(project)
         dep_lines = dep_indices.filter_map do |dep_index|
           gh_number = index_to_github_number[dep_index]
-          ProjectConventions::IssueDependencies.depends_on_line(
-            project: project,
-            github_number: gh_number,
-            resolved:
+          ProjectConventions::IssueDependencies.task_dependency_line(
+            project:, task:, index: dep_index, github_number: gh_number, resolved:
           ) if gh_number
         end
 
         if dep_lines.any?
-          parts << ProjectConventions::IssueDependencies.heading(project: project, resolved:)
-          parts << dep_lines.map { |line| "- #{line}" }.join("\n")
+          return ProjectConventions::IssueDependencies.append_lines(
+            project:, lines: dep_lines, body: parts.join("\n\n"), resolved:
+          )
         end
       end
 
@@ -293,8 +292,11 @@ module Activities
 
     def canonical_tasks(tasks)
       Array(tasks).map do |task|
-        task.to_h.symbolize_keys.slice(:index, :title, :body, :dependencies).then do |sliced|
+        task.to_h.symbolize_keys.slice(:index, :title, :body, :dependencies, :dependency_milestones).then do |sliced|
           deps = Array(sliced[:dependencies]).map(&:to_i)
+          milestones = ProjectConventions::IssueDependencies.task_milestones(task: sliced)
+          sliced.delete(:dependency_milestones)
+          sliced[:dependency_milestones] = milestones if milestones.any?
           sliced.merge(dependencies: deps).sort.to_h
         end
       end.sort_by { |task| task[:index].to_i }

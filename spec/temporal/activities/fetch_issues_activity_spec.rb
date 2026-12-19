@@ -2529,10 +2529,10 @@ RSpec.describe Activities::FetchIssuesActivity do
 
         allow(github_client).to receive(:issue_comments_batch).and_return(
           70 => [
-            build_comment(login: "viamin", body: "Depends on #100", created_at: 2.hours.ago,
+            build_comment(login: "viamin", body: bounded_dependency_fixture("Depends on #100"), created_at: 2.hours.ago,
               html_url: "https://github.com/owner/repo/issues/70#issuecomment-100"),
-            build_comment(login: "attacker", body: "Depends on #999", created_at: 1.hour.ago),
-            build_comment(login: "trusted-dev", body: "Depends on #200", created_at: 30.minutes.ago)
+            build_comment(login: "attacker", body: bounded_dependency_fixture("Depends on #999"), created_at: 1.hour.ago),
+            build_comment(login: "trusted-dev", body: bounded_dependency_fixture("Depends on #200"), created_at: 30.minutes.ago)
           ]
         )
 

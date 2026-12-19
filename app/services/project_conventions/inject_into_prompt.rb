@@ -4,6 +4,20 @@ module ProjectConventions
   class InjectIntoPrompt
     SECTION_HEADING = "## Repository Automation Conventions"
 
+    DEPENDENCY_GUIDANCE = <<~TEXT.freeze
+      ## Dependency Declaration Format
+
+      Only declarations between `<!-- paid:dependencies:start -->` and
+      `<!-- paid:dependencies:end -->` are authoritative in issue/PR bodies
+      and trusted comments. Use one block with list items `Implementation of
+      #123`, `Acceptance of #123`, or `Deployment of owner/repo#123`. Choose the
+      actual milestone required, and put an optional capability scope after an
+      em dash. Put related work, discovery history and parent/child links outside
+      the block. A merged partial PR or a proposed design does not establish a
+      satisfied milestone. Do not clear acceptance or operating guards from the
+      wording alone. An empty block explicitly declares no dependencies.
+    TEXT
+
     def self.call(...)
       new(...).call
     end
@@ -16,12 +30,14 @@ module ProjectConventions
     end
 
     def call
-      return prompt if prompt.include?(SECTION_HEADING)
+      with_conventions = if prompt.include?(SECTION_HEADING)
+        prompt
+      else
+        "#{prompt.rstrip}\n\n#{build_section}\n"
+      end
+      return with_conventions if with_conventions.rstrip.end_with?(DEPENDENCY_GUIDANCE.rstrip)
 
-      section = build_section
-      return prompt if section.blank?
-
-      "#{prompt.rstrip}\n\n#{section}\n"
+      "#{with_conventions.rstrip}\n\n#{DEPENDENCY_GUIDANCE}"
     end
 
     private
@@ -74,9 +90,7 @@ module ProjectConventions
 
     def dependency_line(profile)
       format = profile.value("issue_dependency_format")
-      strength = profile.required?("issue_dependency_format") ? "Required" : "Guidance"
-
-      "- Issue and comment dependencies: #{strength}. Use heading `#{format["heading"]}` and explicit lines like `#{format["depends_on_prefix"]} #123` and `#{format["blocked_by_prefix"]} owner/repo#123`."
+      "- Issue and comment dependencies: use bounded declarations. The presentation heading is `#{format["heading"]}`; the Dependency Declaration Format below is required."
     end
   end
 end

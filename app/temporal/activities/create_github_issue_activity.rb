@@ -336,14 +336,7 @@ module Activities
     def append_dependency_lines(body, dep_lines, project:, resolved: nil)
       return body if dep_lines.empty?
 
-      heading = ProjectConventions::IssueDependencies.heading(project: project, resolved:)
-      dep_text = dep_lines.map { |line| "- #{line}" }.join("\n")
-
-      if body.include?(heading)
-        "#{body}\n#{dep_text}"
-      else
-        "#{body}\n\n#{heading}\n\n#{dep_text}"
-      end
+      ProjectConventions::IssueDependencies.append_lines(project:, lines: dep_lines, body:, resolved:)
     end
 
     def reconcile_created_issue(agent_run, project, gh_issue, upstream_issue:, title: nil, llm_generated_title: false)

@@ -72,7 +72,7 @@ RSpec.describe Activities::CreateMultipleIssuesActivity do
       ])
     end
 
-    it "includes Depends on #N declarations in dependent issue bodies" do
+    it "includes Acceptance of #N declarations in dependent issue bodies" do
       call_args = []
       allow(github_client).to receive(:create_issue) do |_repo, **opts|
         call_args << opts
@@ -90,10 +90,10 @@ RSpec.describe Activities::CreateMultipleIssuesActivity do
       expect(call_args[0][:body]).not_to include("Depends on")
 
       # Second issue depends on first (#101)
-      expect(call_args[1][:body]).to include("Depends on #101")
+      expect(call_args[1][:body]).to include("Acceptance of #101")
 
       # Third issue depends on second (#102)
-      expect(call_args[2][:body]).to include("Depends on #102")
+      expect(call_args[2][:body]).to include("Acceptance of #102")
     end
 
     it "includes a Dependencies section in dependent issues" do
@@ -125,7 +125,7 @@ RSpec.describe Activities::CreateMultipleIssuesActivity do
       body = created_issue_bodies[1]
 
       expect(body).to include("## Blockers")
-      expect(body).to include("Requires #101")
+      expect(body).to include("Acceptance of #101")
     end
 
     it "returns created issue details" do
@@ -387,8 +387,8 @@ RSpec.describe Activities::CreateMultipleIssuesActivity do
         activity.execute(agent_run_id: agent_run.id, tasks: parallel_tasks, parent_issue_number: nil)
 
         last_body = call_args.last[:body]
-        expect(last_body).to include("Depends on #101")
-        expect(last_body).to include("Depends on #102")
+        expect(last_body).to include("Acceptance of #101")
+        expect(last_body).to include("Acceptance of #102")
       end
     end
 

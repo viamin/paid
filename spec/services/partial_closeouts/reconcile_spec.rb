@@ -677,7 +677,7 @@ RSpec.describe PartialCloseouts::Reconcile do
       external = create(:issue_dependency, issue: parent, depends_on_issue: nil,
         depends_on_owner: "untracked", depends_on_repo: "external", depends_on_number: 34)
       local_line = requires_deployment ? "- Blocked by deployment of #34" : "- Depends on #34"
-      allow(client).to receive(:issue).and_return(OpenStruct.new(body: "Human edit\n\n## Dependencies\n\n#{local_line}"))
+      allow(client).to receive(:issue).and_return(OpenStruct.new(body: bounded_dependency_fixture("Human edit\n\n## Dependencies\n\n#{local_line}")))
 
       described_class.call(agent_run: run, assessment: gaps([]))
 
@@ -725,7 +725,7 @@ RSpec.describe PartialCloseouts::Reconcile do
   end
 
   it "appends under the existing heading instead of adding a second one" do
-    parent.update!(body: "Original body\n\n## Dependencies\n\n- Depends on #1")
+    parent.update!(body: bounded_dependency_fixture("Original body\n\n## Dependencies\n\n- Depends on #1"))
     owner = create(:issue, project: project, github_state: "open", paid_state: "new")
 
     described_class.call(agent_run: run, assessment: gaps([ { "criterion" => "dispatch", "owner_issue_number" => owner.github_number } ]))
@@ -755,7 +755,7 @@ RSpec.describe PartialCloseouts::Reconcile do
   # @spec NO-OUTPUT-ISSUE-007
   it "inserts new lines inside the dependencies section when later sections follow the heading" do
     allow(client).to receive(:issue).and_return(OpenStruct.new(
-      body: "Original body\n\n## Dependencies\n\n- Depends on #1\n\n## Acceptance\n\n- criterion A"
+      body: bounded_dependency_fixture("Original body\n\n## Dependencies\n\n- Depends on #1\n\n## Acceptance\n\n- criterion A")
     ))
     owner = create(:issue, project: project, github_state: "open", paid_state: "new")
 
