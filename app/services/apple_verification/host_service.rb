@@ -29,10 +29,12 @@ module AppleVerification
     UnsupportedRequestError = Class.new(ArgumentError)
     UnsafeRequestError = Class.new(ArgumentError)
 
-    def initialize(provider:, token:, approved_images:)
+    def initialize(provider:, token:, approved_images:, deployment: nil, admission: "accepting")
       @provider = provider
       @token = token.to_s
       @approved_images = Array(approved_images).map(&:to_s).freeze
+      @deployment = deployment
+      @admission = admission
     end
 
     def call(version:, operation:, payload:, token:)
@@ -43,7 +45,7 @@ module AppleVerification
 
     private
 
-    attr_reader :provider, :token, :approved_images
+    attr_reader :provider, :token, :approved_images, :deployment, :admission
 
     def authenticate!(candidate)
       valid = candidate.to_s
@@ -118,13 +120,19 @@ module AppleVerification
 
     def dispatch(operation, payload)
       case operation
-      when "readiness" then provider.readiness
+      when "readiness" then readiness
       when "clone" then provider.clone(**payload.symbolize_keys)
       when "start" then provider.start(**payload.symbolize_keys)
       when "inspect" then provider.inspect(**payload.symbolize_keys)
       when "stop" then provider.stop(**payload.symbolize_keys)
       when "destroy" then provider.destroy(**payload.symbolize_keys)
       when "inventory" then provider.inventory(**payload.symbolize_keys)
+      end
+    end
+
+    def readiness
+      provider.readiness.merge("admission" => admission).tap do |payload|
+        payload["deployment"] = deployment.readiness if deployment
       end
     end
   end

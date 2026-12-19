@@ -5,18 +5,17 @@
 
 ## Deployment status
 
-This checkout contains the control-plane lifecycle contract and guest
-client, but no deployable macOS host-service daemon or versioned
-guest-executor implementation, and no command here installs either. Run
-preflight to record gaps; do not register, enable, or treat a manually
-booted Tart VM as a Paid worker, and do not substitute SSH, a personal login
-session, copied keychains, a host workspace mount, or a hand-run project
-command. A future reviewed deployment's declaration excludes token values,
-home-directory paths, and bulk VM prune; see
-[`apple-worker-setup-design.md`](../intent/apple-worker-setup/apple-worker-setup-design.md#deployment-truth-and-portable-declaration)
-for the full contract. Until then, preflight's `guest_executor_deployment`
-gap is the expected result, and a passing readiness or smoke result requires
-the reviewed deployment plus actual host evidence.
+This checkout defines the reviewed deployment declaration and authenticated
+readiness contract for the macOS host service and versioned guest executor.
+Preflight accepts a deployment only when its declaration and host readiness
+agree on the immutable image, executor, and GuestProtocol facts while the host
+is admitting work. Do not register, enable, or treat a manually booted Tart VM
+as a Paid worker, and do not substitute SSH, a personal login session, copied
+keychains, a host workspace mount, or a hand-run project command. The
+declaration excludes token values, home-directory paths, and bulk VM prune;
+see [`apple-worker-setup-design.md`](../intent/apple-worker-setup/apple-worker-setup-design.md#deployment-declaration-and-readiness)
+for the full contract. A declaration or client alone is not readiness: passing
+preflight and smoke still require actual host evidence.
 
 This guide is the **only** Markdown operator guide for the Apple
 verification worker. It is generated from the same plan format
@@ -64,12 +63,11 @@ from the control plane.
 bin/setup --skip-server
 
 # 2. Confirm the control plane can reach the host service and that the
-#    host service can reach the egress proxy. Obtain the bearer token from
-#    the reviewed service-manager package's secret store — this checkout
-#    does not ship that package or a token file.
+#    host service can reach the egress proxy. Secret references belong in the
+#    reviewed declaration; the deployment resolves their values at runtime.
 APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle \
-APPLE_VERIFICATION_HOST_TOKEN="<from the reviewed service-manager package's secret store>" \
-bin/apple-worker-setup --preflight
+APPLE_VERIFICATION_HOST_TOKEN="<runtime secret>" \
+bin/apple-worker-setup --preflight --deployment-declaration config/apple-worker-deployment.json
 
 # 3. Run the automated smoke scenarios against a published image.
 APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle \
@@ -238,20 +236,19 @@ configure `AutoLoginUser` under
 records this expectation so the smoke test can probe it through the
 guest executor diagnostics endpoint.
 
-## 6. Deploy the missing host and guest services
+## 6. Deploy and maintain the host and guest services
 
-No daemon, launchd plist, token-minting command, or guest executor is shipped
-in this checkout. Do not copy the historical command examples from prior
-guides: they refer to artifacts that are absent here. A future reviewed
-deployment must install a normally supervised, dedicated service identity and
-expose only `AppleVerification::HostService` v1 (`readiness`, `clone`,
+Install the reviewed deployment declaration with the supervised, dedicated
+service identity. The host service exposes only `AppleVerification::HostService`
+v1 (`readiness`, `clone`,
 `start`, `inspect`, `stop`, `destroy`, `inventory`), with no command, path,
-or mount input. It must deploy a matching versioned guest executor in the
-approved immutable image.
+or mount input. The deployment provides a matching versioned guest executor in
+the approved immutable image and uses declaration secret references, never
+token values.
 
 Its declarative inputs exclude token values, home-directory paths, and bulk
 VM prune; see
-[`apple-worker-setup-design.md`](../intent/apple-worker-setup/apple-worker-setup-design.md#deployment-truth-and-portable-declaration)
+[`apple-worker-setup-design.md`](../intent/apple-worker-setup/apple-worker-setup-design.md#deployment-declaration-and-readiness)
 for the full declaration contract. On upgrade or reboot, drain new work,
 retain active Paid-owned VMs until normal closeout, restart the service, run
 preflight, and then run one disposable clone smoke. Rotate credentials by
@@ -259,8 +256,8 @@ replacing their references and repeating that sequence. Do not stop or prune
 foreign or active VMs.
 
 `docs/intent/apple-verification-network-policy/` owns the network contract.
-Until the missing services ship, `bin/apple-worker-setup --preflight` must
-report `guest_executor_deployment` and must not be used as registration proof.
+`bin/apple-worker-setup --preflight` remains registration evidence only after
+the service reports matching facts and the required physical-host checks pass.
 
 ## 7. Publish the immutable worker profile
 

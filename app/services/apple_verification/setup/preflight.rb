@@ -68,6 +68,7 @@ module AppleVerification
 
       def initialize(shell: Shell.new, profile_id: nil, account_id: nil,
         approved_image_digests: [],
+        deployment_declaration: nil,
         host_url: ENV["APPLE_VERIFICATION_HOST_URL"].to_s,
         host_token: ENV["APPLE_VERIFICATION_HOST_TOKEN"].to_s,
         min_disk_gib: DEFAULT_MIN_DISK_GIB,
@@ -79,6 +80,7 @@ module AppleVerification
         @profile_id = profile_id
         @account_id = account_id
         @approved_image_digests = Array(approved_image_digests).map(&:to_s)
+        @deployment_declaration = deployment_declaration
         @host_url = host_url
         @host_token = host_token
         @min_disk_gib = min_disk_gib
@@ -95,6 +97,7 @@ module AppleVerification
       private
 
       attr_reader :shell, :profile_id, :account_id, :approved_image_digests,
+        :deployment_declaration,
         :host_url, :host_token, :min_disk_gib, :min_memory_percent,
         :max_active_vms, :min_guest_disk_gib, :tart_major
 
@@ -224,14 +227,35 @@ module AppleVerification
         end
       end
 
-      # The control plane owns only the closed guest protocol and HTTPS client.
-      # Do not emulate an executor: that would turn unavailable deployment into
-      # a misleading readiness claim.
-      # @spec APPLE-SETUP-008
+      # @spec APPLE-SETUP-009
       def check_guest_executor_deployment
-        gap(:guest_executor_deployment,
-          "no deployable versioned guest-executor implementation is shipped with this checkout",
-          "Do not register or enable this worker. Deploy a reviewed executor that implements GuestProtocol v#{AppleVerification::GuestProtocol::VERSION}, publish its immutable image facts, then re-run preflight.")
+        return deployment_gap("no reviewed deployment declaration is configured") unless deployment_declaration
+        unless approved_image_digests.map(&:downcase).include?(deployment_declaration.image_digest.downcase)
+          return deployment_gap("deployment declaration image is not an approved immutable image")
+        end
+
+        readiness = host_readiness
+        return deployment_gap("host service did not return deployment readiness") unless readiness
+        return deployment_gap("host service is not admitting work") unless readiness["admission"] == "accepting"
+        return deployment_gap("host service deployment facts do not match the reviewed declaration") unless readiness["deployment"] == deployment_declaration.readiness
+
+        pass(:guest_executor_deployment,
+          "host service admits work for #{readiness.dig('deployment', 'image_digest')} with guest executor #{readiness.dig('deployment', 'guest_executor_version')} (GuestProtocol v#{AppleVerification::GuestProtocol::VERSION})")
+      rescue StandardError => error
+        deployment_gap("guest-executor deployment could not be inspected: #{error.class.name}: #{error.message}")
+      end
+
+      def deployment_gap(detail)
+        gap(:guest_executor_deployment, detail,
+          "Do not register or enable this worker. Install the reviewed service-manager package with a matching declaration, publish immutable image facts, and re-run preflight.")
+      end
+
+      def host_readiness
+        return if host_url.blank? || host_token.blank?
+
+        AppleVerification::HostClient.new(endpoint: host_url).call(
+          version: AppleVerification::HostService::API_VERSION, operation: "readiness", payload: {}, token: host_token
+        )
       end
 
       def check_host_service_authentication

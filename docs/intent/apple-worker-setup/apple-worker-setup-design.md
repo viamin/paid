@@ -43,29 +43,32 @@ Preflight never invokes the guest executor, never runs project code, and
 never modifies host state. It returns a `Preflight::Report` whose checks and
 fix-it actions drive the operator-facing Markdown guide.
 
-### Deployment truth and portable declaration
+### Deployment declaration and readiness
 
-The current repository does not contain a deployable host-service daemon or
-guest-executor server. `AppleVerification::HostService` is the control-plane
-request boundary, while `GuestConnection` is an HTTPS client; neither is an
-installable macOS service. Consequently the operator path is deliberately
-fail-closed: it can inspect a host and identify prerequisites, but it cannot
-register a worker or claim a smoke pass until reviewed deployments supply both
-missing binaries.
+`AppleVerification::Deployment::Declaration` is the portable, versioned
+deployment contract for the macOS host service and the guest executor. It is
+an operator-owned JSON document, suitable for a service-manager package, not a
+developer-home checkout or copied login state. It records only a dedicated
+service identity, immutable approved image digest, guest-executor endpoint and
+protocol version, secret references, managed storage root, CPU/memory/VM
+capacity, and the `paid-egress` proxy-only policy. It rejects literal tokens,
+home directories, host workspace mounts, host keychains, clipboard access, and
+arbitrary command fields.
 
-That future deployment must be an idempotent, service-manager-owned package,
-not a developer-home checkout or copied login state. Its portable declaration
-must record only: a dedicated service identity; immutable approved
-registry/image digest; secret references; guest-executor version; managed
-storage root; CPU/memory/VM capacities; and the `paid-egress` proxy-only
-policy. It must reject literal tokens, home directories, host workspace
-mounts, host keychains, clipboard access, and arbitrary command fields.
-Install/upgrade drains new admission, waits for owned work to finish or
-expire, restarts the service manager unit, then runs read-only preflight and
-one disposable smoke clone. Reconciliation may destroy only Paid-owned
-terminal resources; it must never bulk-prune foreign or active VMs. Credential
-rotation replaces secret references, restarts the affected service, and
-repeats those checks.
+The host-service package receives this declaration before accepting lifecycle
+traffic. Its authenticated readiness response echoes the declaration's image
+digest, executor version and protocol version, and reports whether it is
+admitting new work. Preflight accepts a worker only when that response agrees
+with the reviewed declaration and image facts; protocol/client presence alone
+is never readiness.
+
+Install and upgrade are idempotent service-manager operations. They first stop
+new admission, wait for owned work to finish or expire, restart the host
+service unit, then run read-only preflight and one disposable smoke clone.
+Recovery repeats that sequence after an unexpected restart. Credential rotation
+changes only secret references, restarts the affected unit, and repeats those
+checks. Reconciliation may destroy only Paid-owned terminal resources; it must
+never bulk-prune foreign or active VMs.
 
 The host needs compatible Apple Silicon/macOS, virtualization permission,
 Tart/Softnet, proxy routing, and applicable Apple license prerequisites. The

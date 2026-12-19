@@ -21,6 +21,7 @@ RSpec.describe AppleVerification::Setup::Preflight do
 
   let(:command_responses) { default_responses }
   let(:approved_image_digest) { "sha256:#{'a' * 64}" }
+  let(:deployment_declaration) { nil }
   let(:local_tart_vm_names) { [ "paid-macos-base" ] }
   let(:vm_dir_digests) { { "paid-macos-base" => approved_image_digest.delete_prefix("sha256:") } }
 
@@ -68,6 +69,34 @@ RSpec.describe AppleVerification::Setup::Preflight do
     fake_host
   end
 
+  def reviewed_declaration
+    AppleVerification::Deployment::Declaration.new(
+      "version" => 1,
+      "service_identity" => "paid-apple-worker",
+      "image_digest" => approved_image_digest,
+      "guest_executor" => {
+        "endpoint" => "https://guest-executor.internal/v1",
+        "version" => "2026.12.0",
+        "protocol_version" => AppleVerification::GuestProtocol::VERSION
+      },
+      "secret_references" => {
+        "host_service_token" => "secret://paid/apple-worker/host-service-token",
+        "guest_executor_token" => "secret://paid/apple-worker/guest-executor-token"
+      },
+      "storage_root" => "/var/lib/paid/apple-worker",
+      "capacity" => { "cpu_cores" => 4, "memory_mib" => 8192, "max_active_vms" => 1 },
+      "network" => { "proxy_relay" => "paid-egress" }
+    )
+  end
+
+  def deployment_readiness(declaration, admission: "accepting")
+    {
+      "cpu" => { "available_cores" => 4 }, "memory" => { "free_percent" => 50 }, "disk" => { "free_gib" => 200 },
+      "network" => { "proxy_relay" => "paid-egress" }, "admission" => admission,
+      "deployment" => declaration.readiness
+    }
+  end
+
   before do
     stub_host_service(
       readiness: {
@@ -103,7 +132,7 @@ RSpec.describe AppleVerification::Setup::Preflight do
     end
 
     # @spec APPLE-SETUP-008
-    it "does not report a deployable executor as ready when this checkout ships only the protocol client" do
+    it "does not report a deployable executor as ready without a reviewed declaration" do
       report = described_class.call(
         shell:,
         approved_image_digests: [ approved_image_digest ],
@@ -113,8 +142,47 @@ RSpec.describe AppleVerification::Setup::Preflight do
 
       check = report.results.find { |result| result.id == :guest_executor_deployment }
       expect(check.status).to eq(:gap)
-      expect(check.detail).to include("no deployable versioned guest-executor")
+      expect(check.detail).to include("no reviewed deployment declaration")
       expect(report).to be_gapped
+    end
+
+    # @spec APPLE-SETUP-009
+    it "accepts deployment readiness only when the authenticated host agrees with the reviewed declaration" do
+      declaration = reviewed_declaration
+      stub_host_service(readiness: deployment_readiness(declaration))
+
+      report = described_class.call(
+        shell:, approved_image_digests: [ approved_image_digest ], deployment_declaration: declaration,
+        host_url: "https://macos-worker.example/lifecycle", host_token: "host-token"
+      )
+
+      expect(report.results.find { |result| result.id == :guest_executor_deployment }).to have_attributes(status: :pass)
+    end
+
+    # @spec APPLE-SETUP-009
+    it "keeps a draining or mismatched deployment out of readiness" do
+      declaration = reviewed_declaration
+      stub_host_service(readiness: deployment_readiness(declaration, admission: "draining"))
+
+      report = described_class.call(
+        shell:, approved_image_digests: [ approved_image_digest ], deployment_declaration: declaration,
+        host_url: "https://macos-worker.example/lifecycle", host_token: "host-token"
+      )
+
+      expect(report.results.find { |result| result.id == :guest_executor_deployment }).to have_attributes(status: :gap)
+    end
+
+    # @spec APPLE-SETUP-009
+    it "keeps a declaration for an unapproved image out of readiness" do
+      declaration = reviewed_declaration
+      stub_host_service(readiness: deployment_readiness(declaration))
+
+      report = described_class.call(
+        shell:, approved_image_digests: [], deployment_declaration: declaration,
+        host_url: "https://macos-worker.example/lifecycle", host_token: "host-token"
+      )
+
+      expect(report.results.find { |result| result.id == :guest_executor_deployment }).to have_attributes(status: :gap)
     end
 
     it "records a gap and the exact fix-it command when virtualization permission is missing" do

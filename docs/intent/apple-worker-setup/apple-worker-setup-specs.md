@@ -78,11 +78,20 @@
   `spec/services/apple_verification/setup/smoke_attempt_factory_spec.rb`
   *Code:* `bin/apple-worker-setup`,
   `AppleVerification::Setup::SmokeAttemptFactory`
-- [x] **APPLE-SETUP-008** — When preflight evaluates a host checkout that
-  contains only the control-plane guest protocol and client, the system SHALL
-  report a `guest_executor_deployment` gap and SHALL not report the worker
-  ready or register it. The gap SHALL name the missing deployable,
-  versioned executor and require immutable image facts before a later
-  preflight can establish readiness.
+- [x] **APPLE-SETUP-008** — A macOS worker deployment declaration SHALL
+  accept only a dedicated service identity, immutable approved image digest,
+  credential-free HTTPS guest-executor endpoint, matching GuestProtocol
+  version, secret references, managed non-home storage root, positive
+  capacity, and the `paid-egress` proxy-only policy; it SHALL reject literal
+  tokens, host workspaces or mounts, keychains, clipboard access, arbitrary
+  command fields, and unknown configuration fields.
+  *Tests:* `spec/services/apple_verification/deployment/declaration_spec.rb`
+  *Code:* `AppleVerification::Deployment::Declaration`
+- [x] **APPLE-SETUP-009** — When preflight evaluates an authenticated host
+  service, it SHALL report guest-executor deployment ready only when the
+  service readiness payload agrees with the reviewed declaration's immutable
+  image digest, executor version, and GuestProtocol version and is admitting
+  work; absent, malformed, mismatched, or draining deployment evidence SHALL
+  remain a gap and SHALL not register or enable the worker.
   *Tests:* `spec/services/apple_verification/setup/preflight_spec.rb`
   *Code:* `AppleVerification::Setup::Preflight#check_guest_executor_deployment`

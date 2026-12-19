@@ -72,14 +72,14 @@ module AppleVerification
         ),
         guest_executor_deployment: Action.new(
           id: :guest_executor_deployment,
-          title: "Supply the missing guest-executor deployment",
+          title: "Install or reconcile the guest-executor deployment",
           commands: [],
-          proof: "a reviewed, versioned executor implementation and immutable image facts are available for independent preflight verification",
+          proof: "the reviewed declaration and authenticated readiness response agree on immutable image, executor, and GuestProtocol facts while admission is accepting",
           guide_section: "Deployment status"
         ),
         host_service_authentication: Action.new(
           id: :host_service_authentication,
-          title: "Supply the missing trusted macOS host-service deployment",
+          title: "Install or reconcile the trusted macOS host service",
           commands: [],
           proof: "a reviewed service-manager package exposes authenticated HostService v1 readiness without host command, path, or mount inputs",
           guide_section: "Deployment status"

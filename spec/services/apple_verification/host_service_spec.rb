@@ -23,6 +23,23 @@ RSpec.describe AppleVerification::HostService do
       .to raise_error(AppleVerification::HostService::AuthenticationError)
   end
 
+  # @spec APPLE-SETUP-009
+  it "reports the reviewed deployment facts and admission state in readiness" do
+    declaration = AppleVerification::Deployment::Declaration.new(
+      "version" => 1, "service_identity" => "paid-apple-worker", "image_digest" => "sha256:#{'a' * 64}",
+      "guest_executor" => { "endpoint" => "https://guest-executor.internal/v1", "version" => "2026.12.0", "protocol_version" => 1 },
+      "secret_references" => { "host_service_token" => "secret://paid/host", "guest_executor_token" => "secret://paid/guest" },
+      "storage_root" => "/var/lib/paid/apple-worker", "capacity" => { "cpu_cores" => 4, "memory_mib" => 8192, "max_active_vms" => 1 },
+      "network" => { "proxy_relay" => "paid-egress" }
+    )
+    service = described_class.new(provider:, token: "host-token", approved_images: [], deployment: declaration, admission: "draining")
+    allow(provider).to receive(:readiness).and_return({ "network" => { "proxy_relay" => "paid-egress" } })
+
+    readiness = service.call(version: "v1", operation: "readiness", payload: {}, token: "host-token")
+
+    expect(readiness).to include("admission" => "draining", "deployment" => declaration.readiness)
+  end
+
   it "rejects executable text, paths, mounts, and unapproved images before provider work" do
     allow(provider).to receive(:clone)
     bad_payloads = [
