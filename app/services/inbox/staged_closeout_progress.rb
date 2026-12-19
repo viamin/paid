@@ -90,12 +90,28 @@ module Inbox
         retry_reason: retry_state.reason, retry_eligible_after: retry_state.eligible_after&.utc&.iso8601,
         capacity_reason: run&.external_metadata&.dig("closeout_capacity", "reason")&.to_s&.truncate(150),
         observed_values: observed_values(record),
+        observed_at: record&.fetch("hosted_observed_at", nil),
         completed_at: record&.fetch("completed_at", nil), expires_at: record&.fetch("expires_at", nil) }.compact
     end
 
     def observed_values(record)
+      return hosted_values(record) if record && record["kind"] == "hosted_ci"
+
       values = record&.fetch("measurement_result", nil)
       values.is_a?(Hash) ? values.except("project_scope") : values
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-008 HOSTED-CI-EVIDENCE-010
+    def hosted_values(record)
+      hosted = record["hosted_ci"].is_a?(Hash) ? record["hosted_ci"] : {}
+      summary = [ hosted["summary"], hosted["report_observations"] ].find { |value| value.is_a?(Hash) && value.present? } || {}
+      workflow = hosted["workflow"].is_a?(Hash) ? hosted["workflow"] : {}
+      context = summary["context"].is_a?(Hash) ? summary["context"] : {}
+      hosted.slice("provider_outcome", "coverage_outcome", "collection_reason")
+        .merge(workflow.slice("run_id", "attempt"))
+        .merge("source_head_sha" => workflow["expected_head_sha"], "tested_candidate_sha" => context["candidate_sha"])
+        .merge(summary.slice("example_count", "passed_example_count", "failed_example_count", "pending_count", "errors_outside_of_examples_count"))
+        .compact.presence
     end
 
     def audit

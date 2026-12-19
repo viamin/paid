@@ -21,6 +21,7 @@ require "uri"
 #   issues = client.issues("owner/repo", labels: "bug")
 #
 class GithubClient
+  IMPLEMENTATION_SHA256 = Digest::SHA256.file(__FILE__).hexdigest.freeze
   DEFAULT_CHECK_RUNS_PER_PAGE = 100
   DEFAULT_CHECK_RUNS_MAX_PAGES = 10
   PULL_REQUEST_REVIEWS_MAX_PAGES = 10
@@ -38,7 +39,12 @@ class GithubClient
   ACTIONS_LOG_READ_TIMEOUT = 15
   ACTIONS_LOG_TOTAL_TIMEOUT = 30
   MAX_ACTIONS_LOG_BYTES = 5.megabytes
+  MAX_ACTIONS_ARTIFACT_BYTES = 32.megabytes
   ACTIONS_LOG_BLOB_HOST_SUFFIX = ".blob.core.windows.net"
+  # Artifact archives are served by GitHub-owned download hosts: the storage
+  # backend suffix above or GitHub's own object front. Every other target
+  # stays fail-closed.
+  ACTIONS_ARTIFACT_DOWNLOAD_HOSTS = %w[objects.githubusercontent.com].freeze
   REVIEW_THREAD_MAX_PAGES = 10
   REVIEW_THREAD_MAX_COMMENTS = 1_000
   REVIEW_THREAD_MAX_BYTES = 2.megabytes
@@ -78,6 +84,17 @@ class GithubClient
 
     def initialize(message, status: nil)
       @status = status
+      super(message)
+    end
+  end
+
+  # Raised when a provider redirect target is outside the approved download
+  # boundary. It names a transport policy rejection, not a provider outage.
+  class RedirectNotApprovedError < ApiError
+    attr_reader :resource
+
+    def initialize(message, resource:)
+      @resource = resource
       super(message)
     end
   end
@@ -258,6 +275,9 @@ class GithubClient
 
   attr_reader :client, :health_endpoint
 
+  # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+  def hosted_ci_implementation_sha256 = self.class.const_get(:IMPLEMENTATION_SHA256)
+
   # @param token [String] GitHub personal access token
   # @param health_endpoint [String] Stable health-state key for the auth principal
   # @param token_refresher [Proc, nil] Called with no args on 401 to obtain a
@@ -358,8 +378,63 @@ class GithubClient
     paths.index_with { |path| modes_by_path[path] || file_mode_from_path(repo, path, ref) }
   end
 
-  def actions_run(repo, run_id)
-    handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}") }
+  def actions_run(repo, run_id, fresh: false)
+    options = fresh ? { headers: { "Cache-Control" => "no-cache" } } : {}
+    handle_errors { client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}", **options) }
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-003
+  def workflow_run_artifacts(repo, run_id:)
+    raise Error, "Invalid workflow identity" unless run_id.is_a?(Integer) && run_id.positive?
+
+    handle_errors do
+      response = client.get("#{Octokit::Repository.path(repo)}/actions/runs/#{run_id}/artifacts",
+        per_page: 100, headers: { "Cache-Control" => "no-cache" })
+      unless response.artifacts.is_a?(Array) && response.total_count == response.artifacts.size && response.total_count <= 100
+        raise Error, "Workflow artifact evidence is truncated"
+      end
+
+      response.artifacts.map do |artifact|
+        { id: artifact.id, name: artifact.name, size_in_bytes: artifact.size_in_bytes, digest: artifact.digest, expired: artifact.expired,
+          workflow_run: { id: artifact.workflow_run&.id, head_sha: artifact.workflow_run&.head_sha,
+            repository_id: artifact.workflow_run&.repository_id } }
+      end
+    end
+  end
+
+  # Authentication stays on GitHub's API hop; signed download URLs never leave
+  # this transport. The caller's shared deadline covers refresh and download.
+  # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-004
+  def workflow_artifact_archive(repo, artifact_id:, deadline:)
+    raise Error, "Invalid artifact identity" unless artifact_id.is_a?(Integer) && artifact_id.positive?
+    unless deadline.is_a?(Numeric) && deadline.finite? && (remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)).positive?
+      raise ApiError, "Actions artifact deadline exceeded"
+    end
+
+    Timeout.timeout(remaining) do
+      refreshed = false
+      loop do
+        response = actions_log_api_connection.get("#{Octokit::Repository.path(repo)}/actions/artifacts/#{artifact_id}/zip")
+        if response.status == 401 && !refreshed && refresh_token!
+          refreshed = true
+          next
+        end
+        if response.status == 302
+          location = approved_actions_artifact_uri!(response.headers["location"])
+          bytes = download_actions_evidence(location, max_bytes: MAX_ACTIONS_ARTIFACT_BYTES,
+            timeout: [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), ACTIONS_LOG_TOTAL_TIMEOUT ].min, resource: "artifact")
+          record_github_health_success
+          return bytes
+        end
+
+        raise_actions_log_api_error!(response, resource: "artifact")
+      end
+    end
+  rescue Timeout::Error
+    raise ApiError, "Actions artifact deadline exceeded"
+  rescue Faraday::Error => error
+    record_github_health_failure("Actions artifact request failed (#{error.class.name})")
+    raise ApiError, "Actions artifact request failed"
   end
 
   # @spec MAIN-CI-003 MAIN-CI-006
@@ -819,10 +894,55 @@ class GithubClient
   end
 
   # @spec MAIN-CI-001 MAIN-CI-006
-  def default_branch_head(repo)
+  def default_branch_head(repo, fresh: false)
     handle_errors do
+      if fresh
+        metadata = client.get(Octokit::Repository.path(repo), headers: { "Cache-Control" => "no-cache" })
+        branch = metadata.default_branch
+        unless metadata.full_name.to_s.casecmp?(repo) && metadata.id.is_a?(Integer) && metadata.id.positive? &&
+            branch.is_a?(String) && branch.present? && branch.bytesize <= 255 && !branch.match?(/[[:cntrl:]]/)
+          raise Error, "Repository identity unavailable"
+        end
+        reference = client.get("#{Octokit::Repository.path(repo)}/git/ref/heads/#{URI.encode_www_form_component(branch)}",
+          headers: { "Cache-Control" => "no-cache" })
+        sha = reference.object&.sha
+        raise Error, "Repository revision unavailable" unless sha.is_a?(String) && sha.match?(/\A[0-9a-f]{40}\z/)
+
+        next({ branch: branch, sha: sha, repository_id: metadata.id })
+      end
+
       branch = client.repository(repo).default_branch
       { branch: branch, sha: client.ref(repo, "heads/#{branch}").object.sha }
+    end
+  end
+
+  # Contents may dereference symlinks; bind workflow definitions to Git blob
+  # modes and immutable revisions instead of trusting a returned text body.
+  # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-003
+  def workflow_definition(repo, path:, ref:)
+    unless path.is_a?(String) && path.match?(%r{\A\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml\z})
+      raise Error, "Invalid workflow path"
+    end
+    raise Error, "Workflow revision unavailable" unless ref.is_a?(String) && ref.match?(/\A[0-9a-f]{40}\z/)
+
+    handle_errors do
+      workflow = client.get("#{Octokit::Repository.path(repo)}/actions/workflows/#{File.basename(path)}",
+        headers: { "Cache-Control" => "no-cache" })
+      unless workflow.id.is_a?(Integer) && workflow.id.positive? && workflow.path == path && workflow.state == "active"
+        raise Error, "Workflow definition unavailable"
+      end
+      result = client.tree(repo, ref, recursive: true)
+      unless result.truncated == false && result.tree.is_a?(Array) && result.tree.size <= 100_000
+        raise Error, "Workflow definition evidence is truncated"
+      end
+      entries = result.tree.select { |entry| entry.path == path }
+      entry = entries.first
+      unless entries.one? && entry.type == "blob" && %w[100644 100755].include?(entry.mode) &&
+          entry.sha.is_a?(String) && entry.sha.match?(/\A[0-9a-f]{40}\z/)
+        raise Error, "Workflow definition unavailable"
+      end
+
+      { workflow_id: workflow.id, path: path, definition_sha: entry.sha, source_sha: ref }
     end
   end
 
@@ -2557,18 +2677,32 @@ class GithubClient
   end
 
   def approved_actions_log_uri!(location)
+    approved_actions_download_uri!(location, resource: :job_log, hosts: [])
+  end
+
+  # Artifact archives may be served by a GitHub-owned backend other than the
+  # job-log storage account, so the artifact boundary admits GitHub's object
+  # download host too. Every other target stays fail-closed.
+  # @spec HOSTED-CI-EVIDENCE-004
+  def approved_actions_artifact_uri!(location)
+    approved_actions_download_uri!(location, resource: :artifact, hosts: ACTIONS_ARTIFACT_DOWNLOAD_HOSTS)
+  end
+
+  def approved_actions_download_uri!(location, resource:, hosts:)
+    message = "Actions #{resource.to_s.tr('_', ' ')} redirect target is not approved"
     uri = URI.parse(location.to_s)
-    unless uri.is_a?(URI::HTTPS) && uri.host&.downcase&.end_with?(ACTIONS_LOG_BLOB_HOST_SUFFIX) &&
-        uri.port == 443 && uri.userinfo.blank? && uri.fragment.blank?
-      raise ApiError, "Actions job log redirect target is not approved"
+    host = uri.is_a?(URI::HTTPS) ? uri.host&.downcase : nil
+    unless host.present? && uri.port == 443 && uri.userinfo.blank? && uri.fragment.blank? &&
+        (host.end_with?(ACTIONS_LOG_BLOB_HOST_SUFFIX) || hosts.include?(host))
+      raise RedirectNotApprovedError.new(message, resource:)
     end
 
     uri
   rescue URI::InvalidURIError
-    raise ApiError, "Actions job log redirect target is not approved"
+    raise RedirectNotApprovedError.new(message, resource:)
   end
 
-  def raise_actions_log_api_error!(response)
+  def raise_actions_log_api_error!(response, resource: "job log")
     case response.status
     when 401
       raise AuthenticationError
@@ -2581,12 +2715,12 @@ class GithubClient
         raise_actions_log_rate_limit!(response)
       end
 
-      raise ApiError.new("Actions job log request failed (status 403)", status: 403)
+      raise ApiError.new("Actions #{resource} request failed (status 403)", status: 403)
     when 429
       raise_actions_log_rate_limit!(response)
     else
-      record_github_health_failure("Actions job log request failed (status #{response.status})") if response.status >= 500
-      raise ApiError.new("Actions job log request failed (status #{response.status})", status: response.status)
+      record_github_health_failure("Actions #{resource} request failed (status #{response.status})") if response.status >= 500
+      raise ApiError.new("Actions #{resource} request failed (status #{response.status})", status: response.status)
     end
   end
 
@@ -2605,7 +2739,13 @@ class GithubClient
   end
 
   def download_actions_log(uri)
-    Timeout.timeout(ACTIONS_LOG_TOTAL_TIMEOUT) do
+    download_actions_evidence(uri, max_bytes: MAX_ACTIONS_LOG_BYTES, timeout: ACTIONS_LOG_TOTAL_TIMEOUT, resource: "job log")
+  end
+
+  def download_actions_evidence(uri, max_bytes:, timeout:, resource:)
+    raise ApiError, "Actions #{resource} deadline exceeded" unless timeout.positive?
+
+    Timeout.timeout(timeout) do
       Net::HTTP.start(
         uri.host,
         uri.port,
@@ -2615,31 +2755,31 @@ class GithubClient
       ) do |http|
         request = Net::HTTP::Get.new(uri.request_uri, actions_log_download_headers)
         result = nil
-        http.request(request) { |response| result = read_actions_log_response(response) }
+        http.request(request) { |response| result = read_actions_download_response(response, max_bytes:, resource:) }
         result
       end
     end
   rescue Net::OpenTimeout, Net::ReadTimeout, Timeout::Error, SocketError, SystemCallError, IOError, EOFError,
          OpenSSL::SSL::SSLError
-    raise ApiError, "Actions job log download request failed"
+    raise ApiError, "Actions #{resource} download request failed"
   end
 
   def actions_log_download_headers
     { "Accept" => "application/octet-stream", "User-Agent" => "PaidActionsLogReader/1.0" }
   end
 
-  def read_actions_log_response(response)
+  def read_actions_download_response(response, max_bytes:, resource:)
     unless response.is_a?(Net::HTTPSuccess)
-      raise ApiError.new("Actions job log download failed (status #{response.code})", status: response.code.to_i)
+      raise ApiError.new("Actions #{resource} download failed (status #{response.code})", status: response.code.to_i)
     end
 
     content_length = Integer(response["content-length"], exception: false)
-    raise ApiError, "Actions job log download exceeded configured size limit" if content_length && content_length > MAX_ACTIONS_LOG_BYTES
+    raise ApiError, "Actions #{resource} download exceeded configured size limit" if content_length && content_length > max_bytes
 
     body = +""
     response.read_body do |chunk|
       body << chunk
-      raise ApiError, "Actions job log download exceeded configured size limit" if body.bytesize > MAX_ACTIONS_LOG_BYTES
+      raise ApiError, "Actions #{resource} download exceeded configured size limit" if body.bytesize > max_bytes
     end
     body
   end
