@@ -862,6 +862,24 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
 
     # @spec TEST-SUITE-035
+    it "keeps method-only edits eligible with absolute core factory receivers" do
+      source = <<~RUBY
+        Profile = ::Data.define(:name)
+        Pair = ::Struct.new(:left, :right)
+        MEMBERS = ::Set.new(%w[a])
+        PATTERN = ::Regexp.new("a")
+        UNION = ::Regexp.union("a", "b")
+        ESCAPED = ::Regexp.escape("a")
+        QUERY = ::Arel.sql("SELECT 1")
+
+        def value = 1
+      RUBY
+      plan = plan_for_change("app/a.rb", source, source.sub("def value = 1", "def value = 2"))
+
+      expect(plan).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb", "spec/config/structure_spec.rb" ])
+    end
+
+    # @spec TEST-SUITE-035
     it "keeps method-only edits eligible when the file reads its constant only through read-only methods" do
       source = <<~'RUBY'
         LABELS = %w[alpha beta]
@@ -972,6 +990,52 @@ seed(DEFAULTS)
 
       expect(plan).to include("status" => "fallback", "spec_files" => scope.sort, "reasons" => [ "constant_defining_ruby_input" ])
       expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+    end
+
+    {
+      "singleton-class method called implicitly" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          class << self
+            def seed(value)
+              value[:retries] = 1
+            end
+          end
+
+          seed(DEFAULTS)
+        end
+      RUBY
+      "explicit-receiver method and call" => <<~RUBY,
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+
+          self.seed(DEFAULTS)
+        end
+      RUBY
+      "explicit-receiver method called implicitly" => <<~RUBY
+        class Foo
+          DEFAULTS = {}
+
+          def self.seed(value)
+            value[:retries] = 1
+          end
+
+          seed(DEFAULTS)
+        end
+      RUBY
+    }.each do |description, source|
+      # @spec TEST-SUITE-035
+      it "retains full scope when a #{description}" do
+        plan = plan_for_change("app/a.rb", source, source.sub("value[:retries] = 1", "value[:retries] = 2"))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+          "reasons" => [ "constant_defining_ruby_input" ])
+      end
     end
 
     {

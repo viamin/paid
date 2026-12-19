@@ -188,7 +188,7 @@ module Paid
         arguments = node.arguments&.arguments || []
         return false unless node.receiver && arguments.all? { |argument| static?(argument, local_constants, namespace) }
 
-        factory = node.receiver.type == :constant_read_node ? node.receiver.name : nil
+        factory = factory_receiver(node.receiver)
         if node.block
           return BLOCK_FACTORIES.fetch(factory, []).include?(node.name) && definition_block?(node.block)
         end
@@ -196,6 +196,13 @@ module Paid
         return false unless value_receiver?(node.receiver, local_constants, namespace)
 
         pure_method?(node.name, arguments.size)
+      end
+
+      def factory_receiver(node)
+        return node.name if node.type == :constant_read_node
+        return unless node.type == :constant_path_node && node.parent.nil? && node.slice.start_with?("::")
+
+        node.name
       end
 
       # The closed pure-method forms: these method names with these arities do
@@ -258,18 +265,26 @@ module Paid
       end
 
       # Call arguments can replace defaults or supply parameters with no default.
-      # Connect only same-scope, implicit-receiver load-time calls; runtime calls
-      # trace the defining method, while load-time calls do not.
+      # Runtime calls trace the defining method, while load-time calls do not.
       def load_time_argument_sources(definitions, calls)
         definitions.flat_map do |definition, namespace|
-          next [] if definition.receiver || !definition.parameters
+          next [] unless definition.parameters
 
           calls.flat_map do |call, call_namespace|
-            next [] unless call_namespace == namespace && call.receiver.nil? && call.name == definition.name
+            next [] unless callable_scope(namespace, definition.receiver) == callable_scope(call_namespace, call.receiver)
+            next [] unless call.name == definition.name
 
             parameter_argument_sources(definition.parameters, call.arguments&.arguments || [], namespace)
           end
         end
+      end
+
+      def callable_scope(namespace, receiver)
+        scope = namespace.dup
+        singleton = scope.pop.last if scope.last&.first == :singleton_class_node
+        receiver_name = receiver&.slice || singleton
+        receiver_name = nil if receiver_name == "self"
+        [ scope, receiver_name&.delete_prefix("::") ]
       end
 
       def parameter_argument_sources(parameters, arguments, namespace)
