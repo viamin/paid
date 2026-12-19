@@ -280,7 +280,13 @@ terminal lifecycle decision may request cleanup without another status update.
 Successful conditional cleanup marks only the persisted reference fields clean
 on the current instance, so host-auth reprovisioning can acquire its normal row
 lock. Unrelated pending changes remain dirty, and a concurrent replacement's
-persisted references remain untouched.
+persisted references remain untouched. An auth-provenance write on an instance
+that lost cleanup ownership must be refused, preserving the replacement's
+references and authentication snapshot.
+Clearing the replacement's reference does not transfer that ownership back to
+the stale provisioner. A provisioner's retained auth-snapshot identity survives
+record reloads and distinguishes its own fresh or repeated writes from a
+replacement's retained provenance.
 
 ### Remote setup probes
 

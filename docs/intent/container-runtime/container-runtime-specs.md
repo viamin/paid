@@ -402,6 +402,10 @@
   the in-memory record SHALL acknowledge only those persisted field changes so
   subsequent authentication-provenance locking succeeds. Unrelated unsaved
   changes and a concurrently replaced environment SHALL remain intact.
+  A stale provisioner SHALL preserve the replacement's authentication snapshot
+  even after the replacement clears its references and the stale record reloads,
+  whether the earlier cleanup CAS succeeded or failed. Owned fresh provisioning
+  and repeated provenance writes SHALL remain available.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and

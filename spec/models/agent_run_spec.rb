@@ -2519,6 +2519,61 @@ RSpec.describe AgentRun do
       end
 
       # @spec CONTAINER-RUNTIME-016
+      it "rejects stale Codex-auth provenance after cleanup loses ownership", :aggregate_failures do
+        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
+          external_metadata: { "codex_host_auth_snapshot" => replacement })
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        service.send(:record_codex_host_auth_digest!, "stale-owner")
+        persisted = described_class.find(run.id)
+        expect(persisted).to have_attributes(container_id: "replacement", container_host: "remote")
+        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
+      end
+
+      { wins: true, loses: false }.each do |outcome, cleanup_won|
+        # @spec CONTAINER-RUNTIME-016
+        it "preserves cleared replacement auth after cleanup CAS #{outcome}", :aggregate_failures do
+          service = Containers::Provision.new(agent_run: run)
+          allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+          expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true) if cleanup_won
+          replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
+          described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
+            external_metadata: { "codex_host_auth_snapshot" => replacement, "retained" => true })
+          expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(false) unless cleanup_won
+          replacement_run = described_class.find(run.id)
+          expect(replacement_run.clear_execution_environment_reference_if_unchanged!("replacement")).to be(true)
+          run.reload
+
+          service.send(:record_codex_host_auth_digest!, "stale-owner")
+
+          persisted = described_class.find(run.id)
+          expect(persisted).to have_attributes(container_id: nil, container_host: nil)
+          expect(persisted.external_metadata).to eq("codex_host_auth_snapshot" => replacement, "retained" => true)
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "records and refreshes auth for its fresh container after owned cleanup", :aggregate_failures do
+        original = { "container_id" => "stale-container", "digest" => "original-owner" }
+        run.update!(external_metadata: { "codex_host_auth_snapshot" => original, "retained" => true })
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "fresh-container"))
+        expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
+
+        service.send(:record_codex_host_auth_digest!, "fresh-owner")
+        expect(run.reload.external_metadata.fetch("codex_host_auth_snapshot")).to eq(
+          "container_id" => "fresh-container", "digest" => "fresh-owner")
+        service.send(:record_codex_host_auth_digest!, "refreshed-owner")
+
+        expect(run.reload.external_metadata).to eq("retained" => true,
+          "codex_host_auth_snapshot" => { "container_id" => "fresh-container", "digest" => "refreshed-owner" })
+      end
+
+      # @spec CONTAINER-RUNTIME-016
       it "does not clear a concurrently replaced persisted environment" do
         described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote")
 
