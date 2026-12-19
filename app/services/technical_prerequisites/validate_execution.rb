@@ -44,6 +44,13 @@ module TechnicalPrerequisites
       end
 
       execute_validation(inspection)
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      return cancelled_result if cancelled?
+
+      # A rejected prepared environment is honest unavailable setup evidence:
+      # never a silent substitution and never a passed source test.
+      # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      persist_terminal("unavailable", error: error.message)
     rescue Containers::ServiceProvisioner::Error => error
       return cancelled_result if cancelled?
 
@@ -87,6 +94,9 @@ module TechnicalPrerequisites
       return cancelled_result if cancelled?
 
       evidence["checkout"] = prepare_checkout
+      return cancelled_result if cancelled?
+
+      verify_prepared_environment
       return cancelled_result if cancelled?
 
       provision_browser
@@ -151,6 +161,40 @@ module TechnicalPrerequisites
       git_operations.head_sha
     end
 
+    # Verifies the actual prepared environment inside the provisioned
+    # container before any repository command runs: real image identity,
+    # nonroot execution, the checkout's dependency inputs and the frozen
+    # bundle. No selection means an ordinary environment and no check.
+    # @spec NATIVE-CLOSEOUT-VALIDATION-003
+    def verify_prepared_environment
+      return unless agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].is_a?(Hash)
+      unless evidence["checkout"] == agent_run.base_commit_sha
+        raise ReviewDependencyImages::Selection::UnavailableError, "Prepared checkout does not match the immutable native target"
+      end
+
+      execution_environment = Containers::Provision.reconnect(
+        agent_run:, container_id: agent_run.container_id, worktree_path: agent_run.worktree_path
+      )
+      ReviewDependencyImages::Verify.call(run: agent_run, container_service: execution_environment)
+    ensure
+      record_prepared_environment
+    end
+
+    # @spec NATIVE-CLOSEOUT-VALIDATION-004
+    def record_prepared_environment
+      snapshot = agent_run.reload.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
+      evidence["prepared_environment"] = snapshot.slice(
+        "agent_image_id", "build_id", "image", "local_image_id", "host", "source_revision", "selection_mode"
+      ) if snapshot.is_a?(Hash)
+      if evidence["prepared_environment"]
+        evidence["prepared_environment"]["selection"] = agent_run.external_metadata.to_h[ReviewDependencyImages::CloseoutSelection::KEY]
+        evidence["prepared_environment"]["capability"] = agent_run.external_metadata.to_h["review_dependency_capability"]
+      end
+    rescue ActiveRecord::RecordNotFound
+      # Cleanup still owns the in-memory execution handle after deletion.
+      nil
+    end
+
     def provision_sidecars
       execution_runner.provision_mcp_servers(
         agent_run:,
@@ -174,11 +218,13 @@ module TechnicalPrerequisites
       agent_run.reload
       evidence["tool_endpoints"] = agent_run.tool_sidecar_endpoints
       evidence["tool_sidecars"] = agent_run.tool_sidecar_container_ids
+      evidence["mcp_sidecars"] = agent_run.mcp_sidecar_container_ids
     end
 
     def command_environment
       endpoints = agent_run.tool_sidecar_endpoints
-      environment = {}
+      selected = agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
+      environment = selected.is_a?(Hash) && selected["selection_mode"] == "closeout" ? ReviewDependencyImages::Verify::CLOSEOUT_ENV.dup : {}
       environment["PAID_TOOL_SIDECAR_ENDPOINTS"] = endpoints.to_json if endpoints.present?
       environment["PAID_BROWSER_CDP_URL"] = evidence.dig("browser", "cdp_url") if evidence["browser"]
       environment
@@ -361,6 +407,7 @@ module TechnicalPrerequisites
         "technical_authorization_id" => agent_run.external_metadata.dig(RECIPE_KEY, "technical_authorization_id"),
         "checkout" => nil,
         "tool_identity" => agent_run.tool_sidecar_snapshot.map { |tool| tool.slice("name", "image", "version") },
+        "mcp_identity" => agent_run.mcp_server_snapshot.map { |server| server.slice("name", "transport", "install_type", "image") },
         "cleanup" => { "attempted" => true }
       }
     end

@@ -55,6 +55,36 @@ module CloseoutVerifications
       end
     end
 
+    # Only elapsed TTL permits automatic renewal of a successful observation.
+    # Missing, changed or truncated evidence requires responsible repair first.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.renewal_blocker_for(agent_run)
+      return "renewal_evidence_unavailable" unless agent_run.issue
+
+      record = project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
+        .find { |candidate| candidate["verification_run_id"] == agent_run.id }
+      return "renewal_evidence_unavailable" unless record
+      return "result_current" if record["current"]
+      return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"]
+      return if record["stale_reasons"] == [ "verification_expired" ]
+
+      "renewal_evidence_invalid"
+    end
+
+    # Hash order can change during JSONB persistence without changing a receipt.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.receipt_digest_for(evidence)
+      Digest::SHA256.hexdigest(JSON.generate(canonical_receipt(evidence)))
+    end
+
+    def self.canonical_receipt(value)
+      return value.map { |entry| canonical_receipt(entry) } if value.is_a?(Array)
+      return value.to_h { |key, entry| [ key.to_s, canonical_receipt(entry) ] }.sort.to_h if value.is_a?(Hash)
+
+      value
+    end
+    private_class_method :canonical_receipt
+
     def self.project_records(issues)
       records = issues.index_by(&:id).transform_values { [] }
       return records if records.empty?
@@ -64,6 +94,8 @@ module CloseoutVerifications
 
       issues_by_id = issues.index_by(&:id)
       mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project).index_by(&:id)
+      preparations = ImmutableInputs.builds_for(rows, issues:)
+      auxiliary_project_ids = preparations.empty? ? [] : ImmutableInputs.projects_with_auxiliary_inputs(issues.map(&:project_id).uniq)
       merged_shas = merged_shas_for(issues_by_id, rows)
       measurements = TrustedMeasurementAttempt.where(id: rows.filter_map(&:measurement_attempt_id),
         issue_id: records.keys, project_id: issues.map(&:project_id)).index_by(&:id)
@@ -74,7 +106,7 @@ module CloseoutVerifications
         records[row.issue_id] << present(row, mapping: mappings[row.mapping_id],
           merged_sha: merged_shas[[ row.issue_id, row.pr_number ]], issue: issues_by_id.fetch(row.issue_id),
           superseded: latest_ids[[ row.issue_id, row.criterion_key ]] != row.id, observed_at:,
-          measurement: measurements[row.measurement_attempt_id], live_revision:)
+          measurement: measurements[row.measurement_attempt_id], live_revision:, preparations:, auxiliary_project_ids:)
       end
       records
     end
@@ -112,13 +144,15 @@ module CloseoutVerifications
     end
     private_class_method :merged_shas_for
 
-    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:)
+    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:, preparations:, auxiliary_project_ids:)
       evidence = row.verification_result.to_h[CloseoutVerifications::Execute::EVIDENCE_KEY].to_h
       technical = evidence["technical_evidence"].to_h
       native = technical["native"].to_h
-      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
+      proof = evidence["immutable_inputs"]
+      preparation = preparations[proof["build_id"]] if proof.is_a?(Hash)
+      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       reasons << "superseded_result" if superseded
-      expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping
+      expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping && !RetryPolicy.version_bound?(mapping)
       if reasons.empty?
         if row.completed_at.nil?
           reasons << "verification_time_unavailable"
@@ -169,7 +203,7 @@ module CloseoutVerifications
     end
     private_class_method :bounded
 
-    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
+    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       return [ "mapping_revoked" ] unless mapping&.current?
       return [ "mapping_scope_mismatch" ] unless mapping.issue_id == issue.id &&
         mapping.project_id == issue.project_id && mapping.account_id == mapping.project.account_id && mapping.criterion_key == row.criterion_key
@@ -184,6 +218,20 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && evidence.key?("immutable_inputs"))
+        unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
+          reasons << "immutable_inputs_unavailable_or_changed"
+        end
+      end
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
+        if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_unavailable_or_changed"
+        end
+        native = evidence.dig("technical_evidence", "native")
+        reasons << "native_evidence_unavailable" unless native.is_a?(Hash) && native["exit_code"].is_a?(Integer)
+      end
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,
         "recipe_digest" => row.recipe_digest, "mapping_id" => row.mapping_id }
