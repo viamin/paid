@@ -729,6 +729,9 @@
   Missing dimensions in partial requests SHALL inherit their defaults. The
   winning request SHALL be recorded before workflow dispatch and reused by
   provisioning and reservations despite subsequent host configuration changes.
+  In auto memory mode, a recorded default-derived request SHALL continue to use
+  a learned workload-profile memory limit; an explicit workload request SHALL
+  remain fixed.
   Changing defaults SHALL NOT resize admitted or running work. Spend timestamps
   SHALL remain conditional on successful workflow dispatch.
   *Tests:* `spec/services/capacity/requested_resources_spec.rb`,

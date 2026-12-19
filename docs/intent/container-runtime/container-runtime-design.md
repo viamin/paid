@@ -617,21 +617,26 @@ profiles retain their existing contracts.
 
 Capacity admission resolves the candidate request separately for each eligible
 host. Once a host wins admission, the queue records the complete resolved
-resource tuple with the planned host before starting the workflow. Provisioning,
-retries, and reservation accounting consume that recorded tuple. Editing host
-defaults affects future admissions; it does not resize running containers or
-change an admitted run's requirements. Provisioning timestamps and spend
-accounting still begin only after Temporal accepts the workflow start.
+resource tuple with the planned host and whether it came from an explicit
+workload request before starting the workflow. Retries and reservation
+accounting consume that recorded tuple. In auto memory mode, a tuple that only
+records host/user defaults retains the learned workload-profile memory limit;
+an explicit workload request remains fixed. Editing host defaults affects
+future admissions; it does not resize running containers or change an admitted
+run's requirements. Provisioning timestamps and spend accounting still begin
+only after Temporal accepts the workflow start.
 
-The same resolved memory value reaches the provider-neutral `ExecutionResources`
-and Docker's hard memory limit. This supports later workload-specific requests
-without adding a workload estimator. Host concurrency limits remain independent
-ceilings: increasing a remote ceiling to two does not override memory admission,
-OS headroom, shared service consumption, or explicit resource requirements.
+Explicit resource memory reaches both the provider-neutral `ExecutionResources`
+and Docker's hard memory limit. The auto-mode learned-memory exception preserves
+the existing OOM-growth loop for default-derived requests. Host concurrency
+limits remain independent ceilings: increasing a remote ceiling to two does not
+override memory admission, OS headroom, shared service consumption, or explicit
+resource requirements.
 
 Acceptance covers differing host defaults, tenant isolation, partial and explicit
 requests, named presets, unchanged admitted requests after a settings edit, and
-agreement between admission, reservations, `RunSpec`, and container limits.
+agreement between explicit admission, reservations, `RunSpec`, and container
+limits.
 Operating acceptance records each configured host default and verifies actual
 container limits before claiming two-run capacity on either remote host.
 

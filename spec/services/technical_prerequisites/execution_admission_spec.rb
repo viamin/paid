@@ -10,13 +10,23 @@ RSpec.describe TechnicalPrerequisites::ExecutionAdmission do
   end
 
   # @spec CONTAINER-RUNTIME-027
-  it "records the admitted request before handing native work to its execution job" do
+  it "records whether the admitted native request came from a workload" do
     request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes, profile: "small" }
+    run.update!(external_metadata: run.external_metadata.merge("requested_resources" => { "profile" => "small" }))
 
     described_class.dispatch(agent_run: run, host: "remote", requested_resources: request)
 
-    expect(run.reload.external_metadata["requested_resources"]).to eq(request.stringify_keys)
+    expect(run.reload.external_metadata["requested_resources"]).to eq(request.stringify_keys.merge("workload_requested" => true))
     expect(Capacity::RequestedResources.for_agent_run(run)[:memory_bytes]).to eq(3.gigabytes)
+  end
+
+  # @spec CONTAINER-RUNTIME-027
+  it "marks an admitted native default snapshot as not workload-requested" do
+    request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes }
+
+    described_class.dispatch(agent_run: run, host: "remote", requested_resources: request)
+
+    expect(run.reload.external_metadata["requested_resources"]).to eq(request.stringify_keys.merge("workload_requested" => false))
   end
 
   # @spec PARTIAL-CLOSEOUT-067

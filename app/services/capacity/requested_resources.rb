@@ -23,12 +23,6 @@ module Capacity
         normalize(request, defaults: defaults, agent_run: agent_run) || defaults
       end
 
-      def persistable_for(agent_run)
-        for_agent_run(agent_run).transform_keys(&:to_s).merge(
-          "workload_requested" => workload_requested?(request_from(agent_run.external_metadata))
-        )
-      end
-
       def workload_requested?(request)
         return false unless request.is_a?(Hash) && request.present?
         return request["workload_requested"] if request.key?("workload_requested")

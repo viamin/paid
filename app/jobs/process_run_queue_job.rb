@@ -1437,7 +1437,6 @@ class ProcessRunQueueJob < ApplicationJob
     agent_run.with_lock do
       metadata = agent_run.external_metadata.merge(
         "provisioning_started_at" => started_at.iso8601,
-        "requested_resources" => Capacity::RequestedResources.persistable_for(agent_run),
         "infrastructure_spend" => {
           "rate_cents_per_hour" => Capacity::InfrastructureLimits.rate_cents_per_hour(host: planned_container_host),
           "projection_seconds" => Capacity::InfrastructureLimits.current(host: planned_container_host)[:infra_spend_projection_seconds]

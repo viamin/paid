@@ -1809,9 +1809,8 @@ module Containers
       Containers::ImageResolver.resolve(project, strict: true)
     end
 
-    # Recorded resource requests win over host defaults and user settings.
-    # Direct callers without a recorded request can retain auto-mode learned
-    # recommendations; only those learned values use the user's auto band.
+    # Explicit workload requests win over host defaults and user settings.
+    # Default-derived snapshots retain learned auto-mode recommendations.
     # @spec CONTAINER-RUNTIME-027
     def resolve_memory_limit_bytes(settings)
       default_memory = Capacity::RequestedResources.for_context(
@@ -1819,7 +1818,8 @@ module Containers
         external_metadata: agent_run&.external_metadata, container_host: backend.identifier
       ).fetch(:memory_bytes)
       request = agent_run&.external_metadata&.dig("requested_resources")
-      return default_memory if settings.container_memory_limit_manual? || request.is_a?(Hash) && request.present?
+      workload_requested = Capacity::RequestedResources.workload_requested?(request)
+      return default_memory if settings.container_memory_limit_manual? || workload_requested
 
       resolution = AgentRunResourceProfiles::Resolve.call(
         project: project,

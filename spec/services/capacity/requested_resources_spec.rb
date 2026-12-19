@@ -17,7 +17,6 @@ RSpec.describe Capacity::RequestedResources do
           described_class.for_context(user: owner, project: project)
         )
         expect(described_class.for_agent_run(run)).to eq(described_class.for_context(user: owner, project: project))
-        expect(described_class.persistable_for(run)).to include("workload_requested" => false)
         expect(described_class.workload_requested?(malformed)).to be(false)
       end
     end
@@ -60,7 +59,8 @@ RSpec.describe Capacity::RequestedResources do
 
     # @spec CONTAINER-RUNTIME-027
     it "preserves a recorded request when host defaults change" do
-      run.update!(external_metadata: run.external_metadata.merge("requested_resources" => described_class.persistable_for(run)))
+      snapshot = described_class.for_agent_run(run).stringify_keys.merge("workload_requested" => false)
+      run.update!(external_metadata: run.external_metadata.merge("requested_resources" => snapshot))
       host.update!(default_agent_memory_gib: 4)
       expect(described_class.for_agent_run(run)[:memory_bytes]).to eq(3.gigabytes)
       expect(ExecutionRunners::RunSpec.from_agent_run(run).resources.memory_bytes).to eq(3.gigabytes)
@@ -68,7 +68,7 @@ RSpec.describe Capacity::RequestedResources do
 
     # @spec CONTAINER-RUNTIME-027
     it "marks a resolved default snapshot as not explicitly requested" do
-      snapshot = described_class.persistable_for(run)
+      snapshot = described_class.for_agent_run(run).stringify_keys.merge("workload_requested" => false)
 
       expect(snapshot).to include("workload_requested" => false)
       expect(described_class.workload_requested?(snapshot)).to be(false)
