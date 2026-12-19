@@ -100,3 +100,5 @@ prefix: TEST-SUITE
   be represented as zero cost or proven savings.
 
 - [x] **TEST-SUITE-062** — When a container-watchdog spec waits for the watchdog to poll, stop, or recover after a handled poll error, it SHALL synchronize on a bounded observed signal (queue push or stop flag) rather than a fixed sleep; heartbeat activity attributed to the monitored command SHALL be produced by that command's own exec thread; and a fixture whose bounded progress wait fails SHALL still stop the watchdog it owns.
+
+- [x] **TEST-SUITE-063** — When a required pull-request job exhausts the pinned checkout action's built-in attempts because repository transport is transiently unavailable, CI SHALL make one additional checkout action attempt with the same revision, history and credential contract before failing the job; successful recovery SHALL NOT skip any validation, and an exhausted recovery SHALL remain a failed check.
