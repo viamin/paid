@@ -2398,13 +2398,18 @@ RSpec.describe Runner do
   end
 
   describe "#quota_check_runtime" do
-    it "returns a subscription runtime for subscription runners with host auth support" do
+    it "returns an isolated subscription runtime for subscription runners" do
       runner = build(:runner, runner_key: "claude", auth_type: "subscription")
 
       runtime = runner.quota_check_runtime
 
       expect(runtime).to be_a(AgentHarness::ProviderRuntime)
       expect(runtime.unset_env).to include("ANTHROPIC_API_KEY")
+    end
+
+    it "does not preserve host Copilot tokens in a subscription runtime" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+      runner = build(:runner, runner_key: "copilot", auth_type: "subscription")
+      expect(runner.quota_check_runtime.unset_env).to include("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
     end
 
     it "returns nil for api-key runners" do

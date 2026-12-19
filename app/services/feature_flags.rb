@@ -85,13 +85,6 @@ class FeatureFlags
       rollout_plan: "Per-tenant opt-in via tenant_settings.features, then percentage-of-actors rollout",
       cleanup_criteria: "Remove when AI-generated questions are the default for all tenants"
     ),
-    managed_subscription_runner_auth: Definition.new(
-      name: :managed_subscription_runner_auth,
-      owner: "runner-auth",
-      intent: "Gate managed RunnerCredential authentication for subscription runners until remote cutover.",
-      rollout_plan: "Shadow read-only by default; opt-in per tenant via tenant_settings.features; default-on after telemetry proves reliability versus legacy host-mounted auth.",
-      cleanup_criteria: "Remove once managed auth is the default for all subscription runners and legacy host-mounted paths are documented as local-only escape hatches."
-    ),
     execution_runner_enabled: Definition.new(
       name: :execution_runner_enabled,
       owner: "container-runtime",

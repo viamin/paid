@@ -53,7 +53,7 @@ module Runners
       # classification (Containers::Provision#record_eligibility_attempts!)
       # needs any non-blank managed credential to surface as `:managed` so an
       # expired/non-refreshable credential still reports `credential_state:
-      # :expired` instead of silently falling back to `host_forwarded`. A
+      # :expired` rather than claiming that no managed credential exists. A
       # malformed credential is present-but-unusable, so it is included here;
       # the materialization path still rejects it via `materializable?`.
       def present?
@@ -316,7 +316,7 @@ module Runners
           expires_at: expires_at,
           refreshable: parsed.refresh_token.present?,
           materialization_mode: SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
-          rotation_risk: SubscriptionAuthMaterializers::ROTATION_SERVER_REFRESH_ONLY,
+          rotation_risk: SubscriptionAuthMaterializers::ROTATION_CONTAINER_MAY_ROTATE,
           remote_safe: true,
           redacted_metadata: parsed.redacted_metadata,
           error: expired ? "expired" : nil
@@ -338,8 +338,8 @@ module Runners
     # delegated to the provisioner, which holds a per-credential lease through
     # the run and writes rotated state back into the canonical `RunnerCredential`.
     #
-    # Remote placement stays gated by the materializer registry (`remote_safe?
-    # == false`) until refresh/writeback is proven by tests and telemetry.
+    # The remote-safe native materializer uses the same canonical generation-
+    # and identity-checked lifecycle as local managed Codex execution.
     class Codex < Base
       AUTH_PATH = "/home/agent/.codex/auth.json"
 

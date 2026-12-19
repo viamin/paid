@@ -2,22 +2,11 @@
 
 module Notifications
   module Rules
-    # Publishes a blocking notification when a subscription runner can no
-    # longer authenticate on any backend. Auth eligibility mirrors the
-    # scheduler's auth-source resolution
-    # (Containers::ResolveHostForRun#subscription_auth_source_for) evaluated
-    # by Runners::SubscriptionAuthEligibility against the most permissive
-    # backend: a managed credential is the primary path, but runners with an
-    # API-key proxy (Codex) or host-forwarded fallback (Claude, Codex, Gemini,
-    # Copilot) can still authenticate without one. Only providers without any
-    # fallback path (OpenCode, Omp) surface `managed_auth_missing` when their
-    # managed credential is gone.
+    # Reports subscription runners that require a managed login.
     class RunnerSubscriptionAuthIneligible < Rule
       SOURCE = "runner_subscription_auth_ineligible"
       REASONS = %i[credential_expired credential_refresh_failed managed_auth_missing].freeze
 
-      API_KEY_PROXY_SUBSCRIPTION_RUNNERS = %w[codex].freeze
-      HOST_FORWARDED_SUBSCRIPTION_RUNNERS = %w[claude codex gemini copilot].freeze
 
       # A runner that cannot authenticate on a local, host-path-capable
       # backend with a reachable proxy is blocked on every backend.
@@ -41,9 +30,9 @@ module Notifications
           metadata: {
             reason: reason.to_s,
             runner_key: runner.runner_key,
-            recommended_action: "Re-authenticate this runner in Runner Settings so future runs can authenticate again.",
+            recommended_action: "Reconnect this runner through Runner Logins so future runs can authenticate again.",
             remediation_steps: [
-              "Open Runner Settings for this runner.",
+              "Open Runner Logins from the Operations menu.",
               "Reconnect or replace the managed credential for the runner.",
               "Retry the blocked run after the runner shows as authenticated."
             ],
@@ -72,41 +61,15 @@ module Notifications
       end
 
       def auth_source_for(runner)
-        runner_key = runner.runner_key.to_s
-        auth_mode = auth_mode_for(runner, runner_key)
-        credential = auth_mode == :managed ? latest_credential_for(runner) : nil
-
-        Runners::SubscriptionAuthEligibility::AuthSource.new(
-          runner_key: runner_key,
-          auth_mode: auth_mode,
-          credential_state: credential ? credential_state_for(runner, credential) : nil
-        )
-      end
-
-      def auth_mode_for(runner, runner_key)
-        return :managed if latest_credential_for(runner)
-        return :api_key_proxy if API_KEY_PROXY_SUBSCRIPTION_RUNNERS.include?(runner_key)
-        return :host_forwarded if HOST_FORWARDED_SUBSCRIPTION_RUNNERS.include?(runner_key)
-
-        :none
-      end
-
-      def credential_state_for(runner, credential)
-        return :refresh_failed if latest_refresh_failed?(runner, credential)
-        return :expired if credential_expired?(runner, credential)
-
-        :active
-      end
-
-      def credential_expired?(runner, credential)
-        return true if credential.revoked?
-
-        status = auth_provider_for(runner)&.status(secret: credential.token.to_s)
-        status&.expired? || credential.expired?
+        credential = latest_credential_for(runner)
+        source = Runners::SubscriptionAuthEligibility.source_for(runner_key: runner.runner_key, credential: credential)
+        source.credential_state = :refresh_failed if credential && latest_refresh_failed?(runner, credential)
+        source
       end
 
       def latest_refresh_failed?(runner, credential)
-        latest_refresh_attempts.fetch(refresh_attempt_key(runner, credential), nil)&.result == RunnerAuthAttempt::RESULT_REFRESH_FAILED
+        attempt = latest_refresh_attempts[refresh_attempt_key(runner, credential)]
+        attempt&.result == RunnerAuthAttempt::RESULT_REFRESH_FAILED && attempt.attempted_at >= credential.updated_at
       end
 
       def latest_credential_for(runner)
@@ -120,10 +83,13 @@ module Notifications
             .where(account_id: runners.map { |runner| runner.user.account_id }.uniq, runner_key: runners.map(&:runner_key).uniq, auth_kind: "oauth_token")
             .order(created_at: :desc, id: :desc)
 
-          credentials.each_with_object({}) do |credential, indexed|
-            key = [ credential.account_id, credential.runner_key ]
-            indexed[key] ||= credential
-          end
+          credentials.group_by { |credential| [ credential.account_id, credential.runner_key ] }
+            .transform_values do |connections|
+              runner_key = connections.first.runner_key
+              connections.find { |credential| Runners::ManagedCredentialLifecycle.readiness(credential, runner_key: runner_key) == :fresh } ||
+                connections.find { |credential| Runners::ManagedCredentialLifecycle.readiness(credential, runner_key: runner_key) == :refreshable } ||
+                connections.first
+            end
         end
       end
 

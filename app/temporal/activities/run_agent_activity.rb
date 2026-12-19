@@ -3840,12 +3840,10 @@ module Activities
       base = command_prefix.shelljoin
       env_flag = "PAID_#{runner.upcase}_SUBSCRIPTION_AUTH"
       unset_flags = subscription_auth_unset_vars_for(runner)
-      if runner == "copilot"
-        unset_flags = unset_flags.reject { |var| var == "COPILOT_GITHUB_TOKEN" }
-      end
       unset_str = unset_flags.map { |var| "-u #{var}" }.join(" ")
 
-      script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; else #{base} \"$1\"; fi"
+      script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; " \
+        "else printf '%s\\n' 'Managed subscription authentication unavailable. Reconnect through Runner Logins.' >&2; exit 78; fi"
       [ "sh", "-c", script, "--", prompt ]
     end
 

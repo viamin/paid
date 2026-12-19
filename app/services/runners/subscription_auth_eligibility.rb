@@ -1,43 +1,8 @@
 # frozen_string_literal: true
 
 module Runners
-  # RDR-041 subscription auth host eligibility contract, wired into RDR-048 host
-  # selection and readiness (#2963).
-  #
-  # Answers a single question for the scheduler/readiness layer: given a Docker
-  # backend's capabilities and a subscription runner's resolved auth source, can
-  # this run authenticate on that backend? When the answer is no, it returns a
-  # named rejection reason that is safe to surface in the queue/readiness UI
-  # without exposing secrets.
-  #
-  # The contract (RDR-041, "RDR-048 Host Eligibility Contract"):
-  #
-  #   if runner uses managed RunnerCredential and materializer.remote_safe?
-  #     local and remote Docker are eligible
-  #   else if runner uses host-forwarded subscription auth
-  #     only backends with supports_host_paths? are eligible
-  #   else if runner uses API-key/proxy auth
-  #     any backend with proxy/network readiness is eligible
-  #   else
-  #     reject with "runner is not authenticated"
-  #
-  # Named rejection reasons surfaced to operators:
-  #
-  #   requires_host_bind_mount     host-forwarded subscription auth on a backend
-  #                                that cannot mount host paths (remote Docker/Swarm)
-  #   managed_auth_missing         subscription runner has no managed credential
-  #                                and no host-forwarded fallback for remote placement
-  #   provider_materializer_missing managed credential exists but the provider has
-  #                                no remote-safe materializer registered
-  #   credential_expired           managed credential is expired or revoked
-  #   credential_refresh_failed    managed credential refresh failed before the run
-  #   remote_proxy_unreachable     API-key/proxy auth on a backend whose proxy/
-  #                                network readiness check fails
-  #   not_authenticated            subscription runner has no resolvable auth source
-  #
-  # All messages are constructed from non-secret context (runner key, backend
-  # identifier, reason). They never include tokens, file contents, or credential
-  # payloads.
+  # Managed subscription auth eligibility for local and remote backends.
+  # Historical host-forwarded sources cannot authorize new runs.
   class SubscriptionAuthEligibility
     # Description of the auth source resolved for a single subscription runner.
     # The provision layer builds one of these per runner from its existing
@@ -49,7 +14,6 @@ module Runners
       keyword_init: true
     ) do
       def managed? = auth_mode == :managed
-      def host_forwarded? = auth_mode == :host_forwarded
       def api_key_proxy? = auth_mode == :api_key_proxy
       def none? = auth_mode.nil? || auth_mode == :none
     end
@@ -79,6 +43,28 @@ module Runners
     MANAGED_FAILURE_STATES = %i[expired revoked refresh_failed].freeze
 
     class << self
+      # Shared, non-mutating source resolution for admission and provisioning.
+      def resolve_source(account:, runner_key:)
+        return unless SubscriptionAuthProviders.for_runner(runner_key)
+
+        source_for(runner_key: runner_key, credential: credential_for(account: account, runner_key: runner_key))
+      end
+
+      def credential_for(account:, runner_key:)
+        ManagedCredentialLifecycle.credential_for(account: account, runner_key: runner_key) ||
+          account.runner_credentials.where(auth_kind: "oauth_token").for_runner(runner_key)
+            .order(created_at: :desc, id: :desc).first
+      end
+
+      def source_for(runner_key:, credential:)
+        state = if credential
+          readiness = ManagedCredentialLifecycle.readiness(credential, runner_key: runner_key)
+          status = SubscriptionAuthProviders.for_runner(runner_key)&.status(secret: credential.token.to_s)
+          %i[fresh refreshable].include?(readiness) && status&.materializable? ? :active : :expired
+        end
+        AuthSource.new(runner_key: runner_key, auth_mode: credential ? :managed : :none, credential_state: state)
+      end
+
       def call(backend:, auth_source:, proxy_reachable: true)
         new(backend: backend, auth_source: auth_source, proxy_reachable: proxy_reachable).call
       end
@@ -106,7 +92,6 @@ module Runners
 
       case auth_source.auth_mode
       when :managed then evaluate_managed
-      when :host_forwarded then evaluate_host_forwarded
       when :api_key_proxy then evaluate_api_key_proxy
       else not_authenticated
       end
@@ -124,39 +109,11 @@ module Runners
         eligible(auth_mode: :managed,
           message: "Managed #{auth_source.runner_key} credential is remote-safe " \
                    "on #{backend_identifier}.")
-      elsif host_paths?
-        # No remote-safe materializer, but the backend can mount host paths, so
-        # a host-forwarded fallback (resolved separately) keeps the run local.
-        eligible(auth_mode: :managed,
-          message: "Managed #{auth_source.runner_key} credential is eligible on " \
-                   "host-path-capable backend #{backend_identifier}.")
       else
         ineligible(:provider_materializer_missing,
           message: "#{label} has a managed credential but no remote-safe " \
                    "materializer is registered for #{backend_identifier}. " \
-                   "Use a host-path-capable backend or wait for the provider adapter.")
-      end
-    end
-
-    def evaluate_host_forwarded
-      return eligible(auth_mode: :host_forwarded,
-        message: "Host-forwarded #{auth_source.runner_key} subscription auth is " \
-                 "eligible on host-path-capable backend #{backend_identifier}.") if host_paths?
-
-      ineligible(:requires_host_bind_mount,
-        message: "#{label} uses host-forwarded subscription auth, but backend " \
-                 "#{backend_identifier} does not support host bind mounts." \
-                 "#{managed_fallback_hint}")
-    end
-
-    # Provider-aware guidance appended to host-forwarded rejections. Only suggest
-    # the managed credential flow when the provider actually has a remote-safe
-    # materializer; otherwise direct the operator to a host-path-capable backend.
-    def managed_fallback_hint
-      if Runners::SubscriptionAuthMaterializers.remote_safe?(auth_source.runner_key)
-        " Configure a managed #{auth_source.runner_key} credential to run on remote Docker."
-      else
-        " Use a host-path-capable backend, or wait for the #{auth_source.runner_key} managed-auth adapter."
+                   "A supported managed provider adapter is required.")
       end
     end
 
@@ -170,15 +127,9 @@ module Runners
                  "backend #{backend_identifier} cannot reach the configured proxy URL.")
     end
 
-    # auth_mode :none means no auth source resolved for this subscription runner.
-    # On any backend the actionable fix is to add a managed credential (or a
-    # host-forwarded fallback on a host-path-capable backend), so we surface
-    # `managed_auth_missing` rather than a generic "not authenticated".
     def not_authenticated
       ineligible(:managed_auth_missing,
-        message: "#{label} has no resolvable subscription auth source for " \
-                 "#{backend_identifier}. Configure a managed #{auth_source.runner_key} " \
-                 "credential or host-forwarded auth.")
+        message: "#{label} requires a managed credential on #{backend_identifier}. Reconnect through Runner Logins.")
     end
 
     def credential_failure
@@ -186,7 +137,7 @@ module Runners
       reason = state == :refresh_failed ? :credential_refresh_failed : :credential_expired
       ineligible(reason,
         message: "#{label} managed credential is #{state} and cannot authenticate " \
-                 "on #{backend_identifier}.")
+                 "on #{backend_identifier}. Reconnect through Runner Logins.")
     end
 
     def managed_credential_failed?
@@ -201,10 +152,6 @@ module Runners
     def ineligible(reason, message:)
       Result.new(eligible: false, reason: reason, runner_key: auth_source.runner_key,
         auth_mode: auth_source.auth_mode, message: message)
-    end
-
-    def host_paths?
-      backend.respond_to?(:supports_host_paths?) ? backend.supports_host_paths? : true
     end
 
     def backend_identifier

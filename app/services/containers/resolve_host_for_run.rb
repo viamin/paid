@@ -11,8 +11,6 @@ module Containers
   class ResolveHostForRun
     InvalidDockerHostSelectionError = Class.new(StandardError)
 
-    API_KEY_PROXY_SUBSCRIPTION_RUNNERS = %w[codex].freeze
-
     def self.call(...)
       new(...).call
     end
@@ -125,55 +123,11 @@ module Containers
 
     def unrestricted_network_required?(auth_source)
       runner&.requires_direct_outbound? ||
-        auth_source&.managed? ||
-        auth_source&.host_forwarded?
+        auth_source&.managed?
     end
 
     def subscription_auth_source_for(runner)
-      runner_key = runner.runner_key.to_s
-      credential = managed_subscription_credential_for(runner_key, require_active: false)
-
-      if credential
-        return Runners::SubscriptionAuthEligibility::AuthSource.new(
-          runner_key: runner_key,
-          auth_mode: :managed,
-          credential_state: managed_credential_state_for(runner_key, credential)
-        )
-      end
-
-      if api_key_proxy_subscription_auth_for?(runner_key)
-        return Runners::SubscriptionAuthEligibility::AuthSource.new(
-          runner_key: runner_key,
-          auth_mode: :api_key_proxy
-        )
-      end
-
-      Runners::SubscriptionAuthEligibility::AuthSource.new(
-        runner_key: runner_key,
-        auth_mode: :host_forwarded
-      )
-    end
-
-    def api_key_proxy_subscription_auth_for?(runner_key)
-      API_KEY_PROXY_SUBSCRIPTION_RUNNERS.include?(runner_key)
-    end
-
-    def managed_subscription_credential_for(runner_key, require_active: true)
-      scope = account.runner_credentials.for_runner(runner_key)
-      scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
-      scope = scope.active if require_active
-      scope.order(created_at: :desc, id: :desc).first
-    end
-
-    def managed_credential_state_for(runner_key, credential)
-      return :expired if credential.revoked?
-      return :expired unless credential.active?
-
-      provider = Runners::SubscriptionAuthProviders.for_runner(runner_key)
-      status = provider&.status(secret: credential.token.to_s)
-      return :expired if status&.expired?
-
-      :active
+      Runners::SubscriptionAuthEligibility.resolve_source(account: account, runner_key: runner.runner_key)
     end
   end
 end

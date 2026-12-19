@@ -70,21 +70,21 @@ RSpec.describe Notifications::Rules::RunnerSubscriptionAuthIneligible do
   end
 
   # @spec NOTIFICATION-SEVERITY-011
-  it "does not publish for host-forwarded runners without a managed credential" do
+  it "requires managed logins for subscription runners without credentials" do
     gemini = create(:runner, user: user, runner_key: "gemini", auth_type: "subscription")
 
     expect {
       described_class.call(scope: [ runner, gemini ])
-    }.not_to change(Notification, :count)
+    }.to change(Notification, :count).by(2)
   end
 
   # @spec NOTIFICATION-SEVERITY-011
-  it "does not publish for codex without a managed credential (API-key proxy fallback)" do
+  it "requires a managed login for Codex rather than substituting API billing" do
     codex = create(:runner, user: user, runner_key: "codex", auth_type: "subscription")
 
     expect {
       described_class.call(scope: [ codex ])
-    }.not_to change(Notification, :count)
+    }.to change(Notification, :count).by(1)
   end
 
   # @spec NOTIFICATION-SEVERITY-011
@@ -101,12 +101,26 @@ RSpec.describe Notifications::Rules::RunnerSubscriptionAuthIneligible do
     expect(notification.title).to include("managed credential missing")
   end
 
+  it "does not block the selected healthy connection because a newer connection was revoked" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    create(:runner_credential, :long_lived, runner: runner, runner_user: user)
+    create(:runner_credential, runner: runner, runner_user: user, revoked_at: Time.current)
+    expect { described_class.call(scope: [ runner ]) }.not_to change(Notification, :count)
+  end
+
+  it "ignores a failed refresh from before the current login generation" do
+    credential = create(:runner_credential, runner: runner, runner_user: user, expires_at: 1.minute.ago)
+    create(:runner_auth_attempt, :refresh_failed, project_account: user.account, runner_key: runner.runner_key,
+      runner_credential: credential)
+    credential.update!(expires_at: 8.hours.from_now)
+    expect { described_class.call(scope: [ runner ]) }.not_to change(Notification, :count)
+  end
+
   def expected_runner_notification_metadata(reason)
     {
       "reason" => reason,
-      "recommended_action" => "Re-authenticate this runner in Runner Settings so future runs can authenticate again.",
+      "recommended_action" => "Reconnect this runner through Runner Logins so future runs can authenticate again.",
       "remediation_steps" => [
-        "Open Runner Settings for this runner.",
+        "Open Runner Logins from the Operations menu.",
         "Reconnect or replace the managed credential for the runner.",
         "Retry the blocked run after the runner shows as authenticated."
       ]

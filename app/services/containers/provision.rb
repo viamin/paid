@@ -46,6 +46,7 @@ module Containers
     SUBSCRIPTION_EXEC_VERB_MATCHERS = SUBSCRIPTION_EXEC_VERBS.transform_values do |verb|
       /\b#{Regexp.escape(verb)}\b/
     end.merge(
+      "claude" => /\A\S+/,
       "omp" => /\A(?!auth-broker\b)\S+/
     ).freeze
     SUBSCRIPTION_SHELL_COMMAND_BOUNDARY = /(?:^|(?:;|&&|\|\||\||\n)\s*|\bthen\s+|\bdo\s+)/
@@ -162,13 +163,6 @@ module Containers
       keyword_init: true
     )
 
-    CodexAuthMount = Struct.new(:host_path, :config_path, keyword_init: true)
-
-    # File locks to serialize Codex OAuth refreshes when multiple runs share
-    # the same host-backed auth.json. The lock key is derived from the
-    # credential directory so unrelated Codex homes do not block each other.
-    # Lock path prefix comes from AgentHarness::Providers::Codex#auth_lock_config.
-
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
       memory_bytes: 4 * 1024 * 1024 * 1024, # 4GB RAM default; overridden by UserSetting#container_memory_bytes
@@ -273,9 +267,9 @@ module Containers
     #   intended caller — direct callers should leave it nil and keep the
     #   existing fallback behavior.
     def initialize(agent_run: nil, project: nil, worktree_path: nil, pool_entry: nil, workspace_volume: nil,
-      backend: Containers.backend, networking_policy: nil, credential_maintenance: false,
+      backend: Containers.backend, networking_policy: nil,
       egress_gateway_url: nil, **options)
-      raise ArgumentError, "agent_run or project is required" if agent_run.nil? && project.nil? && !credential_maintenance
+      raise ArgumentError, "agent_run or project is required" if agent_run.nil? && project.nil?
 
       if options.key?(:network)
         Rails.logger.warn(
@@ -381,7 +375,7 @@ module Containers
       seed_codex_credentials! if agent_run
       seed_gemini_credentials!
       seed_copilot_credentials!
-      seed_claude_credentials!
+      seed_claude_credentials! if agent_run
       seed_omp_credentials! if agent_run
       seed_opencode_credentials! if agent_run
       seed_preview_tunnel_config!
@@ -1349,28 +1343,12 @@ module Containers
       end
     end
 
-    # Public entry point for the keep-warm job (RDR-041 Phase 3).
-    # Checks whether a host-forwarded Claude subscription credential exists and
-    # is near expiry, then delegates to the private refresh path.  Returns a
-    # result hash the caller can log without reaching into private internals.
-    #
-    # @return [Hash] { refreshed: Boolean, reason: String }
-    def keep_warm_claude_credentials!
-      unless claude_subscription_auth?
-        return { refreshed: false, reason: "no_subscription_auth" }
-      end
-
-      unless claude_credentials_near_expiry?
-        return { refreshed: false, reason: "not_near_expiry", expiry: claude_native_credential_expiry }
-      end
-
-      refresh_result = claude_subscription_auth_provider.refresh(provisioner: self)
-      { refreshed: refresh_result.performed?, reason: refresh_result.reason }
-    end
-
-    # Public boundary for subscription auth adapter delegation (RDR-041).
+    # Managed Claude refresh boundary for provider adapter delegation.
     def refresh_claude_subscription_credential!
-      refresh_claude_credentials_if_near_expiry!
+      credential = managed_rotating_runner_credential_for("claude")
+      return false unless credential
+
+      Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude") == :refreshed
     end
 
     # Public boundary for Codex managed subscription auth adapter delegation
@@ -1399,6 +1377,7 @@ module Containers
     # actual container lifecycle to the claiming run.
     # @spec SUBSCRIPTION-RUNNER-AUTH-009
     def materialize_claimed_runner_credentials!
+      seed_claude_credentials!
       seed_codex_credentials!
       seed_omp_credentials!
       seed_opencode_credentials!
@@ -1858,60 +1837,13 @@ module Containers
       # Container was already removed between running? check and stop
     end
 
-    # Copies credentials from the read-only host mount into the writable
-    # ~/.claude tmpfs. Only `.credentials.json` is needed for subscription auth;
-    # `settings.json` is intentionally excluded to prevent interactive model
-    # defaults from leaking into agent runs.
-    #
-    # Phase 3 (RDR-041): attempts a keep-warm refresh-token exchange before
-    # seeding when the credential is near expiry, so the container receives a
-    # fresh token rather than one about to expire mid-run.
+    # Seeds only the account's managed credential into the private config tmpfs.
     def seed_claude_credentials!
-      source_files = %w[.credentials.json]
       return unless claude_subscription_auth?
 
-      if materialize_managed_claude_credentials!
-        return
+      unless materialize_managed_claude_credentials!
+        raise ProvisionError, "Claude managed credential could not be materialized. Reconnect through Runner Logins."
       end
-
-      refresh_claude_credentials_if_near_expiry!
-
-      # Prefer the source that actually contains the required credential file
-      # so we don't set PAID_CLAUDE_SUBSCRIPTION_AUTH=1 without seeding creds.
-      host = claude_config_host_path
-      host_source = host.present? && File.file?(File.join(host, ".credentials.json"))
-      seeded = if host_source
-        seed_host_credentials!(
-          staging_path: "/home/agent/.claude-host",
-          target_path: "/home/agent/.claude",
-          files: source_files,
-          success_log_key: "container.claude_credentials_seeded",
-          failure_log_key: "container.claude_credentials_seed_failed",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        )
-      else
-        seed_local_credentials!(
-          source_path: claude_local_config_path,
-          target_path: "/home/agent/.claude",
-          files: source_files,
-          success_log_key: "container.claude_credentials_seeded",
-          failure_log_key: "container.claude_credentials_seed_failed",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        )
-      end
-
-      # Only tag the row as materialized when the seeding path actually wrote
-      # the credential; otherwise the local-copy branch silently no-ops and a
-      # host_forwarded row would lie about its outcome.
-      record_auth_attempt!(
-        runner_key: "claude",
-        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        result: seeded ? RunnerAuthAttempt::RESULT_MATERIALIZED : RunnerAuthAttempt::RESULT_FAILED,
-        failure_reason: seeded ? nil : "no_host_credential_seeded",
-        metadata: { source: host_source ? "host_mount" : "local_copy" }
-      )
     end
 
     # Writes a minimal Codex config into the writable ~/.codex tmpfs so the
@@ -1927,8 +1859,7 @@ module Containers
       )
       # Pin a Paid-selected top-level model so the Codex CLI does not fall back
       # to its built-in default. The proxy config has no model of its own, so
-      # without this the proxy auth path mirrors the host-config leak that
-      # seed_sanitized_codex_config! guards against on the subscription path.
+      # without this the CLI may select its built-in default.
       # The model key must precede the [chatgpt] table to remain a top-level
       # TOML key.
       content = [ codex_notify_line, codex_model_config_line, config_toml ].compact.join("\n\n")
@@ -1951,28 +1882,21 @@ module Containers
     def seed_codex_credentials!
       return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
 
-      # Managed path (RDR-041 / #2962): materialize auth.json from the canonical
-      # encrypted RunnerCredential. No host bind mount is required.
-      if codex_managed_credential_active? && materialize_managed_codex_credentials!
+      candidates = resolved_run_runner_candidates if agent_run
+      return if candidates.present? && candidates.none? { |runner| runner.runner_key == "codex" }
+
+      if codex_managed_credential_active?
+        unless materialize_managed_codex_credentials!
+          raise ProvisionError, "Codex managed credential could not be materialized. Reconnect through Runner Logins."
+        end
         seed_codex_managed_config!
         seed_codex_notify_hook!
-        return
-      end
-
-      unless codex_subscription_auth_mount.present?
-        if unshared_codex_subscription_auth?
-          record_auth_attempt!(
-            runner_key: "codex",
-            attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-            auth_source: :host_forwarded,
-            materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-            result: RunnerAuthAttempt::RESULT_FAILED,
-            failure_reason: "auth_unshared_local_only",
-            metadata: { source: "unshared_host_only" }
-          )
-          raise_unshared_codex_auth_error!
+      elsif codex_subscription_runner_requested?
+        primary = agent_run.runner || resolved_run_runner_candidates.first
+        if primary&.runner_key == "codex" && primary.subscription? && !fallback_auth_eligible?
+          raise ProvisionError, "Codex subscription requires a managed credential. Reconnect through Runner Logins."
         end
-
+      else
         seed_codex_config!
         record_auth_attempt!(
           runner_key: "codex",
@@ -1982,48 +1906,7 @@ module Containers
           result: RunnerAuthAttempt::RESULT_MATERIALIZED,
           metadata: { source: "proxy_config" }
         )
-        return
       end
-
-      prepared = with_codex_host_auth_lock { seed_host_codex_credentials!(codex_subscription_auth_mount) }
-      raise ManagedCredentialBusyError, "codex" unless prepared
-    end
-
-    def seed_host_codex_credentials!(mount)
-      @codex_host_auth_digest = Digest::SHA256.file(File.join(mount.config_path, "auth.json")).hexdigest
-      log_system("container.codex_credentials_shared",
-        source_path: mount.host_path,
-        auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED)
-      seeded = seed_local_credentials!(
-        source_path: mount.config_path,
-        target_path: "/home/agent/.codex",
-        files: [ "auth.json" ],
-        success_log_key: "container.codex_credentials_seeded",
-        failure_log_key: "container.codex_credentials_seed_failed",
-        auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-      )
-      verify_container_file_present!(
-        path: "/home/agent/.codex/auth.json",
-        failure_log_key: "container.codex_credentials_seed_failed",
-        error_message: "Codex subscription auth.json was not copied into the container",
-        auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-      )
-      seed_sanitized_codex_config!(source_path: mount.config_path)
-
-      seed_codex_notify_hook!
-
-      record_auth_attempt!(
-        runner_key: "codex",
-        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        result: seeded ? RunnerAuthAttempt::RESULT_MATERIALIZED : RunnerAuthAttempt::RESULT_FAILED,
-        failure_reason: seeded ? nil : "no_host_credential_seeded",
-        metadata: { source: "host_mount" }
-      )
-      record_unmanaged_materialization!("codex", :host_forwarded) if seeded
-      record_codex_host_auth_digest!(@codex_host_auth_digest)
-      true
     end
 
     def seed_opencode_credentials!
@@ -2047,62 +1930,6 @@ module Containers
       log_system("container.codex_config_seed_failed", error: e.message)
     end
 
-    # Writes a Codex config.toml derived from the host config but with
-    # incompatible sections stripped. The host config may contain [projects.*]
-    # map sections that newer Codex CLI versions reject ("invalid type: map,
-    # expected a sequence"). For container runs, project trust is managed by
-    # --skip-git-repo-check, so those sections are unnecessary.
-    def seed_sanitized_codex_config!(source_path:)
-      return unless source_path.present?
-
-      source_file = File.join(source_path, "config.toml")
-      return unless File.file?(source_file)
-
-      content = File.read(source_file)
-      sanitized = sanitize_codex_host_config(content)
-      write_container_file("/home/agent/.codex/config.toml", sanitized)
-      log_system("container.codex_config_sanitized")
-    rescue Docker::Error::DockerError, SystemCallError => e
-      log_system("container.codex_config_sanitization_failed", error: e.message)
-    end
-
-    def sanitize_codex_host_config(toml)
-      sanitized = strip_codex_project_sections(toml)
-      sanitized = strip_codex_top_level_model_settings(sanitized)
-      model_line = codex_model_config_line
-
-      model_line ? "#{model_line}\n#{sanitized}" : sanitized
-    end
-
-    def strip_codex_project_sections(toml)
-      in_projects = false
-      toml.lines.reject do |line|
-        if line.match?(/\A\[projects/)
-          in_projects = true
-          next true
-        end
-
-        if in_projects
-          if line.match?(/\A\[/) && !line.match?(/\A\[projects/)
-            in_projects = false
-            next false
-          end
-
-          next true
-        end
-
-        false
-      end.join
-    end
-
-    def strip_codex_top_level_model_settings(toml)
-      in_top_level = true
-      toml.lines.reject do |line|
-        in_top_level = false if line.match?(/\A\s*\[/)
-        in_top_level && line.match?(/\A\s*model(?:_reasoning_effort)?\s*=/)
-      end.join
-    end
-
     def codex_container_model_id
       tier = agent_run&.model_selection&.tier.presence ||
         agent_run&.model_selection&.llm_model&.tier.presence ||
@@ -2122,8 +1949,7 @@ module Containers
     end
 
     # Appends the Codex notify hook to config.toml inside the container.
-    # For subscription auth, the base config may come from the host or local
-    # copy and may include an older notify shape. This method rewrites the
+    # This method rewrites the
     # notify command idempotently so the watchdog receives heartbeats during
     # Codex turns without leaving duplicate TOML keys.
     # Creates config.toml when subscription auth only provided auth.json.
@@ -2170,17 +1996,34 @@ module Containers
     def with_codex_auth_lock(command)
       runner_key = subscription_exec_runner_key(command)
       provenance = materialization_provenance_for(runner_key) if runner_key
-      return yield unless provenance
+      credential = provenance.runner_credential if provenance&.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED
+      if runner_key == "claude"
+        if provenance&.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED && !credential
+          raise ProvisionError, "Managed Claude credential is unavailable"
+        end
+        if !provenance && agent_run&.persisted? && (!agent_run.selected_runner_only? || subscription_auth_allowed_for?("claude"))
+          env = Array(container.info.dig("Config", "Env"))
+          unless env.any? { |entry| entry.to_s.start_with?("CLAUDE_CODE_OAUTH_TOKEN=") }
+            candidate = managed_rotating_runner_credential_for("claude") ||
+              managed_subscription_credential_scope_for("claude")&.order(created_at: :desc, id: :desc)&.first
+            credential = candidate if candidate && ClaudeCredentials::Secret.parse(candidate.token.to_s).native_credentials_json?
+          end
+        end
+      end
+      return yield unless provenance || credential
 
       if runner_key == "codex"
         with_codex_session_harvest(provenance) { yield }
-      elsif provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED && provenance.runner_credential
+      elsif credential
         with_subscription_managed_auth_lock(
           runner_key: runner_key,
-          runner_credential: provenance.runner_credential,
-          lockfile: managed_auth_lockfile_path(runner_key, provenance.runner_credential),
+          runner_credential: credential,
+          lockfile: managed_auth_lockfile_path(runner_key, credential),
           skipped_event: "container.#{runner_key}_managed_harvest_skipped_without_lock"
-        ) { yield }
+        ) do
+          materialize_claude_under_lease!(credential) if runner_key == "claude"
+          yield
+        end
       else
         yield
       end
@@ -2198,49 +2041,9 @@ module Containers
         begin
           if provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED
             harvest_codex_managed_credential!
-          elsif provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-            with_codex_host_auth_lock { sync_codex_auth_file_to_source! }
           end
         rescue StandardError
           raise unless primary_error
-        end
-      end
-    end
-
-    def with_codex_host_auth_lock
-      lockfile = codex_auth_lockfile_path
-      lock_timeout = subscription_auth_lock_timeout
-      lease_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |f|
-        log_system("container.codex_auth_lock.waiting", lockfile: lockfile, lock_timeout_seconds: lock_timeout)
-
-        acquired = false
-        acquired = acquire_lock_with_timeout(f, lock_timeout)
-
-        if acquired
-          log_system("container.codex_auth_lock.acquired", lockfile: lockfile)
-          record_codex_lease_attempt!(state: RunnerAuthAttempt::LEASE_ACQUIRED, started_at: lease_started_at,
-            auth_source: :host_forwarded,
-            materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-            metadata: { lockfile: lockfile })
-          yield
-        else
-          log_system("container.codex_auth_lock.timeout",
-            lockfile: lockfile,
-            lock_timeout_seconds: lock_timeout)
-          log_system("container.codex_auth_sync_skipped_without_lock", source_path: codex_subscription_auth_source_path)
-          record_codex_lease_attempt!(state: RunnerAuthAttempt::LEASE_TIMEOUT, started_at: lease_started_at,
-            auth_source: :host_forwarded,
-            materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-            metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          nil
-        end
-      ensure
-        if acquired
-          f.flock(File::LOCK_UN)
-          acquired = false
-          log_system("container.codex_auth_lock.released", lockfile: lockfile)
         end
       end
     end
@@ -2274,6 +2077,10 @@ module Containers
     end
 
     def with_subscription_managed_auth_lock(runner_key:, runner_credential:, lockfile:, skipped_event:)
+      if runner_key == "claude"
+        return with_shared_claude_managed_auth_lease(runner_credential, lockfile:, skipped_event:) { yield }
+      end
+
       # $! can belong to a caller's rescue rather than this operation.
       primary_error = nil
       lock_timeout = subscription_auth_lock_timeout
@@ -2335,18 +2142,6 @@ module Containers
     rescue Exception => error
       primary_error ||= error
       raise primary_error, cause: primary_error.cause
-    end
-
-    def record_codex_lease_attempt!(state:, started_at:, auth_source: :host_forwarded,
-      materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-      runner_credential: nil, metadata: {})
-      record_subscription_lease_attempt!(runner_key: "codex",
-        state: state,
-        started_at: started_at,
-        auth_source: auth_source,
-        materialization_mode: materialization_mode,
-        runner_credential: runner_credential,
-        metadata: metadata)
     end
 
     def record_subscription_lease_attempt!(runner_key:, state:, started_at:, auth_source:, materialization_mode:,
@@ -2459,212 +2254,38 @@ module Containers
 
     def seed_gemini_credentials!
       return unless gemini_subscription_auth?
-      if managed_subscription_runner_auth_enabled_for?("gemini") && gemini_managed_oauth_creds_json.present?
-        write_container_file("/home/agent/.gemini/oauth_creds.json", gemini_managed_oauth_creds_json)
-        log_system("container.gemini_credentials_seeded",
-          source: "managed_native_config",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_MANAGED)
-        record_auth_attempt!(
-          runner_key: "gemini",
-          attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-          auth_source: :managed,
-          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
-          runner_credential: gemini_managed_runner_credential,
-          result: RunnerAuthAttempt::RESULT_MATERIALIZED,
-          metadata: gemini_managed_secret.redacted_metadata.merge("source" => "managed_native_config")
-        )
-        return
-      end
 
-      source_files = %w[
-        oauth_creds.json
-        google_accounts.json
-        settings.json
-        installation_id
-        state.json
-        trustedFolders.json
-        projects.json
-      ]
+      native_config = gemini_managed_oauth_creds_json
+      raise ProvisionError, "Gemini managed credential is invalid. Reconnect through Runner Logins." if native_config.blank?
 
-      # Prefer the source that actually contains oauth_creds.json so we don't
-      # set PAID_GEMINI_SUBSCRIPTION_AUTH=1 without seeding creds.
-      host = gemini_config_host_path
-      host_source = host.present? && File.file?(File.join(host, "oauth_creds.json"))
-      seeded = if host_source
-        seed_host_credentials!(
-          staging_path: "/home/agent/.gemini-host",
-          target_path: "/home/agent/.gemini",
-          files: source_files,
-          success_log_key: "container.gemini_credentials_seeded",
-          failure_log_key: "container.gemini_credentials_seed_failed",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        )
-      else
-        seed_local_credentials!(
-          source_path: gemini_local_config_path,
-          target_path: "/home/agent/.gemini",
-          files: source_files,
-          success_log_key: "container.gemini_credentials_seeded",
-          failure_log_key: "container.gemini_credentials_seed_failed",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        )
-      end
-
+      write_container_file("/home/agent/.gemini/oauth_creds.json", native_config)
       record_auth_attempt!(
         runner_key: "gemini",
         attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        result: seeded ? RunnerAuthAttempt::RESULT_MATERIALIZED : RunnerAuthAttempt::RESULT_FAILED,
-        failure_reason: seeded ? nil : "no_host_credential_seeded",
-        metadata: { source: host_source ? "host_mount" : "local_copy" }
+        auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        runner_credential: gemini_managed_runner_credential,
+        result: RunnerAuthAttempt::RESULT_MATERIALIZED,
+        metadata: gemini_managed_secret.redacted_metadata.merge("source" => "managed_native_config")
       )
     end
 
     def seed_copilot_credentials!
       return unless copilot_subscription_auth?
-      if managed_subscription_runner_auth_enabled_for?("copilot") && copilot_managed_config_json.present?
-        write_container_file("/home/agent/.copilot/config.json", copilot_managed_config_json)
-        log_system("container.copilot_credentials_seeded",
-          source: "managed_native_config",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_MANAGED)
-        record_auth_attempt!(
-          runner_key: "copilot",
-          attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-          auth_source: :managed,
-          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
-          runner_credential: copilot_managed_runner_credential,
-          result: RunnerAuthAttempt::RESULT_MATERIALIZED,
-          metadata: copilot_managed_secret.redacted_metadata.merge("source" => "managed_native_config")
-        )
-        return
-      end
 
-      source_files = %w[
-        config.json
-        settings.json
-        permissions-config.json
-        mcp-config.json
-        lsp-config.json
-      ]
+      native_config = copilot_managed_config_json
+      raise ProvisionError, "Copilot managed credential is invalid. Reconnect through Runner Logins." if native_config.blank?
 
-      host = copilot_config_host_path
-      host_source = host.present? && File.file?(File.join(host, "config.json"))
-      seeded = if host_source
-        seed_host_credentials!(
-          staging_path: "/home/agent/.copilot-host",
-          target_path: "/home/agent/.copilot",
-          files: source_files,
-          success_log_key: "container.copilot_credentials_seeded",
-          failure_log_key: "container.copilot_credentials_seed_failed",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        )
-      elsif copilot_local_config_path.present?
-        seed_local_credentials!(
-          source_path: copilot_local_config_path,
-          target_path: "/home/agent/.copilot",
-          files: source_files,
-          success_log_key: "container.copilot_credentials_seeded",
-          failure_log_key: "container.copilot_credentials_seed_failed",
-          auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
-        )
-      else
-        false
-      end
-
+      write_container_file("/home/agent/.copilot/config.json", native_config)
       record_auth_attempt!(
         runner_key: "copilot",
         attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        result: seeded ? RunnerAuthAttempt::RESULT_MATERIALIZED : RunnerAuthAttempt::RESULT_FAILED,
-        failure_reason: seeded ? nil : "no_host_credential_seeded",
-        metadata: { source: host_source ? "host_mount" : "local_copy" }
+        auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        runner_credential: copilot_managed_runner_credential,
+        result: RunnerAuthAttempt::RESULT_MATERIALIZED,
+        metadata: copilot_managed_secret.redacted_metadata.merge("source" => "managed_native_config")
       )
-    end
-
-    def copilot_config_has_oauth_token?
-      config_path = copilot_config_host_path || copilot_local_config_path
-      return false unless config_path
-
-      json_path = File.join(config_path, "config.json")
-      return false unless File.file?(json_path)
-
-      config = JSON.parse(File.read(json_path))
-      config["oauth_token"] || config["oauthToken"] || config["token"] ||
-        config.dig("auth", "token")
-    rescue JSON::ParserError, Errno::ENOENT, Errno::EACCES
-      false
-    end
-
-    def resolve_copilot_github_token
-      return @resolved_copilot_github_token if defined?(@resolved_copilot_github_token)
-
-      @resolved_copilot_github_token =
-        env_var_token || read_copilot_cli_access_token_from_host || gh_cli_token
-    end
-
-    def env_var_token
-      %w[COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN].filter_map do |var|
-        ENV[var].to_s.strip.presence
-      end.first
-    end
-
-    def read_copilot_cli_access_token_from_host
-      path = File.join(Dir.home, ".copilot-cli-access-token")
-      return nil unless File.file?(path)
-
-      File.read(path).strip.presence
-    rescue Errno::ENOENT, Errno::EACCES
-      nil
-    end
-
-    def gh_cli_token
-      stdout, _stderr, status = Open3.capture3("gh", "auth", "token")
-      return nil unless status.success?
-
-      stdout.strip.presence
-    rescue SystemCallError
-      nil
-    end
-
-    def seed_host_credentials!(staging_path:, target_path:, files:, success_log_key:, failure_log_key:, auth_source: nil)
-      copy_commands = files.map do |filename|
-        "cp #{Shellwords.escape("#{staging_path}/#{filename}")} #{Shellwords.escape("#{target_path}/#{filename}")} 2>/dev/null"
-      end
-
-      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
-      backend.exec_in_container(container, [ "sh", "-c", "#{copy_commands.join('; ')}; true" ], user: "agent")
-      log_system(success_log_key, **auth_source_log_payload(auth_source))
-      true
-    rescue Docker::Error::DockerError => e
-      log_system(failure_log_key, error: e.message, **auth_source_log_payload(auth_source))
-      false
-    end
-
-    def seed_local_credentials!(source_path:, target_path:, files:, success_log_key:, failure_log_key:, auth_source: nil)
-      return false if source_path.blank?
-
-      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
-
-      write_commands = []
-      files.each do |filename|
-        source_file = File.join(source_path, filename)
-        next unless File.file?(source_file)
-
-        encoded = Base64.strict_encode64(File.binread(source_file))
-        dest = Shellwords.escape(File.join(target_path, filename))
-        write_commands << "echo #{Shellwords.escape(encoded)} | base64 -d > #{dest}"
-      end
-
-      return false if write_commands.empty?
-
-      backend.exec_in_container(container, [ "sh", "-lc", write_commands.join("; ") ], user: "agent")
-      log_system(success_log_key, files_copied: write_commands.size, **auth_source_log_payload(auth_source))
-      true
-    rescue Docker::Error::DockerError, SystemCallError => e
-      log_system(failure_log_key, error: e.message, **auth_source_log_payload(auth_source))
-      false
     end
 
     def verify_container_file_present!(path:, failure_log_key:, error_message:, auth_source: nil)
@@ -2765,8 +2386,6 @@ module Containers
 
     # Fixes ownership of the ~/.codex tmpfs so the non-root agent user can
     # write to it. Tmpfs mounts are created as root-owned.
-    # Only chown the directory entry itself so host-backed auth/config file
-    # binds keep their original ownership.
     def fix_codex_tmpfs_ownership!
       ExecTrustedSetup.call(
         container: container, backend: backend,
@@ -3162,33 +2781,6 @@ module Containers
 
       binds << "#{heartbeat_dir_host}:#{HEARTBEAT_MOUNT_POINT}:rw" if heartbeat_dir_host
 
-      # Mount the host's Claude config as read-only at a staging path.
-      # Credentials are copied into the writable /home/agent/.claude tmpfs
-      # by seed_claude_credentials! after container start.
-      if backend.supports_host_paths? &&
-         subscription_auth_allowed_for?("claude") &&
-         claude_config_host_path.present? &&
-         File.directory?(claude_config_host_path) &&
-         File.file?(File.join(claude_config_host_path, ".credentials.json"))
-        binds << "#{claude_config_host_path}:/home/agent/.claude-host:ro"
-      end
-
-      if backend.supports_host_paths? &&
-         gemini_config_host_path.present? &&
-         File.directory?(gemini_config_host_path) &&
-         File.file?(File.join(gemini_config_host_path, "oauth_creds.json")) &&
-         gemini_subscription_auth?
-        binds << "#{gemini_config_host_path}:/home/agent/.gemini-host:ro"
-      end
-
-      if backend.supports_host_paths? &&
-         copilot_config_host_path.present? &&
-         File.directory?(copilot_config_host_path) &&
-         File.file?(File.join(copilot_config_host_path, "config.json")) &&
-         copilot_subscription_auth?
-        binds << "#{copilot_config_host_path}:/home/agent/.copilot-host:ro"
-      end
-
       # /paid-heartbeat carries agent heartbeat touches used by the watchdog.
       # When the backend supports host paths we bind-mount a host temp dir so
       # both host and container can observe the same file. Backends like Swarm
@@ -3213,8 +2805,7 @@ module Containers
       tmpfs["/home/agent/.claude"] = "size=#{256 * 1024 * 1024},mode=0700"
 
       # Codex CLI stores config and session data under ~/.codex.
-      # Host-backed auth/config files are mounted into this tmpfs so session
-      # state stays ephemeral while OAuth refreshes can still persist.
+      # Managed auth files and ephemeral session state live in this private tmpfs.
       tmpfs["/home/agent/.codex"] = "size=#{options[:tmpfs_codex_size]},mode=0700"
 
       # Gemini CLI stores config and session data under ~/.gemini.
@@ -3456,14 +3047,6 @@ module Containers
 
       env << "PAID_CLAUDE_SUBSCRIPTION_AUTH=#{claude_subscription_auth? ? 1 : 0}"
 
-      if copilot_subscription_auth? && !copilot_config_has_oauth_token?
-        copilot_token = resolve_copilot_github_token
-        if copilot_token.present?
-          env << "COPILOT_GITHUB_TOKEN=#{copilot_token}"
-          log_system("container.copilot_token_resolved")
-        end
-      end
-
       if claude_subscription_auth?
         claude_oauth_token = claude_managed_oauth_token
         env << "CLAUDE_CODE_OAUTH_TOKEN=#{claude_oauth_token}" if claude_oauth_token.present?
@@ -3471,7 +3054,7 @@ module Containers
         # ~/.claude while other providers can still use proxy credentials.
         log_system("container.auth_mode", mode: "subscription")
       elsif agent_run.present?
-        # Route Anthropic calls through the secrets proxy when Claude host auth
+        # Route Anthropic calls through the secrets proxy when managed Claude auth
         # is not available, even if other providers have subscription auth.
         env.concat([
           "ANTHROPIC_BASE_URL=#{proxy_base}/api/proxy/anthropic",
@@ -3615,8 +3198,7 @@ module Containers
       pool_entry.present?
     end
 
-    # Returns true when any runner CLI config is available for
-    # subscription-based authentication via copied host login state.
+    # Whether a managed subscription credential is available for this run.
     def subscription_auth?
       claude_subscription_auth? ||
         codex_subscription_auth? ||
@@ -3634,12 +3216,7 @@ module Containers
       end
     end
 
-    # Enforces the RDR-041/RDR-048 subscription auth host eligibility contract
-    # (#2963) before provisioning. On backends that cannot mount host paths
-    # (remote Docker, Swarm), host-forwarded subscription auth is rejected with a
-    # named reason, while managed remote-safe credentials (e.g. Claude OAuth
-    # stored as a RunnerCredential) remain eligible because they materialize
-    # inside the container without a bind mount.
+    # Checks workspace mount support and managed subscription auth before provisioning.
     #
     # record_telemetry controls whether RunnerAuthAttempt rows are written.
     # Pass record_telemetry: false when checking compatibility speculatively
@@ -3649,12 +3226,11 @@ module Containers
       if agent_run&.selected_runner_only? && agent_run.runner.nil?
         raise ProvisionError, "The selected runner no longer exists. Choose a runner and retry."
       end
-      return if backend.supports_host_paths?
-
       rejections = []
-      rejections << worktree_mount_rejection if host_worktree_path.present?
-      rejections.concat(subscription_auth_mount_rejections)
-      record_eligibility_attempts! if record_telemetry
+      rejections << worktree_mount_rejection if !backend.supports_host_paths? && host_worktree_path.present?
+      auth_results = subscription_auth_eligibility_results
+      rejections.concat(subscription_auth_rejections(auth_results))
+      record_eligibility_attempts!(auth_results) if record_telemetry
       return if rejections.empty?
 
       raise ProvisionError, format_backend_mount_rejections(rejections)
@@ -3678,144 +3254,72 @@ module Containers
       {
         reason: :requires_host_bind_mount,
         runner_key: nil,
-        message: "worktree path #{host_worktree_path} requires a host bind mount"
+        message: "worktree path #{host_worktree_path} requires a host bind mount. Use a host-path-capable backend."
       }
     end
 
-    # Evaluates each detected host-forwarded subscription auth source against the
-    # backend via Runners::SubscriptionAuthEligibility. Providers whose run is
-    # carried by a managed remote-safe credential are skipped (eligible); the
-    # rest surface a named rejection reason safe for the queue/readiness UI.
-    def subscription_auth_mount_rejections
-      subscription_auth_host_sources.filter_map do |entry|
-        runner_key = entry.fetch(:runner_key)
-        next if managed_remote_safe_for?(runner_key)
+    def subscription_auth_rejections(auth_results)
+      return [] if auth_results.all? { |_, _, result| result.eligible? }
+      return [] if fallback_auth_eligible?
 
-        auth_source = Runners::SubscriptionAuthEligibility::AuthSource.new(
-          runner_key: runner_key,
-          auth_mode: :host_forwarded
-        )
-        result = Runners::SubscriptionAuthEligibility.call(
-          backend: backend,
-          auth_source: auth_source,
-          proxy_reachable: backend_proxy_reachable?
-        )
+      auth_results.filter_map do |_, _, result|
         next if result.eligible?
 
-        {
-          reason: result.reason,
-          runner_key: runner_key,
-          host_path: entry[:host_path],
-          message: result.message
-        }
+        { reason: result.reason, runner_key: result.runner_key, message: result.message }
+      end
+    end
+
+    def fallback_auth_eligible?
+      return false unless agent_run && !agent_run.selected_runner_only?
+
+      resolved_run_runner_candidates.any? do |candidate|
+        next false if candidate.id == agent_run.runner_id
+        next candidate.effective_api_secret.present? if candidate.api_key?
+
+        source = Runners::SubscriptionAuthEligibility.resolve_source(account: project.account, runner_key: candidate.runner_key)
+        source.nil? || Runners::SubscriptionAuthEligibility.call(backend: backend, auth_source: source).eligible?
       end
     end
 
     def subscription_auth_allowed_for?(runner_key)
-      return true unless agent_run&.selected_runner_only?
+      selected = agent_run&.runner
+      return false if selected&.api_key? && selected.runner_key == runner_key.to_s
+      return true unless agent_run
+      return selected&.subscription? && selected.runner_key == runner_key.to_s if agent_run.selected_runner_only?
 
-      agent_run.runner&.subscription? && agent_run.runner.runner_key == runner_key.to_s
+      candidates = resolved_run_runner_candidates
+      return true if candidates.empty?
+
+      candidates.any? { |candidate| candidate.subscription? && candidate.runner_key == runner_key.to_s }
     end
 
-    def subscription_auth_host_sources
-      return [] if agent_run&.selected_runner_only? && !agent_run.runner&.subscription?
-
-      @subscription_auth_host_sources ||= [
-        { runner_key: "claude",
-          host_path: claude_config_host_path,
-          detected: host_only_auth_source?(claude_config_host_path, ".credentials.json", claude_local_config_path) },
-        { runner_key: "codex",
-          host_path: codex_subscription_auth_host_mount_path,
-          detected: codex_subscription_auth_host_mount_path.present? },
-        { runner_key: "gemini",
-          host_path: gemini_config_host_path,
-          detected: host_only_auth_source?(gemini_config_host_path, "oauth_creds.json", gemini_local_config_path) },
-        { runner_key: "copilot",
-          host_path: copilot_config_host_path,
-          detected: host_only_auth_source?(copilot_config_host_path, "config.json", copilot_local_config_path) }
-      ].select { |entry| entry[:detected] && subscription_auth_allowed_for?(entry[:runner_key]) }
-    end
-
-    # RDR-041 / #2960 — record a runner auth attempt for each detected
-    # subscription auth source on the resolved backend. Captures the
-    # auth_source, materialization_mode, container_host, feature-flag state,
-    # and the eligibility outcome so managed-vs-host comparisons can slice by
-    # provider and Docker host.
-    def record_eligibility_attempts!
+    # Records eligibility for the selected subscription runner on this backend.
+    def record_eligibility_attempts!(auth_results = subscription_auth_eligibility_results)
       return unless project.is_a?(Project)
 
-      subscription_auth_host_sources.each do |entry|
-        runner_key = entry.fetch(:runner_key)
-        # Resolve the latest credential regardless of status so an expired or
-        # revoked managed credential still surfaces as `:managed` with
-        # credential_state `:expired`/`:revoked`, letting the eligibility
-        # service return `credential_expired` instead of silently falling back
-        # to `host_forwarded` (or `managed_auth_missing`).
-        credential = managed_subscription_credential_for(runner_key, require_active: false)
-        auth_source = if credential && managed_subscription_materializable_for?(runner_key, credential: credential)
-          Runners::SubscriptionAuthEligibility::AuthSource.new(
-            runner_key: runner_key,
-            auth_mode: :managed,
-            credential_state: credential.expired? ? :expired : credential.revoked? ? :revoked : :active
-          )
-        else
-          Runners::SubscriptionAuthEligibility::AuthSource.new(
-            runner_key: runner_key,
-            auth_mode: :host_forwarded
-          )
-        end
-        eligibility = Runners::SubscriptionAuthEligibility.call(
-          backend: backend,
-          auth_source: auth_source,
-          proxy_reachable: backend_proxy_reachable?
-        )
-
-        # The materializer registry documents the *managed* shape per provider;
-        # for host_forwarded attempts the actual seeding path always uses a
-        # host bind mount regardless of provider, so tag the row with the mode
-        # the seeding path will use. Otherwise a host_forwarded Claude row would
-        # be tagged with the managed materializer's env/native_file mode,
-        # corrupting the managed-vs-host comparison this telemetry exists to
-        # produce.
-        materialization_mode = if auth_source.auth_mode == :managed
-          Runners::SubscriptionAuthMaterializers.for_runner(runner_key)&.materialization_mode
-        else
-          Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT
-        end
-        result = eligibility.eligible? ? RunnerAuthAttempt::RESULT_MATERIALIZED : RunnerAuthAttempt::RESULT_FAILED
-
+      auth_results.each do |source, credential, eligibility|
         record_auth_attempt!(
-          runner_key: runner_key,
+          runner_key: source.runner_key,
           attempt_stage: RunnerAuthAttempt::STAGE_ELIGIBILITY,
-          auth_source: auth_source,
-          materialization_mode: materialization_mode,
+          auth_source: source,
+          materialization_mode: Runners::SubscriptionAuthMaterializers.for_runner(source.runner_key)&.materialization_mode,
           runner_credential: credential,
-          result: result,
+          result: eligibility.eligible? ? RunnerAuthAttempt::RESULT_MATERIALIZED : RunnerAuthAttempt::RESULT_FAILED,
           failure_reason: eligibility.reason
         )
       end
     end
 
-    # True when a managed RunnerCredential with a remote-safe materializer
-    # carries this provider's subscription auth, so the run does not need a host
-    # bind mount. Today only Claude has a remote-safe managed materializer.
-    def managed_remote_safe_for?(runner_key)
-      return false unless Runners::SubscriptionAuthMaterializers.remote_safe?(runner_key)
+    def subscription_auth_eligibility_results
+      return [] unless agent_run&.runner&.subscription?
 
-      credential = managed_subscription_credential_for(runner_key)
-      credential&.active? && managed_subscription_materializable_for?(runner_key, credential: credential)
-    end
+      runner_key = agent_run.runner.runner_key
+      return [] unless subscription_auth_provider_for(runner_key)
 
-    # @param require_active [Boolean] When true (default), only returns active
-    #   credentials. When false, returns the latest credential regardless of
-    #   status so callers can distinguish `credential_expired` from
-    #   `managed_auth_missing` in telemetry.
-    def managed_subscription_credential_for(runner_key, require_active: true)
-      scope = managed_subscription_credential_scope_for(runner_key)
-      return nil unless scope
-
-      scope = scope.active if require_active
-      scope.order(created_at: :desc, id: :desc).first
+      credential = Runners::SubscriptionAuthEligibility.credential_for(account: project.account, runner_key: runner_key)
+      source = Runners::SubscriptionAuthEligibility.source_for(runner_key: runner_key, credential: credential)
+      result = Runners::SubscriptionAuthEligibility.call(backend: backend, auth_source: source)
+      [ [ source, credential, result ] ]
     end
 
     # @spec EXECUTION-ISOLATION-003
@@ -3843,104 +3347,19 @@ module Containers
       Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key:)
     end
 
-    def managed_subscription_runner_auth_enabled?
-      project.is_a?(Project) && FeatureFlags.enabled?(:managed_subscription_runner_auth, project: project)
-    end
-
-    def managed_subscription_materializable_for?(runner_key, credential: nil)
-      return false unless managed_subscription_runner_auth_enabled_for?(runner_key)
-
-      provider = subscription_auth_provider_for(runner_key)
-      secret = credential&.token.to_s.presence ||
-        managed_subscription_credential_for(runner_key, require_active: false)&.token.to_s.presence
-      if provider && secret.present?
-        status = provider.status(secret: secret)
-        # Eligibility classification tracks credential *presence*, not
-        # materializability: an expired/non-refreshable managed credential
-        # must still surface as `:managed` with credential_state `:expired` so
-        # `record_eligibility_attempts!` reports `credential_expired` instead
-        # of silently falling back to `host_forwarded`. All four subscription
-        # providers (Claude, Codex, Gemini, Copilot) now have concrete adapters,
-        # so a non-unsupported status is authoritative.
-        return status.present? unless status.unsupported?
-      end
-
-      false
-    end
-
-    def managed_subscription_runner_auth_enabled_for?(runner_key)
-      return true unless %w[gemini copilot].include?(runner_key.to_s)
-
-      managed_subscription_runner_auth_enabled?
-    end
-
-    # Whether the backend's Paid proxy callback is reachable for API-key/proxy
-    # auth. Remote backends require PAID_PROXY_EXTERNAL_URL; if it is missing or
-    # malformed, proxy auth is not eligible. Local backends always reach the
-    # in-process proxy.
-    def backend_proxy_reachable?
-      return true unless backend.respond_to?(:remote?)
-      return true unless backend.remote?
-
-      Containers::ProxyUrl.resolve(backend:, restricted: true).present?
-    rescue StandardError
-      false
-    end
-
     def format_backend_mount_rejections(rejections)
       details = rejections.map do |rejection|
         label = rejection[:runner_key].present? ? "#{rejection[:runner_key].capitalize} subscription auth" : "workspace"
         "#{label} (#{rejection.fetch(:reason)}): #{rejection.fetch(:message)}"
       end
-      "Backend #{backend.identifier} cannot host this run: #{details.join('; ')}. " \
-        "Use a host-path-capable backend or configure managed subscription credentials."
-    end
-
-    def host_only_auth_source?(host_path, marker_file, local_path)
-      return false unless host_path.present? && File.file?(File.join(host_path, marker_file))
-
-      local_path.blank? || !File.file?(File.join(local_path, marker_file))
-    end
-
-    # Returns the Docker-host path to the Claude config directory.
-    # Checks CLAUDE_CONFIG_DIR first, then auto-detects from container mounts
-    # (for DooD setups where the devcontainer mounts ~/.claude from the host).
-    def claude_config_host_path
-      @claude_config_host_path ||= ENV["CLAUDE_CONFIG_DIR"].presence || detect_host_config_path("/.claude")
-    end
-
-    def claude_local_config_path
-      @claude_local_config_path ||=
-        local_config_path(".claude") || local_config_path(".config/claude")
-    end
-
-    def gemini_config_host_path
-      @gemini_config_host_path ||= ENV["GEMINI_CONFIG_DIR"].presence || detect_host_config_path("/.gemini")
-    end
-
-    def gemini_local_config_path
-      @gemini_local_config_path ||= local_config_path(".gemini")
-    end
-
-    def codex_config_host_path
-      codex_subscription_auth_host_mount_path
-    end
-
-    def codex_config_candidate_paths
-      [ ENV["CODEX_CONFIG_DIR"].presence, ENV["CODEX_HOME"].presence ].compact
-    end
-
-    def codex_local_config_path
-      @codex_local_config_path ||= local_config_path(".codex")
+      "Backend #{backend.identifier} cannot host this run: #{details.join('; ')}"
     end
 
     def claude_subscription_auth?
       return false unless subscription_auth_allowed_for?("claude")
 
-      return true if claude_managed_secret && !claude_managed_secret.blank?
-
-      paths = [ claude_config_host_path, claude_local_config_path ].compact
-      paths.any? { |base| File.file?(File.join(base, ".credentials.json")) }
+      Runners::SubscriptionAuthEligibility.source_for(runner_key: "claude", credential: claude_managed_runner_credential)
+        .credential_state == :active
     end
 
     def claude_managed_oauth_token
@@ -3953,8 +3372,12 @@ module Containers
     def claude_managed_runner_credential
       return @claude_managed_runner_credential if defined?(@claude_managed_runner_credential)
 
-      @claude_managed_runner_credential = managed_subscription_credential_scope_for("claude")&.active
-        &.order(created_at: :desc, id: :desc)&.first
+      candidate = managed_rotating_runner_credential_for("claude")
+      @claude_managed_runner_credential = if optional_claude_auth?
+        candidate if candidate && Runners::ManagedCredentialLifecycle.readiness(candidate, runner_key: "claude") == :fresh
+      else
+        candidate || managed_subscription_credential_scope_for("claude")&.order(created_at: :desc, id: :desc)&.first
+      end
     end
 
     def claude_managed_secret
@@ -3975,32 +3398,22 @@ module Containers
     end
 
     def materialize_managed_claude_credentials!
-      materialization = claude_managed_materialization
-      return false unless materialization&.supported?
+      credential = claude_managed_runner_credential
+      return false unless credential
 
-      materialization.files.each do |path, content|
-        write_container_file(path, content)
+      optional = optional_claude_auth?
+      if optional && Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude") != :fresh
+        return true
       end
 
-      source = if materialization.mode == Runners::SubscriptionAuthMaterializers::MATERIALIZE_ENV
-        "managed_env_token"
-      else
-        "managed_json"
+      timeout = optional ? 0 : Runners::ManagedCredentialLifecycle::DEFAULT_LOCK_TIMEOUT_SECONDS
+      Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:, timeout:) do
+        materialize_claude_under_lease!(credential, refresh: !optional)
       end
+    rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
+      return true if optional
 
-      log_system("container.claude_credentials_seeded",
-        source: source,
-        auth_source: RunnerAuthAttempt::AUTH_SOURCE_MANAGED)
-      record_auth_attempt!(
-        runner_key: "claude",
-        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
-        auth_source: :managed,
-        materialization_mode: materialization.mode,
-        runner_credential: claude_managed_runner_credential,
-        result: RunnerAuthAttempt::RESULT_MATERIALIZED,
-        metadata: materialization.redacted_metadata.merge("source" => source)
-      )
-      true
+      raise ManagedCredentialBusyError, "Could not acquire managed Claude credential lease"
     end
 
     # Materializes the managed Codex `auth.json` directly into the container from
@@ -4148,14 +3561,7 @@ module Containers
     end
 
     def gemini_subscription_auth?
-      return false unless subscription_auth_allowed_for?("gemini")
-
-      if managed_subscription_runner_auth_enabled_for?("gemini")
-        return true if gemini_managed_secret && !gemini_managed_secret.blank?
-      end
-
-      paths = [ gemini_config_host_path, gemini_local_config_path ].compact
-      paths.any? { |base| File.file?(File.join(base, "oauth_creds.json")) }
+      subscription_auth_allowed_for?("gemini") && gemini_managed_secret.present? && !gemini_managed_secret.blank?
     end
 
     def gemini_managed_oauth_creds_json
@@ -4180,11 +3586,7 @@ module Containers
     end
 
     def codex_subscription_auth?
-      return false unless subscription_auth_allowed_for?("codex")
-
-      return true if codex_managed_credential_active?
-
-      codex_subscription_auth_mount.present?
+      subscription_auth_allowed_for?("codex") && codex_managed_credential_active?
     end
 
     # Predicates that drive PAID_OPENCODE_SUBSCRIPTION_AUTH /
@@ -4315,16 +3717,6 @@ module Containers
       remove_instance_variable(:@omp_managed_materialization) if defined?(@omp_managed_materialization)
     end
 
-    def unshared_codex_subscription_auth?
-      unshared_codex_auth_path.present? && codex_subscription_runner_requested?
-    end
-
-    def unshared_codex_auth_path
-      codex_readable_config_paths.find do |path|
-        File.file?(File.join(path, "auth.json")) && docker_host_path_for(path).blank?
-      end
-    end
-
     def codex_subscription_runner_requested?
       return false unless agent_run
 
@@ -4391,39 +3783,9 @@ module Containers
       end
     end
 
-    def raise_unshared_codex_auth_error!
-      raise ProvisionError,
-        "Codex subscription auth was found at #{unshared_codex_auth_path}, but that directory is not available as a Docker bind mount. " \
-        "Set CODEX_HOME or CODEX_CONFIG_DIR to a writable Docker-host path containing auth.json."
-    end
-
-    def codex_subscription_auth_host_mount_path
-      codex_subscription_auth_mount&.host_path
-    end
-
-    def codex_subscription_auth_mount
-      return nil unless subscription_auth_allowed_for?("codex")
-
-      return @codex_subscription_auth_mount if defined?(@codex_subscription_auth_mount)
-
-      @codex_subscription_auth_mount = codex_subscription_auth_mount_candidates.find do |mount|
-        mount.host_path.present? &&
-          mount.config_path.present? &&
-          File.file?(File.join(mount.config_path, "auth.json"))
-      end
-    end
-
-    def codex_subscription_auth_mount_candidates
-      codex_readable_config_paths.map do |path|
-        CodexAuthMount.new(host_path: docker_host_path_for(path), config_path: path)
-      end + [ detected_codex_auth_mount ].compact
-    end
-
-    def codex_readable_config_paths
-      (codex_config_candidate_paths + [ codex_local_config_path ]).compact.uniq
-    end
-
     def subscription_exec_runner_key(command)
+      return "claude" if subscription_exec_command?(command, binary: "claude")
+
       return "omp" if omp_exec_command?(command)
       return "opencode" if opencode_exec_command?(command)
 
@@ -4507,106 +3869,6 @@ module Containers
 
     def normalized_command_parts(command)
       command.is_a?(Array) ? command.map(&:to_s) : Shellwords.split(command.to_s)
-    end
-
-    def codex_auth_lockfile_path
-      runner = codex_harness_provider
-      lock_config = runner.respond_to?(:auth_lock_config) ? runner.auth_lock_config : nil
-      base_path = lock_config&.dig(:path)&.sub(/\.lock\z/, "")
-      raise TypeError, "no lock path configured" unless base_path
-
-      source_path = codex_subscription_auth_source_path
-      digest = Digest::SHA256.hexdigest(source_path)[0, 16]
-      "#{base_path}-#{digest}.lock"
-    rescue TypeError
-      base = lock_config&.dig(:path)&.sub(/\.lock\z/, "") || "/tmp/codex-auth"
-      "#{base}-missing.lock"
-    end
-
-    def codex_subscription_auth_source_path
-      codex_subscription_auth_mount&.config_path
-    end
-
-    def sync_codex_auth_file_to_source!
-      source_path = codex_subscription_auth_source_path
-      return if source_path.blank?
-
-      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      source_file = File.join(source_path, "auth.json")
-      stdout, stderr, status = backend.exec_in_container(
-        container,
-        [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ],
-        user: "agent"
-      )
-      raise Docker::Error::DockerError, Array(stderr).join if status.to_i != 0
-
-      encoded = Array(stdout).join
-      if encoded.blank?
-        record_auth_attempt!(
-          runner_key: "codex",
-          attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
-          auth_source: :host_forwarded,
-          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-          result: RunnerAuthAttempt::RESULT_SKIPPED,
-          failure_reason: "no_rotated_credential",
-          metadata: { source: "host_mount" }
-        )
-        return
-      end
-
-      expected_digest = codex_host_auth_digest
-      unless expected_digest && Digest::SHA256.file(source_file).hexdigest == expected_digest
-        log_system("container.codex_host_harvest_skipped_stale_source")
-        return
-      end
-
-      File.binwrite(source_file, Base64.strict_decode64(encoded))
-      record_codex_host_auth_digest!(Digest::SHA256.file(source_file).hexdigest)
-      log_system("container.codex_auth_synced", source_path: source_path)
-      duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
-      record_auth_attempt!(
-        runner_key: "codex",
-        attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        result: RunnerAuthAttempt::RESULT_HARVESTED,
-        duration_ms: duration_ms,
-        metadata: { source: "host_mount" }
-      )
-    rescue Docker::Error::DockerError, SystemCallError, ArgumentError => e
-      # The full exception text (which routinely contains absolute host paths,
-      # container IDs, and other host-fingerprint data) is captured in the
-      # agent-run log via log_system below; keep the telemetry row free of it.
-      log_system("container.codex_auth_sync_failed", error: e.message, source_path: source_path)
-      duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
-      record_auth_attempt!(
-        runner_key: "codex",
-        attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        result: RunnerAuthAttempt::RESULT_HARVEST_FAILED,
-        failure_reason: "exec_failed",
-        duration_ms: duration_ms,
-        metadata: { source: "host_mount" }
-      )
-    end
-
-    def codex_host_auth_digest
-      return @codex_host_auth_digest if @codex_host_auth_digest
-
-      snapshot = agent_run&.reload&.external_metadata&.dig("codex_host_auth_snapshot")
-      snapshot["digest"] if snapshot && snapshot["container_id"] == container&.id
-    end
-
-    def record_codex_host_auth_digest!(digest)
-      @codex_host_auth_digest = digest
-      return unless agent_run&.persisted?
-
-      agent_run.with_lock do
-        agent_run.update!(external_metadata: agent_run.external_metadata.merge(
-          "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
-        ))
-      end
     end
 
     def codex_harness_provider
@@ -4887,6 +4149,8 @@ module Containers
       when "codex" then harvest_codex_managed_credential!
       when "opencode" then harvest_opencode_managed_credential!
       when "omp" then harvest_omp_managed_credential!
+      when "claude"
+        harvest_managed_rotation(runner_key: "claude", unsupported_result: unsupported_codex_harvest_result)
       else
         raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
       end
@@ -4994,10 +4258,6 @@ module Containers
         credential_generation: credential_generation)
     end
 
-    def record_unmanaged_materialization!(runner_key, auth_source)
-      record_materialization_provenance!(runner_key, auth_source: auth_source)
-    end
-
     def record_materialization_provenance!(runner_key, auth_source:, credential: nil, credential_generation: nil)
       return unless agent_run&.persisted? && container&.id.present?
 
@@ -5045,7 +4305,9 @@ module Containers
       credential.with_lock do
         return stale_materialization_result unless materialization_current?(provenance, credential)
 
-        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, runner_key: runner_key, raw: raw)
+        options = { runner_key: runner_key, raw: raw }
+        options[:expected_updated_at] = provenance.credential_updated_at if runner_key == "claude"
+        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, **options)
       end
     end
 
@@ -5073,6 +4335,7 @@ module Containers
       when "codex" then method(:record_codex_harvest_attempt!)
       when "opencode" then method(:record_opencode_harvest_attempt!)
       when "omp" then method(:record_omp_harvest_attempt!)
+      when "claude" then method(:record_claude_harvest_attempt!)
       else
         raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
       end
@@ -5083,6 +4346,7 @@ module Containers
       when "codex" then reset_codex_managed_caches
       when "opencode" then reset_opencode_managed_caches
       when "omp" then reset_omp_managed_caches
+      when "claude" then reset_claude_managed_caches
       else
         raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
       end
@@ -5153,233 +4417,143 @@ module Containers
       Runners::SubscriptionAuthProviders::Result.new(supported: false, performed: false, reason: "no_managed_credential")
     end
 
-    # Phase 3 — Claude credential keep-warm (RDR-041).
-    #
-    # Mirrors the Codex with_codex_auth_lock pattern for the host-forwarded
-    # Claude `.credentials.json`. The Claude CLI does not auto-refresh on
-    # headless machines, so Paid must perform the refresh-token exchange itself
-    # before the container starts, then write the rotated credential back to
-    # the source directory under a serializing file lock.
-    #
-    # Unlike Codex (where the CLI runs inside the container and the lock covers
-    # the entire exec), the Claude refresh happens at provision-preflight time
-    # on the Paid host — the lock serializes concurrent provision attempts that
-    # would race on a single-use rotating refresh token.
-    #
-    # When `AgentHarness::Authentication.exchange_refresh_token` ships
-    # (viamin/agent-harness#265), the actual token exchange is delegated there
-    # so provider-specific OAuth details stay upstream. Until that ships, the
-    # preflight is a no-op guard and the lock infrastructure is still wired.
-
-    # Returns the host-side directory that contains `.credentials.json` for the
-    # Claude subscription path, or nil when no credential file is present.
-    def claude_credentials_source_path
-      host = claude_config_host_path
-      return host if host.present? && File.file?(File.join(host, ".credentials.json"))
-
-      local = claude_local_config_path
-      return local if local.present? && File.file?(File.join(local, ".credentials.json"))
-
-      nil
-    end
-
-    # Parses the native `.credentials.json` shape written by the Claude CLI.
-    # The real format nests tokens under `claudeAiOauth`; the current upstream
-    # `AgentHarness::Authentication.auth_status(:claude)` reads a flat shape
-    # and incorrectly reports "No authentication token found" for real creds.
-    #
-    # TODO(viamin/agent-harness#265): replace with
-    # `AgentHarness::Authentication.auth_status(:claude)` once the upstream
-    # shape gap is resolved.
-    def claude_native_credential_expiry
-      source_path = claude_credentials_source_path
-      return nil unless source_path
-
-      creds_file = File.join(source_path, ".credentials.json")
-      return nil unless File.file?(creds_file)
-
-      ClaudeCredentials::Secret.parse(File.read(creds_file)).expires_at
-    rescue JSON::ParserError, ArgumentError, SystemCallError
-      nil
-    end
-
-    # Returns true when the host-forwarded Claude credential will expire within
-    # the given window, meaning a keep-warm refresh should be attempted.
-    # Keep this as a plain Integer so lightweight scripts can require this file
-    # without booting Rails or loading ActiveSupport core extensions.
-    CLAUDE_CREDENTIAL_REFRESH_WINDOW = 6 * 60 * 60
-
-    def claude_credentials_near_expiry?(refresh_window: CLAUDE_CREDENTIAL_REFRESH_WINDOW)
-      expiry = claude_native_credential_expiry
-      return false if expiry.nil? # Unknown expiry — don't speculate
-
-      expiry < (Time.now + refresh_window)
-    end
-
-    # Computes a deterministic, source-path-scoped lockfile path for the Claude
-    # credential, preventing different source directories from contending on the
-    # same lock. Mirrors codex_auth_lockfile_path.
-    CLAUDE_AUTH_LOCK_BASE_PATH = "/tmp/claude-auth"
-
-    def claude_auth_lockfile_path
-      source_path = claude_credentials_source_path
-      unless source_path
-        return "#{CLAUDE_AUTH_LOCK_BASE_PATH}-missing.lock"
-      end
-
-      digest = Digest::SHA256.hexdigest(source_path)[0, 16]
-      "#{CLAUDE_AUTH_LOCK_BASE_PATH}-#{digest}.lock"
-    end
-
-    # Serializes concurrent keep-warm attempts on the same source credential.
-    # Exchanges require exclusive ownership; contention defers the refresh.
-    CLAUDE_AUTH_LOCK_TIMEOUT = 30 # seconds
-
-    def with_claude_auth_lock
-      lockfile = claude_auth_lockfile_path
-      lock_timeout = CLAUDE_AUTH_LOCK_TIMEOUT
-      lease_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |f|
-        log_system("container.claude_auth_lock.waiting", lockfile: lockfile, lock_timeout_seconds: lock_timeout)
-
-        acquired = false
-        acquired = acquire_lock_with_timeout(f, lock_timeout)
-
-        if acquired
-          log_system("container.claude_auth_lock.acquired", lockfile: lockfile)
-          record_claude_lease_attempt!(state: RunnerAuthAttempt::LEASE_ACQUIRED, started_at: lease_started_at,
-            metadata: { lockfile: lockfile })
+    def with_shared_claude_managed_auth_lease(credential, lockfile:, skipped_event:) # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      primary_error = nil
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:,
+        timeout: subscription_auth_lock_timeout) do |lease|
+        record_subscription_lease_attempt!(runner_key: "claude", state: RunnerAuthAttempt::LEASE_ACQUIRED,
+          started_at:, auth_source: :managed,
+          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+          runner_credential: credential, metadata: { lockfile: lockfile })
+        begin
           yield
-        else
-          log_system("container.claude_auth_lock.timeout",
-            lockfile: lockfile,
-            lock_timeout_seconds: lock_timeout)
-          record_claude_lease_attempt!(state: RunnerAuthAttempt::LEASE_TIMEOUT, started_at: lease_started_at,
-            metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          false
-        end
-      ensure
-        if acquired
-          f.flock(File::LOCK_UN)
-          acquired = false
-          log_system("container.claude_auth_lock.released", lockfile: lockfile)
+        rescue Exception => error
+          primary_error = error
+          raise
+        ensure
+          begin
+            lease.ensure_owned!
+            harvest_managed_subscription_credential!("claude")
+          rescue StandardError => harvest_error
+            raise harvest_error unless primary_error
+
+            log_system("container.claude_managed_harvest_failed",
+              error_class: harvest_error.class.name, execution_error_class: primary_error.class.name)
+          end
         end
       end
+    rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
+      raise primary_error, cause: primary_error.cause if primary_error
+
+      log_system("container.claude_auth_lock.timeout", lockfile: lockfile,
+        lock_timeout_seconds: subscription_auth_lock_timeout)
+      log_system(skipped_event, credential_id: credential.id)
+      record_subscription_lease_attempt!(runner_key: "claude", state: RunnerAuthAttempt::LEASE_TIMEOUT,
+        started_at:, auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        runner_credential: credential, metadata: { lockfile: lockfile, lock_timeout_seconds: subscription_auth_lock_timeout })
+      raise ManagedCredentialBusyError, "claude"
+    rescue Exception => error
+      failure = primary_error || error
+      raise failure, cause: failure.cause
     end
 
-    def record_claude_lease_attempt!(state:, started_at:, metadata: {})
-      duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
-      result = case state
-      when RunnerAuthAttempt::LEASE_ACQUIRED then RunnerAuthAttempt::RESULT_LEASE_ACQUIRED
-      when RunnerAuthAttempt::LEASE_WAITED then RunnerAuthAttempt::RESULT_LEASE_WAITED
-      when RunnerAuthAttempt::LEASE_TIMEOUT then RunnerAuthAttempt::RESULT_LEASE_TIMEOUT
-      else RunnerAuthAttempt::RESULT_FAILED
+    def optional_claude_auth?
+      selected = agent_run&.runner
+      selected && (!selected.subscription? || selected.runner_key != "claude")
+    end
+
+    def materialize_claude_under_lease!(credential, refresh: true)
+      provenance = materialization_provenance_for("claude")
+      if provenance && (provenance.auth_source != RunnerAuthAttempt::AUTH_SOURCE_MANAGED ||
+          provenance.runner_credential_id != credential.id || !materialization_current?(provenance, credential.reload))
+        raise ProvisionError, "Managed Claude credential changed; reprovision required"
       end
-
-      record_auth_attempt!(
-        runner_key: "claude",
-        attempt_stage: RunnerAuthAttempt::STAGE_LEASE,
-        auth_source: :host_forwarded,
-        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-        lease_state: state,
-        result: result,
-        duration_ms: duration_ms,
-        metadata: metadata
-      )
-    end
-
-    # Provision-preflight keep-warm: if the host-forwarded Claude credential is
-    # near expiry, attempt a refresh-token exchange under a serializing file lock.
-    # The rotated credential is written back to the source directory by the
-    # upstream `exchange_refresh_token` call so the subsequent seed picks it up.
-    #
-    # No-ops if:
-    # - No host-forwarded Claude credential is present
-    # - The credential expiry is unknown (non-`claudeAiOauth` shape)
-    # - The credential has more than CLAUDE_CREDENTIAL_REFRESH_WINDOW remaining
-    # - `AgentHarness::Authentication` does not yet support `exchange_refresh_token`
-    #   (viamin/agent-harness#265)
-    def refresh_claude_credentials_if_near_expiry!
-      return unless claude_subscription_auth?
-      return unless claude_credentials_near_expiry?
 
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      refresh_state = RunnerAuthAttempt::REFRESH_NOT_NEEDED
+      outcome = if refresh
+        Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)
+      else
+        :not_needed
+      end
+      if %i[refreshed refresh_failed].include?(outcome)
+        record_auth_attempt!(runner_key: "claude", attempt_stage: RunnerAuthAttempt::STAGE_REFRESH,
+          auth_source: :managed, materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+          runner_credential: credential, refresh_state: outcome.to_s, result: outcome.to_s,
+          failure_reason: outcome == :refresh_failed ? "exchange_refresh_token_failed" : nil,
+          duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round,
+          metadata: { source: "managed" })
+      end
+      readiness = Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude")
+      unless readiness == :fresh
+        return true unless refresh
 
-      with_claude_auth_lock do
-        # Re-check after acquiring the lock: another Paid instance may have
-        # already refreshed this credential while we waited.
-        unless claude_credentials_near_expiry?
-          record_auth_attempt!(
-            runner_key: "claude",
-            attempt_stage: RunnerAuthAttempt::STAGE_REFRESH,
-            auth_source: :host_forwarded,
-            materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-            refresh_state: RunnerAuthAttempt::REFRESH_NOT_NEEDED,
-            result: RunnerAuthAttempt::RESULT_SKIPPED,
-            metadata: { source: "host_mount", reason: "already_refreshed" }
-          )
-          return
+        message = readiness == :refreshable ? "Managed Claude renewal is temporarily unavailable" :
+          "Managed Claude credential requires reconnecting"
+        raise ProvisionError, message
+      end
+      reset_claude_managed_caches
+      @claude_managed_runner_credential = credential
+      generation = credential.updated_at
+      materialization = claude_managed_materialization
+      raise ProvisionError, "Managed Claude credential cannot be materialized" unless materialization&.supported?
+
+      if provenance && materialization.mode != Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE
+        raise ProvisionError, "Managed Claude credential format changed; reprovision required"
+      end
+
+      materialization.files.each do |path, content|
+        write_container_file(path, content)
+      end
+
+      source = if materialization.mode == Runners::SubscriptionAuthMaterializers::MATERIALIZE_ENV
+        "managed_env_token"
+      else
+        "managed_json"
+      end
+
+      unless !credential.reload.revoked? && credential.updated_at == generation
+        raise ProvisionError, "Managed Claude credential changed during materialization"
+      end
+      if provenance
+        unless provenance.runner_credential_id == credential.id && provenance.auth_source == "managed"
+          raise ProvisionError, "Managed Claude credential source changed"
         end
-
-        outcome = exchange_claude_refresh_token!
-        refresh_state = outcome ? RunnerAuthAttempt::REFRESH_REFRESHED : RunnerAuthAttempt::REFRESH_REFRESH_FAILED
-        duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
-        record_auth_attempt!(
-          runner_key: "claude",
-          attempt_stage: RunnerAuthAttempt::STAGE_REFRESH,
-          auth_source: :host_forwarded,
-          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
-          refresh_state: refresh_state,
-          result: outcome ? RunnerAuthAttempt::RESULT_REFRESHED : RunnerAuthAttempt::RESULT_REFRESH_FAILED,
-          failure_reason: outcome ? nil : "exchange_refresh_token_failed",
-          duration_ms: duration_ms,
-          metadata: { source: "host_mount" }
-        )
-        outcome
-      end
-    end
-
-    # Calls the upstream refresh-token exchange API and writes the rotated
-    # credential back to the source. Requires
-    # `AgentHarness::Authentication.exchange_refresh_token` (viamin/agent-harness#265).
-    # Until that is supported, logs and returns false.
-    def exchange_claude_refresh_token!
-      unless claude_refresh_exchange_supported?
-        log_system("container.claude_auth_refresh.unsupported",
-          note: "viamin/agent-harness#265 not yet available; skipping keep-warm exchange")
-        return false
+        provenance.update!(credential_updated_at: generation, materialized_at: Time.current)
+      elsif materialization.mode == Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE
+        if record_managed_materialization!("claude", credential, generation) == false
+          raise ProvisionError, "Managed Claude credential materialization could not be confirmed"
+        end
       end
 
-      source_path = claude_credentials_source_path
-      return false unless source_path
-
-      with_env("CLAUDE_CONFIG_DIR", source_path) do
-        AgentHarness::Authentication.exchange_refresh_token(:claude)
-      end
-      log_system("container.claude_auth_refreshed", source_path: source_path)
+      log_system("container.claude_credentials_seeded",
+        source: source,
+        auth_source: RunnerAuthAttempt::AUTH_SOURCE_MANAGED)
+      record_auth_attempt!(
+        runner_key: "claude",
+        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
+        auth_source: :managed,
+        materialization_mode: materialization.mode,
+        runner_credential: claude_managed_runner_credential,
+        result: RunnerAuthAttempt::RESULT_MATERIALIZED,
+        metadata: materialization.redacted_metadata.merge("source" => source)
+      )
       true
-    rescue AgentHarness::AuthenticationError => e
-      log_system("container.claude_auth_refresh_failed",
-        error_class: e.class.name,
-        source_path: source_path)
-      false
-    rescue AgentHarness::Error, SystemCallError, JSON::ParserError => e
-      log_system("container.claude_auth_refresh_failed", error_class: e.class.name, source_path: source_path)
-      false
     end
 
-    def claude_refresh_exchange_supported?
-      Runners::ManagedCredentialLifecycle.refresh_supported?("claude")
+    def reset_claude_managed_caches
+      %i[@claude_managed_runner_credential @claude_managed_secret @claude_managed_materialization].each do |name|
+        remove_instance_variable(name) if instance_variable_defined?(name)
+      end
     end
 
-    def with_env(key, value)
-      previous = ENV[key]
-      ENV[key] = value
-      yield
-    ensure
-      previous.nil? ? ENV.delete(key) : ENV[key] = previous
+    def record_claude_harvest_attempt!(credential, started_at, result:, failure_reason: nil)
+      record_auth_attempt!(runner_key: "claude", attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
+        auth_source: :managed, materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        runner_credential: credential, result:, failure_reason:,
+        duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round,
+        metadata: { source: "managed" })
     end
 
     def subscription_auth_provider_for(runner_key)
@@ -5398,27 +4572,8 @@ module Containers
       self.class.codex_notify_line
     end
 
-    def copilot_config_host_path
-      @copilot_config_host_path ||= begin
-        ENV["COPILOT_HOME"].presence ||
-          ENV["COPILOT_CONFIG_DIR"].presence ||
-          detect_host_config_path("/.copilot")
-      end
-    end
-
-    def copilot_local_config_path
-      @copilot_local_config_path ||= local_config_path(".copilot")
-    end
-
     def copilot_subscription_auth?
-      return false unless subscription_auth_allowed_for?("copilot")
-
-      if managed_subscription_runner_auth_enabled_for?("copilot")
-        return true if copilot_managed_secret && !copilot_managed_secret.blank?
-      end
-
-      paths = [ copilot_config_host_path, copilot_local_config_path ].compact
-      paths.any? { |base| File.file?(File.join(base, "config.json")) }
+      subscription_auth_allowed_for?("copilot") && copilot_managed_secret.present? && !copilot_managed_secret.blank?
     end
 
     def copilot_managed_config_json
@@ -5440,79 +4595,6 @@ module Containers
 
       secret = copilot_managed_runner_credential&.token.to_s
       @copilot_managed_secret = secret.present? ? CopilotCredentials::Secret.parse(secret) : nil
-    end
-
-    def detect_host_config_path(suffix)
-      detected_config_mount(suffix)&.dig("Source")
-    end
-
-    def detected_codex_auth_mount
-      mount = detected_config_mount("/.codex")
-      return unless mount
-
-      CodexAuthMount.new(host_path: mount["Source"], config_path: mount["Destination"])
-    end
-
-    def detected_config_mount(suffix)
-      hostname = Socket.gethostname
-      container = local_runtime_backend.get_container(hostname)
-      mounts = container.info["Mounts"] || []
-      mounts.find { |mount| mount["Destination"]&.end_with?(suffix) }
-    rescue Docker::Error::DockerError, Excon::Error
-      # Host-config mount detection is a best-effort convenience for local
-      # subscription-auth forwarding. If the local runtime backend is
-      # unavailable or sandboxed (for example in tests that block Docker HTTP),
-      # treat it as "no mount detected" so fallback recovery can continue.
-      nil
-    rescue Exception => error
-      raise unless defined?(WebMock::NetConnectNotAllowedError) && error.is_a?(WebMock::NetConnectNotAllowedError)
-
-      nil
-    end
-
-    def docker_host_path_for(path)
-      return if path.blank?
-
-      expanded = File.expand_path(path)
-      mounts = current_container_mounts
-      return expanded if mounts.nil?
-
-      mount = mounts.filter_map do |candidate|
-        destination = candidate["Destination"].to_s
-        source = candidate["Source"].to_s
-        next if destination.blank? || source.blank?
-
-        destination = File.expand_path(destination)
-        next unless expanded == destination || expanded.start_with?("#{destination}/")
-
-        [ destination.length, File.join(source, expanded.delete_prefix(destination).delete_prefix("/")) ]
-      end.max_by(&:first)
-
-      mount&.last
-    end
-
-    def current_container_mounts
-      return @current_container_mounts if defined?(@current_container_mounts)
-
-      hostname = Socket.gethostname
-      container = local_runtime_backend.get_container(hostname)
-      @current_container_mounts = container.info["Mounts"] || []
-    rescue Docker::Error::DockerError, Excon::Error
-      # Current-container mount detection is a best-effort convenience for
-      # translating local config paths to Docker-host paths. If the local
-      # runtime backend is unavailable or sandboxed (for example in tests
-      # that block Docker HTTP), treat it as "no mounts known" so fallback
-      # recovery can continue. Mirrors detected_config_mount above.
-      @current_container_mounts = nil
-    rescue Exception => error
-      raise unless defined?(WebMock::NetConnectNotAllowedError) && error.is_a?(WebMock::NetConnectNotAllowedError)
-
-      @current_container_mounts = nil
-    end
-
-    def local_config_path(dirname)
-      path = File.join(ENV.fetch("HOME", "/home/vscode"), dirname)
-      File.directory?(path) ? path : nil
     end
 
     public
@@ -5623,12 +4705,6 @@ module Containers
       )
     end
 
-    def local_runtime_backend
-      @local_runtime_backend ||= Containers.backend_for("local")
-    rescue Containers::Backends::Resolver::UnknownBackendError
-      Containers.backend
-    end
-
     def streaming_event_command?(command)
       codex_exec_command?(command)
     end
@@ -5683,7 +4759,7 @@ module Containers
       else
         Runners::SubscriptionAuthEligibility::AuthSource.new(
           runner_key: runner_key,
-          auth_mode: :host_forwarded
+          auth_mode: :none
         )
       end
 

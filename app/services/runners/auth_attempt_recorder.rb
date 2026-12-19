@@ -8,7 +8,7 @@ module Runners
   #
   #   1. Resolves the canonical auth_source + materialization_mode from the
   #      auth_source struct passed in by the caller.
-  #   2. Captures the resolved feature-flag state for managed_subscription_runner_auth.
+  #   2. Preserves explicit historical rollout metadata; new runs have no rollout gate.
   #   3. Captures backend capability (supports_host_paths?, remote?) from the
   #      Docker backend when one is provided.
   #   4. Persists a RunnerAuthAttempt row inside a savepoint (transaction
@@ -21,8 +21,6 @@ module Runners
   # credential JSON, etc. — is rejected before persistence (see
   # SecretSafeMetadata::FORBIDDEN_METADATA_KEYS and SECRET_VALUE_PATTERNS).
   class AuthAttemptRecorder
-    FEATURE_FLAG_NAME = :managed_subscription_runner_auth
-
     Result = Struct.new(:recorded, :error, keyword_init: true) do
       def recorded? = recorded == true
     end
@@ -130,12 +128,7 @@ module Runners
     end
 
     def resolved_feature_flag_state
-      return feature_flag_state.to_s if feature_flag_state.present?
-
-      FeatureFlags.definition(FEATURE_FLAG_NAME).name # raises if missing — translate to unregistered
-      FeatureFlags.enabled?(FEATURE_FLAG_NAME, project: project) ? RunnerAuthAttempt::FLAG_ENABLED : RunnerAuthAttempt::FLAG_DISABLED
-    rescue FeatureFlags::UnknownFlagError
-      RunnerAuthAttempt::FLAG_UNREGISTERED
+      feature_flag_state.presence&.to_s || RunnerAuthAttempt::FLAG_UNREGISTERED
     end
 
     def record_in_isolated_transaction(attrs)
