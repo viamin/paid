@@ -402,13 +402,15 @@ module Containers
       Result.success(container_id: container.id, container_host: backend.container_host_for(container))
     rescue Docker::Error::DockerError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise ProvisionError, "Docker error: #{e.message}"
     rescue StandardError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     rescue SignalException => e
       # Cancellation signal (typically Interrupt from Thread#raise in the
@@ -417,8 +419,9 @@ module Containers
       # workspace volume are not orphaned, then re-raise so the worker
       # thread exits with the original signal.
       log_system("container.provision.interrupted", signal: e.class.name)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     end
 
@@ -1049,9 +1052,19 @@ module Containers
           event, metadata = watchdog_ctx.log_events.pop
           log_system(event, **metadata)
         end
+        preservation_failed = false
+        if $!.is_a?(TimeoutError) && agent_run&.persisted?
+          begin
+            Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: "timeout")
+          rescue StandardError => retention_error
+            preservation_failed = true
+            Rails.logger.error(message: "container.workspace_retention_failed", agent_run_id: agent_run.id,
+              error_class: retention_error.class.name)
+          end
+        end
         # Persist turn metrics even on error paths so partial progress is recorded.
         safe_flush_streaming_metrics(streaming_event_processor)
-        if cleanup_steps&.any?
+        if cleanup_steps&.any? && !preservation_failed
           if $!
             # An exception is already propagating; attempt cleanup but swallow
             # failures so the original exception is not replaced.
@@ -1119,6 +1132,11 @@ module Containers
     #   named volume.
     # @return [Boolean] whether the container was removed or was already absent
     def cleanup(force: false, preserve_workspace_volume: false)
+      # Reserve before container removal clears the only live workspace owner.
+      if agent_run&.persisted? && agent_run.status.in?(RetainFailedWorkspace::FAILURE_STATUSES)
+        Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: agent_run.status)
+      end
+      preserve_workspace_volume ||= agent_run&.container_retained? == true
       cleanup_heartbeat_dir!
 
       container_id = container&.id
@@ -1189,8 +1207,8 @@ module Containers
       log_system("container.preview_tunnel_port_released", tunnel_port: preview_tunnel.tunnel_port) if preview_tunnel_released
       if container_removed
         @container = nil
-        cleanup_workspace_volume unless preserve_workspace_volume
-        cleanup_claimed_pool_entry
+        cleanup_workspace_volume(expected_container_id: container_id) unless preserve_workspace_volume
+        cleanup_claimed_pool_entry unless preserve_workspace_volume
       end
 
       container_removed
@@ -1696,6 +1714,8 @@ module Containers
     def invalidate_container_after_preparation_cleanup_failure!
       old_container_id = container&.id
 
+      Containers::RetainFailedWorkspace.call(agent_run:, container_id: old_container_id,
+        reason: "preparation_cleanup_failed") if agent_run&.persisted?
       cleanup(force: true)
       return if old_container_id.blank?
 
@@ -3009,12 +3029,19 @@ module Containers
       File.basename(realpath).match?(HEARTBEAT_DIR_PATTERN)
     end
 
-    def cleanup_workspace_volume
+    def cleanup_workspace_volume(expected_container_id:)
       volume_name = @workspace_volume
       volume_name ||= "paid-workspace-#{agent_run.id}" if host_worktree_path.blank? && agent_run.present? && !pooled_container?
       return unless volume_name
 
-      backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      return backend.delete_volume(backend.get_volume(volume_name, host: volume_host)) unless agent_run&.persisted?
+
+      agent_run.with_lock do
+        return if agent_run.container_retained?
+        return if agent_run.container_id.present? && agent_run.container_id != expected_container_id
+
+        backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      end
     rescue Docker::Error::NotFoundError
       # Volume already removed
     rescue => e
@@ -3029,6 +3056,7 @@ module Containers
     end
 
     def cleanup_claimed_pool_entry
+      return if agent_run&.container_retained?
       return unless pool_entry&.status == "claimed"
 
       pool_entry.destroy!

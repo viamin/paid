@@ -2294,7 +2294,7 @@ class AgentRun < ApplicationRecord
   # has already spent implementation effort that a blind replacement would
   # duplicate.
   def implementation_work_produced?
-    unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
+    failed_workspace_retained? || unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
   end
 
   # A reconciliation that failed after recording gaps preserves the partial
@@ -2803,6 +2803,15 @@ class AgentRun < ApplicationRecord
   # A retained container has a non-nil TTL that hasn't expired yet.
   def container_retained?
     container_retained_until.present? && container_retained_until > Time.current
+  end
+
+  # @spec CONTAINER-RUNTIME-092
+  def failed_workspace_retained?
+    container_retained? && started_at.present? && external_metadata.dig("failed_workspace_retention", "execution_started_at") == started_at&.utc&.iso8601(6)
+  end
+
+  def workspace_only_retention?
+    failed_workspace_retained? && external_metadata.dig("failed_workspace_retention", "workspace_only") == true
   end
 
   def rate_limit!(error: nil, reset_at: nil)
@@ -3429,35 +3438,46 @@ class AgentRun < ApplicationRecord
   # @param preserve_workspace_volume [Boolean] Skip removing the shared
   #   workspace volume — see Containers::Provision#cleanup for why a caller
   #   tearing down a stale container reference needs this.
+  # @param target_container_id [String, nil] Park-time container identifier to
+  #   remove without changing a possibly redispatched row.
   # @param persist [Boolean] Record cleanup lifecycle state when the run row
   #   remains available; false permits an in-memory resource handle to clean up
   #   after the row was deleted.
   # @return [void]
-  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, persist: true)
+  # @spec EXEC-DISABLE-006, CONTAINER-RUNTIME-092
+  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, target_container_id: nil, persist: true)
     # Snapshot up front: a caller operating on a stale id (e.g.
-    # ExecutionControlParkCleanupJob, which assigns a park-time snapshot
+    # ExecutionControlParkCleanupJob, which supplies a park-time snapshot
     # before calling this method) must tear down *that* container without
     # the row write below clobbering a container_id the run may have picked
     # up in the meantime via redispatch.
-    target_container_id = container_id
+    target_container_id ||= container_id
     target_runner_handle = runner_handle.presence
     rehydrate_runner_handle_for_cleanup(target_runner_handle)
     target_container_host = workspace_volume_host
+    persist_cleanup_state = persist && (container_id.blank? || container_id == target_container_id)
 
     # Safety net for a worker killed mid-provision: the workspace volume
     # may exist with no container_id to drive a normal cleanup. Run before
     # the early-return so it covers all paths (worktree-based runs are no-ops).
-    cleanup_orphaned_workspace_volume if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
+    cleanup_orphaned_workspace_volume if !preserve_workspace_volume && target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
     return if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
-    ExecutionResource.schedule_cleanup_for!(agent_run: self) if persist
+    pool_cleanup = Containers::PoolManager.cleanup_claimed_container(
+      agent_run: self,
+      force: force,
+      container_id: target_container_id
+    )
+    return false if pool_cleanup.in?(%i[retained superseded])
 
-    if Containers::PoolManager.cleanup_claimed_container(agent_run: self, force: force)
+    ExecutionResource.schedule_cleanup_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
+
+    if pool_cleanup
       @container_service = nil
       @current_handle = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
-      ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+      ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
       record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
       return
     end
@@ -3470,7 +3490,7 @@ class AgentRun < ApplicationRecord
         persist:
       )
     else
-      ensure_container_service!
+      ensure_container_service!(container_id: target_container_id)
       cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
       unless cleaned
         cleanup_failed!(target_container_id, target_container_host)
@@ -3486,7 +3506,7 @@ class AgentRun < ApplicationRecord
       return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
     end
 
-    ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+    ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
     true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
@@ -4386,13 +4406,17 @@ class AgentRun < ApplicationRecord
   def cleanup_orphaned_workspace_volume
     return if ExecutionRunners::WorkspaceStrategy.from_agent_run(self).bind_mount?
 
-    ExecutionRunners.resolve_for(self)
-      .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    with_lock do
+      return if container_retained? || container_id.present?
+
+      ExecutionRunners.resolve_for(self)
+        .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    end
   end
 
   # Ensures @container_service is available, reconnecting from persisted
   # container_id if needed (e.g., when called from a different Temporal activity).
-  def ensure_container_service!
+  def ensure_container_service!(container_id: self.container_id)
     return if @container_service
 
     raise Containers::Provision::ProvisionError, "Container not provisioned" if container_id.blank?
