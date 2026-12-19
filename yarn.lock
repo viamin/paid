@@ -1077,10 +1077,10 @@ hasown@^2.0.3:
   dependencies:
     function-bind "^1.1.2"
 
-highlight.js@11.12.0:
-  version "11.12.0"
-  resolved "https://registry.yarnpkg.com/highlight.js/-/highlight.js-11.12.0.tgz#470d918fd556a76debc40fe5e4b540b6b9cb9890"
-  integrity sha512-nbfWpyRMcMrPMmDwJB+dhX/eiaPKtc2RB+0QZskqJ3WjRA/FDS0e9hZrx8EC/lbEv8gXy98FcDbNa/dspAaJMg==
+highlight.js@11.13.0:
+  version "11.13.0"
+  resolved "https://registry.yarnpkg.com/highlight.js/-/highlight.js-11.13.0.tgz#f79d6c17aa766f84c6c5d972b5efd1ca4231b906"
+  integrity sha512-eyn4tCkC3kKevzvqd8cCxa2q32BRvWj9unB3+4X+2O1JYYuet+bOcKi5eSmnj/T4efffovvinVoYZa0qO/PgQw==
 
 hookified@^1.15.0, hookified@^1.15.1:
   version "1.15.1"
@@ -1354,10 +1354,10 @@ markdownlint@~0.42.2:
     re2js "2.9.1"
     string-width "8.3.0"
 
-marked@18.4.1:
-  version "18.4.1"
-  resolved "https://registry.yarnpkg.com/marked/-/marked-18.4.1.tgz#6995c1640ccf109ace4100492d8224187d9f14ea"
-  integrity sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA==
+marked@18.4.2:
+  version "18.4.2"
+  resolved "https://registry.yarnpkg.com/marked/-/marked-18.4.2.tgz#ba1522a70188a1dd59123e43b336da492ffbc64b"
+  integrity sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==
 
 mdurl@^2.0.0:
   version "2.1.0"
@@ -1653,10 +1653,10 @@ micromark@4.0.3:
     micromark-util-symbol "^2.0.0"
     micromark-util-types "^2.0.0"
 
-minimatch@11.0.12, minimatch@^11.0.5, minimatch@~11.0.9:
-  version "11.0.12"
-  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.12.tgz#39457022d518aa122861b4506288d7b26ea63eaa"
-  integrity sha512-dGyog28vhmnAFXZovYZ1g2HRZoWBXiVSkNSttBGkPU/1u33JN7ZX/iY+xsXbrDcTkkFfeG9kLrJ89IuHZvoxRg==
+minimatch@11.0.13, minimatch@^11.0.5, minimatch@~11.0.9:
+  version "11.0.13"
+  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.13.tgz#71d15b63ab3c587fff66f3bbdd4cd23a7b80479d"
+  integrity sha512-TWcAlkmh2ownNpGJH476QHAIPg4OOf/tp1RsGS6xsvdc9xmrhRvImOZamqTrcW6z22e/DAuMnGwGPS0loIE88w==
   dependencies:
     "@isaacs/nonrecursive-glob-match" "^1.1.0"
     brace-expansion "^5.0.12"

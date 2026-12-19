@@ -181,6 +181,8 @@ class DockerHost < ApplicationRecord
   end
 
   def clear_stale_host_preferences
+    TenantSetting.where(account_id: account_id, api_runner_docker_host_identifier: identifier)
+      .update_all(api_runner_docker_host_identifier: nil, updated_at: Time.current)
     TenantSetting.where(account_id: account_id, preferred_docker_host_identifier: identifier)
       .update_all(preferred_docker_host_identifier: nil, updated_at: Time.current)
     Project.where(account_id: account_id, preferred_docker_host_identifier: identifier)

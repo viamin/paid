@@ -3230,14 +3230,7 @@ module Containers
       tmpfs = {}
       tmpfs[HEARTBEAT_MOUNT_POINT] = "size=#{1024 * 1024},mode=0777" unless heartbeat_dir_host
 
-      # /tmp must be `exec` because agent containers default Bundler to
-      # /tmp/bundle and the coding/review/rebase flows all run `bundle install`
-      # early in execution. Bundler builds native gem extensions in
-      # the gem path; mkmf's try_link verifies the produced binary with
-      # File.executable?, which returns false on a noexec mount — producing
-      # a misleading "compiler failed to generate an executable file" error
-      # (e.g. bigdecimal extconf) even though the toolchain is fully present.
-      # Docker's default tmpfs flags include noexec, so it must be overridden.
+      # Native build probes execute temporary binaries, so /tmp needs exec.
       # /home/agent/.cache needs exec because some providers (e.g. GitHub Copilot)
       # download native Node.js addons (pty.node) into ~/.cache/copilot/pkg/ at
       # runtime; dlopen() requires mmap(PROT_EXEC), which fails on a noexec mount.
@@ -3466,9 +3459,15 @@ module Containers
       agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
     end
 
+    def read_only_workspace?
+      agent_run&.maintenance_goal? || agent_run&.layered_verification_audit_goal?
+    end
+
+    # @spec CONTAINER-RUNTIME-088
     def environment_variables
       proxy_base = proxy_base_url
-      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : "/tmp/bundle"
+      dependency_path = read_only_workspace? ? "/tmp/.bundle" : File.join(options[:workspace_mount], ".bundle")
+      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : File.join(dependency_path, "gems")
 
       env = [
         "PAID_PROXY_URL=#{proxy_base}",
@@ -3479,6 +3478,7 @@ module Containers
         "CLAUDE_CONFIG_DIR=/home/agent/.claude",
         "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
+        "CARGO_HOME=#{File.join(dependency_path, 'cargo')}",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]
 
@@ -3633,8 +3633,13 @@ module Containers
       ServiceContainer.where(id: ids).map { |service| ServiceRuntimeNaming.runtime_name(service) }
     end
 
+    # @spec CONTAINER-RUNTIME-088
     def exec_environment(env)
       values = environment_variables.to_h { |value| value.split("=", 2) }
+      if !read_only_workspace? && container.respond_to?(:info)
+        configured = Array(container.info.dig("Config", "Env")).to_h { |value| value.split("=", 2) }
+        values.merge!(configured.slice("BUNDLE_PATH", "CARGO_HOME"))
+      end
       values.merge!(env.transform_keys(&:to_s))
       values.map { |key, value| "#{key}=#{value}" }
     end
@@ -5363,11 +5368,7 @@ module Containers
     end
 
     # Serializes concurrent keep-warm attempts on the same source credential.
-    # After the lock is acquired, yields; if the lock times out, yields anyway
-    # (the holder may have already refreshed the credential, or the exchange
-    # will fail with refresh_token_reused which is classified as auth_expired).
-    #
-    # Mirrors with_codex_auth_lock.
+    # Exchanges require exclusive ownership; contention defers the refresh.
     CLAUDE_AUTH_LOCK_TIMEOUT = 30 # seconds
 
     def with_claude_auth_lock
@@ -5390,11 +5391,9 @@ module Containers
           log_system("container.claude_auth_lock.timeout",
             lockfile: lockfile,
             lock_timeout_seconds: lock_timeout)
-          log_system("container.claude_auth_lock_timeout_proceeding_without_lock",
-            source_path: claude_credentials_source_path)
           record_claude_lease_attempt!(state: RunnerAuthAttempt::LEASE_TIMEOUT, started_at: lease_started_at,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          false
         end
       ensure
         if acquired
@@ -5474,6 +5473,7 @@ module Containers
           duration_ms: duration_ms,
           metadata: { source: "host_mount" }
         )
+        outcome
       end
     end
 
@@ -5498,12 +5498,11 @@ module Containers
       true
     rescue AgentHarness::AuthenticationError => e
       log_system("container.claude_auth_refresh_failed",
-        error: e.message,
-        source_path: source_path,
-        note: "classify as auth_expired via refresh_token_reused pattern if applicable")
+        error_class: e.class.name,
+        source_path: source_path)
       false
     rescue AgentHarness::Error, SystemCallError, JSON::ParserError => e
-      log_system("container.claude_auth_refresh_failed", error: e.message, source_path: source_path)
+      log_system("container.claude_auth_refresh_failed", error_class: e.class.name, source_path: source_path)
       false
     end
 
@@ -5782,7 +5781,7 @@ module Containers
       Rails.logger.info(
         message: "container_manager.#{message}",
         agent_run_id: agent_run&.id,
-        project_id: project.id,
+        project_id: project&.id,
         **metadata
       )
 
@@ -5807,6 +5806,8 @@ module Containers
       auth_source: nil, materialization_mode: nil, runner_credential: nil,
       refresh_state: nil, lease_state: nil, failure_reason: nil,
       duration_ms: nil, retry_count: 0, metadata: {})
+      return if agent_run.nil? && project.nil?
+
       resolved_auth_source = if auth_source.is_a?(Runners::SubscriptionAuthEligibility::AuthSource)
         auth_source
       elsif auth_source.is_a?(Symbol) || auth_source.is_a?(String)

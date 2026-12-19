@@ -9,17 +9,22 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   let(:other_thread) { { id: "thread_2", is_resolved: false, comments: [ { author: "viamin", body: "Fix output", path: "output.rb" } ] } }
   let(:versions) { described_class.versions_for([ thread ], project: project) }
 
-  # @spec LLM-ROUTING-014
+  # @spec LLM-ROUTING-014 LLM-ROUTING-016
   it "persists process and memory diagnostics without retaining unknown trace fields" do
     requests = [ { category: "provider_unsuccessful", exit_code: 247,
       trace: { attempts: [ { termination_signal: 9, process_exit_code: -9, oom_killed: true,
-        memory_peak_bytes: 1_073_741_824, diagnostic_status: "available", stderr: "private provider output" } ] } } ]
+        memory_peak_bytes: 1_073_741_824, memory_baseline_bytes: 12_345,
+        memory_observed_peak_anon_bytes: 900_000, memory_observed_peak_file_bytes: 80_000,
+        memory_observed_peak_shmem_bytes: 7_000, command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+        diagnostic_status: "available", stderr: "private provider output" } ] } } ]
 
     state = described_class.record!(run, status: "unavailable", reason: "provider_unsuccessful",
       head_sha: "head", thread_versions: versions, requests: requests)
 
     attempt = state.fetch("requests").sole.fetch("trace").fetch("attempts").sole
-    expect(attempt).to include("termination_signal" => 9, "oom_killed" => true, "process_exit_code" => -9)
+    expect(attempt).to include("termination_signal" => 9, "oom_killed" => true, "process_exit_code" => -9,
+      "memory_baseline_bytes" => 12_345, "memory_observed_peak_anon_bytes" => 900_000,
+      "command_bytes" => 123, "preparation_bytes" => 456, "stdin_bytes" => 789)
     expect(state.to_json).not_to include("private provider output", "stderr")
   end
 

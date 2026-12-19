@@ -1,6 +1,12 @@
 # frozen_string_literal: true
 
 class Notification < ApplicationRecord
+  # @spec PARTIAL-CLOSEOUT-072
+  PREREQUISITE_RELEASE_REASONS = %w[
+    reconciled_attribution reconciled_evidence external_prerequisite
+    facet_confidence_evaluation owner_requirement_withdrawn
+  ].freeze
+
   belongs_to :account
   belongs_to :user, optional: true
   belongs_to :subject, polymorphic: true, optional: true
@@ -14,6 +20,7 @@ class Notification < ApplicationRecord
   validates :nav_section, inclusion: { in: NAV_SECTIONS }, allow_nil: true
   validate :action_url_is_safe, if: -> { action_url.present? }
   validate :blocking_requires_error_severity
+  validate :owner_withdrawal_is_audited
 
   after_commit :bump_inbox_cache_version, if: :saved_change_to_action_required_membership?
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
@@ -119,8 +126,11 @@ class Notification < ApplicationRecord
     return false unless source == PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE
     return false unless subject.is_a?(Issue)
 
+    return false unless resolved_at.present? && metadata["released_by"].in?(PREREQUISITE_RELEASE_REASONS)
+
     resolved_now = saved_change_to_resolved_at? && attribute_before_last_save("resolved_at").nil?
-    resolved_now && metadata["released_by"].in?(%w[reconciled_attribution reconciled_evidence external_prerequisite facet_confidence_evaluation])
+    previous_reason = attribute_before_last_save("metadata").to_h["released_by"]
+    resolved_now || (saved_change_to_metadata? && !previous_reason.in?(PREREQUISITE_RELEASE_REASONS))
   end
 
   def enqueue_partial_closeout_subject_on_release
@@ -146,6 +156,36 @@ class Notification < ApplicationRecord
       issue_id: subject_id,
       error: e.message
     )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  def owner_withdrawal_is_audited
+    return unless resolved_at.present? && metadata["released_by"] == "owner_requirement_withdrawn"
+    return unless new_record? || will_save_change_to_metadata? || will_save_change_to_resolved_at?
+
+    errors.add(:metadata, "requires an owner audit bound to every withdrawn occurrence") unless valid_owner_withdrawal_audit?
+  end
+
+  def valid_owner_withdrawal_audit?
+    decision = metadata["owner_decision"]
+    return false unless persisted? && subject.is_a?(Issue) && decision.is_a?(Hash) && decision["reason"].is_a?(String) && decision["reason"].strip.present?
+    return false unless metadata["prerequisites"] == []
+
+    audit_id = Integer(decision["audit_event_id"].to_s, exception: false)
+    audit = account.account_activity_events.find_by(id: audit_id, action: "issue.updated",
+      subject_type: "Issue", subject_id:)
+    return false unless audit&.actor_id == decision["actor_id"] && audit&.actor
+    return false unless audit.actor.account_id == account_id && subject.project.effective_owner&.id == audit.actor_id &&
+      ProjectPolicy.new(audit.actor, subject.project).update?
+
+    previous = Array(metadata_in_database.to_h["prerequisites"])
+    identities = previous.filter_map { |item| item["identity"] if item.is_a?(Hash) }.sort
+    identities.one? && previous.one? &&
+      audit.metadata["notification_id"] == id && audit.metadata["decision"] == "owner_requirement_withdrawn" &&
+      audit.metadata["prerequisite_identities"] == identities && audit.metadata["withdrawn_identity"] == identities.sole &&
+      audit.metadata["reason"] == decision["reason"] &&
+      audit.metadata["intent_revision"] == decision["intent_revision"] &&
+      decision["intent_revision"] == PartialCloseouts::Assessment.intent_revision_for(subject)
   end
 
   def action_url_is_safe

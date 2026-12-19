@@ -7,7 +7,9 @@ module ReviewThreads
     KEY = "review_thread_assessment"
     MAX_REQUESTS = 2
     TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
-      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
+      memory_observed_peak_anon_bytes memory_observed_peak_file_bytes memory_observed_peak_shmem_bytes
+      command_bytes preparation_bytes stdin_bytes diagnostic_status].freeze
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."

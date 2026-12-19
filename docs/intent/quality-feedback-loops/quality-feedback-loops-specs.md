@@ -75,19 +75,19 @@
   *Test:* `spec/services/pre_commit_requirements/evaluate_spec.rb`,
   `spec/services/containers/quality_hooks_spec.rb`.
 
-- [x] **QUALITY-LOOPS-004** — When a DB-dependent language project (Ruby/Rails or
-  Elixir/Phoenix) has no running database service container, the installed
-  container quality hooks SHALL replace that language's test and mutation
-  commands with no-ops so commits are not trapped behind infrastructure-dependent
-  hook failures. Automatic full-suite hooks remain disabled for all languages
-  (QUALITY-LOOPS-013); in a polyglot repo only DB-dependent focused verification
-  is gated. The same database-availability signal
-  SHALL drive prompt construction (issue/PR instructions, safety rules, and
-  test-command resolution) so the prompt and the pre-commit hook do not tell
-  the agent contradictory things about whether database-dependent verification
-  can run (POLYGLOT-TEST-011).
+- [x] **QUALITY-LOOPS-004** — When a DB-dependent language project has a
+  configured database service that lacks successful provisioning evidence,
+  focused database-dependent verification SHALL remain unavailable and installed
+  mutation hooks SHALL use no-ops so commits are not trapped behind
+  infrastructure-dependent hook failures. Automatic full-suite hooks remain
+  disabled for all languages (QUALITY-LOOPS-013); in a polyglot repo only
+  DB-dependent focused verification is gated. The same runtime-plan and
+  provisioning signal SHALL drive prompt construction (issue/PR instructions,
+  safety rules, and test-command resolution) so the prompt and the pre-commit
+  hook do not tell the agent contradictory things about whether
+  database-dependent verification can run (POLYGLOT-TEST-011).
   Each skipped test or mutation hook SHALL be recorded as `not_executed` with
-  reason `database_service_unavailable`, never as a passing check.
+  reason `database_service_provisioning_unavailable`, never as a passing check.
   *Code:* `app/services/containers/quality_hooks.rb`,
   `app/services/prompts/language_commands.rb`,
   `app/services/prompts/service_container_sections.rb`,
@@ -98,6 +98,17 @@
   `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
   `spec/services/prompts/build_for_issue_spec.rb`,
   `spec/services/prompts/build_for_pr_spec.rb`.
+
+- [x] **QUALITY-LOOPS-012** — When a configured database service lacks
+  successful provisioning evidence for a run, quality hooks SHALL retain the
+  existing `not_executed` outcome while recording the concrete provisioning
+  limitation. They SHALL not record that outcome for a project whose runtime
+  plan has no external database service, so SQLite and database-free projects
+  retain their configured verification commands.
+  *Code:* `app/services/containers/quality_hooks.rb`,
+  `app/services/prompts/service_container_sections.rb`.
+  *Test:* `spec/services/containers/quality_hooks_spec.rb`,
+  `spec/services/prompts/service_container_sections_spec.rb`.
 
 - [x] **QUALITY-LOOPS-005** — The quality-gate activity SHALL block automatic
   work when the rolling recent quality metrics breach the configured gate, but

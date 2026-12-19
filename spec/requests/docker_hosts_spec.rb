@@ -132,12 +132,14 @@ RSpec.describe "DockerHosts", type: :request do
     tenant_setting = account.tenant_setting || create(:tenant_setting, account: account)
     project = create(:project, account: account, created_by: user, preferred_docker_host_identifier: "elguapo")
     tenant_setting.update!(preferred_docker_host_identifier: "elguapo")
+    tenant_setting.update_column(:api_runner_docker_host_identifier, "elguapo")
 
     patch disable_docker_host_path(host)
 
     expect(response).to redirect_to(docker_host_path(host))
     expect(host.reload).to be_disabled
     expect(tenant_setting.reload.preferred_docker_host_identifier).to be_nil
+    expect(tenant_setting.api_runner_docker_host_identifier).to be_nil
     expect(project.reload.preferred_docker_host_identifier).to be_nil
   end
 
@@ -146,12 +148,14 @@ RSpec.describe "DockerHosts", type: :request do
     tenant_setting = account.tenant_setting || create(:tenant_setting, account: account)
     project = create(:project, account: account, created_by: user, preferred_docker_host_identifier: "formpath")
     tenant_setting.update!(preferred_docker_host_identifier: "formpath")
+    tenant_setting.update_column(:api_runner_docker_host_identifier, "formpath")
 
     patch docker_host_path(host), params: { docker_host: { display_name: host.display_name, enabled: "0" } }
 
     expect(response).to redirect_to(docker_host_path(host))
     expect(host.reload).to be_disabled
     expect(tenant_setting.reload.preferred_docker_host_identifier).to be_nil
+    expect(tenant_setting.api_runner_docker_host_identifier).to be_nil
     expect(project.reload.preferred_docker_host_identifier).to be_nil
   end
 

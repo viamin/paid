@@ -49,7 +49,8 @@ module Containers
     # Marker comment used as a grep guard so Temporal retries don't
     # duplicate the exclude block.  Defined once and referenced both
     # in CONTAINER_ARTIFACT_EXCLUDES and in install_artifact_excludes.
-    CONTAINER_ARTIFACT_EXCLUDES_MARKER = "# -- Container artifact excludes (added by Paid) --"
+    # Version changes refresh excludes in reused workspaces.
+    CONTAINER_ARTIFACT_EXCLUDES_MARKER = "# -- Container artifact excludes (added by Paid, v2) --"
 
     # Patterns appended to .git/info/exclude inside agent containers.
     # Prevents build/tool artifacts from being staged by `git add -A`
@@ -60,6 +61,8 @@ module Containers
     # developers on the host are also protected.
     CONTAINER_ARTIFACT_EXCLUDES = <<~PATTERNS.freeze
       #{CONTAINER_ARTIFACT_EXCLUDES_MARKER}
+      # Run-local verification evidence
+      #{AgentRuns::VerificationPrompt::TRANSIENT_PATHS.map { |path| "/#{path}" }.join("\n")}
       # Node corepack cache
       .corepack/
       # Yarn cache/offline mirror (created by yarn install)
@@ -1416,7 +1419,8 @@ module Containers
     end
 
     def forbidden_artifact?(path)
-      FORBIDDEN_DIRECTORY_PREFIXES.any? { |pattern| artifact_path_match?(path, pattern) } ||
+      AgentRuns::VerificationPrompt::TRANSIENT_PATHS.include?(path) ||
+        FORBIDDEN_DIRECTORY_PREFIXES.any? { |pattern| artifact_path_match?(path, pattern) } ||
         FORBIDDEN_BINARY_EXTENSIONS.any? { |ext| path.end_with?(ext) } ||
         path.end_with?(".so") ||
         (File.basename(path) =~ VERSIONED_SO_PATTERN)

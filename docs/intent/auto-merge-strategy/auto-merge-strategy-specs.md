@@ -357,7 +357,9 @@
   SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
   Existing human holds SHALL remain enforced until explicitly released.
   An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
-  work for valid explicit blockers, carrying current head, exact versions and
+  work for valid explicit blockers except `tdd_review_capability`, which SHALL
+  remain a technical wait with only the bounded `test_contract` recovery in
+  TDD-PR-010. Follow-up work SHALL carry current head, exact versions and
   release conditions. Missing/paused owners and unavailable/pending checks SHALL
   defer work. Identical started attempts SHALL NOT repeat on each poll; material
   head, entry or check changes MAY be reconsidered within existing limits.

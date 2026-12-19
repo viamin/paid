@@ -119,6 +119,7 @@ module Activities
       @failure_streak_feedback_states = {}
       @live_pr_states = {}
       @review_environment_recoveries = {}
+      @check_run_results = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -921,11 +922,10 @@ module Activities
         all_triggers.concat(ci_triggers)
       end
 
-      # Surface merge_conflicts for restarted PRs so the loop can break out of
-      # a stuck review cycle (#2324). True draft PRs are work-in-progress and
-      # may carry temporary conflicts, but a "restarted" PR was previously
-      # ready and now has a real conflict the owner expects automation to fix.
-      if issue.pr_review_phase == "restarted"
+      # Repair conflicts when a limited review cannot advance the draft, or
+      # when a previously ready PR has restarted its review cycle (#2324).
+      environment_blocked = blocking_triggers.any? { |trigger| trigger[:type] == "review_environment_unavailable" }
+      if issue.pr_review_phase == "restarted" || environment_blocked
         pr_data ||= fetch_pr_data(client, project, issue)
         all_triggers.concat(check_merge_conflicts(project, issue, pr_data))
       end
@@ -1022,7 +1022,7 @@ module Activities
       review_state = effective_tdd_review_state_for_current_revision(project, issue)
 
       if review_state == "approved" &&
-          tdd_implementation_started_for_current_revision?(project, issue)
+          tdd_implementation_completed_for_current_revision?(project, issue)
         return :not_applicable
       end
 
@@ -1078,8 +1078,9 @@ module Activities
         return tdd_rejection_trigger(project, client, issue, tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
       end
 
-      latest_paid_agent_review = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
-      if latest_paid_agent_review && completed_tdd_test_contract_review_at(project, issue, reviews)
+      review, run = completed_tdd_test_contract_review(project, issue, reviews)
+      if review
+        reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
         issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
@@ -1094,6 +1095,24 @@ module Activities
         trigger.merge(tdd_review_purpose: "test_contract")
       end
       draft_trigger_payload(issue, pending_review) if pending_review.any?
+    end
+
+    # @spec TDD-PR-010
+    def reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+      head_sha = pr_head_sha(pr_data)
+      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+
+      entry = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |item| item["key"] == "tdd_review_capability" }
+      return unless entry
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
+        key: entry.fetch("key"), version: entry.fetch("version"), head_sha:,
+        evidence: "Native clean test_contract review #{review[:id]} from run #{run.id} verified on the current PR head.")
+    rescue ArgumentError => error
+      logger.warn(message: "tdd_review.capability_stop_unchanged", project_id: project.id,
+        issue_id: issue.id, error_class: error.class.name)
+      nil
     end
 
     def current_tdd_test_review_verdicts(project, issue, reviews, pr_data: nil)
@@ -1111,7 +1130,7 @@ module Activities
     # @spec TDD-PR-006 TDD-PR-008
     def current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data: nil)
       paid_agent_logins = tdd_paid_agent_review_logins
-      clean_review_at = completed_tdd_test_contract_review_at(project, issue, reviews)
+      clean_review_at = completed_tdd_test_contract_review(project, issue, reviews)&.first&.fetch(:submitted_at)
 
       unresolved_threads.map do |thread|
         comments = thread[:comments].reject do |comment|
@@ -1129,12 +1148,12 @@ module Activities
       created_at.is_a?(String) ? Time.parse(created_at) : created_at
     end
 
-    def completed_tdd_test_contract_review_at(project, issue, reviews)
+    def completed_tdd_test_contract_review(project, issue, reviews)
       latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
       return unless review_bot_review_status_from(reviews, latest) == :clean
 
       run = tracked_tdd_test_contract_review_run(project, issue, latest[:id])
-      run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE ? latest[:submitted_at] : nil
+      [ latest, run ] if run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE
     end
 
     # GitHub rounds submitted_at to seconds, while posting paths record their
@@ -1201,31 +1220,58 @@ module Activities
         .first
     end
 
-    def tdd_implementation_started_for_current_revision?(project, issue)
+    # @spec TDD-PR-009
+    def tdd_implementation_completed_for_current_revision?(project, issue)
       approved_at = tdd_tests_approved_at(project, issue)
       return false unless approved_at
 
+      revision = latest_completed_tdd_test_revision_run(project, issue)
+      approval = tdd_approval_snapshot(approved_at, revision)
+      boundary = [ approved_at, revision&.completed_at ].compact.max
       pr_run_history_scope(project, issue)
-        .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: "test_fixing")
-        .where.not(status: "retried")
-        .where(created_at: approved_at..)
+        .where(goal: "create_pr", source_pull_request_number: issue.github_number, tdd_phase: %w[test_fixing refactor],
+          tdd_returned_to_test_review: false)
+        .completed
+        .where.not(result_commit_sha: [ nil, "" ])
+        .where("created_at > ?", boundary)
+        .where("external_metadata -> 'tdd_approval' IS NULL OR external_metadata -> 'tdd_approval' = ?::jsonb",
+          approval.to_json)
         .exists?
+    end
+
+    def tdd_approval_snapshot(approved_at, revision) # @spec TDD-PR-009
+      { approved_at: approved_at.utc.iso8601(6),
+        test_revision_sha: revision&.result_commit_sha }.compact
     end
 
     def tdd_tests_approved_at(project, issue)
       return issue.tdd_review_approved_at if issue.local_control_state?
 
-      latest_label_applied_at(project, issue, TDD_TESTS_APPROVED_LABEL)
+      newest_label_applied_at(project, issue, TDD_TESTS_APPROVED_LABEL)
+    end
+
+    def newest_label_applied_at(project, issue, label)
+      label_applied_at(project, issue, label, cache_scope: :newest_event_page) do
+        project.client.recent_issue_events(project.full_name, issue.github_number)
+      end
     end
 
     def latest_label_applied_at(project, issue, label)
-      cache_key = [ project.id, issue.github_number, label ]
+      historical = label_applied_at(project, issue, label, cache_scope: :history_window) do
+        Automation::LabelPolicy.label_events_for(project, issue)
+      end
+      return historical unless label == TDD_TESTS_APPROVED_LABEL
+
+      # Missing recent evidence cannot erase a known verdict; a newer approval
+      # must also supersede an older verdict found in the history window.
+      [ historical, newest_label_applied_at(project, issue, label) ].compact.max
+    end
+
+    def label_applied_at(project, issue, label, cache_scope:)
+      cache_key = [ project.id, issue.github_number, label, cache_scope ]
       return @label_applied_at_cache[cache_key] if @label_applied_at_cache.key?(cache_key)
 
-      # label_events_for shares the bounded TTL cache with the label-trust
-      # replays, so this pass costs at most one issue-events API call per
-      # record across every label question asked about it.
-      events = Automation::LabelPolicy.label_events_for(project, issue)
+      events = yield
       @label_applied_at_cache[cache_key] = Array(events)
         .select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
         .filter_map(&:created_at)
@@ -1396,7 +1442,13 @@ module Activities
     end
 
     def tdd_followup_trigger(issue, type:, details:, feedback: nil)
+      approval = if type == "tdd_tests_approved"
+        approved_at = tdd_tests_approved_at(issue.project, issue)
+        revision = latest_completed_tdd_test_revision_run(issue.project, issue)
+        tdd_approval_snapshot(approved_at, revision) if approved_at
+      end
       trigger = { type: type, details: details, feedback: feedback }.compact
+      trigger[:evidence] = { tdd_approval: approval } if approval
       log_triggers(issue.project, issue, [ trigger ])
 
       {
@@ -2855,7 +2907,13 @@ module Activities
     # --- CI checks ---
 
     def fetch_check_runs(client, project, pr_data)
-      pull_request_collector(project).fetch_check_runs(pr_data:)
+      return [] unless pr_data
+
+      key = [ project.id, pr_data.number, pr_data.head.sha, pr_data.draft ]
+      @check_run_results ||= {}
+      return @check_run_results[key] if @check_run_results.key?(key)
+
+      @check_run_results[key] = pull_request_collector(project).fetch_check_runs(pr_data:)
     end
 
     # Cooldown period after requesting a CI retry. Prevents triggering another
@@ -3229,9 +3287,24 @@ module Activities
           project: project, pr_number: issue.github_number, head_sha: head_sha, input_client: client
         )
       end
-      return [] unless @review_environment_recoveries[key]
+      return check_paid_agent_review_status(project, issue, environment_recovery: true) if @review_environment_recoveries[key]
 
-      check_paid_agent_review_status(project, issue, environment_recovery: true)
+      context = current_head_ci_recovery_context(project, issue, client, head_sha)
+      return [] unless context
+
+      check_paid_agent_review_status(project, issue, environment_recovery: true, ci_validation_context: context)
+    end
+
+    # A successful current-head CI attempt makes validation evidence available
+    # to a new reviewer; it does not decide the review or merge outcome.
+    # @spec CONTAINER-RUNTIME-081
+    def current_head_ci_recovery_context(project, issue, client, head_sha)
+      checks = fetch_check_runs(client, project, live_pr_states.dig(issue.id, :pr_data))
+      context = Reviews::CurrentHeadCiRecovery.context(checks:, head_sha:)
+      return unless context
+      return if Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: issue.github_number, context:)
+
+      context
     end
 
     # Returns a paid_agent_review_pending trigger when no up-to-date completed
@@ -3247,7 +3320,7 @@ module Activities
     # Returns [] when the retry limit is reached so no more review-goal runs
     # are queued (#1002). Callers separately decide whether that exhaustion
     # should escalate the PR or let another enabled bot continue review gating.
-    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false)
+    def check_paid_agent_review_status(project, issue, progress_state: nil, environment_recovery: false, ci_validation_context: nil)
       return [] unless issue
 
       progress_state ||= pr_progress_state(project, issue)
@@ -3284,7 +3357,8 @@ module Activities
       end
 
       if environment_recovery
-        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container" } ]
+        return [ { type: "paid_agent_review_pending", details: "Review requested in an isolated container",
+                   ci_validation_context: ci_validation_context }.compact ]
       end
 
       # When review-goal runs finish without a usable review, re-emit the trigger so the

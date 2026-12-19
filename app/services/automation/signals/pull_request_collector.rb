@@ -377,6 +377,7 @@ module Automation
           name: "#{prefix}: #{run[:name]}",
           status: run[:status],
           conclusion: run[:conclusion],
+          head_sha: run[:head_sha],
           details_url: run[:html_url],
           workflow_run: true
         }

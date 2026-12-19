@@ -210,6 +210,7 @@ class TenantSetting < ApplicationRecord
   validate :validate_deployment_assurance
   validate :validate_enterprise_operations
   validate :validate_preferred_docker_host_identifier
+  validate :validate_api_runner_docker_host_identifier, if: :will_save_change_to_api_runner_docker_host_identifier?
   validates :self_repo_full_name,
     format: { with: REPO_NAME_FORMAT, message: "must be in owner/repo format" },
     allow_nil: true,
@@ -468,6 +469,7 @@ class TenantSetting < ApplicationRecord
     self.features = normalize_hash(features)
     apply_guardrail_columns
     self.preferred_docker_host_identifier = preferred_docker_host_identifier.to_s.strip.presence
+    self.api_runner_docker_host_identifier = api_runner_docker_host_identifier.to_s.strip.presence
     self.docker_host_fallback_behavior = docker_host_fallback_behavior.to_s.strip.presence || "disabled"
   end
 
@@ -475,6 +477,17 @@ class TenantSetting < ApplicationRecord
     return if features.is_a?(Hash)
 
     errors.add(:features, "must be a JSON object")
+  end
+
+  def validate_api_runner_docker_host_identifier
+    return if api_runner_docker_host_identifier.blank?
+    unless enabled_docker_host_identifier?(api_runner_docker_host_identifier)
+      errors.add(:api_runner_docker_host_identifier, "must reference an enabled Docker host")
+      return
+    end
+    return if Containers.host_registry.host(api_runner_docker_host_identifier)
+
+    errors.add(:api_runner_docker_host_identifier, "must reference a configured runtime host")
   end
 
   def validate_configuration_namespaces

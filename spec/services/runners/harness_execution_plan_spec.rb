@@ -205,7 +205,8 @@ RSpec.describe Runners::HarnessExecutionPlan do
 
       plan = described_class.call(runner: runner, prompt: "ping")
 
-      expect(plan.command).to eq(%w[opencode run -- ping])
+      expect(plan.command).to eq(%w[opencode run])
+      expect(plan.stdin_data).to eq("ping")
       expect(plan.env).to include(
         "OPENROUTER_API_KEY" => "sk-openrouter-secret",
         "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1",

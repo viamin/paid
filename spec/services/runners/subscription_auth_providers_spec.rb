@@ -174,20 +174,31 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
   describe "Claude refresh contract" do
     let(:provisioner) { instance_double(Containers::Provision) }
 
-    it "coerces a truthy non-true refresh outcome into performed: true" do
-      # refresh_claude_subscription_credential! delegates to
-      # refresh_claude_credentials_if_near_expiry! which returns nil on early
-      # exits and an AuthAttemptRecorder::Result (never literal true) when a
-      # refresh runs. The adapter must coerce that to a boolean so keep-warm
-      # telemetry reports refreshed: true.
+    it "reports a successful provider exchange as performed" do
       allow(provisioner).to receive(:refresh_claude_subscription_credential!)
-        .and_return(Runners::AuthAttemptRecorder::Result.new(recorded: true, error: nil))
+        .and_return(true)
 
       result = claude_provider.refresh(provisioner: provisioner)
 
       expect(result.supported?).to be(true)
       expect(result.performed?).to be(true)
       expect(result.reason).to eq("refreshed")
+    end
+
+    it "does not mistake a telemetry result for a successful provider exchange" do
+      allow(provisioner).to receive(:refresh_claude_subscription_credential!)
+        .and_return(Runners::AuthAttemptRecorder::Result.new(recorded: true, error: nil))
+
+      expect(claude_provider.refresh(provisioner: provisioner).performed?).to be(false)
+    end
+
+    it "reports provider exchange failure without claiming refresh success" do
+      allow(provisioner).to receive(:refresh_claude_subscription_credential!).and_return(false)
+
+      result = claude_provider.refresh(provisioner: provisioner)
+
+      expect(result.performed?).to be(false)
+      expect(result.reason).to eq("refresh_failed")
     end
 
     it "reports performed: false when no refresh runs" do
