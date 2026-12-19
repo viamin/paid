@@ -1167,6 +1167,14 @@
 
 ## Opt-in prepared review dependencies
 
+- [x] **CONTAINER-RUNTIME-090** — When an admitted merged-revision native
+  closeout check selects a prepared dependency image, Paid SHALL reuse the
+  registered image, manifest, provisioning and checkout-verification boundary
+  under separate default-off project authority, retaining normal scheduler,
+  mapping, target, recipe and cleanup controls.
+  *Tests:* `spec/services/review_dependency_images/closeout_selection_spec.rb`.
+  *Code:* `app/services/review_dependency_images/closeout_selection.rb`.
+
 Implementation contracts below are covered by
 `spec/services/review_dependency_images/`,
 `spec/models/review_dependency_build_spec.rb`,
