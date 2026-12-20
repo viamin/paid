@@ -8,7 +8,7 @@ RSpec.describe Tools::RetrySourceClosure do
   let(:user) { create(:user, :member, account:) }
   let(:session) { create(:chat_session, account:, created_by: user) }
   let(:project) { create(:project, account:) }
-  let(:run) { create(:agent_run, project:, status: "waiting_recovery", result_commit_sha: "a" * 40) }
+  let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery", result_commit_sha: "a" * 40) }
   let(:tool) { described_class.new(user:, session:) }
 
   it "advertises a confirmed write tool through chat and MCP" do
@@ -103,6 +103,16 @@ RSpec.describe Tools::RetrySourceClosure do
     expect { tool.call(agent_run_id: run.id, confirmed: true) }.to raise_error(ArgumentError, /could not be queued/)
   end
 
+  # @spec PARTIAL-CLOSEOUT-072
+  it "returns a request receipt without representing queued work as admitted" do
+    run.update!(reconciliation: { "source_closure_recovery" => { "failure_category" => "branch_mismatch" } })
+
+    result = tool.call(agent_run_id: run.id, confirmed: true)
+
+    expect(result).to include(queued: true, admitted: false)
+    expect(result.fetch(:message)).to include("admission and execution remain pending")
+  end
+
   # @spec PARTIAL-CLOSEOUT-065
   it "reports an accepted but unaudited request without retrying the job" do
     allow(Audit::RecordEvent).to receive(:call).and_raise(ActiveRecord::RecordInvalid.new(AccountActivityEvent.new))
@@ -116,15 +126,18 @@ RSpec.describe Tools::RetrySourceClosure do
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
-  it "exposes bounded recovery diagnostics without arbitrary reconciliation data" do
+  # @spec PARTIAL-CLOSEOUT-072
+  it "exposes bounded recovery diagnostics and current admission without arbitrary reconciliation data" do
     run.update!(reconciliation: { "source_closure_recovery" => {
       "failed_step" => "assess_source_closure", "commit_sha" => "a" * 40,
       "failure_category" => "timeout", "attempts" => 3, "private_payload" => "sensitive"
     }, "assessment" => { "raw_output" => "sensitive" } })
+    project.update!(scheduler_paused_at: Time.current)
     result = Tools::GetAgentRun.new(user:, session:).call(agent_run_id: run.id)
-    expect(result.fetch(:source_closure_recovery)).to eq(
+    expect(result.fetch(:source_closure_recovery)).to include(
       "failed_step" => "assess_source_closure", "commit_sha" => "a" * 40,
-      "failure_category" => "timeout", "attempts" => 3
+      "failure_category" => "timeout", "attempts" => 3,
+      "admission_reason" => "operator_recovery_paused", "action" => "none"
     )
     expect(result).not_to have_key(:reconciliation)
   end

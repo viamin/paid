@@ -34,6 +34,7 @@ module Tools
           issue_id: run.issue_id,
           status: run.status,
           goal: run.goal,
+          existing_pr_outcome: ReviewThreads::FollowupAssessment.outcome_for(run),
           pull_request_url: run.pull_request_url,
           trigger_type: run.trigger_type,
           created_at: run.created_at

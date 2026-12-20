@@ -25,6 +25,17 @@
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
   `spec/services/issues/request_acceptance_audit_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-073** — When an isolated source-closure assessment
+  fails after starting a runner, Paid SHALL retain only bounded, non-secret
+  attempt provenance sufficient to distinguish setup, provider execution, and
+  cleanup failure: the allowed phase durations and executor exit, signal,
+  memory, OOM, and diagnostic-status fields. It SHALL retain neither provider
+  output nor credentials. Missing historical provenance SHALL remain visibly
+  unknown and SHALL NOT be reconstructed from a stop reason.
+  *Code:* `app/services/llm/request.rb`,
+  `app/services/partial_closeouts/acceptance_audit_failure.rb`.
+  *Test:* `spec/services/partial_closeouts/acceptance_audit_failure_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
   before execution because its governing authority was withdrawn, Paid SHALL
   record a typed deferral marker in the same run update as cancellation.
@@ -571,6 +582,26 @@
   `spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb`,
   `spec/requests/projects/source_closure_recovery_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When a source-closure recovery record is
+  rendered or inspected, Paid SHALL distinguish a scheduled automatic retry,
+  a lease-current claim, a blocked or exhausted record, a branch/head mismatch,
+  an unscheduled legacy record, an authoritatively completed run lifecycle, and
+  an inactive run that ended without completing recovery. An expired claim
+  SHALL remain historical metadata and SHALL NOT hide current operator
+  admission. A missing `next_retry_at` or `stop_reason` SHALL NOT prove
+  completion. The web detail and `get_agent_run` SHALL show preserved-work status, automatic and
+  operator allowance remaining, whether automation will retry, and only the
+  currently supported next action. A confirmed retry request SHALL recheck
+  current admission before queueing, SHALL refuse a spent allowance or active
+  claim with actionable guidance, and SHALL state that an accepted queue request
+  is not an admission or completed recovery.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery_status.rb`,
+  `app/services/partial_closeouts/request_source_closure_recovery.rb`,
+  `app/views/agent_runs/_detail.html.erb`, `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/services/partial_closeouts/source_closure_recovery_status_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-031** — When Paid assesses closeout for an agent
   run, it SHALL use that run's effective configured runner, policy-permitted
@@ -1766,3 +1797,30 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   tenant isolation, and every existing admission exclusion.
   *Code:* `app/models/issue.rb`, `app/services/issues/stalled_closeouts.rb`.
   *Test:* `spec/services/issues/stalled_closeouts_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When an authenticated owner explicitly
+  withdraws a prerequisite from current intent and that decision resolves the
+  prerequisite notification with `owner_requirement_withdrawn`, Paid SHALL
+  release that notification's admission hold and recheck normal issue
+  eligibility. It SHALL preserve historical evidence, unrelated holds and
+  existing budgets, and SHALL NOT infer acceptance or closure from withdrawal.
+  Generic notification resolution and dismissal SHALL remain insufficient.
+  Withdrawal SHALL require current owner authority, a reason, the current
+  intent revision and the named occurrence under lock, and SHALL atomically
+  retain its audit record. Mixed notifications SHALL retain unrelated
+  occurrences. A bare release marker SHALL be rejected. A valid withdrawal
+  after generic resolution SHALL recheck admission. Paid SHALL deliver the
+  withdrawal through an owner-authorized project-scoped action reachable from
+  the partial-closeout Inbox detail, which SHALL show the per-occurrence
+  withdrawal control only to the project's effective owner with project
+  update authority and SHALL return argument failures to the originating
+  entry.
+  *Tests:* `spec/models/notification_spec.rb`,
+  `spec/services/partial_closeouts/withdraw_requirement_spec.rb`,
+  `spec/requests/projects/closeout_requirement_withdrawals_spec.rb`,
+  `spec/requests/inbox_spec.rb`.
+  *Code:* `app/services/partial_closeouts/withdraw_requirement.rb`,
+  `app/models/notification.rb`,
+  `app/controllers/projects/closeout_requirement_withdrawals_controller.rb`,
+  `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
+  `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.

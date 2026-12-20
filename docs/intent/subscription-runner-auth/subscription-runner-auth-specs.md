@@ -298,3 +298,20 @@
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/services/runners/subscription_auth_providers_spec.rb`.
   *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — When a Gemini managed credential's
+  access token is expired, Paid SHALL renew it through the provider-owned
+  exchange and SHALL report the credential as refreshable. That capability is
+  blocked on the `agent-harness` release that adds the Google OAuth2
+  refresh-token exchange for the `gemini` provider
+  ([viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636));
+  the pinned release advertises
+  `exchange_refresh_token_supported?(:gemini) == false`, and Paid SHALL NOT
+  implement a Google OAuth2 token exchange itself. Until that release ships,
+  the Gemini adapter SHALL report refresh and harvest as unsupported, an expired
+  Gemini managed credential SHALL require reconnection rather than an exchange
+  attempt, and managed Gemini materialization SHALL stay remote-safe and
+  unchanged.
+  *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`.

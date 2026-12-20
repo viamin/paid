@@ -83,20 +83,24 @@ RSpec.describe PartialCloseouts::Assessment do
   it "treats padded inventory and assessment criteria as one recorded obligation" do
     criterion = " Publish the containing release "
     revision = described_class.intent_revision_for(issue)
+    inventory = [ { "id" => "release", "criterion" => criterion } ]
     run = create(:agent_run, :completed, project:, issue:)
     snapshot = described_class.snapshot(run, {
       "criterion_inventory_source_revision" => revision,
-      "criterion_inventory" => [ { "id" => "release", "criterion" => criterion } ],
+      "criterion_inventory" => inventory,
       "criteria" => [ { "criterion" => criterion, "state" => "satisfied" } ], "gaps" => []
     })
     run.update!(reconciliation: { "assessment" => snapshot })
 
     result = described_class.call(issue)
 
+    expect(described_class.current_inventory_for(issue)).to eq(inventory)
     expect(described_class.recorded_scope_for(issue)).to eq([ criterion.strip ])
     expect(described_class.recorded_scope_complete?(issue:, assessment: snapshot)).to be(true)
     expect(result.criteria).to contain_exactly(include("criterion" => criterion, "state" => "satisfied"))
     expect(result.closeout_state).to eq("accepted_awaiting_github_closure")
+    expect(PartialCloseouts::SourceClosureDisposition.call(issue:, assessment: snapshot).fetch("disposition")).to eq("close")
+    expect(PartialCloseouts::AuditRefreshNeeded.call(issue:, assessment: result)).to be(false)
   end
 
   # @spec OPERATOR-INBOX-016
