@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe AppleVerification::ExecuteGuestJob do # @spec APPLE-VERIFY-005
+RSpec.describe AppleVerification::ExecuteGuestJob do # @spec APPLE-VERIFY-005, APPLE-VERIFY-006
   # @spec APPLE-NETWORK-001
   # @spec APPLE-NETWORK-002
   let(:project) { create(:project) }
@@ -67,16 +67,23 @@ RSpec.describe AppleVerification::ExecuteGuestJob do # @spec APPLE-VERIFY-005
     expect(transport).not_to have_received(:post)
   end
 
-  it "does not dispatch Xcode generation before the guest executor ships it" do # @spec APPLE-VERIFY-006
+  it "dispatches the closed Xcode generation operation to the guest executor" do
     image = create(:apple_verification_image, :active, account: project.account)
     xcodegen_manifest = {
       "version" => 1,
       "operations" => [ { "type" => "generate_xcode_project", "payload" => { "spec" => "project.yml" } } ]
     }
 
-    expect { described_class.call(agent_run:, manifest: xcodegen_manifest, guest_connection:, image_digest: image.digest) }
-      .to raise_error(AppleVerification::GuestProtocol::UnsupportedOperationError)
-    expect(transport).not_to have_received(:post)
+    request_body = nil
+    allow(transport).to receive(:post) do |**request|
+      request_body = request.fetch(:body)
+      response(code: 200, body: { "operations" => [ { "type" => "generate_xcode_project", "status" => "succeeded" } ] }.to_json)
+    end
+
+    result = described_class.call(agent_run:, manifest: xcodegen_manifest, guest_connection:, image_digest: image.digest)
+
+    expect(result.operations).to eq([ { "type" => "generate_xcode_project", "status" => "succeeded" } ])
+    expect(JSON.parse(request_body)).to include("image_digest" => image.digest, "manifest" => xcodegen_manifest)
   end
 
   it "does not dispatch a manifest with shell text outside an operation payload" do

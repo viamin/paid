@@ -25,22 +25,20 @@ RSpec.describe AppleVerification::GuestManifest::Build do
     expect(operations[3].fetch("payload")).to eq("workspace" => "Mac.xcworkspace", "scheme" => "Mac")
   end
 
-  it "rejects Xcode generation before the guest executor ships it" do # @spec APPLE-VERIFY-006
-    attempt = attempt_for(<<~YAML)
-      version: 1
-      profiles:
-        mac-app:
-          platform: macos
-          xcode:
-            project: ColorMatching.xcodeproj
-            scheme: ColorMatching
-          bootstrap: xcodegen
-          tests:
-            required: true
-    YAML
+  it "generates once after source materialization and before build and test" do # @spec APPLE-VERIFY-006
+    attempt = attempt_for(xcodegen_yaml)
 
-    expect { described_class.call(attempt:) }
-      .to raise_error(AppleVerification::ConfigurationParser::ConfigurationError, /unsupported guest operation/)
+    operations = described_class.call(attempt:)
+
+    expect(operations.map { |operation| operation.fetch("type") }).to eq(
+      %w[materialize_source generate_xcode_project build test export_artifacts]
+    )
+    expect(operations.one? { |operation| operation.fetch("type") == "generate_xcode_project" }).to be(true)
+    expect(operations[1]).to eq(
+      "type" => "generate_xcode_project",
+      "payload" => { "spec" => "project.yml" },
+      "required" => true
+    )
   end
 
   # @spec APPLE-WORKER-013
@@ -199,6 +197,21 @@ RSpec.describe AppleVerification::GuestManifest::Build do
             project: Apps/Example.xcodeproj
             scheme: Example
             test_plan: Plans/Regression.xctestplan
+          tests:
+            required: true
+    YAML
+  end
+
+  def xcodegen_yaml
+    <<~YAML
+      version: 1
+      profiles:
+        mac-app:
+          platform: macos
+          xcode:
+            project: ColorMatching.xcodeproj
+            scheme: ColorMatching
+          bootstrap: xcodegen
           tests:
             required: true
     YAML
