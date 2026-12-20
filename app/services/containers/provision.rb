@@ -1969,19 +1969,17 @@ module Containers
       # silently switch its billing and account identity after host selection
       # admitted the run on the managed credential.
       if codex_managed_credential_active?
-        unless materialize_managed_codex_credentials!
-          if codex_managed_credential_selected?
-            record_codex_managed_rejection!
-            raise ManagedCredentialRefreshFailedError.new(
-              "codex", failure_reason: codex_managed_materialization_failure_reason
-            )
-          end
-        end
-
-        if codex_managed_materialization_failure_reason.blank?
+        if materialize_managed_codex_credentials!
           seed_codex_managed_config!
           seed_codex_notify_hook!
           return
+        end
+
+        if codex_managed_credential_selected?
+          record_codex_managed_rejection!
+          raise ManagedCredentialRefreshFailedError.new(
+            "codex", failure_reason: codex_managed_materialization_failure_reason
+          )
         end
       end
 
