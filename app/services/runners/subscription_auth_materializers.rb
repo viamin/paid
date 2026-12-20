@@ -18,11 +18,10 @@ module Runners
   # (Claude via env-var injection of `CLAUDE_CODE_OAUTH_TOKEN` or writing the
   # native `.credentials.json`; Gemini and Copilot via native config
   # materializers (#2964) that regenerate only the minimal CLI config the
-  # provider needs from a managed `RunnerCredential`). Codex has a managed
-  # native-file materializer (#2962) that regenerates `auth.json` from a
-  # managed `RunnerCredential`, but remote placement stays disabled here
-  # (`remote_safe: false`) until refresh/writeback is proven by tests and
-  # telemetry; flipping this to true opens up remote placement automatically.
+  # provider needs from a managed `RunnerCredential`). Codex has a remote-safe
+  # managed native-file materializer (#2962) that regenerates `auth.json` from
+  # a managed `RunnerCredential`; its refresh and writeback lifecycle remains
+  # bound to the selected credential rather than to a host path.
   # @spec SUBSCRIPTION-RUNNER-AUTH-001
   class SubscriptionAuthMaterializers
     MATERIALIZE_ENV = "env"
@@ -67,7 +66,7 @@ module Runners
         runner_key: "codex",
         materialization_mode: MATERIALIZE_NATIVE_FILE,
         rotation_risk: ROTATION_CONTAINER_MAY_ROTATE,
-        remote_safe: false
+        remote_safe: true
       ),
       "opencode" => Materializer.new(
         runner_key: "opencode",

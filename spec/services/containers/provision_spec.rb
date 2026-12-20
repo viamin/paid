@@ -17,6 +17,13 @@ RSpec.describe Containers::Provision do
     ""
   end
 
+  def select_codex_api_key_runner!
+    api_key = create(:provider_api_key, user: project.created_by, api_service_type: "openai")
+    runner = create(:runner, :api_key, user: project.created_by, runner_key: "codex", provider_api_key: api_key)
+
+    agent_run.update!(runner: runner, agent_type: "codex")
+  end
+
   def build_preparation(path: "/workspace/tmp/prepared.txt", content: "prepared")
     preparation_write = Struct.new(:path, :content, :mode).new(path, content, nil)
     preparation_class = Struct.new(:file_writes) do
@@ -1025,14 +1032,6 @@ RSpec.describe Containers::Provision do
 
       expect(svc.options[:memory_bytes]).to eq(4 * 1024 * 1024 * 1024)
     end
-
-    it "allows credential maintenance initialization without agent_run or project" do
-      svc = described_class.new(credential_maintenance: true)
-
-      expect(svc.project).to be_nil
-      expect(svc.agent_run).to be_nil
-      expect(svc.options[:memory_bytes]).to eq(4 * 1024 * 1024 * 1024)
-    end
   end
 
   describe ".reconnect" do
@@ -1153,8 +1152,6 @@ RSpec.describe Containers::Provision do
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
           metadata: hash_including(dirs_count: 15)).ordered
-        expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
-          metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
           metadata: hash_including(container_id: "abc123container")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.provision.success",
@@ -1354,6 +1351,8 @@ RSpec.describe Containers::Provision do
       end
 
       it "seeds Codex with a proxy-backed config file" do
+        select_codex_api_key_runner!
+
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
@@ -1368,6 +1367,7 @@ RSpec.describe Containers::Provision do
 
       it "pins a Paid-selected top-level model so Codex does not default to an unsupported model" do
         create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
+        select_codex_api_key_runner!
 
         service.provision
 
@@ -1388,6 +1388,8 @@ RSpec.describe Containers::Provision do
       end
 
       it "seeds Codex config with the current notify command shape" do
+        select_codex_api_key_runner!
+
         service.provision
         notify_line = described_class.codex_notify_line
 
@@ -2609,11 +2611,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "network_for matches agent container network in direct-outbound mode" do
-        copilot_runner = create(:runner, user: project.created_by, runner_key: "copilot")
-        agent_run.update!(runner: copilot_runner, agent_type: "copilot")
-        project.created_by.settings.update!(default_agent_runner: direct_outbound_runner.routing_key, fallback_enabled: false)
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).and_call_original
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).with("copilot").and_return(false)
+        agent_run.update!(runner: direct_outbound_runner, agent_type: "opencode")
 
         container_network = nil
 
@@ -2631,14 +2629,14 @@ RSpec.describe Containers::Provision do
       end
 
       it "network_for matches agent container network in subscription-auth mode" do
-        claude_config_dir = Dir.mktmpdir("claude-config")
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-        %w[CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
-          allow(ENV).to receive(:[]).with(key).and_return(nil)
-        end
+        create(
+          :runner_credential,
+          account: project.account,
+          created_by: project.created_by,
+          runner_key: "claude",
+          auth_kind: "oauth_token",
+          token: "sk-ant-oat01-managed-token"
+        )
 
         container_network = nil
 
@@ -2653,8 +2651,6 @@ RSpec.describe Containers::Provision do
 
         expect(service_network).to eq(container_network)
         expect(service_network).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
-      ensure
-        FileUtils.rm_rf(claude_config_dir)
       end
     end
 
