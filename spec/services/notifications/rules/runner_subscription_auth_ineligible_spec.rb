@@ -101,7 +101,7 @@ RSpec.describe Notifications::Rules::RunnerSubscriptionAuthIneligible do
     expect(notification.title).to include("managed credential missing")
   end
 
-  it "does not block the selected healthy connection because a newer connection was revoked" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+  it "does not block the selected healthy connection because a newer connection was revoked" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
     create(:runner_credential, :long_lived, runner: runner, runner_user: user)
     create(:runner_credential, runner: runner, runner_user: user, revoked_at: Time.current)
     expect { described_class.call(scope: [ runner ]) }.not_to change(Notification, :count)

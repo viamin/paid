@@ -130,7 +130,7 @@ RSpec.describe Containers::Provision do
       expect(attempt.failure_reason).to eq("credential_expired")
     end
 
-    it "records a missing managed login on local and remote backends" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "records a missing managed login on local and remote backends" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
       [ local_backend, remote_backend ].each do |backend|
         svc = described_class.new(agent_run: agent_run, project: project, backend: backend)
         expect { svc.send(:validate_backend_mount_support!) }

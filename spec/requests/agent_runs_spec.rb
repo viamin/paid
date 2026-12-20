@@ -1520,7 +1520,7 @@ RSpec.describe "AgentRuns" do
     context "when authenticated" do
       before { sign_in user }
 
-      it "keeps a refreshable managed Codex connection eligible in the host picker" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+      it "keeps a refreshable managed Codex connection eligible in the host picker" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
         codex = configure_codex_create_pr_default!(project)
         project.account.runner_credentials.for_runner("codex").update_all(expires_at: 1.minute.ago)

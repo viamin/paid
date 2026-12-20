@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Runners::SubscriptionAuthEligibility do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+RSpec.describe Runners::SubscriptionAuthEligibility do # @spec SUBSCRIPTION-RUNNER-AUTH-022
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account) }
   let(:project) { create(:project, account: account, created_by: user) }

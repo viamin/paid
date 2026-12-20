@@ -28,7 +28,7 @@ RSpec.describe Containers::Provision, :no_db do
   end
 
   [ true, false ].each do |host_paths|
-    it "ignores host credential directories with supports_host_paths=#{host_paths}" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "ignores host credential directories with supports_host_paths=#{host_paths}" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
       allow(backend).to receive(:supports_host_paths?).and_return(host_paths)
       Dir.mktmpdir("retired-host-auth") do |path|
         %w[.credentials.json auth.json oauth_creds.json config.json].each do |file|

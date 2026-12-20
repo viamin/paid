@@ -2407,7 +2407,7 @@ RSpec.describe Runner do
       expect(runtime.unset_env).to include("ANTHROPIC_API_KEY")
     end
 
-    it "does not preserve host Copilot tokens in a subscription runtime" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "does not preserve host Copilot tokens in a subscription runtime" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
       runner = build(:runner, runner_key: "copilot", auth_type: "subscription")
       expect(runner.quota_check_runtime.unset_env).to include("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
     end

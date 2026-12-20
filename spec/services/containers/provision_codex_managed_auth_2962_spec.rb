@@ -141,7 +141,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       expect { svc.send(:seed_codex_credentials!) }.to change { credential.reload.last_used_at }.from(nil)
     end
 
-    it "requires Runner Logins instead of host credentials or proxy billing when managed auth is missing" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "requires Runner Logins instead of host credentials or proxy billing when managed auth is missing" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
       svc = build_service
       expect(svc).not_to receive(:seed_codex_config!)
       expect { svc.send(:seed_codex_credentials!) }.to raise_error(Containers::Provision::ProvisionError, /Runner Logins/)

@@ -39,7 +39,7 @@ RSpec.describe Containers::ResolveHostForRun do # @spec SUBSCRIPTION-RUNNER-AUTH
     expect(resolve.fetch(:container_host)).to eq(host.identifier)
   end
 
-  context "with a Codex subscription" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+  context "with a Codex subscription" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
     let(:runner) { create(:runner, user: user, runner_key: "codex", auth_type: "subscription") }
 
     it "allows a recoverable expiry on the same hosts as provisioning" do

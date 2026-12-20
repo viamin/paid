@@ -304,7 +304,40 @@
   *Code:* `ClaudeCredentialKeepWarmJob`, `Containers::Provision`,
   `Runners::ManagedCredentialLifecycle`.
 
-- [x] **SUBSCRIPTION-RUNNER-AUTH-020** — New subscription runs using the managed
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — When a Gemini managed credential's
+  access token is expired, Paid SHALL renew it through the provider-owned
+  exchange and SHALL report the credential as refreshable. That capability is
+  blocked on the `agent-harness` release that adds the Google OAuth2
+  refresh-token exchange for the `gemini` provider
+  ([viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636));
+  the pinned release advertises
+  `exchange_refresh_token_supported?(:gemini) == false`, and Paid SHALL NOT
+  implement a Google OAuth2 token exchange itself. Until that release ships,
+  the Gemini adapter SHALL report refresh and harvest as unsupported, an expired
+  Gemini managed credential SHALL require reconnection rather than an exchange
+  attempt, and managed Gemini materialization SHALL stay remote-safe and
+  unchanged.
+  *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-021** — Before Paid scopes a Copilot managed
+  credential renewal flow, the system SHALL retain inspectable external
+  evidence from an authorized Copilot CLI session that identifies whether the
+  actual captured credential is a long-lived token or an expiring,
+  refreshable token under its owning organization's GitHub token-expiration
+  setting. Until that evidence and an agent-harness exchange capability are
+  available, Copilot refresh and harvest SHALL remain unsupported; parser
+  compatibility with previously stored JSON shapes SHALL NOT be treated as
+  evidence of a provider refresh-token contract.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation
+  (#5947).
+  *Tests:* `spec/services/copilot_credentials/secret_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `CopilotCredentials::Secret`,
+  `Runners::SubscriptionAuthProviders`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-022** — New subscription runs using the managed
   provider registry SHALL use only account-scoped managed credentials. Runners
   outside that registry SHALL retain their separate supported auth contracts;
   they SHALL NOT gain host credential forwarding. Host files, environment tokens, host CLI

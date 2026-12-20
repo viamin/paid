@@ -3,7 +3,7 @@
 require "rails_helper"
 require "open3"
 
-RSpec.describe Activities::RunAgentActivity, :no_db do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+RSpec.describe Activities::RunAgentActivity, :no_db do # @spec SUBSCRIPTION-RUNNER-AUTH-022
   subject(:activity) { described_class.new }
 
   %w[claude codex gemini copilot opencode omp].each do |runner|

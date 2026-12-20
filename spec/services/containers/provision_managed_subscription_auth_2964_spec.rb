@@ -113,7 +113,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-003
         native_path: runner_key == "gemini" ? "/home/agent/.gemini/oauth_creds.json" : "/home/agent/.copilot/config.json",
         token_value: runner_key == "gemini" ? "ya29.managed-gemini-access" : "tid=managed-copilot-oauth"
 
-      it "uses managed credentials even when the retired rollout flag is disabled" do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+      it "uses managed credentials even when the retired rollout flag is disabled" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
         stub_managed_subscription_runner_auth(false)
         create_managed_credential(runner_key: runner_key, token: send("#{runner_key}_payload"))
         svc = described_class.new(agent_run: agent_run, project: project, backend: local_backend)

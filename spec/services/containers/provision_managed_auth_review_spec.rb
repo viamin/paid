@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-020
+RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-022
   let(:user) { create(:user) }
   let(:project) { create(:project, account: user.account, created_by: user) }
   let(:runner) { user.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
