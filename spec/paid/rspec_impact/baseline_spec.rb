@@ -1120,6 +1120,26 @@ def m = WORDS.each { |word| word.concat(" ") }
       expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
     end
 
+    {
+      "direct target" => "|(item)| normalize(item)",
+      "nested target" => "|(_item, (nested))| normalize(nested)",
+      "rest target" => "|(_item, *rest)| normalize(rest)"
+    }.each do |description, block|
+      # @spec TEST-SUITE-035
+      it "retains full scope when a changed method mutates a destructured block #{description}" do
+        source = <<~RUBY
+          ITEMS = [["a", ["b"]]]
+          def normalize(value) = value.clear
+          ITEMS.each { #{block} }
+        RUBY
+        plan = plan_for_change("app/a.rb", source, source.sub("value.clear", 'value.replace("b")'))
+
+        expect(plan).to include("status" => "fallback", "spec_files" => scope.sort,
+          "reasons" => [ "constant_defining_ruby_input" ])
+        expect(plan.fetch("raw_prediction")).to include("status" => "selected", "spec_files" => [ "spec/a_spec.rb" ])
+      end
+    end
+
     # @spec TEST-SUITE-035
     it "retains full scope when a method mutates a constant through a local alias" do
       plan = plan_for_change("app/a.rb", 'DEFAULTS = {}

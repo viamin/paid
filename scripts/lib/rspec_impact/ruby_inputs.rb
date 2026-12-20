@@ -246,10 +246,11 @@ module Paid
           [ [ [ node.name ], namespace, node.value, true ] ]
         when :multi_write_node
           targets = (node.lefts + node.rights + [ node.rest ]).compact
-          names = targets.filter_map { |target| target.name if target.type == :local_variable_target_node }
+          names = targets.flat_map { |target| target_names(target) }
           names.empty? ? [] : [ [ names, namespace, node.value, true ] ]
         when :for_node
-          node.index.type == :local_variable_target_node ? [ [ [ node.index.name ], namespace, node.collection, false ] ] : []
+          names = target_names(node.index)
+          names.empty? ? [] : [ [ names, namespace, node.collection, false ] ]
         when :call_node
           block_alias_sources(node, namespace)
         when :def_node
@@ -335,7 +336,7 @@ module Paid
         when :block_parameters_node
           inner = parameters.parameters
           params = inner.requireds + inner.optionals + inner.posts + [ inner.rest, inner.keyword_rest, inner.block ]
-          params.compact.filter_map { |param| param.name if param.respond_to?(:name) }
+          params.compact.flat_map { |param| target_names(param) }
         when :numbered_parameters_node
           (1..parameters.maximum).map { |index| :"_#{index}" }
         when :it_parameters_node
@@ -343,6 +344,13 @@ module Paid
         else []
         end
         names.empty? ? [] : [ [ names, namespace, node.receiver, false ] ]
+      end
+
+      def target_names(node)
+        return (node.lefts + node.rights + [ node.rest ]).compact.flat_map { |target| target_names(target) } if node.type == :multi_target_node
+        return target_names(node.expression) if node.type == :splat_node && node.expression
+
+        node.respond_to?(:name) && node.name ? [ node.name ] : []
       end
 
       # Local names bound to the constants they can reach, iterated until the
