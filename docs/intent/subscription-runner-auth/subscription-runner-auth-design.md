@@ -242,8 +242,8 @@ potentially sensitive message. The existing six-hour renewal window is unchanged
   carries a real Google OAuth2 refresh token, but the harness exposes no
   exchange for it yet (#5946). Copilot's authorized plaintext-session shape
   remains unverified (#5947): [current GitHub CLI documentation](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
-  says OAuth
-  credentials are stored in the system keychain by default and uses
+  says the CLI
+  stores OAuth credentials in the system keychain by default and uses
   `~/.copilot/config.json` only as a no-keychain fallback. The available local
   config was unauthenticated and contained only initialization state, so it
   cannot establish a refresh-token field or token-expiration setting. The

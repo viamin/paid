@@ -308,6 +308,7 @@
   available, Copilot refresh and harvest SHALL remain unsupported; parser
   compatibility with previously stored JSON shapes SHALL NOT be treated as
   evidence of a provider refresh-token contract.
-  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation
+  (#5947).
   *Code:* `CopilotCredentials::Secret`,
   `Runners::SubscriptionAuthProviders`.
