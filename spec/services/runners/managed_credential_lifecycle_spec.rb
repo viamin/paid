@@ -430,6 +430,23 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "accepts a rotation for a canonical credential with no account identity" do
+      identity_less = JSON.parse(valid_codex_auth)
+      identity_less["tokens"].delete("account_id")
+      credential.update!(token: JSON.generate(identity_less))
+      rotated = identity_less.deep_dup
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result).to be_performed
+      expect(JSON.parse(credential.reload.token).dig("tokens", "access_token")).to eq("eyJrotated-access-token")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "rejects a rotation that substitutes API-key billing" do
       rotated = JSON.parse(valid_codex_auth)
       rotated["OPENAI_API_KEY"] = "sk-other-billing-key"

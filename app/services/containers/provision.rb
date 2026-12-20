@@ -79,14 +79,18 @@ module Containers
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
     # Raised when a run whose auth selection resolved to a managed subscription
-    # credential cannot materialize it — typically because its serialized pre-run
-    # refresh failed, or because materialization provenance could not be bound.
+    # credential cannot materialize it.
     # The run is rejected rather than falling through to host-forwarded or
     # API-key/proxy auth, which would silently switch its billing and account
     # identity after host selection admitted it on the managed credential.
     class ManagedCredentialRefreshFailedError < ProvisionError
-      def initialize(runner_key)
-        super("Managed #{runner_key} credential refresh failed before the run")
+      def initialize(runner_key, failure_reason: "credential_refresh_failed")
+        message = if failure_reason == "materialization_provenance_conflict"
+          "Managed #{runner_key} credential materialization provenance conflicted before the run"
+        else
+          "Managed #{runner_key} credential refresh failed before the run"
+        end
+        super(message)
       end
     end
 
@@ -1966,13 +1970,19 @@ module Containers
       # admitted the run on the managed credential.
       if codex_managed_credential_active?
         unless materialize_managed_codex_credentials!
-          record_codex_managed_rejection!
-          raise ManagedCredentialRefreshFailedError, "codex"
+          if codex_managed_credential_selected?
+            record_codex_managed_rejection!
+            raise ManagedCredentialRefreshFailedError.new(
+              "codex", failure_reason: codex_managed_materialization_failure_reason
+            )
+          end
         end
 
-        seed_codex_managed_config!
-        seed_codex_notify_hook!
-        return
+        if codex_managed_materialization_failure_reason.blank?
+          seed_codex_managed_config!
+          seed_codex_notify_hook!
+          return
+        end
       end
 
       unless codex_subscription_auth_mount.present?
@@ -2018,7 +2028,7 @@ module Containers
         materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
         result: RunnerAuthAttempt::RESULT_REFRESH_FAILED,
         refresh_state: RunnerAuthAttempt::REFRESH_REFRESH_FAILED,
-        failure_reason: "credential_refresh_failed",
+        failure_reason: codex_managed_materialization_failure_reason,
         runner_credential: codex_managed_runner_credential
       )
     end
@@ -4045,21 +4055,24 @@ module Containers
     # under a per-credential lease so the rotated access token — not a stale one
     # — is what the Codex CLI reads.
     def materialize_managed_codex_credentials!
+      @codex_managed_materialization_failure_reason = nil
       credential = codex_managed_runner_credential
-      return false unless credential
+      return codex_managed_materialization_failed!("managed_credential_missing") unless credential
 
       with_codex_managed_auth_lock { materialize_codex_login!(credential) }
     end
 
     def materialize_codex_login!(credential)
       refreshed = refresh_codex_managed_credential!(provision: true)
-      return false unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
+      unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
+        return codex_managed_materialization_failed!("credential_refresh_failed")
+      end
 
       # Re-resolve materialization after a refresh may have rotated the token.
       reset_codex_managed_caches
       credential.reload
       materialization = codex_subscription_auth_provider.materialize(secret: credential.token.to_s)
-      return false unless materialization&.supported?
+      return codex_managed_materialization_failed!("materialization_unsupported") unless materialization&.supported?
       credential_generation = credential.updated_at
 
       materialization.files.each do |path, content|
@@ -4077,7 +4090,14 @@ module Containers
         result: RunnerAuthAttempt::RESULT_MATERIALIZED,
         metadata: materialization.redacted_metadata.merge("source" => "managed_json")
       )
-      !!record_managed_materialization!("codex", credential, credential_generation)
+      return true if record_managed_materialization!("codex", credential, credential_generation)
+
+      codex_managed_materialization_failed!("materialization_provenance_conflict")
+    end
+
+    def codex_managed_materialization_failed!(reason)
+      @codex_managed_materialization_failure_reason = reason
+      false
     end
 
     def materialize_managed_opencode_credentials!
@@ -4243,6 +4263,17 @@ module Containers
 
     def codex_managed_credential_active?
       codex_managed_runner_credential.present? && codex_managed_materializable?
+    end
+
+    # A managed Codex failure is terminal only for a run that selected Codex.
+    # Runs without a persisted runner retain the legacy behavior because they
+    # have not selected a concrete runner at provisioning time.
+    def codex_managed_credential_selected?
+      agent_run&.runner.nil? || agent_run.runner.runner_key == "codex"
+    end
+
+    def codex_managed_materialization_failure_reason
+      @codex_managed_materialization_failure_reason || "credential_refresh_failed"
     end
 
     def opencode_managed_credential_active?
