@@ -275,11 +275,11 @@
           <p class="text-sm text-gray-500 dark:text-gray-400">Configure resource limits for agent execution containers.</p>
 
           <div>
-            <%= form.label :container_memory_gb, "Container Memory (GB)", class: "block text-sm font-medium leading-6 text-gray-900 dark:text-gray-100" %>
+            <%= form.label :container_memory_gb, "Container Memory (GiB)", class: "block text-sm font-medium leading-6 text-gray-900 dark:text-gray-100" %>
             <div class="mt-2">
               <%= form.number_field :container_memory_gb, min: 0.5, step: 0.5, class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 dark:text-gray-100 dark:bg-gray-700 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-600 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
             </div>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Memory limit for agent containers in gigabytes. Default is 4 GB. Minimum 0.5 GB.</p>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Fallback memory when the selected host has no default. Workload requests and host defaults take precedence. Default is 4 GiB. Minimum 0.5 GiB.</p>
           </div>
 
           <div>
@@ -290,7 +290,7 @@
                 {},
                 class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 dark:text-gray-100 dark:bg-gray-700 shadow-sm ring-1 ring-inset ring-gray-300 dark:ring-gray-600 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
             </div>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Manual mode always applies the value above. Auto mode takes the memory limit from the learned AgentRunResourceProfile and grows it conservatively after OOMs, clamping to the auto floor/ceiling below.</p>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Recorded workload requests stay fixed in both modes. Manual mode uses the host default or the fallback above. Auto mode can use learned run profiles within the floor and ceiling below.</p>
           </div>
 
           <div>

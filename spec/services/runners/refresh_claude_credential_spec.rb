@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-AUTH-021
   let(:refresh_service) { described_class }
   let(:service) { refresh_service.new(credential) }
   let(:account) { create(:account) }
@@ -79,7 +79,7 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     end
   end
 
-  # @spec SUBSCRIPTION-RUNNER-AUTH-017 SUBSCRIPTION-RUNNER-AUTH-019
+  # @spec SUBSCRIPTION-RUNNER-AUTH-017 SUBSCRIPTION-RUNNER-AUTH-021
   it "preserves Runner Login origin when renewal changes the credential source" do
     credential.update!(metadata: { "source" => "browser_completed_login" })
     expect(RunnerCredential.from_runner_login.where(account_id: account.id)).to include(credential)
@@ -264,7 +264,7 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     let(:lifecycle) { Runners::ManagedCredentialLifecycle }
 
     %w[invalid_refresh_token refresh_token_reused refresh_token_revoked refresh_token_expired].each do |code|
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "requires reconnection and skips another exchange after #{code}" do
         stub_child_error({ error_category: "authentication", error_code: code, retryable: false })
         expect(lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)).to eq(:requires_reconnect)
@@ -276,7 +276,7 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
     end
 
     [ [ "transport", "transport_failure", false ], [ "authentication", "invalid_refresh_token", true ] ].each do |category, code, retryable|
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "leaves #{category}/#{code}/#{retryable} recoverable" do
         stub_child_error({ error_category: category, error_code: code, retryable: retryable })
         expect(lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)).to eq(:refresh_failed)
@@ -284,7 +284,7 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
       end
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     it "does not carry the rejected generation into a replacement canonical write" do
       stub_child_error({ error_category: "authentication", error_code: "refresh_token_revoked", retryable: false })
       lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)
@@ -294,7 +294,7 @@ RSpec.describe Runners::RefreshClaudeCredential do # @spec SUBSCRIPTION-RUNNER-A
       expect(lifecycle.readiness(credential.reload, runner_key: "claude")).to eq(:fresh)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     it "does not reject a newer credential when an older exchange fails" do
       stub_child_error({ error_category: "authentication", error_code: "invalid_refresh_token", retryable: false })
       allow(Process).to receive(:spawn).and_wrap_original do |original, *arguments, **options|

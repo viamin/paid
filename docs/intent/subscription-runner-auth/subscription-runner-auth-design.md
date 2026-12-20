@@ -267,8 +267,9 @@ Successful renewal preserves Runner Login origin through the shared lifecycle
 metadata projection before recording the new server-refresh source. This keeps
 credential-management visibility independent of login-session retention.
 
-Keep-warm runs every five minutes against a ten-minute renewal window, for
-managed records and host-forwarded credentials. Unreadable records retain their
+Keep-warm runs every five minutes against a ten-minute renewal window for
+managed records; host-forwarded credentials keep their existing six-hour window.
+Unreadable records retain their
 stored state and do not prevent renewal of healthy records. Deleted accounts are
 skipped. Native credentials are seeded into warm containers only after run claim.
 Execution and native-file harvest share a per-credential lease;

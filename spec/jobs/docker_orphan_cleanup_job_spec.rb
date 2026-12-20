@@ -120,6 +120,7 @@ RSpec.describe DockerOrphanCleanupJob do
 
   describe "#perform" do
     before do
+      allow(Containers).to receive(:all_backends).and_return([ backend ])
       allow(backend).to receive(:list_containers).and_return([])
     end
 
@@ -222,6 +223,19 @@ RSpec.describe DockerOrphanCleanupJob do
         job.perform
 
         expect(container).not_to have_received(:delete)
+      end
+
+      # @spec CONTAINER-RUNTIME-092
+      it "does not retain a failed container solely because its workspace is reserved" do
+        run = create(:agent_run, :failed, started_at: 1.minute.ago, container_id: "owner")
+        Containers::RetainFailedWorkspace.call(agent_run: run, container_id: "owner", reason: "timeout")
+        container = make_container(labels: { "paid.agent_run_id" => run.id.to_s })
+        stub_agent_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
+        expect(run.reload).to be_container_retained
       end
 
       it "removes containers for agent runs with expired retention" do
@@ -928,6 +942,22 @@ RSpec.describe DockerOrphanCleanupJob do
         job.perform
 
         expect(volume2).to have_received(:remove)
+      end
+
+      # @spec CONTAINER-RUNTIME-092
+      it "continues sweeping after a failed workspace reservation probe" do
+        failed_run = create(:agent_run, :failed, started_at: 1.minute.ago, container_host: "local")
+        completed_run = create(:agent_run, :completed)
+        failed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{failed_run.id}")
+        completed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{completed_run.id}", remove: true)
+        allow(backend).to receive(:get_volume).with(failed_volume.id, host: "local")
+          .and_raise(Docker::Error::ServerError, "daemon unavailable")
+        allow(failed_volume).to receive(:remove).and_raise(Docker::Error::ServerError, "daemon unavailable")
+        allow(backend).to receive(:list_volumes).and_return([ failed_volume, completed_volume ])
+
+        expect { job.perform }.not_to raise_error
+
+        expect(completed_volume).to have_received(:remove)
       end
 
       it "handles Docker errors when listing volumes" do

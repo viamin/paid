@@ -11,7 +11,7 @@ module Runners
   # subscription credentials. Claude exchanges use an isolated process and a
   # generation-checked write; Codex command execution remains concurrent while
   # existing provider adapters retain their contracts.
-  # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-018 SUBSCRIPTION-RUNNER-AUTH-019 LLM-ROUTING-005
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 SUBSCRIPTION-RUNNER-AUTH-018 SUBSCRIPTION-RUNNER-AUTH-021 LLM-ROUTING-005
   class ManagedCredentialLifecycle
     ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
     CLAUDE_PERMANENT_REFRESH_CODES = %w[invalid_refresh_token refresh_token_reused refresh_token_revoked refresh_token_expired].freeze
@@ -427,9 +427,10 @@ module Runners
             return result
           end
 
-          break if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          break if remaining <= 0
 
-          sleep [ deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0.1 ].min
+          sleep [ remaining, 0.1 ].min
         end
         raise CredentialBusyError, "Managed Claude credential is busy"
       ensure

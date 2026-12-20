@@ -38,7 +38,7 @@ queue_as :within_30_seconds
 
   private
 
-  # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  # @spec SUBSCRIPTION-RUNNER-AUTH-021
   def refresh_managed_credentials
     account_ids = TenantContext.with_system_access do
       RunnerCredential.for_runner("claude").where(auth_kind: "oauth_token", revoked_at: nil, long_lived: false)

@@ -95,8 +95,20 @@ RSpec.describe Containers::Provision do
     stdout
   end
 
+  def create_learned_memory_profile(recommended_memory_limit_bytes)
+    create(:agent_run_resource_profile,
+      project: project,
+      account: project.account,
+      profile_level: "specific",
+      runner_key: agent_run.resource_profile_runner_key,
+      goal: agent_run.goal,
+      sample_count: 5,
+      recommended_memory_limit_bytes: recommended_memory_limit_bytes
+    )
+  end
+
   def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
-    backend = instance_double(Containers::Backends::Base)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder&.push(environment)
@@ -121,7 +133,7 @@ RSpec.describe Containers::Provision do
   # directory so relative preparation targets resolve as they would inside a
   # container whose working directory is the checkout.
   def chdir_preparation_service(repository, env_recorder)
-    backend = instance_double(Containers::Backends::Base)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder.push(environment)
@@ -505,7 +517,7 @@ RSpec.describe Containers::Provision do
           ]
         }
       })
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
 
       expect(described_class).not_to receive(:new)
 
@@ -518,7 +530,7 @@ RSpec.describe Containers::Provision do
     # @spec EXEC-INGRESS-001
     it "treats an ordinary run with no ingress metadata as default-deny compatible" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
 
       allow(described_class).to receive(:new).with(
@@ -563,7 +575,7 @@ RSpec.describe Containers::Provision do
     # @spec CONTAINER-RUNTIME-043
     it "returns an incompatible result when deriving default capability requirements hits a retired image reference" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
       error = Containers::RuntimeImageCatalog::UnknownReferenceError.new("unknown image reference")
 
@@ -700,7 +712,7 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#make_workspace_read_only!" do
-    let(:backend) { instance_double(Containers::Backends::Base) }
+    let(:backend) { instance_double(Containers::Backends::Base, identifier: "local") }
 
     before do
       service.instance_variable_set(:@container, mock_container)
@@ -931,6 +943,15 @@ RSpec.describe Containers::Provision do
       expect(Containers::RuntimeImageSelector).not_to have_received(:select)
     end
 
+    # @spec CONTAINER-RUNTIME-027
+    it "uses the selected backend memory default for direct provisioning" do
+      create(:docker_host, :local, account: project.account, identifier: "local", default_agent_memory_gib: 3)
+      svc = described_class.new(agent_run: agent_run, worktree_path: worktree_path)
+
+      expect(svc.options[:memory_bytes]).to eq(3.gigabytes)
+      expect(svc.send(:host_config)).to include("Memory" => 3.gigabytes, "MemorySwap" => 3.gigabytes)
+    end
+
     it "applies container_memory_bytes from user settings" do
       create(:user_setting, user: project.created_by, container_memory_bytes: 2 * 1024 * 1024 * 1024)
 
@@ -961,6 +982,27 @@ RSpec.describe Containers::Provision do
 
       expect(svc.options[:memory_bytes]).to eq(3 * 1024 * 1024 * 1024)
       expect(settings.reload.container_memory_limit_mode).to eq(UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "applies a learned profile to a queued snapshot containing resolved defaults" do
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        "requested_resources" => {
+          "cpu_quota" => 200_000,
+          "memory_bytes" => 6.gigabytes,
+          "disk_bytes" => Capacity::RequestedResources::DISK_BYTES_DEFAULT,
+          "profile" => nil,
+          "workload_requested" => false
+        }
+      ))
+      create(:user_setting,
+        user: project.created_by,
+        container_memory_limit_mode: UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO,
+        container_memory_bytes: 6.gigabytes
+      )
+      create_learned_memory_profile(3.gigabytes)
+
+      expect(described_class.new(agent_run: agent_run, worktree_path: worktree_path).options[:memory_bytes]).to eq(3.gigabytes)
     end
 
     it "falls back to container_memory_bytes when auto mode has no profile" do
@@ -1100,7 +1142,7 @@ RSpec.describe Containers::Provision do
 
   describe ".ensure_network!" do
     it "delegates to NetworkPolicy.ensure_network! so the network is created when missing" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       network = instance_double(Docker::Network)
 
       expect(NetworkPolicy).to receive(:ensure_network!)
@@ -2371,7 +2413,7 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "does not renew an unused expired Claude grant for a Codex run", :unselected_auth_regression do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
         agent_run.update!(runner: selected)
@@ -2382,7 +2424,7 @@ RSpec.describe Containers::Provision do
         expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "does not renew an unused expired Claude grant for an API-key run", :unselected_auth_regression do
         key = create(:provider_api_key, user: project.created_by, api_service_type: "anthropic")
         selected = create(:runner, :api_key, user: project.created_by, runner_key: "claude", provider_api_key: key)
@@ -2394,7 +2436,7 @@ RSpec.describe Containers::Provision do
         expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "does not wait on an unused Claude execution lease for a Codex run", :unselected_auth_regression do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
         agent_run.update!(runner: selected)
@@ -2408,7 +2450,7 @@ RSpec.describe Containers::Provision do
         end
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "renews only when a later fallback actually executes Claude" do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
         agent_run.update!(runner: selected)
@@ -2425,7 +2467,7 @@ RSpec.describe Containers::Provision do
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude", runner_credential: managed_credential)).to exist
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "does not replace a recorded host source with an unrelated managed record" do
         service.instance_variable_set(:@container, mock_container)
         RunnerAuthMaterialization.create!(account: project.account, project:, agent_run:,
@@ -2437,7 +2479,7 @@ RSpec.describe Containers::Provision do
         expect(managed_credential.reload.token).to eq(original)
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "defers native Claude seeding when a warm container has no claimed run" do
         entry = create(:container_pool_entry, :warming, project:)
         warm = described_class.new(project:, pool_entry: entry,
@@ -2446,7 +2488,7 @@ RSpec.describe Containers::Provision do
         expect(warm.provision).to be_success
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "refreshes an expired managed Claude grant before native materialization" do
         expired = JSON.parse(managed_credential.token)
         expired.fetch("claudeAiOauth")["expiresAt"] = 1.minute.ago.iso8601
@@ -2470,7 +2512,7 @@ RSpec.describe Containers::Provision do
           .to exist
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "fails closed without substituting host credentials when managed renewal fails" do
         managed_credential.update!(expires_at: 1.minute.ago)
         allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
@@ -2479,7 +2521,7 @@ RSpec.describe Containers::Provision do
           .to raise_error(Containers::Provision::ProvisionError, "Managed Claude renewal is temporarily unavailable")
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "reports reconnection instead of a temporary outage for a rejected refresh grant" do
         managed_credential.update!(expires_at: 1.minute.ago)
         failure = Runners::RefreshClaudeCredential::Error.new("refresh_token_revoked",
@@ -2490,7 +2532,7 @@ RSpec.describe Containers::Provision do
         expect(managed_credential.reload).not_to be_revoked
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "harvests a native CLI rotation before releasing its execution lease" do
         service.provision
         rotated = JSON.parse(managed_credential.token)
@@ -2506,7 +2548,7 @@ RSpec.describe Containers::Provision do
         expect(ClaudeCredentials::Secret.parse(managed_credential.reload.token).refresh_token).to eq("runtime-refresh")
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "does not execute Claude when the native credential lease is busy" do
         service.provision
         allow(service).to receive(:subscription_auth_lock_timeout).and_return(0)
@@ -3373,7 +3415,7 @@ RSpec.describe Containers::Provision do
 
     # @spec CONTAINER-RUNTIME-061
     it "rejects a failed restricted remote firewall in the legacy provisioning path" do
-      remote_backend = instance_double(Containers::Backends::Base, remote?: true)
+      remote_backend = instance_double(Containers::Backends::Base, remote?: true, identifier: "remote")
       service.instance_variable_set(:@container, mock_container)
       allow(agent_run).to receive(:log!)
       allow(service).to receive_messages(backend: remote_backend, firewall_service_destinations: [],
@@ -5108,7 +5150,7 @@ RSpec.describe Containers::Provision do
 
     # @spec CONTAINER-RUNTIME-054
     it "keeps the original failure and invalidates when the rollback exec raises a connection error" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       allow(backend).to receive(:exec_in_container).and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
       preparation_service = described_class.new(agent_run: agent_run, worktree_path: worktree_path, backend: backend)
       preparation_service.instance_variable_set(:@container, mock_container)
@@ -6222,7 +6264,7 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#keep_warm_claude_credentials!" do
-    # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
     let(:credential_directory) { Dir.mktmpdir("claude-maintenance") }
     let(:maintenance_service) { described_class.new(credential_maintenance: true) }
     let(:maintenance_logs) { [] }
@@ -6722,7 +6764,7 @@ RSpec.describe Containers::Provision do
         create(:runner_credential, account: project.account, created_by: project.created_by,
           runner_key: "claude", auth_kind: "oauth_token",
           token: file_fixture("claude_credentials_valid.json").read)
-        backend = instance_double(Containers::Backends::Base)
+        backend = instance_double(Containers::Backends::Base, identifier: "local")
         allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
         provisioner = described_class.new(agent_run: agent_run, backend: backend)
 
@@ -6911,7 +6953,7 @@ RSpec.describe Containers::Provision do
         allow(ENV).to receive(:[]).with("PAID_PROXY_EXTERNAL_URL").and_return("http://paid.example:3000")
       end
 
-      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      # @spec SUBSCRIPTION-RUNNER-AUTH-021
       it "keeps expired refreshable managed Claude eligible despite a host-forwarded copy" do
         credential = project.account.runner_credentials.for_runner("claude").first!
         credential.update!(expires_at: 1.minute.ago)

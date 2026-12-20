@@ -178,7 +178,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
   end
 
-  describe "managed Claude rotation" do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  describe "managed Claude rotation" do # @spec SUBSCRIPTION-RUNNER-AUTH-021
     let(:native) do
       JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
         "expiresAt" => 1.minute.ago.iso8601 })
@@ -366,7 +366,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(outcome).to eq(:not_needed)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     it "classifies a shared lease acquisition failure as refresh_failed" do
       credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_expired.json").read,
         expires_at: 1.minute.ago)
@@ -376,7 +376,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
         .to eq(:refresh_failed)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     it "classifies a shared lease release failure as refresh_failed" do
       credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_expired.json").read,
         expires_at: 1.minute.ago)
@@ -391,7 +391,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
         .to eq(:refresh_failed)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     it "classifies deletion during refresh as refresh_failed" do
       credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_expired.json").read,
         expires_at: 1.minute.ago)

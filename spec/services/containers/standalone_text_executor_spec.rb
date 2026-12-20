@@ -104,7 +104,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
   end
 
-  context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-021
     let(:runner) { user.runners.find_by!(runner_key: "claude") }
     let(:native) do
       JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",

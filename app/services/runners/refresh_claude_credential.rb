@@ -6,7 +6,7 @@ require "timeout"
 
 module Runners
   # Isolates the harness's process-global Claude store from Rails requests.
-  # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  # @spec SUBSCRIPTION-RUNNER-AUTH-021
   class RefreshClaudeCredential
     TIMEOUT_SECONDS = 45
     MAX_NATIVE_BYTES = 1024 * 1024
@@ -109,8 +109,7 @@ module Runners
     def persist(native, original:, generation:, account_id:)
       credential.class.transaction(requires_new: true) do
         connection = credential.class.connection
-        lock_timeout = connection.select_value("SHOW lock_timeout")
-        statement_timeout = connection.select_value("SHOW statement_timeout")
+        # SET LOCAL is scoped to this transaction and reverts on commit/rollback.
         connection.execute("SET LOCAL lock_timeout = '5s'")
         connection.execute("SET LOCAL statement_timeout = '5s'")
         raise Error, "superseded" unless credential.persisted?
@@ -125,8 +124,6 @@ module Runners
             metadata: ManagedCredentialLifecycle.metadata_with_stable_origin(credential).merge("source" => "server_refresh",
               "storage_format" => "claude_credentials_json", "access_token_expires_at" => parsed.expires_at.iso8601))
         end
-        connection.execute("SET LOCAL lock_timeout = #{connection.quote(lock_timeout)}")
-        connection.execute("SET LOCAL statement_timeout = #{connection.quote(statement_timeout)}")
       end
     end
 

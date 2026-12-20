@@ -9,7 +9,7 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
     it "returns a Claude provider adapter" do
       expect(claude_provider).not_to be_nil
       expect(claude_provider.remote_safe?).to be(true)
-      expect(claude_provider.rotation_risk).to eq("server_refresh_only")
+      expect(claude_provider.rotation_risk).to eq("container_may_rotate")
     end
 
     it "returns a Codex provider adapter that is not yet remote-safe (#2962)" do
