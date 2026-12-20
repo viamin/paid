@@ -117,6 +117,20 @@
 
 ## Follow-up loop breaker
 
+- [x] **FOCUSED-RUN-012** — When an existing implementation PR completes after
+  a repair and its current named-base/head comparison has zero files, Paid SHALL
+  re-read the named refs and refuse reconciliation if comparison evidence is
+  unavailable or either ref moved. With no competing active owner, Paid SHALL
+  record `already_represented` only when the current agent-harness
+  source-closure assessment authorizes source acceptance; otherwise it SHALL
+  record `withdrawn`, preserving the original source issue and existing PR for
+  actionable repair. An empty comparison SHALL NOT itself claim source delivery,
+  close the source issue, weaken normal gates, or create replacement work.
+  *Code:* `PullRequests::EmptyRepairReconciliation`,
+  `Activities::CompleteExistingPrRunActivity`.
+  *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,
+  `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
+
 - [x] **FOCUSED-RUN-006** — When PR scan lifecycle signals show a
   create-pr follow-up loop is stuck with no meaningful progress, the
   auto-continue strategy SHALL escalate instead of queueing another

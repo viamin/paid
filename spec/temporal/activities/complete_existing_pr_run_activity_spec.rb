@@ -81,6 +81,26 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
       expect(agent_run.pull_request_number).to eq(42)
     end
 
+    it "records a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-012
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, 42, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
+        .and_return(instance_double(Sawyer::Resource, files: []))
+      allow(PartialCloseouts::Assessment).to receive(:call).with(source)
+        .and_return(instance_double(PartialCloseouts::Assessment, assessment: {}))
+      allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "track")
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(agent_run.reload.reconciliation.fetch("empty_repair_reconciliation")).to include(
+        "outcome" => "withdrawn", "base_sha" => "a" * 40, "head_sha" => "b" * 40
+      )
+      expect(source.reload.paid_state).not_to eq("completed")
+    end
+
     it "does not add an update comment by default" do
       agent_run.log!("stdout", "Fixed the login validation bug by updating the form handler.")
 

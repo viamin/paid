@@ -109,6 +109,7 @@ module Activities
         record_draft_review_round_if_needed(agent_run)
         capture_session_summary_if_needed(agent_run)
         refresh_pull_request_body(client, project, pr, agent_run)
+        record_empty_repair_reconciliation(agent_run, client)
         publish_tdd_test_revision(agent_run, pr.number)
         post_update_comment(client, project, pr.number, agent_run)
 
@@ -290,6 +291,23 @@ module Activities
         error_class: e.class.name,
         error: e.message
       )
+    end
+
+    # @spec FOCUSED-RUN-012 PARTIAL-CLOSEOUT-029
+    def record_empty_repair_reconciliation(agent_run, client)
+      outcome = PullRequests::EmptyRepairReconciliation.call(
+        pull_request: agent_run.issue, agent_run:, client:
+      )
+      return if outcome.outcome == :not_applicable
+
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "empty_repair_reconciliation" => {
+          "outcome" => outcome.outcome.to_s,
+          "base_sha" => outcome.base_sha,
+          "head_sha" => outcome.head_sha,
+          "recorded_at" => Time.current.iso8601
+        }.compact
+      ))
     end
 
     # @spec TDD-PR-007
