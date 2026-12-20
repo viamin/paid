@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "timeout"
 
 RSpec.describe PullRequests::EmptyRepairReconciliation do
+  self.use_transactional_tests = false
+
   let(:project) { create(:project) }
   let(:source_issue) { create(:issue, project:) }
   let(:pull_request) { create(:issue, :pull_request, project:, parent_issue: source_issue, github_state: "open", github_number: 42) }
@@ -20,6 +23,10 @@ RSpec.describe PullRequests::EmptyRepairReconciliation do
     allow(PartialCloseouts::Assessment).to receive(:call).with(source_issue)
       .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
     allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "track")
+  end
+
+  after do
+    project.account.destroy!
   end
 
   it "records a withdrawn outcome for an introduced-then-reverted repair without claiming source delivery" do # @spec FOCUSED-RUN-008
@@ -63,6 +70,26 @@ RSpec.describe PullRequests::EmptyRepairReconciliation do
     expect(agent_run.reload.reconciliation.dig("empty_repair_reconciliation", "outcome")).to eq("active_owner")
   end
 
+  it "waits for concurrent owner admission before recording the reconciliation" do # @spec FOCUSED-RUN-008
+    agent_run
+    owner_locked = Queue.new
+    release_owner = Queue.new
+    reconciliation_backend = Queue.new
+    owner = start_owner_admission(owner_locked, release_owner)
+    Timeout.timeout(5) { owner_locked.pop }
+
+    reconciliation = start_reconciliation(reconciliation_backend)
+    wait_for_project_lock(Timeout.timeout(5) { reconciliation_backend.pop })
+    release_owner << true
+
+    expect(thread_value(reconciliation)).to have_attributes(outcome: :active_owner, base_sha: base, head_sha: head)
+    expect(agent_run.reload.reconciliation.dig("empty_repair_reconciliation", "outcome")).to eq("active_owner")
+  ensure
+    release_owner&.push(true) if owner&.alive?
+    owner&.join
+    reconciliation&.join
+  end
+
   it "does not record available non-empty comparison evidence as unavailable" do # @spec FOCUSED-RUN-008
     allow(client).to receive(:detailed_pull_request_files).and_return([ { filename: "app/models/issue.rb" } ])
 
@@ -76,5 +103,53 @@ RSpec.describe PullRequests::EmptyRepairReconciliation do
 
     expect(second).to eq(first)
     expect(PartialCloseouts::SourceClosureDisposition).to have_received(:call).twice
+  end
+
+  def start_owner_admission(locked, release)
+    Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        TenantContext.with_system_access do
+          Project.transaction do
+            Project.find(project.id).lock!
+            locked << true
+            create(:agent_run, :running, project:, issue: pull_request, source_pull_request_number: 42)
+            release.pop
+          end
+        end
+      end
+    end
+  end
+
+  def start_reconciliation(backend)
+    Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do |connection|
+        backend << connection.select_value("SELECT pg_backend_pid()")
+        TenantContext.with_system_access do
+          described_class.record!(pull_request:, agent_run:, client:)
+        end
+      end
+    end
+  end
+
+  def wait_for_project_lock(backend_pid)
+    Timeout.timeout(5) do
+      loop do
+        waiting = ActiveRecord::Base.connection.select_value(<<~SQL.squish)
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE pid = #{Integer(backend_pid)} AND wait_event_type = 'Lock'
+          )
+        SQL
+        break if ActiveModel::Type::Boolean.new.cast(waiting)
+
+        Thread.pass
+      end
+    end
+  end
+
+  def thread_value(thread)
+    raise "Reconciliation timed out" unless thread.join(5)
+
+    thread.value
   end
 end

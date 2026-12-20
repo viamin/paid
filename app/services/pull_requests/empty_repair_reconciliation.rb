@@ -48,10 +48,11 @@ module PullRequests
       outcome = call
       return outcome unless recordable?(outcome)
 
-      outcome = result(:active_owner, outcome_refs(outcome)) if reconciliation_outcome?(outcome) && active_owner?
-
-      agent_run.update!(reconciliation: agent_run.reconciliation.merge("empty_repair_reconciliation" => reconciliation(outcome)))
-      outcome
+      project.with_lock do
+        outcome = result(:active_owner, outcome_refs(outcome)) if reconciliation_outcome?(outcome) && active_owner?
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge("empty_repair_reconciliation" => reconciliation(outcome)))
+        outcome
+      end
     end
 
     private
@@ -66,8 +67,10 @@ module PullRequests
     end
 
     def active_owner?
-      project.agent_runs.where(source_pull_request_number: pull_request.github_number)
-        .where(status: AgentRun::UNFINISHED_STATUSES).where.not(id: agent_run.id).exists?
+      AgentRun.uncached do
+        project.agent_runs.where(source_pull_request_number: pull_request.github_number)
+          .where(status: AgentRun::UNFINISHED_STATUSES).where.not(id: agent_run.id).exists?
+      end
     end
 
     def refs = client.pull_request_ref_oids(project.full_name, pull_request.github_number, named_base: true)
