@@ -1147,7 +1147,9 @@ RSpec.describe "Inbox" do
 
     # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-CONFIG-004
     it "explains exhausted audit allowance without offering an unusable audit request to members" do
-      render_exhausted_audit_pane
+      member_user = create(:user, :member, account: account)
+      expect(ProjectPolicy.new(member_user, project)).not_to be_update
+      render_exhausted_audit_pane(actor: member_user)
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("3 of 3 attempts", "retry exhausted")
