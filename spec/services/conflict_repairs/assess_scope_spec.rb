@@ -237,10 +237,11 @@ RSpec.describe ConflictRepairs::AssessScope do
                 repair_authored_paths: [ "app/models/provider.rb" ] }.to_json)
     allow(Llm::Request).to receive(:call).and_return(response)
 
-    result = described_class.call(agent_run:, base_comparison:, result_comparison:, timeout: 12)
+    result = described_class.call(agent_run:, base_comparison:, result_comparison:, timeout: 12,
+      deadline: 112.0, cleanup_deadline: 120.0)
 
     expect(Llm::Request).to have_received(:call)
-      .with(prompt: kind_of(String), agent_run: agent_run, timeout: 12)
+      .with(prompt: kind_of(String), agent_run: agent_run, timeout: 12, deadline: 112.0, cleanup_deadline: 120.0)
     expect(result).to have_attributes(status: "approved")
   end
 

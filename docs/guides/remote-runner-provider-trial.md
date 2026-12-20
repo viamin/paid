@@ -1,7 +1,9 @@
 # Remote runner provider trial
 
-Status: setup partially accepted on Hetzner; the 30-day comparison has **not
-started**. Paid still runs in a development container on a Mac. There is no
+Status: Hetzner and DigitalOcean have completed real API agent runs. DigitalOcean
+setup and its first contentful review were accepted on December 17; see the
+[DigitalOcean acceptance record](../experiments/digitalocean-pilot-acceptance-2026-12-17.md).
+The 30-day cost comparison has **not started**. Paid still runs in a development container on a Mac. There is no
 production control-plane deployment. See the [acceptance record](../experiments/remote-runner-trial-acceptance-2026-11-29.md)
 for evidence and remaining gates.
 
@@ -20,14 +22,15 @@ runs and invalidate the comparison.
 | Provider | Trial plan | Walkthrough quote, November 2026 |
 | --- | --- | --- |
 | Hetzner | CPX32, 4 vCPU, 8 GB RAM, 160 GB SSD, Helsinki | $35.49/month; confirm whether IPv4 is additional |
-| DigitalOcean | Basic Regular, 4 vCPU, 8 GiB RAM, 160 GB SSD | Earlier estimate $48/month; not yet verified at checkout |
+| DigitalOcean | Basic Regular, 4 vCPU, 8 GiB RAM, 160 GB SSD | $48/month confirmed at checkout December 17, 2026 |
 
 The smaller Hetzner CX23 offered 2 vCPU and 4 GB for $6.49/month; it was not
 selected because the agent and test services share memory. CX33 was unavailable.
 These are dated observations, not current offers. Record checkout currency,
 taxes, included transfer, IPv4, disk, backups, and hourly/monthly caps before
 creating either server. Use equivalent amd64 Ubuntu 24.04 hosts and record region
-and latency. DigitalOcean setup and billing remain untested.
+and latency. DigitalOcean setup is accepted; invoice reconciliation and a matched
+comparison window remain outstanding.
 
 ## 1. Establish the private network — Mac and provider consoles
 
@@ -335,8 +338,10 @@ fails the gate. Preserve pushed work and use normal bounded recovery rather than
 resetting counters or rerunning coding blindly.
 
 Next, complete the real runtime network-isolation checks and review the draft
-PR. Remote Codex refresh/rotation acceptance, DigitalOcean acceptance, merged-PR
-measurement, and the month-long comparison remain open.
+PR. Remote Codex refresh/rotation acceptance, merged-PR measurement, and the
+month-long comparison remain open, as do the DigitalOcean accounting gaps: its
+admission rate is unset and OpenCode usage telemetry is missing, with upstream
+follow-up in viamin/agent-harness#632.
 
 ### Native subscription login checks
 

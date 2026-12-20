@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from rolling_worker_handoff import Handoff, HandoffError, descriptor_locks, kernel_gate_quiescent
+from rolling_worker_handoff import Handoff, HandoffError, cohort_check, descriptor_locks, kernel_gate_quiescent
 
 
 def fixture_pool(directory, role):
@@ -90,6 +90,14 @@ class HandoffCases(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-006
+    def test_cohort_check_ignores_a_process_that_exits_during_proc_metadata_reading(self):
+        vanished = type('ProcessDirectory', (), {'name': '123'})()
+        with patch('rolling_worker_handoff.Path') as process_root, \
+                patch('worker_admission_cohort.process_record', side_effect=ProcessLookupError):
+            process_root.return_value.iterdir.return_value = [vanished]
+            cohort_check([])
 
     def make(self, factory=Handoff):
         return factory(self.root / 'state', self.old, self.new, compatible_workflows=True,

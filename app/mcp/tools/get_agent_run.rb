@@ -30,6 +30,7 @@ module Tools
         status: run.status,
         goal: run.goal,
         review_reconciliation: ReviewThreads::FollowupAssessment.summary_for(run),
+        existing_pr_outcome: ReviewThreads::FollowupAssessment.outcome_for(run),
         agent_type: run.agent_type,
         branch_name: run.branch_name,
         pull_request_url: run.pull_request_url,

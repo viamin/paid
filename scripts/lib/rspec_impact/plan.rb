@@ -3,7 +3,8 @@
 require_relative "baseline"
 require_relative "ruby_inputs"
 require_relative "execution"
-require_relative "document_inputs"
+require_relative "audited_inputs"
+require_relative "routing_inputs"
 
 module Paid
   module RspecImpact
@@ -12,7 +13,7 @@ module Paid
         @root, @client, @candidate, @context = root, client, RspecImpact.revision(candidate), context
       end
 
-      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038 TEST-SUITE-055 TEST-SUITE-057
+      # @spec TEST-SUITE-034 TEST-SUITE-035 TEST-SUITE-036 TEST-SUITE-038 TEST-SUITE-055 TEST-SUITE-057 TEST-SUITE-060 TEST-SUITE-061
       def call
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @scope = RspecImpact.inventory(@root, @candidate)
@@ -34,15 +35,17 @@ module Paid
           @baseline_sha = manifest.fetch("source_sha")
           evidence = baseline.validate_maps(manifest, paths).except(:source_sha)
           changed = RspecImpact.git(@root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", @baseline_sha, @candidate, "--").split("\0")
-          known_inputs = DocumentInputs.call(root: @root, revisions: [ @baseline_sha, @candidate ], paths: changed)
+          routing = RoutingInputs.paths(changed)
+          known_inputs = AuditedInputs.call(root: @root, revisions: [ @baseline_sha, @candidate ], paths: changed, policy: @policy) + routing
           require "crystalball/ci"
           prediction = Crystalball::CI::Prediction.call(repository: @root, baseline_sha: @baseline_sha,
             candidate_sha: @candidate, evidence: evidence.merge(map_paths: paths, max_age_seconds: @policy.age, known_inputs: known_inputs))
           @raw = prediction.transform_keys(&:to_s)
-          @raw["known_document_inputs"] = known_inputs
+          @raw["known_inputs"] = known_inputs - routing
+          @raw["routing_inputs"] = routing
           return fallback("conservative_input", @raw) if @policy.conservative?(prediction.fetch(:changed_paths), known_inputs: known_inputs)
           return fallback(prediction.fetch(:reasons).first || "prediction_unavailable", @raw) unless prediction.fetch(:status) == "selected"
-          ruby_reason = RubyInputs.fallback_reason(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths))
+          ruby_reason = RubyInputs.fallback_reason(root: @root, revisions: [ @baseline_sha, @candidate ], paths: prediction.fetch(:changed_paths) - routing)
           return fallback(ruby_reason, @raw) if ruby_reason
 
           if @policy.selective?
@@ -50,7 +53,8 @@ module Paid
             return fallback("candidate_context_mismatch", @raw) unless selective_context?
           end
 
-          @raw.merge("spec_files" => (prediction.fetch(:spec_files) + @policy.always_run(@scope)).uniq.sort,
+          routed = routing.empty? ? [] : RoutingInputs.consumers(root: @root, candidate: @candidate, map_paths: paths, scope: @scope)
+          @raw.merge("spec_files" => (prediction.fetch(:spec_files) + routed + @policy.always_run(@scope)).uniq.sort,
             "scope" => @scope, "manifest" => manifest, "raw_prediction" => @raw,
             "execution_scope" => @policy.selective? ? "selected" : "full")
         end
