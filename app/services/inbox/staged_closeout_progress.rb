@@ -69,7 +69,7 @@ module Inbox
         run = latest_run(mapping)
         record = records.find { |candidate| candidate["verification_run_id"] == run&.id }
         CloseoutVerifications::RetryPolicy.for(mapping:, run:, history: mapping_runs(mapping),
-          current_result: record&.fetch("current", false))
+          current_result: record || {})
       end
       if states.any? { |state| state.reason == "cleanup_required" }
         "Resolve the incomplete environment cleanup before another verification attempt."
@@ -94,7 +94,7 @@ module Inbox
       run = latest_run(mapping)
       record = records.find { |candidate| candidate["verification_run_id"] == run&.id }
       retry_state = CloseoutVerifications::RetryPolicy.for(mapping:, run:, history: mapping_runs(mapping),
-        current_result: record&.fetch("current", false))
+        current_result: record || {})
       { source: "closeout_verification", criterion: mapping.criterion_key.truncate(500),
         run_state: run&.status || "waiting", run_id: run&.id,
         revision: (run&.closeout_target_revision.presence || run&.base_commit_sha).to_s.truncate(250),

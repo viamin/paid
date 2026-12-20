@@ -74,6 +74,20 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     expect(described_class.for(mapping:, run: third, history: [ first, second, third ], current_result: false).reason).to eq("renewal_exhausted")
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-014 STAGED-CLOSEOUT-ADOPTION-020
+  it "evaluates supplied expired evidence without projecting the issue again" do
+    mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 1 })
+    run = passed_run(0, 61.seconds.ago)
+    evidence_record = { "current" => false, "evidence_truncated" => false,
+                        "stale_reasons" => [ "verification_expired" ] }
+
+    state = nil
+    expect(count_queries do
+      state = described_class.for(mapping:, run:, history: [ run ], current_result: evidence_record)
+    end).to eq(0)
+    expect(state.generation).to eq(1)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "charges a failed renewal to the failed-check allowance" do
     mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 2, "renewal_backoff_seconds" => 60 })

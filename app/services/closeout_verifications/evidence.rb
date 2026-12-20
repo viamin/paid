@@ -63,7 +63,11 @@ module CloseoutVerifications
 
       record = project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
         .find { |candidate| candidate["verification_run_id"] == agent_run.id }
-      return "renewal_evidence_unavailable" unless record
+      renewal_blocker_for_record(record)
+    end
+
+    def self.renewal_blocker_for_record(record)
+      return "renewal_evidence_unavailable" unless record.present?
       return "result_current" if record["current"]
       return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"]
       return if record["stale_reasons"] == [ "verification_expired" ]

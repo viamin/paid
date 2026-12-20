@@ -79,7 +79,7 @@ module CloseoutVerifications
       return state(nil, "result_current", attempts, maximum, renewals, mapping, failures) if current?(run, current_result)
       return state(nil, "completion_time_unavailable", attempts, maximum, renewals, mapping, failures) if run.completed_at.nil? || run.completed_at > Time.current
       return state(nil, "cleanup_required", attempts, maximum, renewals, mapping, failures) if cleanup_incomplete?(run, mapping:)
-      if successful?(run) && (blocker = Evidence.renewal_blocker_for(run))
+      if successful?(run) && (blocker = renewal_blocker_for(run, current_result:))
         return state(nil, blocker, attempts, maximum, renewals, mapping, failures)
       end
 
@@ -113,7 +113,10 @@ module CloseoutVerifications
     def self.renewal_backoff(mapping) = policy(mapping.retry_policy).fetch("renewal_backoff_seconds", BACKOFF.to_i).to_i.seconds
     def self.terminal?(run) = run.status.in?(%w[completed failed timeout])
     def self.successful?(run) = run.verification_result.dig("closeout_verification", "outcome").in?(%w[passed observed])
-    def self.current?(run, current_result) = run.status == "completed" && (current_result.nil? ? Evidence.current_for_run?(run) : current_result)
+    def self.current?(run, current_result)
+      projected = current_result.is_a?(Hash) ? current_result.fetch("current", false) : current_result
+      run.status == "completed" && (projected.nil? ? Evidence.current_for_run?(run) : projected)
+    end
     def self.cleanup_incomplete?(run, mapping:)
       receipt = run.verification_result.fetch("closeout_verification", {}).to_h
       completed = receipt.dig("technical_evidence", "cleanup", "completed")
@@ -145,6 +148,12 @@ module CloseoutVerifications
       return "failure_repair_required" if receipt.dig("technical_evidence", "setup_action").present? && !repair_ready
 
       nil
+    end
+
+    def self.renewal_blocker_for(run, current_result:)
+      return Evidence.renewal_blocker_for_record(current_result) if current_result.is_a?(Hash)
+
+      Evidence.renewal_blocker_for(run)
     end
 
     def self.state(generation, reason, attempts, maximum, renewals, mapping, failures, eligible_after = nil)

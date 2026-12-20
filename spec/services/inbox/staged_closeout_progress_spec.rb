@@ -119,6 +119,23 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     ensure
       travel_back
     end
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-014 STAGED-CLOSEOUT-ADOPTION-020
+    it "reuses the progress evidence projection when evaluating an expired result" do
+      run = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(run.id)
+      evidence_queries = []
+      subscriber = lambda do |event|
+        sql = event.payload[:sql]
+        evidence_queries << sql if sql.include?('"closeout_verification_generation"') && sql.include?('"verification_result"')
+      end
+
+      travel 61.seconds do
+        ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { verification }
+      end
+
+      expect(evidence_queries.size).to eq(1)
+    end
   end
 
   it "does not mistake an old queued target for the latest completed verification" do
