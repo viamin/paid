@@ -38,7 +38,7 @@ module PullRequests
       result(disposition == PartialCloseouts::SourceClosureDisposition::CLOSE ? :already_represented : :withdrawn, before)
     rescue GithubClient::ComparisonMovedError
       result(:comparison_moved, before)
-    rescue GithubClient::IncompleteComparisonError, GithubClient::Error, Faraday::Error
+    rescue GithubClient::Error, Faraday::Error
       result(:comparison_unavailable, before)
     end
 

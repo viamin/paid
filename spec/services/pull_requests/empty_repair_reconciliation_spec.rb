@@ -17,7 +17,8 @@ RSpec.describe PullRequests::EmptyRepairReconciliation do
       .and_return({ base:, head: })
     allow(client).to receive(:detailed_pull_request_files)
       .with(project.full_name, 42, base_sha: base, head_sha: head).and_return(files)
-    allow(PartialCloseouts::Assessment).to receive(:call).with(source_issue).and_return(instance_double(PartialCloseouts::Assessment, assessment: {}))
+    allow(PartialCloseouts::Assessment).to receive(:call).with(source_issue)
+      .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
     allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "track")
   end
 
