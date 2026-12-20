@@ -1125,7 +1125,7 @@ RSpec.describe "Inbox" do
     end
 
     def render_exhausted_audit_pane(actor: user, last_attempt_queued: false)
-      project.update!(acceptance_audit_max_attempts: 3)
+      project.update!(acceptance_audit_max_attempts: 3, created_by: actor)
       exhausted_issue = create(:issue, project: project, github_number: 516, paid_state: "in_progress")
       create(:issue, :pull_request, project: project, github_number: 517, github_state: "closed",
         pr_review_phase: "merged", parent_issue: exhausted_issue, created_at: 2.days.ago)
@@ -1170,9 +1170,8 @@ RSpec.describe "Inbox" do
     it "does not request human limit changes while the last allocated audit is still queued" do
       exhausted_issue = render_exhausted_audit_pane(last_attempt_queued: true)
 
-      expect(response).to have_http_status(:ok)
-      expect(response.body).not_to include("Review audit attempt limit", "A project administrator can review the audit attempt limit")
-      expect(response.body).not_to include("Run acceptance audit")
+      expect(response).to have_http_status(:see_other)
+      expect(Inbox::Queue.find_entry(user: user, entry_id: entry_id(Inbox::Queue::PARTIAL_CLOSEOUT_KIND, exhausted_issue))).to be_nil
       expect(exhausted_issue.agent_runs.where(status: "queued").count).to eq(1)
     end
 
