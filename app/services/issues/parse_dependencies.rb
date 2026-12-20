@@ -149,6 +149,8 @@ module Issues
 
     private
 
+    attr_reader :declared_local_references, :declared_cross_references
+
     # Errors are a technical gate, independent of labels and human holds.
     # A stale parser may not change the status of a newer source revision.
     def record_declaration_error(message) # @spec DEPENDENCY-DECLARATIONS-014
@@ -167,7 +169,7 @@ module Issues
       local_deps, cross_deps, provenance = resolve_dependencies
 
       current_deps = issue.issue_dependencies.includes(depends_on_issue: :project).to_a
-      if !@legacy && !@bounded_body_present && current_deps.any?
+      if !@legacy && !@bounded_body_present && current_deps.any? && current_deps.any? { |dependency| undeclared_prerequisite?(dependency) }
         raise DependencyBlock::Invalid, "Backfill a bounded dependency section before replacing existing prerequisites"
       end
       current_local_by_id = current_deps.select(&:local?).index_by(&:depends_on_issue_id)
@@ -191,6 +193,33 @@ module Issues
       changed = before != dependency_signature(issue.issue_dependencies.reload)
       reconcile_dependency_cycles if changed && reconcile
       changed
+    end
+
+    # A bounded comment block is a declaration surface, so an effective bounded
+    # comment declaration already covers the prerequisites it names. Only a
+    # prerequisite that no bounded declaration names still needs a body
+    # backfill before synchronization may replace it.
+    def undeclared_prerequisite?(dependency)
+      return !declared_cross_references.include?(external_reference(dependency)) if dependency.external?
+
+      target = dependency.depends_on_issue
+      return true if target.nil?
+
+      !declared_target?(target)
+    end
+
+    # A local reference names a target in the source issue repository; a
+    # qualified reference names a target in the named repository.
+    def declared_target?(target)
+      repository = issue_repository_key(target.project)
+      return true if declared_cross_references.include?([ *repository, target.github_number ])
+      return true if declared_local_references.include?(target.github_number) && repository == issue_repository_key(issue.project)
+
+      false
+    end
+
+    def external_reference(dependency)
+      [ dependency.depends_on_owner.downcase, dependency.depends_on_repo.downcase, dependency.depends_on_number ]
     end
 
     # Reconciliation reads the same persisted effective graph as admission.
@@ -230,6 +259,8 @@ module Issues
       cross_deps = {}
       @requirements = { local: {}, cross: {} }
       provenance = { local: {}, cross: {} }
+      @declared_local_references = Set.new
+      @declared_cross_references = Set.new
       surfaces = [ [ body, "issue_body", issue_url ] ] + comments.map do |comment|
         [ comment_body(comment), "issue_comment", comment_url(comment) ]
       end
@@ -244,6 +275,7 @@ module Issues
           @requirements.each_value(&:clear)
           provenance.each_value(&:clear)
         end
+        block.entries.each { |entry| declare_reference(entry) }
         additions, removals = block.entries.partition { |entry| !entry.remove }
         additions.each do |entry|
           kind = entry.reference.is_a?(Array) ? :cross : :local
@@ -265,6 +297,16 @@ module Issues
         end
       end
       [ local_deps, cross_deps, provenance ]
+    end
+
+    # Every reference named by a bounded block is an explicit declaration,
+    # including removals: the author acknowledged that prerequisite.
+    def declare_reference(entry)
+      if entry.reference.is_a?(Array)
+        declared_cross_references << entry.reference
+      else
+        declared_local_references << entry.reference
+      end
     end
 
     def resolve_legacy_dependencies

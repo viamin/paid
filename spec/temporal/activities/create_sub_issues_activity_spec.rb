@@ -41,6 +41,16 @@ RSpec.describe Activities::CreateSubIssuesActivity do
     end
   end
 
+  def capture_created_bodies!
+    bodies = []
+    allow(github_client).to receive(:create_issue) do |_full_name, payload|
+      number = 101 + bodies.size
+      bodies << payload[:body]
+      gh_issue_response(number:, id: 200_000 + number, title: payload[:title], body: payload[:body])
+    end
+    bodies
+  end
+
   before do
     allow(GithubClient).to receive(:new).and_return(github_client)
     allow(github_client).to receive(:create_issue).and_return(
@@ -235,6 +245,25 @@ RSpec.describe Activities::CreateSubIssuesActivity do
       )
 
       expect(result[:created_issues].map { |issue| issue[:index] }).to eq([ 0, 1 ])
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-016
+    it "publishes the requested dependency milestone for orchestration-owned sub-issues" do
+      orchestration_tasks = [
+        { title: "Task A", body: "First task", dependencies: [] },
+        { title: "Task B", body: "Second task", dependencies: [ 0 ], dependency_milestones: { "0" => "implementation" } }
+      ]
+      bodies = capture_created_bodies!
+
+      activity.execute(
+        project_id: project.id,
+        parent_issue_id: parent_issue.id,
+        creation_mode: described_class::ORCHESTRATION_MODE,
+        sub_tasks: orchestration_tasks
+      )
+
+      expect(bodies.last).to include("Implementation of #101")
+      expect(bodies.last).not_to include("Acceptance of #101")
     end
 
     context "with empty sub_tasks" do

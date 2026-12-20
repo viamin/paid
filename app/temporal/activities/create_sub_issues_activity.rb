@@ -164,10 +164,8 @@ module Activities
         resolved ||= ProjectConventions::IssueDependencies.convention_value(project)
         dependency_lines = Array(task[:dependencies]).filter_map do |dependency_index|
           dependency_number = index_to_github_number[dependency_index]
-          ProjectConventions::IssueDependencies.depends_on_line(
-            project:,
-            github_number: dependency_number,
-            resolved:
+          ProjectConventions::IssueDependencies.task_dependency_line(
+            project:, task:, index: dependency_index, github_number: dependency_number, resolved:
           ) if dependency_number
         end
 

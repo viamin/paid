@@ -34,6 +34,41 @@ RSpec.describe Issues::ParseDependencies do
   end
 
   # @spec DEPENDENCY-DECLARATIONS-014
+  it "synchronizes a bounded trusted comment declaration repeatedly without a body block" do
+    issue.update!(body: "Ordinary context without an authoritative declaration")
+    comment = bounded("Acceptance of ##{target.github_number}")
+
+    described_class.call(issue:, comments: [ comment ])
+
+    expect { described_class.call(issue:, comments: [ comment ]) }.not_to raise_error
+    expect(issue.reload.issue_dependencies.sole.depends_on_issue).to eq(target)
+    expect(issue.dependency_declaration_error).to be_nil
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "still requires a body backfill for prerequisites no bounded declaration names" do
+    described_class.call(issue:)
+    undeclared = create(:issue, project:)
+    issue.issue_dependencies.create!(depends_on_issue: undeclared)
+    issue.update!(body: "Ordinary context without an authoritative declaration")
+
+    expect {
+      described_class.call(issue:, comments: [ bounded("Acceptance of ##{target.github_number}") ])
+    }.to raise_error(Issues::DependencyBlock::Invalid, /Backfill/)
+    expect(issue.reload.issue_dependencies.pluck(:depends_on_issue_id)).to contain_exactly(target.id, undeclared.id)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "applies a bounded trusted comment removal without a body backfill" do
+    described_class.call(issue:)
+    issue.update!(body: "Ordinary context without an authoritative declaration")
+
+    described_class.call(issue:, comments: [ bounded("Remove dependency ##{target.github_number}") ])
+
+    expect(issue.reload.issue_dependencies).to be_empty
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014
   it "does not apply a valid prefix from a malformed block" do
     described_class.call(issue:)
     before = issue.issue_dependencies.pluck(:id, :depends_on_issue_id)

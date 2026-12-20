@@ -32,9 +32,12 @@ acceptance semantics. `Blocks`, discovery history, ordinary prose and unknown
 wording are not declarations and are rejected inside an authoritative block.
 
 A missing block declares nothing new. Synchronization refuses to discard
-persisted prerequisites from an item whose body has not been backfilled; it
-reports the missing migration rather than falling back to prose parsing.
-Malformed, nested, duplicate or unmatched bounds fail before any edge mutation.
+persisted prerequisites that no bounded declaration names when the item's body
+has not been backfilled; it reports the missing migration rather than falling
+back to prose parsing. A bounded trusted-comment block is a declaration
+surface, so it covers the prerequisites it names and repeated synchronization
+of that declaration stays authoritative without a body backfill. Malformed,
+nested, duplicate or unmatched bounds fail before any edge mutation.
 A parse error is retained as an issue technical gate, excluding the issue from
 readiness, automatic selection and dequeue until a complete successful parse
 clears it. It is visible on the issue row, uses no human-intervention label,
@@ -78,8 +81,10 @@ qualified bindings are not rewritten into local same-number dependencies.
 Multi-issue plans carry optional `dependency_milestones` keyed by declared task
 index through parsing and publication. Invalid milestones or undeclared indices
 are rejected; an absent mapping retains conservative acceptance and its existing
-plan identity. Retrying a plan with different milestone choices changes its
-fingerprint instead of reusing the previous publication receipt.
+plan identity. Orchestration sub-issue publication renders the same requested
+milestone instead of defaulting to acceptance. Retrying a plan with different
+milestone choices changes its fingerprint instead of reusing the previous
+publication receipt.
 Authoritative parsing resolves those declarations through the same issue-target
 repository identity. If multiple Paid projects read the same repository, the
 qualified declaration keeps an existing tracked edge bound to its project
