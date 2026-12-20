@@ -2,6 +2,21 @@
 
 > Testable claims for safe automatic development-checkout updates.
 
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-023** — When the devcontainer starts,
+  editor cleanup SHALL remove only versioned extension downloads and server
+  installations older than seven days, retaining the two highest numeric versions
+  per extension/platform, two newest servers per architecture, installed versions,
+  server links and live process references, including executable and open files.
+  When a same-UID process has unreadable memory mappings or file descriptors,
+  it SHALL skip deletion.
+  It SHALL preserve unknown entries, symlinks and user data, refuse redirected
+  cleanup roots, serialize execution and default to preview without `--apply`.
+  Startup SHALL bound cleanup to 15 seconds plus two seconds termination grace
+  and continue after a visible failure. Operator age overrides SHALL preserve
+  the same version and active-use protections.
+  *Code:* `.devcontainer/prune-editor-cache.py`, `.devcontainer/devcontainer.json`.
+  *Tests:* `.devcontainer/test-prune-editor-cache.py`, `spec/config/devcontainer_file_spec.rb`.
+
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
   accepted-executor transition, Paid SHALL bind a separate clean worktree in
   the same repository, its exact accepted revision, fresh successful main-push
@@ -157,7 +172,11 @@
   Temporal worker cohort, the standalone updater SHALL resolve the actual
   supervisor descendants' PID/start-time, workspace and launch mode, reject
   uncovered or changing workers, and obtain complete two-stage public-SDK
-  quiescence for both roles within the existing drain budget. It SHALL retain
+  quiescence for both roles within the configured finite drain budget. Normal
+  drains SHALL default to 45 minutes and accept at most one hour; invalid
+  budgets SHALL fail before discovery or admission requests. Timeout SHALL
+  preserve active work and release only the controller's unacknowledged
+  requests. Stop/start and retirement bounds SHALL remain separate. It SHALL retain
   the controller's exclusive locks through stop, setup and target boot
   verification, bind an effective mode before readiness publication, coalesce
   both-mode roles through the canonical
@@ -286,7 +305,8 @@
   requested, Paid SHALL commit the effective source only in a private local
   branch/worktree using normal hooks, preserving primary HEAD, index and edits.
   Unsafe paths, unresolved conflicts, excessive inputs, hook failures or source
-  races SHALL defer before admission. Recovery SHALL retain the exact commit.
+  races SHALL defer before admission. Failed unadmitted captures SHALL remove
+  their private worktree and branch; recovery SHALL retain admitted commits.
   Untracked `.devcontainer` and `db/` source SHALL retain the same path, secret, byte and
   symlink checks as other source directories. The primary-only
   `in_progress_sessions.md` note SHALL remain outside the captured source while
@@ -389,3 +409,39 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   NOT block reviewer execution or development-update completion, imply verified
   review readiness, or re-enable a disabled automatic prepared-image flag.
   *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-024** — When the repository-local
+  `paid.autoLocalSnapshots` setting is true, automatic development updates on
+  main SHALL use the existing snapshot controller, preserving upstream
+  integration requirements, executor pins, compatibility checks, pending-target
+  ownership, safe admission, retirement, readiness and primary source. Missing
+  or false settings SHALL NOT authorize automatic local capture; explicit
+  snapshot and recovery operations SHALL remain available. Non-development
+  environments SHALL NOT automatically adopt local snapshots. An active target
+  with incomplete GoodJob adoption SHALL finish that adoption before a new
+  capture; a different pinned revision SHALL remain deferred rather than claim
+  success for the existing target.
+  *Code:* `bin/lib/dev_worker_generations.py`, `bin/lib/dev_local_updates.py`.
+  *Tests:* `spec/support/dev_worker_generations_cases.py`,
+  `spec/support/dev_local_updates_cases.py`.
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-025** — While automatic local adoption is
+  enabled in development on main, one workspace watcher SHALL coalesce source
+  changes for ten seconds before invoking the existing snapshot updater. It
+  SHALL preserve edits arriving during a handoff, suppress successful unchanged
+  inputs across restarts, retry deferred inputs no more than every five minutes,
+  and resume pending updates no more than every thirty seconds. Disabling or
+  stopping the watcher SHALL NOT cancel an admitted update. Operational status
+  SHALL distinguish disabled, waiting, adopting, pending, deferred and verified;
+  malformed input and unsupported maintenance SHALL remain visible and deferred.
+  Verified status and unchanged-input suppression SHALL bind to the active
+  controller journal's full-workspace snapshot signature and revision, never
+  an attempted signature or updater exit alone. A rollback, missing evidence
+  or partial pinned snapshot SHALL invalidate cached full-workspace adoption.
+  Status SHALL expose watcher liveness, and disabling SHALL remain available
+  when observation metadata is malformed.
+  *Code:* `bin/dev-local-updates`, `bin/lib/dev_local_updates.py`, `Procfile.dev`.
+  *Tests:* `spec/support/dev_local_updates_cases.py`,
+  `spec/lib/paid/dev_local_updates_spec.rb`.
+
+Tracking: [#6353](https://github.com/viamin/paid/issues/6353).

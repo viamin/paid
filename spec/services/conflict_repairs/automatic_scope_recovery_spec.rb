@@ -431,6 +431,20 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       job.perform_now
     end
 
+    it "caps an attempt at the end of the execution window" do # @spec AUTO-MERGE-015
+      expires_at = Time.iso8601(run.reload.external_metadata.fetch("automatic_scope_recovery").fetch("deadline_at"))
+      result = ConflictRepairs::ReassessScope::Result.new(:refused, nil, "test refusal")
+
+      travel_to(expires_at - 10.seconds) do
+        expect(ConflictRepairs::AutomaticScopeReassessment).to receive(:call) do |deadline:, **|
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          expect(remaining).to be_within(1).of(10)
+          result
+        end
+        execute
+      end
+    end
+
     context "with an admitted post-push timeout artifact" do
       before do
         run.reload

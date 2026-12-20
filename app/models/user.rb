@@ -33,6 +33,8 @@ class User < ApplicationRecord
   has_many :created_chat_sessions, class_name: "ChatSession", foreign_key: :created_by_id, dependent: :nullify, inverse_of: :created_by
   has_many :chat_investigations, foreign_key: :created_by_id, dependent: :restrict_with_exception, inverse_of: :created_by
   has_many :explicit_preferences, dependent: :destroy
+  has_many :outcome_feedback, foreign_key: :author_id, dependent: :restrict_with_exception
+  has_many :outcome_feedback_histories, foreign_key: :actor_id, dependent: :restrict_with_exception
   has_many :personal_access_tokens, dependent: :destroy
   has_many :api_usage_attempts, foreign_key: :actor_id, dependent: :nullify
   has_many :pr_templates, dependent: :destroy

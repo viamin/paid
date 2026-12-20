@@ -25,11 +25,11 @@
   <% end %>
 
   <div class="space-y-4 rounded-xl border border-gray-200 bg-white p-6">
-    <% if @packet.ready? %>
+    <% if @packet.ready? || @reference_collection_target %>
       <%= form_with url: project_facet_confidence_evaluations_path(@project, **@inbox_context), method: :post, class: "space-y-3" do |form| %>
         <%= form.hidden_field :issue_id, value: @issue.id %>
         <p class="text-sm text-gray-700">
-          Recommended: start the review when you can make every judgment. If you start it, only you can save and
+          Recommended: start the review when you can make every judgment. <% if @reference_collection_target %>This typed collection is owned by #<%= @reference_collection_target.github_number %>; its own admission checks still apply. <% end %>If you start it, only you can save and
           finalize the review; skipped cases still need a judgment before it can finish.
         </p>
         <%= form.submit "Start review",

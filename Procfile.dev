@@ -2,6 +2,7 @@ web: bin/dev-web
 jobs: bin/dev-good-job-worker
 js: yarn build --watch
 css: yarn build:css --watch
+local_updates: bin/dev-local-updates --watch
 preview_tunnel: bin/preview-tunnel-server
 worker_poll: TEMPORAL_WORKER_MODE=poll TEMPORAL_PROMETHEUS_BIND_ADDRESS=0.0.0.0:9464 bin/dev-temporal-worker --mode=poll
 worker_agent: TEMPORAL_WORKER_MODE=agent TEMPORAL_PROMETHEUS_BIND_ADDRESS=0.0.0.0:9465 bin/dev-temporal-worker --mode=agent

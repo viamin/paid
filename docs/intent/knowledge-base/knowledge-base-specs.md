@@ -46,6 +46,13 @@
   `spec/jobs/run_collectors_job_spec.rb`,
   `spec/jobs/run_collector_batch_job_spec.rb`.
 
+- [x] **KNOWLEDGE-018** — When isolated collector workspace setup fails, the
+  runner SHALL report both the failed setup action and the underlying Docker
+  error message, so operators can distinguish container infrastructure failures
+  from repository filesystem failures.
+  *Code:* `app/services/knowledge/containerized_runner.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+
 - [x] **KNOWLEDGE-015** — When import-time knowledge collection or collector
   execution encounters a transient PostgreSQL connection failure, it SHALL
   retry through its bounded job retry policy, retain the project's
@@ -538,6 +545,11 @@
   seeing a recency-ordered title list (#3797).
   *Code:* `app/services/knowledge/context_bundle/build.rb`.
   *Test:* `spec/services/knowledge/context_bundle/build_spec.rb`.
+
+- [x] **KNOWLEDGE-DASHBOARD-003** — When the account knowledge dashboard
+  calculates usage by artifact type, goal and lane, it SHALL reuse one grouped
+  usage aggregate while preserving account isolation and exact totals.
+  *Test:* `spec/services/knowledge/dashboard_stats_spec.rb`.
 
 - [x] **KNOWLEDGE-DASHBOARD-001** — When the Dashboard renders Knowledge
   Runner Health, it SHALL retain both Embedding and Decision Drafting sections

@@ -123,6 +123,7 @@ class SnapshotCases(unittest.TestCase):
         (self.root / 'app/code.rb').write_text('changed\n')
         with self.assertRaises(HandoffError):
             SourceSnapshot(self.root).capture(self.destination)
+        self.assert_pinned_snapshot_was_discarded()
 
     def test_source_race_is_detected_after_hooks(self):
         hook = self.root / '.git/hooks/pre-commit'
@@ -131,6 +132,7 @@ class SnapshotCases(unittest.TestCase):
         (self.root / 'app/new.rb').write_text('new\n')
         with self.assertRaisesRegex(HandoffError, 'changed'):
             SourceSnapshot(self.root).capture(self.destination)
+        self.assert_pinned_snapshot_was_discarded()
 
     def test_secret_looking_untracked_file_is_rejected(self):
         (self.root / 'app/private.key').write_text('secret\n')
@@ -235,6 +237,27 @@ class SnapshotCases(unittest.TestCase):
         self.assertTrue(report.exists())
         self.assertFalse((self.destination / report.relative_to(self.root)).exists())
         self.assertFalse((self.destination / 'WORKLOG.md').exists())
+
+    def test_failed_checkout_hook_cleans_its_unadmitted_worktree(self):
+        hook = self.root / '.git/hooks/post-checkout'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned), self.assertRaises(HandoffError):
+                snapshot = SourceSnapshot(self.root)
+                if pinned:
+                    snapshot.capture_commit(self.destination, self.git('rev-parse', 'HEAD'))
+                else:
+                    snapshot.capture(self.destination)
+            self.assert_pinned_snapshot_was_discarded()
+
+    def test_failed_creation_does_not_discard_a_preexisting_snapshot(self):
+        snapshot = SourceSnapshot(self.root)
+        result = snapshot.capture(self.destination)
+        with self.assertRaises(HandoffError):
+            snapshot.capture(self.destination)
+        self.assertEqual(self.git('rev-parse', 'HEAD', cwd=self.destination), result['revision'])
+        self.assertTrue(self.destination.exists())
 
 
 if __name__ == '__main__':

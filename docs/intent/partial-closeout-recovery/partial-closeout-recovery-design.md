@@ -50,6 +50,16 @@ same run queued with an inspectable reason; a bounded periodic sweep redelivers
 queued validations without creating a new attempt. Every claim rechecks human
 authorization and existing performance-pause policy. Execution remains pinned
 to the admitted host and fails closed if that host becomes incompatible.
+Capacity recovery preserves this same native identity. The ordinary active-run
+issue and PR indexes intentionally exclude `closeout_verification`; therefore
+stale recovery compares a native closeout sibling only by its reviewed mapping,
+criterion, source/target, recipe version and digest, and generation. A distinct
+criterion for the same issue or PR is not a successor. A same-identity active
+delivery remains a genuine duplicate and receives an actionable disposition;
+recovery does not invent dispatch, execution, cleanup, or result provenance.
+If the parked native row retains started, provisioning, dispatch, workflow, or
+resource ownership, recovery leaves it parked for reconciliation rather than
+clearing metadata or claiming that cleanup occurred.
 An authorized project operator may also queue a reviewed non-performance check
 for an explicit immutable revision and project issue, without an implementation
 run. This admission records project-revision provenance and the operator's
@@ -235,6 +245,13 @@ recoverable assessment failure, its separately-budgeted operator claim does not
 suppress the already-authorized automatic chain: the retry timestamp and queued
 automatic retry remain paired while automatic capacity is available.
 
+Failed isolated assessments retain a bounded diagnostic packet on the original
+run. The packet distinguishes setup, provider execution, and cleanup timing and
+includes only the executor's safe exit, signal, memory, OOM, and collection
+status fields. It never retains provider output, request payloads, or
+credentials. Older runs without this packet remain diagnostically unknown;
+their stop reason is not evidence of a provider, image, or harness cause.
+
 The confirmed `retry_source_closure` chat/MCP tool queues the same recovery job
 as run detail, under the same run policy and tenant scope. It requires an
 existing waiting run and never creates a replacement AgentRun. The authorized
@@ -255,6 +272,49 @@ An enqueue refusal records no accepted-request event. If the job was accepted
 but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
+
+### Recovery visibility
+
+The original run is the authoritative recovery subject. Its bounded recovery
+projection distinguishes a scheduled automatic retry, a lease-current claim,
+a blocked or exhausted record, a branch/head mismatch, a waiting legacy record
+with incomplete metadata, an authoritatively completed run lifecycle, and an
+inactive run that ended without completing recovery. An expired claim remains
+historical metadata and does not hide current operator admission. An absent
+retry timestamp is never completion evidence. The projection reports
+the preserved branch and revision, automatic and operator allowances, whether
+automation will retry, and only the next action currently permitted by the
+same authorization and admission boundaries. A queued operator request remains
+a request until the job has claimed it; it neither renews authority nor proves
+admission or completion.
+
+Unscheduled, unresolved source-closure records reuse the existing blocking
+notification and `action_required` Inbox lane, keyed to the original run. The
+notification retains the branch/revision and technical release condition,
+deduplicates repeated observation, updates when the stop changes, and resolves
+when a retry is scheduled, claimed, or the run lifecycle completes. This is a
+technical blocker, not a human-review hold: a human-only decision is created
+only when a separate owner decision or authority is genuinely required.
+The periodic partial-closeout projection reconciliation sweep also observes
+parked runs in batches so records that predate the notification callback gain
+the same Inbox blocker without requiring an unrelated row update.
+
+Before accepting an operator request into the queue, the same boundary exposes
+the current, non-mutating recovery admission disposition. It refuses a request
+when the original run is no longer waiting, a current claim owns the recovery,
+the operator's finite allowance is exhausted, or the current policy, trust,
+pause, or cost guard denies it. The disposition is evaluated without the cost
+guard's period rollover and threshold-alert housekeeping, so inspecting or
+requesting recovery never consumes the budget warning that the claim boundary
+still reports. This inspection neither consumes a claim nor proves that a later
+worker executed: the job repeats the locked admission check because policy and
+ownership may change after enqueue. A request accepted into GoodJob is
+therefore explicitly a queued request, not an admitted or started recovery. A
+refused request records its reason as the original run's stop reason, so the
+run and a repeated request against the unchanged blocker report the same
+actionable disposition without creating coding work or queuing another
+unadmittable recovery. A run that stopped waiting or whose claim owns the
+recovery keeps its own disposition.
 
 Closeout assessment uses the run's effective configured runner through
 `Llm::Request` and `agent_harness`, with its tier model resolved through
@@ -303,11 +363,13 @@ report-only and cannot authorize implementation, repair, or issue closure.
 
 The same diagnostic carries a bounded route trace for a raised request. It
 contains only the owned candidate identity, resolved provider/model when known,
-ordinal, allocated and elapsed time, phase, normalized outcome, and correlation
-identifiers. A skipped candidate did not execute. The selected terminal failure
-points to the actual producing entry; configured-primary routing remains
-separate context, never observed fallback provenance. Legacy rows may have no
-trace and remain readable.
+ordinal, allocated and elapsed time, phase, normalized outcome, correlation
+identifiers, the per-phase setup, provider, and cleanup durations, and the
+executor's safe exit, signal, memory, OOM, and diagnostic-status fields. A
+skipped candidate did not execute. The selected terminal failure points to the
+actual producing entry; configured-primary routing remains separate context,
+never observed fallback provenance. Legacy rows may have no trace and remain
+readable.
 
 Report-only audits, pre-publication source assessment, post-PR reconciliation,
 and legacy reconciliation persist the same bounded diagnostic projection.
@@ -1214,14 +1276,38 @@ source intent before the completion verdict, without using native successes or
 verdict states to choose its scope. A first or revised-intent verdict cannot establish
 its own inventory. Both requests share the existing bounded assessment timeout.
 An empty inventory or source intent beyond the existing evidence bound cannot
-authorize closure. Deterministic code requires every previously current identity
-to be present exactly once when evidence refreshes without an intent change. This
-prevents a successful scoped native check from erasing a release, adoption,
-human, or external obligation. An intent revision creates a fresh inventory and
-retains the older assessment as history. Inventory-less legacy assessments stay
-visible but cannot authorize closure. An optimistic malformed report may still
-request the existing bounded binding-repair audit when all required measured
-evidence is ready; this does not make the old report eligible for closure.
+authorize closure. For an unchanged intent revision, deterministic code gives a
+fresh extraction the union of recorded inventories and distinct recorded
+criteria across every assessment for that revision, and rejects an
+extraction that omits or substitutes any of those criteria. Inventory reuse
+also requires the complete recorded scope; an older complete inventory may
+be reused, while disjoint incomplete inventories require a fresh extraction.
+The final source-closing disposition independently checks historical coverage.
+The read projection retains omitted same-intent obligations as unknown and
+requests a fresh audit, preserving the original stored assessment and its
+evidence. Historical scope reads project criterion identities rather than run
+transcripts or evidence, and batch consumers can share one scope query.
+The root-prerequisite ranking reads freshness metadata only, using batch
+source revisions without materializing criterion projections or history.
+A narrower current record permits normal bounded reassessment after a completed
+audit, within the unchanged evidence-generation attempt allowance, and cannot
+authorize closure by itself. The bounded rejection
+diagnostic retains the omitted count and representative criterion labels, so
+persisting the failure does not reduce its explanation to an Array type name.
+A combined scope
+beyond the extraction bound stays unresolved with a scope-capacity diagnostic
+before any semantic request; neither truncation nor an impossible prompt is a
+recovery path. It requires every
+current identity exactly once in the verdict. This prevents
+a successful scoped native check from erasing a release, adoption, human, or
+external obligation. An intent revision creates a fresh inventory and retains
+the older assessment as history. A legacy or provenance-mismatched inventory
+stays visible but is not an accepted projection: it cannot authorize automatic
+or owner closeout, and it asks the bounded audit path for a current inventory.
+A record without any inventory keeps the existing refusal, because it carries
+no scope to refresh from. An optimistic malformed report may still request the
+existing bounded binding-repair audit when all required measured evidence is
+ready; this does not make the old report eligible for closure.
 Current owner state is resolved from the project-scoped issue record, so a
 closed child cannot silently satisfy an unmet criterion. The assessment also
 records a classification (`awaiting_final_audit`, `blocked_implementation`,
@@ -1268,6 +1354,46 @@ identity. The queue-priority segment owns the timestamp, actor audit and
 SQL/badge parity contract (QUEUE-TIER-007); automatic joins and already claimed
 work keep their ordering. Scheduling intent grants no new execution or closure
 authority, and the existing dequeue checks remain authoritative.
+
+### Recovered bounded audit input (#6275)
+
+A bounded audit input can be incomplete when it was assessed and complete
+now, with no change to the evidence. The packet recipe decides how much of a
+merged PR description reaches the assessor, while the source revision binds
+the full description. A source whose merged PR description was truncated by
+the former limit therefore keeps an incomplete assessment whose source and
+approved-intent revisions still match the current evidence, so neither the
+operator request path nor the automatic sweep could reach another audit for
+it: the recorded assessment was neither stale nor complete.
+
+Paid recognizes that recovery from the current packet's own coverage. The
+recorded assessment must name an incomplete input, describe the same source
+and approved-intent revisions that exist now, and the packet built now must
+deliver every component completely for those same evidence identities. Legacy
+reason-only records recover the affected merged PR identities from the same
+tenant-bound evidence under the former description limit. Recovery is an
+input fact: it earns one report-only assessment through the ordinary request
+and sweep paths, and never satisfies a criterion, closes the issue, resolves
+a human prerequisite, renews a spent native allowance, or authorizes
+implementation.
+
+One recovered packet earns one assessment. The admission records the
+recovered input — its source and intent revisions, the incomplete reasons it
+replaced, and the recovered merged PR identities — on the continuation
+request, so a second request for the same packet is refused with a named
+reason, and a bounded retry continues that same chain instead of opening a
+second one. The source generation's existing attempt budget still bounds the
+spend: a recovered input spends the attempts already consumed by its
+evidence generation rather than opening a new one, and an exhausted budget
+keeps a concrete honest stop. Open-request deduplication and the issue lock
+continue to collapse an operator request and a concurrent sweep onto one
+request and one run.
+
+Unchanged incomplete input, a drifted source or intent, an incomplete
+residual component, and an already-complete assessment are not recoveries:
+they keep the ordinary stale-or-current answer. A drifted source is a
+different assessment and takes the ordinary fresh-audit path; it is never
+reported as a recovery.
 
 ### Pre-start authorization deferrals
 
@@ -1415,3 +1541,31 @@ index. Tenant policies remain active inside the source lookup. This avoids
 loading historical merged evidence across all projects for a small open-issue
 candidate set. Parent-linked and no-code evidence and admission exclusions stay
 unchanged for one project and project lists.
+
+## Owner-withdrawn requirements
+
+An authenticated owner may explicitly withdraw a prerequisite when changing
+current intent. Record the decision, actor, reason and withdrawn occurrence;
+preserve the original criterion and evidence history. The resolved notification
+uses `owner_requirement_withdrawn` to release its scheduling guard and recheck
+normal eligibility. Generic dismissal or resolution does not grant this release.
+Withdrawal does not satisfy a criterion, close an issue, renew an allowance or
+waive another occurrence. Human reference evaluation is optional feedback and
+must not become a mandatory dependency of autonomous factory work.
+
+Withdrawal is an owner-authorized, audited operation on a named current
+occurrence and expected issue intent revision. Lock the issue before its
+notification, matching reconciliation lock order. Archive only the withdrawn
+occurrence; a mixed notification remains held for its other occurrences. The
+last withdrawal binds its release to the audit event and exact remaining
+occurrence set. An unaudited marker is invalid. Upgrading a generic resolved
+notification to an authorized withdrawal must also recheck eligibility.
+
+The Inbox partial-closeout detail offers the withdrawal next to the evidence
+submission for each occurrence, visible only to the project's effective owner
+with project update authority. The form carries the notification, the named
+occurrence, the current intent revision at render time and the owner's reason;
+the revision binding keeps the decision attached to the intent the owner
+reviewed. The action posts to a project-scoped owner-authorized route that
+invokes the withdrawal command; argument failures return to the entry with the
+reason, and authorization failures keep the generic not-authorized response.

@@ -33,8 +33,10 @@ server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
 login-scoped refresh/materialization lease with concurrent command execution, and intentionally remains
 `remote_safe: false` until the broader hardening bar is met. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
-remote-safe for the shipped acceptance scope, while their provider-owned login
-flows and harvest behavior remain deferred follow-on work.
+remote-safe for the shipped acceptance scope. Gemini's refresh/harvest is
+blocked on the `agent-harness` release that adds the Google OAuth2
+refresh-token exchange, and Copilot's provider-owned login flows and harvest
+behavior remain deferred follow-on work.
 
 Codex acquires its credential lease only for login preparation: canonical refresh
 and native credential materialization. The lease is released before CLI preflight
@@ -93,7 +95,20 @@ secret-free status, and expiry, with reconnect and available management
 navigation, including revoked and expired records. They never copy native OAuth
 payloads into `IntegrationCredential` or expose their contents. This keeps a
 safe return to the provider settings page from implying that a completed runner
-login did not persist.
+login did not persist. Runner Settings shows the most recent managed OAuth
+connection separately from setup tokens. It uses the shared runtime selector,
+which prefers a fresh credential over a newer refreshable credential, and shows
+the selected Runner Login when available rather than misclassifying an older
+login as a setup token. A selected expired connection explains its required
+refresh without performing an exchange during rendering. The page links reconnect recovery to Runner
+Logins. It also explains that host-forwarded credentials are a separate fallback
+source used only when no eligible managed credential exists: neither a host
+refresh nor a managed login updates the other.
+
+Legacy refreshed or rotation-harvested OAuth records may lack the stable login
+origin. A completed login session belonging to the credential's account supplies
+that provenance; incomplete sessions and non-OAuth credentials do not. Credential
+writes preserve the origin so later session retention does not change its meaning.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude
@@ -124,10 +139,19 @@ credential; the banner warns about it rather than hard-rejecting, so
 rotation-by-relogin under the same name keeps working without a revoke step.
 
 Managed materialization now includes `opencode` and `omp`. OpenCode reuses the
-managed OpenAI `auth.json` payload at its native credentials path and keeps
-that rotating credential on a per-credential execution lease with pre-run
-refresh and post-run harvest/writeback into the canonical `RunnerCredential`.
-OMP materializes a broker-import JSON derived from the canonical Claude
+managed OpenAI `auth.json` payload at its native credentials path and, like
+Codex, keeps that rotating credential on a per-credential lease with post-run
+harvest/writeback into the canonical `RunnerCredential`. Pre-run refresh for
+OpenCode is coded but not yet reachable: the pinned `agent-harness` release
+registers `opencode` as its own `auth_type: :api_key` provider, not a `codex`
+alias, so `exchange_refresh_token_supported?(:opencode)` is `false` and every
+attempt is a caught, logged no-op (`runners.managed_credential_lifecycle.refresh_failed`)
+until the token fully expires, at which point readiness correctly reports
+`:unsupported_refresh` and the credential requires reconnection (audited in
+[`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md),
+tracked by #5945). Only in-container CLI self-refresh followed by harvest
+keeps an OpenCode credential alive across expiry today. OMP materializes a
+broker-import JSON derived from the canonical Claude
 credential, refreshes that canonical Claude credential before materialization
 when it is near expiry, installs it through `omp auth-broker import`, and
 harvests the broker's rotated OAuth state back into the canonical
@@ -199,10 +223,45 @@ OpenCode and OMP retain their separate existing exchange contracts. Release
 adoption and actual selected-credential operating acceptance remain separate
 gates from this adapter (#5280, #5262 and #5208).
 
+## Host-forwarded Claude maintenance
+
+Legacy keep-warm maintenance runs without a project or agent run. Diagnostic
+logging permits absent correlation IDs and skips account-scoped telemetry when
+there is no owning project or run. Project-bound execution retains its normal
+correlation IDs and per-run logs.
+
+Host-forwarded exchanges require the exclusive source-file lease; contention
+defers the exchange. Refresh success reflects the provider exchange outcome,
+independently of telemetry. Failure logs retain the exception class without its
+potentially sensitive message. The existing six-hour renewal window is unchanged.
+
 ## Exceptions Preserved
 
 - **Codex remote placement is still gated off.** The managed materializer is
   shipped, but remote-safe scheduling remains intentionally disabled.
-- **Gemini and Copilot refresh/harvest remain deferred.** Their shipped scope
-  is managed materialization plus fallback preservation, not full provider-owned
-  lifecycle management.
+- **Gemini refresh/harvest is blocked on an upstream `agent-harness` release,
+  verified against the pinned release rather than assumed.** Gemini's credential
+  shape carries a real Google OAuth2 refresh token, but the pinned harness
+  exposes no exchange for it (`exchange_refresh_token_supported?(:gemini)` is
+  `false`), so Paid does not implement a Google OAuth2 token exchange itself.
+  The capability request is
+  [viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636);
+  until a published release advertises the exchange, an expired Gemini managed
+  credential requires reconnection.
+- **Copilot refresh/harvest remains unsupported pending authorized-session
+  evidence and an `agent-harness` exchange capability.** Copilot's authorized
+  plaintext-session shape remains unverified (#5947): [current GitHub CLI
+  documentation](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+  says the CLI stores OAuth credentials in the system keychain by default and
+  uses `~/.copilot/config.json` only as a no-keychain fallback. The available
+  local config was unauthenticated and contained only initialization state, so
+  it cannot establish a refresh-token field or token-expiration setting. Its
+  parser's accepted legacy payload shapes do not establish a provider refresh
+  contract. The pinned harness exposes no Copilot exchange. The shipped scope
+  is managed materialization plus fallback preservation, not full
+  provider-owned lifecycle management.
+- **OpenCode's pre-run refresh is coded but not yet reachable at the pinned
+  agent-harness release** (#5945); harvest-after-run is unaffected.
+- **The full cross-flow renewal-coverage matrix, including non-subscription
+  credential flows, lives in**
+  [`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md).

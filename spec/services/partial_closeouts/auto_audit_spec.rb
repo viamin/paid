@@ -28,6 +28,59 @@ RSpec.describe PartialCloseouts::AutoAudit do
       title: "Record the independent acceptance decision")
   end
 
+  def recorded_inventory
+    revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    names = [ "Retain native evidence", "Retain release evidence" ]
+    inventory = names.map do |name|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+    end
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", reconciliation: { "assessment" => {
+      "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => inventory,
+      "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+    } })
+    [ revision, names, inventory ]
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes an incomplete recorded scope within the existing evidence-generation allowance" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    expect(first).to be_scheduled
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory.first(1),
+        "criteria" => [ { "criterion" => names.first, "state" => "satisfied" } ], "gaps" => []
+      }) })
+
+    second = described_class.call(issue:)
+
+    expect(second).to be_scheduled
+    expect(second.agent_run.goal).to eq("analyze_issue")
+    expect(described_class.attempt_count(issue, first.agent_run.continuation_request.evidence.fetch("source_revision"))).to eq(2)
+    expect(described_class::MAX_ATTEMPTS).to eq(3)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "shares one recorded-scope lookup across a current automatic sweep" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory,
+        "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }, "gaps" => []
+      }) })
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+    result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      described_class.call(issue:)
+    end
+
+    expect(result.code).to eq(:assessment_current)
+    expect(queries.grep(/jsonb_path_query_array/).size).to eq(1)
+  end
+
   # @spec PARTIAL-CLOSEOUT-037
   it "queues one automatic report-only audit after merge and never repeats it for the same evidence" do
     first = described_class.call(issue:)
@@ -85,13 +138,28 @@ RSpec.describe PartialCloseouts::AutoAudit do
     request = first.agent_run.continuation_request
     old_intent = request.evidence.fetch("intent_revision")
     request.update!(evidence: request.evidence.except("intent_revision"))
+    inventory = [ { "id" => "delivery", "criterion" => "Delivered the source scope" } ]
     first.agent_run.update!(status: "completed", completed_at: Time.current,
       reconciliation: { "assessment" => { "source_revision" => request.evidence.fetch("source_revision"),
-        "intent_revision" => old_intent, "gaps" => [] } })
+        "intent_revision" => old_intent, "criterion_inventory" => inventory,
+        "criterion_inventory_source_revision" => old_intent,
+        "criteria" => [ { "criterion" => "Delivered the source scope", "state" => "unknown" } ], "gaps" => [] } })
 
     expect(described_class.call(issue:).code).to eq(:assessment_current)
 
     issue.update!(body: "Changed acceptance criteria")
+    expect(described_class.call(issue:)).to be_scheduled
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes a current assessment whose inventory lacks revision provenance" do
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory" => [ { "id" => "delivery", "criterion" => "Delivered the source scope" } ],
+        "criteria" => [ { "criterion" => "Delivered the source scope", "state" => "satisfied" } ], "gaps" => []
+      }) })
+
     expect(described_class.call(issue:)).to be_scheduled
   end
 
@@ -589,5 +657,83 @@ RSpec.describe PartialCloseouts::AutoAudit do
       completed_at: 2.hours.ago)
 
     expect(described_class.retry_state(issue).code).to eq(:authentication_or_configuration)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-071
+  describe "a recovered bounded audit input" do
+    let(:merged_pr) { Issue.find_by(project_id: project.id, github_number: 12, is_pull_request: true) }
+
+    before { merged_pr.update!(body: "a" * 6_357) }
+
+    def record_incomplete_input!
+      record_incomplete_input_assessment!(project:, issue:)
+    end
+
+    it "admits one bounded assessment for the recovered input" do
+      record_incomplete_input!
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.goal).to eq("analyze_issue")
+      expect(result.agent_run.continuation_request.evidence["recovered_input"]).to include(
+        "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "previous_reasons" => [ "merged_pr_body_truncated" ],
+        "pr_numbers" => [ 12 ]
+      )
+    end
+
+    it "does not admit another assessment once the recovered audit reported a complete input" do
+      record_incomplete_input!
+      first = described_class.call(issue:)
+      first.agent_run.update!(status: "completed", completed_at: Time.current)
+      record_complete_input_assessment!(project:, issue:)
+
+      expect(described_class.call(issue:).code).to eq(:assessment_current)
+      expect(issue.agent_runs.count).to eq(3)
+    end
+
+    it "does not admit a recovery while the description is still truncated" do
+      merged_pr.update!(body: "a" * 72_001)
+      record_incomplete_input!
+
+      expect(described_class.call(issue:).code).to eq(:assessment_current)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "admits an ordinary audit when a stale source remains incomplete" do
+      record_incomplete_input!
+      merged_pr.update!(body: "a" * 72_001)
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.continuation_request.evidence).not_to have_key("recovered_input")
+    end
+
+    it "keeps one recovery when an operator request and the sweep race" do
+      record_incomplete_input!
+      operator = Issues::RequestAcceptanceAudit.call(issue:, actor: owner)
+
+      result = described_class.call(issue:)
+
+      expect(operator).to be_success
+      expect(result).not_to be_scheduled
+      expect(issue.agent_runs.count).to eq(2)
+      expect(IssueContinuationRequest.where(issue:, status: "queued").count).to eq(1)
+    end
+
+    it "stops with an exhausted attempt budget instead of a new recovery" do
+      3.times do
+        attempt = Issues::RequestAcceptanceAudit.call(issue:, actor: owner)
+        attempt.agent_run.update!(status: "failed", error_message: "Partial closeout assessment transport failed.",
+          completed_at: 2.hours.ago)
+      end
+      record_incomplete_input!
+
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(4)
+    end
   end
 end

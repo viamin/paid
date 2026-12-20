@@ -27,7 +27,8 @@ module PullRequests
       local_deps, cross_deps = Issues::ParseDependencies.extract(
         body: @issue.body,
         comments: @collector.dependency_comment_bodies(issue: @issue),
-        current_issue_number: @issue.github_number
+        current_issue_number: @issue.github_number,
+        dependency_heading: ProjectConventions::IssueDependencies.heading(project: @project)
       )
 
       return true if local_deps.empty? && cross_deps.empty?

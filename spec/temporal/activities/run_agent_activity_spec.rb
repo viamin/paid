@@ -24,6 +24,7 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   before do
+    allow(AgentRuns::VerificationResultRecorder).to receive(:call)
     # The run's admission guard locks and reloads the project, which reloads
     # its token association too. Stub the external boundary rather than the
     # discarded cached association.
@@ -172,7 +173,7 @@ RSpec.describe Activities::RunAgentActivity do
     reset_at
   end
 
-  # @spec TEMPORAL-ORCHESTRATION-019
+  # @spec TEMPORAL-ORCHESTRATION-019 TEMPORAL-ORCHESTRATION-034
   it "rejects a terminal run before starting agent execution" do
     agent_run.update!(status: "failed", error_message: "newer terminal failure")
 
@@ -261,7 +262,7 @@ RSpec.describe Activities::RunAgentActivity do
     expect(state.rate_limit_kind).to eq("subscription_usage")
   end
 
-  def run_direct_outbound_preflight(activity:, agent_run:, container_service:, provider:, user:)
+  def run_smoke_preflight(activity:, agent_run:, container_service:, provider:, user:)
     command_context = Activities::RunAgentActivity::CommandContext.new(
       runner_candidate: provider,
       runner: provider.runner_key,
@@ -320,9 +321,20 @@ RSpec.describe Activities::RunAgentActivity do
 
   describe "#with_periodic_heartbeat" do
     let(:mock_context) { instance_double(Temporalio::Activity::Context) }
+    let(:heartbeat_handle) { instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil) }
+    let(:logger) { instance_double(ActiveSupport::Logger, info: nil, warn: nil) }
+
+    def heartbeat_error
+      Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+    end
 
     before do
+      activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+      temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+      allow(mock_context).to receive(:info).and_return(activity_info)
       allow(mock_context).to receive(:heartbeat)
+      allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+      allow(activity).to receive(:logger).and_return(logger)
     end
 
     it "yields the block and returns its result" do
@@ -342,6 +354,104 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       expect(mock_context).to have_received(:heartbeat).with("test").at_least(:once)
+    end
+
+    %w[preflight post_run_bookkeeping].each do |stage|
+      # @spec TEMPORAL-ORCHESTRATION-034 RUNNER-FALLBACK-019
+      it "retains #{stage} heartbeat evidence without scanning main output" do
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+        provider = Queue.new
+        allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+        expect(activity).not_to receive(:check_infinite_loop!)
+
+        expect(
+          activity.send(:with_periodic_heartbeat, stage, interval: 0.01, agent_run: agent_run) { provider.pop }
+        ).to eq(:complete)
+        expect(heartbeat_handle).to have_received(:heartbeat).with(stage,
+          rpc_options: have_attributes(timeout: described_class::HEARTBEAT_RPC_TIMEOUT))
+      end
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "records one secret-free stage observation after server-acknowledged heartbeat delivery" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: agent_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_submission_started",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+      expect(logger).to have_received(:info).once.with(
+        message: "agent_execution.heartbeat_delivered",
+        agent_run_id: agent_run.id,
+        stage: "executing"
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "stops the running execution and surfaces a heartbeat delivery failure" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      blocked_provider = Queue.new
+      cancellation = instance_double(Proc, call: nil)
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "executing",
+          interval: 0.01,
+          on_heartbeat_failure: cancellation
+        ) { blocked_provider.pop }
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(cancellation).to have_received(:call)
+      expect(logger).to have_received(:warn).with(
+        hash_including(
+          message: "agent_execution.heartbeat_delivery_failed",
+          stage: "executing",
+          error_class: "Temporalio::Error::RPCError"
+        )
+      )
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "emits the activity heartbeat before a deadline-bounded server heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      heartbeat_order = []
+      allow(mock_context).to receive(:heartbeat) { heartbeat_order << :context }
+      allow(heartbeat_handle).to receive(:heartbeat) do |*, rpc_options:|
+        heartbeat_order << :server
+        expect(rpc_options.timeout).to eq(described_class::HEARTBEAT_RPC_TIMEOUT)
+        provider << :complete
+      end
+
+      activity.send(:with_periodic_heartbeat, "executing", interval: 0.01) { provider.pop }
+
+      expect(heartbeat_order).to eq(%i[context server])
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "ignores an infinite-loop check error after a successful heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat) { provider << :complete }
+      allow(activity).to receive(:check_infinite_loop!).and_raise(ActiveRecord::ConnectionNotEstablished)
+      heartbeat_run = instance_double(AgentRun, id: 42)
+
+      expect(
+        activity.send(:with_periodic_heartbeat, "executing", interval: 0.01, agent_run: heartbeat_run) { provider.pop }
+      ).to eq(:complete)
+
+      expect(logger).not_to have_received(:warn).with(
+        hash_including(message: "agent_execution.heartbeat_delivery_failed")
+      )
     end
 
     it "propagates exceptions from the block with original backtrace" do
@@ -381,13 +491,92 @@ RSpec.describe Activities::RunAgentActivity do
     it "re-raises CanceledError from heartbeat" do
       allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
       allow(mock_context).to receive(:heartbeat).and_raise(Temporalio::Error::CanceledError, "canceled")
+      provider = Queue.new
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
 
       expect {
-        activity.send(:with_periodic_heartbeat, "test", interval: 0.01) do
-          sleep 0.05
-          :done
-        end
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
       }.to raise_error(Temporalio::Error::CanceledError)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "translates server cancellation from the synchronous heartbeat" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      cancellation_details = Temporalio::Activity::CancellationDetails.new(cancel_requested: true)
+      heartbeat_error = Temporalio::Error::AsyncActivityCanceledError.new(cancellation_details)
+      provider = Queue.new
+      allow(heartbeat_handle).to receive(:heartbeat).and_raise(heartbeat_error)
+      cancellation = -> { provider << :stopped }
+      expect(cancellation).to receive(:call).and_call_original
+
+      expect {
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      }.to raise_error(Temporalio::Error::CanceledError, "Activity canceled")
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server pauses the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, paused: true)
+      pause_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise pause_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "keeps the execution running when the server resets the activity" do
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(mock_context)
+      details = Temporalio::Activity::CancellationDetails.new(cancel_requested: false, reset: true)
+      reset_error = Temporalio::Error::AsyncActivityCanceledError.new(details)
+      provider = Queue.new
+      heartbeat_calls = 0
+      allow(heartbeat_handle).to receive(:heartbeat) do
+        heartbeat_calls += 1
+        raise reset_error if heartbeat_calls == 1
+
+        provider << :complete
+      end
+      cancellation = instance_double(Proc, call: nil)
+
+      expect(
+        activity.send(
+          :with_periodic_heartbeat,
+          "test",
+          interval: 0.01,
+          on_cancellation: cancellation
+        ) { provider.pop }
+      ).to eq(:complete)
+
+      expect(cancellation).not_to have_received(:call)
     end
 
     it "raises InfiniteLoopError when a loop is detected" do
@@ -611,7 +800,19 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command.last).to eq("-")
       expect(command.sum(&:bytesize)).to be < 4_096
       expect(options).to eq(stdin_data: prompt)
-      expect(command[2]).to include("--disable apps", "--add-dir")
+      expect(command[2]).to include("--disable apps")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "keeps large OpenCode coding input out of every shell argument" do
+      context = described_class::CommandContext.new(runner_candidate: "opencode", runner: "opencode", user: nil)
+      prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+
+      command = activity.send(:build_command, context, prompt)
+      options = activity.send(:command_stdin_options, context, prompt)
+
+      expect(command.sum(&:bytesize)).to be < 4_096
+      expect(options).to eq(stdin_data: prompt)
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -627,8 +828,6 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(script).to include("--disable")
       expect(script).to include("apps")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
       expect(command.last).to eq("-")
     end
 
@@ -644,11 +843,10 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(script).not_to include("--disable")
       expect(script).not_to include("apps")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
     end
 
-    it "allows Codex to inspect the container Bundler path" do
+    # @spec CONTAINER-RUNTIME-088
+    it "uses workspace dependency access without a separate Codex sandbox allowance" do
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
         runner: "codex",
@@ -659,12 +857,11 @@ RSpec.describe Activities::RunAgentActivity do
       script = command[2]
 
       expect(script).to include("codex")
-      expect(script).to include("--add-dir")
-      expect(script).to include("/tmp/bundle")
+      expect(script).not_to include("--add-dir", "/tmp/bundle")
       expect(command.last).to eq("-")
     end
 
-    it "preserves trailing Codex harness args when adding bundle access and review disables" do
+    it "preserves trailing Codex harness args when disabling review connectors" do
       plan = Runners::HarnessExecutionPlan::Result.new(
         command: [ "codex", "exec", "--json", "review prompt", "--extra-output" ],
         env: {},
@@ -677,13 +874,13 @@ RSpec.describe Activities::RunAgentActivity do
       result = activity.send(:harness_execution_plan_for, "codex", "review prompt", agent_run: review_run)
 
       expect(result.command).to eq(
-        [ "codex", "exec", "--disable", "apps", "--add-dir", "/tmp/bundle", "--json", "review prompt", "--extra-output" ]
+        [ "codex", "exec", "--disable", "apps", "--json", "review prompt", "--extra-output" ]
       )
     end
 
-    it "does not duplicate existing Codex bundle access or review disables" do
+    it "preserves explicit harness writable paths and existing review disables" do
       plan = Runners::HarnessExecutionPlan::Result.new(
-        command: [ "codex", "exec", "--disable", "apps", "--add-dir", "/tmp/bundle", "review prompt" ],
+        command: [ "codex", "exec", "--disable", "apps", "--add-dir", "/extra-cache", "review prompt" ],
         env: {},
         preparation: AgentHarness::ExecutionPreparation.new(file_writes: [])
       )
@@ -928,18 +1125,25 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     context "with a direct-outbound OpenCode runner" do
+      # @spec AGENT-HARNESS-009
       it "builds the command through agent-harness runtime preparation" do
         opencode_context = build_opencode_context(user)
         command = activity.send(:build_command, opencode_context, "ping")
         env = activity.send(:command_env_for, opencode_context, "ping")
         preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run" ])
+        expect(activity.send(:command_stdin_options, opencode_context, "ping")).to eq(stdin_data: "ping")
         expect(env).to include("OPENROUTER_API_KEY" => "sk-openrouter-secret", "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1")
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
         expect(config["model"]).to eq("openrouter/moonshotai/kimi-k2-0905")
-        expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+        # Unattended runs inside the container sandbox approve every tool, so a
+        # write outside the working directory no longer stalls on an approval
+        # request the run cannot answer.
+        expect(config["permission"]).to eq("*" => "allow")
+        expect(config.dig("permission", "external_directory")).to be_nil
+        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq(config["permission"])
       end
 
       it "preserves multi-line prompts when wrapping the harness runtime command" do
@@ -948,7 +1152,8 @@ RSpec.describe Activities::RunAgentActivity do
 
         command = activity.send(:build_command, opencode_context, prompt)
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", prompt ])
+        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run" ])
+        expect(activity.send(:command_stdin_options, opencode_context, prompt)).to eq(stdin_data: prompt)
       end
     end
 
@@ -1056,7 +1261,8 @@ RSpec.describe Activities::RunAgentActivity do
       command = activity.send(:build_command, opencode_context, "ping", agent_run: agent_run)
       preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
+      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run" ])
+      expect(activity.send(:command_stdin_options, opencode_context, "ping", agent_run: agent_run)).to eq(stdin_data: "ping")
       expect(preparation.file_writes.first.content).to include("\"model\": \"openrouter/moonshotai/kimi-k2-0905\"")
     end
   end
@@ -2842,6 +3048,14 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   def prepare_verification_fixture(repo_path)
+    allow(AgentRuns::VerificationResultRecorder).to receive(:call).and_call_original
+    allow(container_service).to receive(:execute).with(
+      [ "/usr/bin/python3", "-I", "-c", AgentRuns::VerificationWorkspace::SCRIPT, anything, anything, anything, anything, anything ],
+      timeout: 15, stream: false
+    ) do |command, **_options|
+      stdout, stderr, status = Open3.capture3(*command)
+      Containers::Provision::Result.new(success: status.success?, data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus })
+    end
     FileUtils.mkdir_p(File.join(repo_path, ".paid"))
     FileUtils.mkdir_p(File.join(repo_path, "bin"))
     FileUtils.mkdir_p(File.join(repo_path, "tmp"))
@@ -2919,7 +3133,58 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  def stub_failed_heartbeat_then_successful_execution
+    context = instance_double(Temporalio::Activity::Context)
+    activity_info = instance_double(Temporalio::Activity::Info, task_token: "activity-task-token")
+    heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle)
+    temporal_client = instance_double(Temporalio::Client, async_activity_handle: heartbeat_handle)
+    provider = Queue.new
+    attempts = 0
+    failed_heartbeat = false
+    activity_thread = Thread.current
+
+    allow(context).to receive_messages(info: activity_info, heartbeat: nil)
+    allow(Temporalio::Activity::Context).to receive(:current_or_nil) do
+      Thread.current == activity_thread ? context : nil
+    end
+    allow(Paid).to receive(:temporal_worker_client).and_return(temporal_client)
+    allow(heartbeat_handle).to receive(:heartbeat) do
+      next unless attempts.positive? && !failed_heartbeat
+
+      failed_heartbeat = true
+      raise heartbeat_rpc_error
+    end
+    allow(container_service).to receive(:execute) do
+      attempts += 1
+      attempts == 1 ? provider.pop : exec_success
+    end
+  end
+
+  def heartbeat_rpc_error
+    Temporalio::Error::RPCError.new("heartbeat RPC unavailable", code: 14, raw_grpc_status: nil)
+  end
+
   describe "#execute", :container_execution do
+    # @spec TEMPORAL-ORCHESTRATION-034
+    it "retries against the running container after heartbeat delivery fails" do
+      stub_const("Activities::RunAgentActivity::HEARTBEAT_INTERVAL", 0.01)
+      stub_failed_heartbeat_then_successful_execution
+      allow(git_ops).to receive_messages(
+        head_sha: "pre_agent_sha_abc123",
+        commit_uncommitted_changes: false,
+        has_changes_since?: false
+      )
+      expect(container_service).not_to receive(:stop_container)
+      expect(container_service).to receive(:cancel_current_execution).once
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::RPCError, "heartbeat RPC unavailable")
+
+      expect(container_service).to be_container_running
+      expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true)
+    end
+
     # @spec CONTAINER-RUNTIME-077
     it "records launch sizes when Docker rejects runner startup" do
       diagnostics = { argv_count: 3, argv_bytes: 150_440, max_argument_bytes: 150_000,
@@ -3129,8 +3394,13 @@ RSpec.describe Activities::RunAgentActivity do
         let(:preflight_context) { instance_double(Temporalio::Activity::Context) }
 
         before do
+          preflight_info = instance_double(Temporalio::Activity::Info, task_token: "preflight-task-token")
+          preflight_heartbeat_handle = instance_double(Temporalio::Client::AsyncActivityHandle, heartbeat: nil)
+          preflight_client = instance_double(Temporalio::Client, async_activity_handle: preflight_heartbeat_handle)
           allow(git_ops).to receive(:has_changes_since?).and_return(false)
           allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(preflight_context)
+          allow(preflight_context).to receive(:info).and_return(preflight_info)
+          allow(Paid).to receive(:temporal_worker_client).and_return(preflight_client)
           allow(preflight_context).to receive(:heartbeat)
           allow(activity).to receive(:with_periodic_heartbeat).and_wrap_original do |original, *details, **options, &block|
             if details.first == "preflight"
@@ -3802,6 +4072,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect_change_detection_retry_logs(logger, operation: "commit_uncommitted_changes")
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-005
       it "heartbeats during post-run bookkeeping after runner execution" do
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
 
@@ -3810,17 +4081,19 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
 
         expect(activity).to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code")
-        expect(activity).not_to have_received(:with_periodic_heartbeat)
-          .with("post_run_bookkeeping", "claude_code", agent_run: agent_run)
+          .with("post_run_bookkeeping", "claude_code",
+            hash_including(agent_run: agent_run, on_cancellation: an_instance_of(Proc)))
       end
 
       it "persists the agent-recorded verification result before auto-commit" do
+        # @spec LIVE-PREVIEW-010
         repo_path = Dir.mktmpdir("run-agent-verification-spec")
         project.update!(screenshot_settings: { "verification_enabled" => true })
         agent_run.update!(worktree_path: repo_path)
         prepare_verification_fixture(repo_path)
         allow(git_ops).to receive(:has_changes_since?).and_return(false)
+        expect(AgentRuns::VerificationResultRecorder).to receive(:call)
+          .with(hash_including(agent_run: agent_run, execution_environment: container_service)).and_call_original
 
         activity.execute(agent_run_id: agent_run.id)
 
@@ -3838,6 +4111,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       it "records a binding Apple gate decision even when interactive verification is disabled" do
         # @spec APPLE-ATTEMPT-011
+        allow(AgentRuns::VerificationResultRecorder).to receive(:call).and_call_original
         repo_path = Dir.mktmpdir("run-agent-verification-apple-spec")
         enable_binding_apple_pr_gate(project:)
         agent_run.update!(worktree_path: repo_path)
@@ -3897,7 +4171,8 @@ RSpec.describe Activities::RunAgentActivity do
           agent_run:,
           repo_path:,
           fallback_result:,
-          record_missing: true
+          record_missing: true,
+          execution_environment: container_service
         )
       ensure
         FileUtils.rm_rf(repo_path) if repo_path
@@ -4407,7 +4682,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(container_service).to have_received(:execute).exactly(3).times
       end
 
-      it "uses a short timeout for codex preflight" do
+      it "uses a finite cold-start allowance for Codex smoke preflight" do # @spec RUNNER-FALLBACK-020
         allow(container_service).to receive(:execute).and_return(codex_auth_expired_output, exec_success)
         allow(git_ops).to receive(:commit_uncommitted_changes).and_return(false)
         allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
@@ -4418,17 +4693,53 @@ RSpec.describe Activities::RunAgentActivity do
           array_including("-"),
           hash_including(
             stdin_data: "Reply with exactly OK.",
-            timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS,
-            idle_timeout: described_class::PREFLIGHT_TIMEOUT_SECONDS
+            timeout: 60,
+            idle_timeout: 60
           )
         )
+      end
+
+      # @spec RUNNER-FALLBACK-020
+      it "accepts a healthy proxy runner whose cold CLI response takes fourteen seconds" do
+        runner = user.runners.find_or_create_by!(runner_key: "codex")
+        runner.update!(auth_type: "subscription")
+        allow(container_service).to receive(:execute) do |_command, timeout:, **_options|
+          if timeout < 14
+            raise Containers::Provision::TimeoutError.new("Command timed out after #{timeout} seconds",
+              diagnostics: { container_stop_requested: true, elapsed_seconds: 14, output_received: true })
+          end
+
+          Containers::Provision::Result.success(stdout: "OK", stderr: "", exit_code: 0)
+        end
+
+        expect {
+          run_smoke_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: runner, user: user)
+        }.not_to raise_error
+        expect(container_service).to have_received(:execute).once
+      end
+
+      # @spec RUNNER-FALLBACK-020
+      it "preserves an explicitly shorter runner smoke deadline" do
+        runner = create_opencode_provider_for(user)
+        runner.update!(config: runner.config.merge("opencode" => runner.opencode_config.merge("preflight_timeout_seconds" => "10")))
+        allow(container_service).to receive(:execute).and_raise(
+          Containers::Provision::TimeoutError.new("Command timed out after 10 seconds",
+            diagnostics: { container_stop_requested: true, elapsed_seconds: 14, output_received: true })
+        )
+
+        expect {
+          run_smoke_preflight(activity: activity, agent_run: agent_run,
+            container_service: container_service, provider: runner, user: user)
+        }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/)
+        expect(container_service).to have_received(:execute).with(%w[echo ok], hash_including(timeout: 10, idle_timeout: 10)).once
       end
 
       it "uses a longer timeout for direct-outbound provider preflight" do
         opencode_provider = create_opencode_provider_for(user)
         allow(container_service).to receive(:execute).and_return(exec_success)
 
-        run_direct_outbound_preflight(
+        run_smoke_preflight(
           activity: activity,
           agent_run: agent_run,
           container_service: container_service,
@@ -4451,7 +4762,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_raise(timeout_error)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4476,7 +4787,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4493,7 +4804,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_raise(timeout_error)
 
         expect {
-          run_direct_outbound_preflight(activity: activity, agent_run: agent_run,
+          run_smoke_preflight(activity: activity, agent_run: agent_run,
             container_service: container_service, provider: create_opencode_provider_for(user), user: user)
         }.to raise_error(described_class::PreflightTimeoutError, /after 1 attempt/) { |error|
           expect(error.diagnostics).to include(container_stop_requested: true)
@@ -4513,7 +4824,7 @@ RSpec.describe Activities::RunAgentActivity do
         end
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4536,7 +4847,7 @@ RSpec.describe Activities::RunAgentActivity do
         end
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4561,7 +4872,7 @@ RSpec.describe Activities::RunAgentActivity do
         end
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4578,7 +4889,7 @@ RSpec.describe Activities::RunAgentActivity do
         opencode_provider.update!(config: opencode_provider.config.merge("opencode" => opencode_provider.opencode_config.merge("preflight_timeout_seconds" => "90")))
         allow(container_service).to receive(:execute).and_return(exec_success)
 
-        run_direct_outbound_preflight(
+        run_smoke_preflight(
           activity: activity,
           agent_run: agent_run,
           container_service: container_service,
@@ -4599,7 +4910,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4617,7 +4928,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(oom_preflight_failure)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4635,7 +4946,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(sigkill_preflight_failure)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4656,7 +4967,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(checkpoint_failure, repair_success, exec_success)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4688,7 +4999,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(wal_checkpoint_preflight_failure, repair_failure, exec_success)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4711,7 +5022,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(checkpoint_failure, repair_success, checkpoint_failure)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4735,7 +5046,7 @@ RSpec.describe Activities::RunAgentActivity do
         allow(container_service).to receive(:execute).and_return(checkpoint_failure, repair_success, exec_success)
 
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,
@@ -4764,7 +5075,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
         allow(container_service).to receive(:execute).and_return(credit_error)
         expect {
-          run_direct_outbound_preflight(
+          run_smoke_preflight(
             activity: activity,
             agent_run: agent_run,
             container_service: container_service,

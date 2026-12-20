@@ -62,22 +62,22 @@ module ConflictRepairs
       Return exactly one JSON object with:
       - approved: true only when every repair-authored change is in scope
       - explanation: concise evidence-based reason
-      - base_imported_paths: every applicable base-import path, including every
-        [verified-base-import] path
+      - base_imported_paths: unverified paths classified as base imports
       - repair_authored_paths: every author-side repair or conflict-edit path
-      Every inventory path must appear in at least one of the two path arrays,
-      and a [verified-base-import] path must never be classified as
-      repair-authored.
+      Every unverified inventory path must appear in at least one of the two
+      path arrays. Paid assembles mechanically verified imports into the final
+      assessment. Do not repeat mechanically verified imports in either output array.
     PROMPT
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil)
+    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
       @agent_run = agent_run
       @base_comparison = base_comparison
       @result_comparison = result_comparison
       @timeout = timeout
       @deadline = deadline
+      @cleanup_deadline = cleanup_deadline
     end
 
     def call
@@ -89,6 +89,7 @@ module ConflictRepairs
 
       options = { prompt: prompt, agent_run: @agent_run, timeout: @timeout }
       options[:deadline] = @deadline if @deadline
+      options[:cleanup_deadline] = @cleanup_deadline if @cleanup_deadline
       response = Llm::Request.call(**options)
       return unavailable("Scope assessment did not complete") unless response.success?
 
@@ -120,6 +121,7 @@ module ConflictRepairs
 
       base_paths = normalized_paths(payload["base_imported_paths"])
       repair_paths = normalized_paths(payload["repair_authored_paths"])
+      base_paths = (base_paths | evidence.verified_base_import_paths).sort if base_paths
       return unless paths_complete?(base_paths, repair_paths)
 
       Result.new(
@@ -133,9 +135,9 @@ module ConflictRepairs
     end
 
     def normalized_paths(paths)
-      return unless paths.is_a?(Array)
+      return unless paths.is_a?(Array) && paths.all? { |path| path.is_a?(String) && path.present? }
 
-      paths.filter_map { |path| path.to_s.presence }.uniq.sort
+      paths.uniq.sort
     end
 
     def paths_complete?(base_paths, repair_paths)

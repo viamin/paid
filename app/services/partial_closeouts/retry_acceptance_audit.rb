@@ -38,7 +38,8 @@ module PartialCloseouts
         return skipped(assessment.reason, agent_run) unless assessment.eligible?
         return skipped(:retry_backoff, agent_run) unless backoff_elapsed?(agent_run)
 
-        request = Issues::RequestAcceptanceAudit.call(issue: issue, actor: issue.project.effective_owner, origin: :automatic)
+        request = Issues::RequestAcceptanceAudit.call(issue: issue, actor: issue.project.effective_owner,
+          origin: :automatic, retry_of: agent_run)
         return skipped(:request_refused, agent_run, request.code) unless request.success?
 
         successor = tag_successor!(request.agent_run, agent_run, attempt)

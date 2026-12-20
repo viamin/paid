@@ -99,4 +99,13 @@ RSpec.describe Containers::ExecTrustedSetup, :no_db do
         end
     end
   end
+
+  it "retains trusted setup stderr for callers that provide contextual errors" do
+    allow(backend).to receive(:exec_in_container).and_return([ [], [ "write error" ], 1 ])
+
+    expect { described_class.call(container: container, command: [ "sh", "-c", "true" ], backend: backend) }
+      .to raise_error(described_class::ExecutionError, "Trusted setup exited with 1") do |error|
+        expect(error.stderr).to eq("write error")
+      end
+  end
 end

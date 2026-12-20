@@ -3312,6 +3312,87 @@ RSpec.describe AgentRun do
         end
       end
 
+      describe "selected-host runner provisioning" do
+        let(:remote_backend) do
+          Containers::Backends::RemoteDocker.new(
+            host: "worker.example.test", identifier: "remote",
+            tls_config: { client_cert: "cert.pem", client_key: "key.pem", ssl_ca_file: "ca.pem" },
+            proxy_external_url: "https://proxy.example.test"
+          )
+        end
+
+        let(:placement_project) { create(:project) }
+        let(:placement_runner) do
+          key = create(:provider_api_key, user: placement_project.effective_owner, api_service_type: "openrouter")
+          create(:runner, :api_key, user: placement_project.effective_owner, runner_key: "opencode",
+            provider_api_key: key,
+            config: { "opencode" => { "api_provider" => "openrouter", "model" => "moonshotai/kimi-k2.5" } })
+        end
+
+        around do |example|
+          registry = Containers::Backends::Resolver.instance_variable_get(:@registry)
+          Containers::Backends::Resolver.instance_variable_set(:@registry, registry.dup)
+          Containers::Backends::Resolver.register(:remote, -> { remote_backend })
+          example.run
+        ensure
+          Containers::Backends::Resolver.instance_variable_set(:@registry, registry)
+        end
+
+        # @spec CONTAINER-RUNTIME-073
+        it "routes an admitted fallback through the real runner to its selected Docker daemon" do
+          run = create(:agent_run, project: placement_project, runner: placement_runner, agent_type: "opencode",
+            container_host: nil, worktree_path: nil, external_metadata: { "trace" => "retained" })
+          FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+          expect(FeatureFlags.enabled?(:execution_runner_enabled, project: run.project)).to be(true)
+          expect(Containers.backend_for("remote")).to equal(remote_backend)
+
+          result = run.provision_container(container_host: "remote", image: "example/agent:latest")
+
+          expect(result).to be_success
+          expect(run.runner_handle).to be_present
+          expect(result[:container_host]).to eq("remote")
+          expect(Docker::Container).to have_received(:create).with(
+            anything, an_object_having_attributes(url: remote_backend.connection.url)
+          )
+          expect(run.reload.container_host).to eq("remote")
+          expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+        end
+
+        # @spec CONTAINER-RUNTIME-073
+        it "retains planned placement for a later provision without an explicit host" do
+          run = create(:agent_run, project: placement_project, runner: placement_runner, agent_type: "opencode",
+            container_host: nil, worktree_path: nil, external_metadata: { "planned_container_host" => "remote", "trace" => "retained" })
+          FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+          expect(FeatureFlags.enabled?(:execution_runner_enabled, project: run.project)).to be(true)
+          expect(Containers.backend_for("remote")).to equal(remote_backend)
+
+          result = run.provision_container(image: "example/agent:latest")
+
+          expect(result).to be_success
+          expect(run.runner_handle).to be_present
+          expect(result[:container_host]).to eq("remote")
+          expect(Docker::Container).to have_received(:create).with(
+            anything, an_object_having_attributes(url: remote_backend.connection.url)
+          )
+          expect(run.reload.container_host).to eq("remote")
+          expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+        end
+
+        # @spec CONTAINER-RUNTIME-073
+        it "keeps recorded workspace ownership ahead of a planned reservation" do
+          run = create(:agent_run, project: placement_project, runner: placement_runner, agent_type: "opencode",
+            container_host: "local", worktree_path: nil, external_metadata: { "planned_container_host" => "remote" })
+          FeatureFlags.enable!(:execution_runner_enabled, project: run.project)
+
+          result = run.provision_container(image: "example/agent:latest")
+
+          expect(result).to be_success
+          expect(result[:container_host]).to eq("local")
+          expect(run.reload.container_host).to eq("local")
+          expect(run.runner_handle).to include("host" => "local")
+        end
+      end
+
       describe "#provision_container (runner shim)" do
         let(:mock_runner) { instance_double(ExecutionRunners::LocalDockerRunner) }
         let(:mock_handle) do
@@ -7454,6 +7535,22 @@ RSpec.describe AgentRun do
         expect(Containers).to have_received(:backend_for).with("remote").at_least(:once)
         expect(backend).to have_received(:get_volume).with("paid-workspace-#{agent_run.id}", host: "remote")
         expect(backend).to have_received(:delete_volume).with(volume)
+      end
+
+      it "cleans a named volume with the persisted container mount path" do # @spec CONTAINER-RUNTIME-091
+        agent_run.update_columns(worktree_path: "/workspace")
+        allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+        allow(backend).to receive(:get_volume).and_return(volume)
+        expect(backend).to receive(:delete_volume).with(volume)
+
+        agent_run.send(:cleanup_orphaned_workspace_volume)
+      end
+
+      it "preserves a host bind mount" do # @spec CONTAINER-RUNTIME-091
+        agent_run.update_columns(worktree_path: "/tmp/worktree")
+        expect(ExecutionRunners).not_to receive(:resolve_for)
+
+        agent_run.send(:cleanup_orphaned_workspace_volume)
       end
 
       it "falls back to the planned host when container_host is blank" do

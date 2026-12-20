@@ -72,7 +72,7 @@ class IntegrationCredentialsController < ApplicationController
   def runner_oauth_scope
     return RunnerCredential.none unless @provider_credentials_view
 
-    scope = policy_scope(RunnerCredential).where(auth_kind: "oauth_token")
+    scope = policy_scope(RunnerCredential).from_runner_login
     @service_key_filter.present? ? scope.for_runner(@service_key_filter) : scope
   end
 

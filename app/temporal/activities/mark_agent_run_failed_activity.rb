@@ -259,14 +259,7 @@ module Activities
     def schedule_manual_issue_create_pr_retry_if_eligible(agent_run)
       return unless AgentRuns::ManualIssueCreatePrRetryPolicy.manual_issue_create_pr_run?(agent_run)
 
-      RetryableAttempts::RetryAttempt.new(
-        policy: AgentRuns::ManualIssueCreatePrRetryPolicy.new,
-        decision_point: "manual_issue_create_pr_failed_run_retry"
-      ).schedule(
-        attempt: agent_run,
-        job_class: RetryFailedManualIssueCreatePrJob,
-        delay: RetryFailedManualRunJob.method(:retry_delay)
-      )
+      AgentRuns::ManualIssueCreatePrRetryPolicy.new.schedule(agent_run)
     end
 
     # A transiently failed report-only acceptance audit gets one bounded

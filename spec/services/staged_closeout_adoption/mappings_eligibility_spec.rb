@@ -78,6 +78,23 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
     expect(result.reason).to eq("criterion_not_current")
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-003 PARTIAL-CLOSEOUT-066
+  it "does not approve a display-only historical criterion or supersede its old mapping" do
+    mapping = described_class.approve(project:, actor: maintainer, issue:, attributes:)
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "Replacement", "state" => "unmet" } ], "gaps" => []
+    } })
+    projection = PartialCloseouts::Assessment.call(issue)
+
+    expect(projection.criteria).to include(include("criterion" => "Keeps history", "state" => "unknown"))
+    expect { described_class.approve(project:, actor: maintainer, issue:, attributes:) }
+      .to raise_error(StagedCloseoutAdoption::Error, /criterion is not current/)
+    expect(mapping.reload).to be_current
+    expect(StagedCloseoutMapping.where(issue:).count).to eq(1)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-004
   it "rejects a trusted measurement mapping when only its implementation changes" do
     with_mutable_check_source do |source_file, check_class|

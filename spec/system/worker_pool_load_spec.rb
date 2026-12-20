@@ -142,8 +142,7 @@ RSpec.describe "Worker pool load behavior" do
       DockerOrphanCleanupJob,
       ServiceContainerReconciliationJob,
       StaleRunDetectorJob,
-      PollWorkflowHealthCheckJob,
-      ProcessRunQueueJob
+      PollWorkflowHealthCheckJob
     ].each do |job_class|
       it "limits #{job_class} to one concurrent execution globally" do
         config = job_class.good_job_concurrency_config
@@ -152,6 +151,14 @@ RSpec.describe "Worker pool load behavior" do
         expect(config[:enqueue_limit]).to eq(1),
           "#{job_class} should have enqueue_limit: 1"
       end
+    end
+
+    # @spec RAILS-CONTROL-PLANE-053
+    it "coalesces dispatcher wakeups without retrying a performing-job collision" do
+      config = ProcessRunQueueJob.good_job_concurrency_config
+      expect(config).to include(enqueue_limit: 1, key: "process_run_queue")
+      expect(config).not_to have_key(:total_limit)
+      expect(config).not_to have_key(:perform_limit)
     end
 
     [ RecoverMissingPullRequestLabelsJob, PartialCloseoutAcceptanceAuditSweepJob ].each do |job_class|

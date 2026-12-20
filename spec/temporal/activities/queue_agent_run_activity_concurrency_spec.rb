@@ -13,11 +13,14 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
   around do |example|
     original_adapter = ActiveJob::Base.queue_adapter
+    original_dispatcher_adapter = ProcessRunQueueJob._test_adapter
     ActiveJob::Base.queue_adapter = :test
+    ProcessRunQueueJob.enable_test_adapter(ActiveJob::Base.queue_adapter)
     example.run
   ensure
     clear_enqueued_jobs
     clear_performed_jobs
+    ProcessRunQueueJob.enable_test_adapter(original_dispatcher_adapter)
     ActiveJob::Base.queue_adapter = original_adapter
   end
 

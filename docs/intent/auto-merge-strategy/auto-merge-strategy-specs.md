@@ -229,8 +229,10 @@
   rejected result, unavailable provider evidence, cancellation, pause, trust,
   tenant authorization, cost admission, or concurrent duplicate request SHALL
   fail closed. The normal conflict-repair scope gate SHALL consume only a
-  complete current-head decision record and preserve original evidence when no
-  reassessment exists. A terminal timeout SHALL qualify only when the latest
+  complete current-head decision record whose account, project, issue and
+  optional requester remain bound to its producer, and preserve original
+  evidence when no reassessment exists. Legacy malformed scope rows SHALL NOT
+  become merge proof. A terminal timeout SHALL qualify only when the latest
   coding and push phases completed in order and a subsequent failed completion
   retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
   superseded, failed or reordered phases and mismatched evidence SHALL refuse
@@ -257,11 +259,13 @@
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
 
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
-  SHALL use one finite 45-second monotonic deadline, including provider metadata,
+  SHALL use one finite 90-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
   publication. Provider work SHALL reduce the remaining semantic allocation;
-  publication SHALL retain a bounded reserve within the same deadline. Exhaustion
-  SHALL never start a fallback or publish approval, and ordinary adapter rescues
+  cleanup and publication SHALL retain separate bounded reserves within the same
+  deadline. Container teardown SHALL be able to use its reserve after the
+  semantic deadline expires. Exhaustion SHALL never start a fallback or publish
+  approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
   credentials or raw provider output. Unavailable timeout evidence SHALL retain
@@ -324,7 +328,13 @@
   cannot be held within the established bounds, or path metadata contains
   control characters, Paid SHALL fail closed before the harness call with an
   explicit input-coverage reason rather than omit paths the response must
-  classify. Output validation SHALL remain strict: every actual result path
+  classify. Mechanically verified imports SHALL remain in the input inventory
+  without requiring the model to repeat them in its response; Paid SHALL
+  assemble those paths into the final result while requiring semantic approval
+  or rejection and model classification of every unverified path. Response path
+  arrays SHALL contain only nonempty strings; malformed fields or members SHALL
+  NOT be repaired by filling in verified imports or coercing values to paths.
+  Output validation SHALL remain strict: every actual result path
   must be accounted for, a path outside the base-import range SHALL NOT be
   accepted as a base import, a mechanically verified base import SHALL NOT be
   accepted as repair-authored, and malformed or path-incomplete results SHALL
@@ -348,9 +358,33 @@
   and its release condition separately from human approval. Technical state
   SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
   Existing human holds SHALL remain enforced until explicitly released.
-  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`.
+  An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
+  work for valid explicit blockers except `tdd_review_capability`, which SHALL
+  remain a technical wait with only the bounded `test_contract` recovery in
+  TDD-PR-010. Follow-up work SHALL carry current head, exact versions and
+  release conditions. Missing/paused owners and unavailable/pending checks SHALL
+  defer work. Identical started attempts SHALL NOT repeat on each poll; material
+  head, entry or check changes MAY be reconsidered within existing limits.
+  Queue/dequeue SHALL reject stale unstarted work and defer provider outages.
+  A failed provider read SHALL defer only its follow-up, without failing the
+  poll's remaining decisions. Handled provider outages SHALL log at warn
+  severity; authentication failures SHALL retain error severity.
+  The prompt SHALL require attributable evidence and exact-version public-tool
+  resolution without manufacturing source edits. Existing policy, trust, pauses,
+  review gates, budgets, deduplication and merge checks SHALL remain enforced.
+  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/temporal/activities/queue_agent_run_activity.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompts/build_for_pr.rb`.
   *Test:* `spec/services/pull_requests/technical_merge_blockers_spec.rb`,
-  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`.
+  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/automation/strategies/auto_review_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`.
 
 - [x] **AUTO-MERGE-014** — When Paid evaluates an automatic merge path, it
   SHALL inventory workflow runs for the exact pull-request HEAD
@@ -378,13 +412,14 @@
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
   admission and execution, with authorization checked again before evidence
   publication. Reassessment SHALL use the existing harness scope assessor,
-  fence both provider revisions, and have a 45-second ceiling. A completed
+  fence both provider revisions, and have a 90-second ceiling. A completed
   assessment allowance SHALL be consumed only by a valid approved or rejected
   decision. Before each external execution, recovery SHALL durably reserve one
   attempt from a finite default budget of three attempts within fifteen minutes
-  of admission; timeout and classified transient provider or transport failures
-  consume an attempt and actual cost, then use bounded backoff with jitter for a
-  successor delivery. Harness and provider retry classification SHALL use error type, HTTP
+  of admission. Each attempt SHALL use the lesser of the remaining execution
+  window and the job ceiling. Timeout and classified transient provider or
+  transport failures consume an attempt and actual cost, then use bounded
+  backoff with jitter for a successor delivery. Harness and provider retry classification SHALL use error type, HTTP
   status or a typed transport cause; missing resources, other non-transient API
   failures and unclassified errors SHALL be terminal. Generic explanation text
   SHALL NOT grant retry authority.

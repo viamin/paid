@@ -29,6 +29,21 @@ RSpec.describe CiWorkflowFile, :no_db do
       .find { |step| step["name"] == "Verify Postgres image pins and client install sources are in sync" }
   end
 
+  # Docker Hub rejects the anonymous pulls these required jobs make, so every
+  # service image resolves through Google's public Docker Hub cache instead.
+  # The version each reference carries stays governed by the shared PostgreSQL
+  # pin registry, which preserves the prefix on rewrite.
+  #
+  # @spec TOOLCHAIN-PIN-036
+  { "postgres" => "mirror.gcr.io/library/postgres:", "qdrant" => "mirror.gcr.io/qdrant/qdrant:" }.each do |service, prefix|
+    it "routes every #{service} service image through the public cache" do
+      images = workflow.fetch("jobs").values.filter_map { |job| job.dig("services", service, "image") }
+
+      expect(images).not_to be_empty
+      expect(images).to all(start_with(prefix))
+    end
+  end
+
   # @spec TEST-SUITE-003
   it "assigns every shard index an isolated set of test services" do
     job = workflow.fetch("jobs").fetch("test-shards")
@@ -297,8 +312,21 @@ RSpec.describe CiWorkflowFile, :no_db do
       "POSTGRES_USER" => "postgres",
       "POSTGRES_PASSWORD" => "postgres"
     )
-    expect(postgres.fetch("options")).to include('--health-cmd="pg_isready -U postgres"')
     expect(docker_step).to include("run" => "docker info")
+  end
+
+  # @spec TEST-SUITE-003
+  it "polls PostgreSQL health quickly only during startup" do
+    options = workflow.fetch("jobs").fetch("test-shards").fetch("services").fetch("postgres").fetch("options")
+
+    expect(options).to include(
+      '--health-cmd="pg_isready -h localhost -U postgres"',
+      "--health-interval=10s",
+      "--health-start-period=30s",
+      "--health-start-interval=1s",
+      "--health-timeout=5s",
+      "--health-retries=5"
+    )
   end
 
   it "provisions CI prerequisites before schema setup" do
@@ -424,16 +452,16 @@ RSpec.describe CiWorkflowFile, :no_db do
   end
 
   # @spec TOOLCHAIN-PIN-028
-  it "keeps PostgreSQL client fallback retries within a shard setup budget" do
+  it "keeps PostgreSQL client installation retries within a shard setup budget" do
     %w[test-shards shard-recovery].each do |job_name|
       install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
         .find { |step| step["name"] == "Install PostgreSQL client" }
       run = install_step.fetch("run")
 
       expect(run).to include("curl -fsSL --connect-timeout 10 --max-time 20")
-      expect(run).to include("sudo timeout 90s apt-get")
+      expect(run).to include("sudo timeout 5m apt-get")
       expect(run).not_to include("curl -fsSL --retry")
-      expect(run).not_to include("timeout 5m apt-get")
+      expect(run).not_to include("sudo timeout 90s apt-get")
     end
   end
 

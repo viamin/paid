@@ -29,13 +29,15 @@ module Issues
 
     def self.call(...) = new(...).call
 
-    def initialize(issue:, actor:, reason:, origin: :operator, goal: "create_pr", continuation_mode: "implementation")
+    def initialize(issue:, actor:, reason:, origin: :operator, goal: "create_pr",
+      continuation_mode: "implementation", retry_of: nil)
       @issue = issue
       @actor = actor
       @reason = reason.to_s.strip
       @origin = origin.to_sym
       @goal = goal
       @continuation_mode = continuation_mode
+      @retry_of = retry_of
     end
 
     def call
@@ -52,6 +54,7 @@ module Issues
 
         clear_unaccepted_legacy_resolution!
         status = CloseoutStatus.call(issue, acceptance_audit: continuation_mode == "acceptance_audit")
+        @recovery = recovered_input
         refusal = refusal_for(status)
         return refusal if refusal
 
@@ -71,7 +74,18 @@ module Issues
 
     private
 
-    attr_reader :actor, :continuation_mode, :goal, :issue, :origin, :reason
+    attr_reader :actor, :continuation_mode, :goal, :issue, :origin, :reason, :retry_of
+    attr_reader :recovery
+
+    # A bounded audit input that was incomplete when it was assessed and is
+    # complete now earns one report-only assessment through this path. A
+    # bounded retry continues its own chain instead of opening a second one.
+    # @spec PARTIAL-CLOSEOUT-071
+    def recovered_input
+      return unless acceptance_audit?
+
+      PartialCloseouts::RecoveredAuditInput.call(issue:, continuing_recovery: retry_of.present?)
+    end
 
     # The one-open-request-per-issue dedup only spans the same operation: an
     # open implementation continuation is not an acceptance-audit request and
@@ -128,7 +142,11 @@ module Issues
         return failure(:not_stalled, "This issue was already resolved complete against the current evidence.")
       end
 
-      return assessment_current_refusal if acceptance_audit? && !PartialCloseouts::AuditRefreshNeeded.call(issue:)
+      if acceptance_audit?
+        return recovery_refusal if recovery&.code == :already_recovered
+        return recovery_budget_refusal if recovery_budget_exhausted?
+        return assessment_current_refusal unless PartialCloseouts::AuditRefreshNeeded.call(issue:, recovery:)
+      end
 
       blocker = status.blockers.reject { |candidate| bypasses_human_prerequisite?(candidate) }.first
       return failure(blocker.code, status.reason) if blocker
@@ -142,6 +160,31 @@ module Issues
     def assessment_current_refusal
       failure(:assessment_current,
         "The current evidence and intent already have an acceptance assessment; change the evidence or intent before requesting another audit.")
+    end
+
+    # One recovered input earns one bounded assessment. A second request for
+    # the same recovered packet would spend a new attempt on evidence that is
+    # already being assessed.
+    # @spec PARTIAL-CLOSEOUT-071
+    def recovery_refusal
+      failure(:recovery_admitted,
+        "A report-only audit for this recovered input was already admitted for this evidence generation; " \
+        "it must finish before another audit is requested.")
+    end
+
+    # A recovered input spends the source generation's existing attempt
+    # budget. A changed packet limit does not create a new one.
+    # @spec PARTIAL-CLOSEOUT-071
+    def recovery_budget_exhausted?
+      return false unless recovery&.recovered?
+
+      PartialCloseouts::AutoAudit.attempt_count(issue, recovery.source_revision) >=
+        PartialCloseouts::AutoAudit::MAX_ATTEMPTS
+    end
+
+    def recovery_budget_refusal
+      failure(:retry_exhausted,
+        "This evidence generation already spent its bounded audit attempts; no further audit is admitted for it.")
     end
 
     # A stale assessment cannot determine whether its own human prerequisite
@@ -234,7 +277,21 @@ module Issues
         ),
         "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
         "closeout_policy_signature" => Issues::AutoResolveCloseout.authority_signature(issue)
-      )
+      ).merge(recovery_evidence)
+    end
+
+    # The recovered input that earned this admission, so the bounded chain
+    # keeps one identity instead of reopening the same packet.
+    # @spec PARTIAL-CLOSEOUT-071
+    def recovery_evidence
+      return {} unless recovery&.recovered?
+
+      { "recovered_input" => {
+        "source_revision" => recovery.source_revision,
+        "intent_revision" => recovery.intent_revision,
+        "previous_reasons" => recovery.previous_reasons,
+        "pr_numbers" => recovery.pr_numbers
+      } }
     end
 
     def request_evidence_digest(status)

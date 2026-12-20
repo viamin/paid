@@ -30,13 +30,15 @@ module PartialCloseouts
         return result(:issue_closed) unless issue.github_state == "open"
         status = Issues::CloseoutStatus.call(issue, acceptance_audit: true)
         return result(:not_stalled) unless stalled_or_refreshable?(status)
+        recorded_scope = Assessment.recorded_scope_for(issue)
         assessment = Assessment.call(
-          issue, evidence: status.evidence, technical_evidence: status.technical_evidence
+          issue, evidence: status.evidence, technical_evidence: status.technical_evidence, recorded_scope:
         )
-        return result(:assessment_current) unless AuditRefreshNeeded.call(issue:, assessment:)
+        recovery = RecoveredAuditInput.call(issue:, assessment:)
+        return result(:assessment_current) unless AuditRefreshNeeded.call(issue:, assessment:, recovery:, recorded_scope:)
         return result(:blocked) if status.blockers.any? { |blocker| blocker.code != :human_prerequisite_notification }
 
-        decision = retry_decision(assessment.current_source_revision)
+        decision = retry_decision(assessment.current_source_revision, recovery, recorded_scope)
         return result(decision) if decision.is_a?(Symbol)
         return claim_retry(decision) if decision
 
@@ -51,6 +53,21 @@ module PartialCloseouts
     # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070
     def self.retry_state(issue)
       new(issue:).retry_state
+    end
+
+    # The acceptance-audit requests of one evidence generation.
+    # @spec PARTIAL-CLOSEOUT-071
+    def self.acceptance_audit_requests(issue, source_revision)
+      IssueContinuationRequest.where(issue:)
+        .where("evidence->>'source_revision' = ?", source_revision)
+        .where("evidence->>'continuation_mode' = ?", "acceptance_audit")
+    end
+
+    # Every attempt already spent against one evidence generation, including
+    # attempts made under an earlier approved intent.
+    # @spec PARTIAL-CLOSEOUT-071
+    def self.attempt_count(issue, source_revision)
+      AgentRun.where(continuation_request_id: acceptance_audit_requests(issue, source_revision).select(:id)).count
     end
 
     def retry_state
@@ -90,14 +107,19 @@ module PartialCloseouts
     # another attempt: a blocking Symbol, the transient-failed run to claim
     # through the shared mechanism, or nil for a fresh request under the
     # current approved intent.
-    # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070
-    def retry_decision(source_revision)
+    # @spec PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-070 PARTIAL-CLOSEOUT-071
+    def retry_decision(source_revision, recovery = nil, recorded_scope = nil)
       requests = acceptance_audit_requests(source_revision)
       intent_runs = audit_runs(requests, intent_revision: Assessment.intent_revision_for(issue))
-      repair_snapshot = Assessment.call(issue).assessment if AuditRefreshNeeded.binding_repair?(issue:)
-      return :already_audited unless intent_runs.all? do |run|
-        retryable_failure?(run) || repairable_completion?(run, repair_snapshot) || deferred_attempt?(run)
+      current_assessment = Assessment.call(issue, recorded_scope:)
+      refresh_snapshot = current_assessment.assessment if refreshable_assessment?(current_assessment, recorded_scope)
+      recovered = recovery&.recovered? || false
+      repeatable = intent_runs.all? do |run|
+        retryable_failure?(run) || refreshable_completion?(run, refresh_snapshot) || deferred_attempt?(run)
       end
+      # A recovered input is a new bounded assessment, not a repeat of the
+      # incomplete report that already exists for this generation.
+      return :already_audited unless recovered || repeatable
       # The retry budget belongs to the source revision — the evidence
       # generation — not to the approved-intent revision. Any issue-body edit
       # changes the intent revision, so a budget keyed to it would let one edit
@@ -105,10 +127,11 @@ module PartialCloseouts
       # review).
       attempt_count = audit_attempt_count(requests)
       return :retry_exhausted if attempt_count >= MAX_ATTEMPTS
-      return if intent_runs.empty? || repairable_completion?(intent_runs.first, repair_snapshot)
+      return if intent_runs.empty? || refreshable_completion?(intent_runs.first, refresh_snapshot)
 
       newest = intent_runs.first
       return recover_deferral(newest) if deferred_attempt?(newest)
+      return nil if recovered
 
       if newest.completed_at.blank? || newest.completed_at > AcceptanceAuditRetryJob.retry_delay(attempt_count + 1).ago
         arm_delayed_retry(newest, attempt_count + 1)
@@ -143,8 +166,15 @@ module PartialCloseouts
     # A current but misbound completion spends an attempt like every other
     # report; it does not permanently suppress a bounded structural repair.
     # @spec STAGED-CLOSEOUT-ADOPTION-017
-    def repairable_completion?(run, snapshot)
+    def refreshable_completion?(run, snapshot)
       snapshot.present? && run.status == "completed" && run.reconciliation["assessment"] == snapshot
+    end
+
+    def refreshable_assessment?(assessment, recorded_scope)
+      AuditRefreshNeeded.binding_repair?(issue:, assessment:) ||
+        Assessment.provenance_mismatch?(assessment.assessment) ||
+        (Assessment.current_inventory?(assessment.assessment) &&
+          !Assessment.recorded_scope_complete?(issue:, assessment: assessment.assessment, recorded_scope:))
     end
 
     def retryable_failure?(run)
@@ -180,9 +210,7 @@ module PartialCloseouts
     end
 
     def acceptance_audit_requests(source_revision)
-      IssueContinuationRequest.where(issue:)
-        .where("evidence->>'source_revision' = ?", source_revision)
-        .where("evidence->>'continuation_mode' = ?", "acceptance_audit")
+      self.class.acceptance_audit_requests(issue, source_revision)
     end
 
     # Every attempt against one evidence generation counts against the budget,

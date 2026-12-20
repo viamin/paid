@@ -15,6 +15,19 @@
   `spec/scripts/secret_scan_spec.rb`.
   *Code:* `.githooks/pre-commit`, `bin/secret-scan`.
 
+- [x] **REPO-SECRET-SCAN-005** — When the host hook stages more paths than its
+  existing limit during a merge, it SHALL exclude only nondeleted paths whose
+  indexed content and mode equal one incoming parent verified against the
+  GitHub.com's canonical default branch or provider-confirmed ancestry. Local
+  tracking refs SHALL NOT supply that authority. Missing, ambiguous, changed,
+  malformed, stalled or unavailable evidence SHALL retain the ordinary count.
+  The hook SHALL refresh staged paths after provider I/O, count authored conflict
+  resolutions and mode changes, and keep secret scanning of the full index
+  before linting. It SHALL NOT raise the limit, skip hooks or alter staged work.
+  *Tests:* `spec/scripts/pre_commit_merge_guard_spec.rb`,
+  `spec/scripts/pre_commit_hook_spec.rb`.
+  *Code:* `.githooks/pre-commit`, `bin/staged-file-count`.
+
 ## CI Audit Guard
 
 - [x] **REPO-SECRET-SCAN-002** — When the repository runs its security audit

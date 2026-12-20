@@ -97,7 +97,8 @@ RSpec.describe ConflictRepairs::ReassessScope do
       allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
       allow(client).to receive(:compare_summary) { elapsed += 5; { files: [] } }
       expect(ConflictRepairs::AssessScope).to receive(:call).with(
-        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] }, timeout: 30.0, deadline: 40.0).and_return(
+        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] },
+        timeout: 67.0, deadline: 77.0, cleanup_deadline: 85.0).and_return(
           ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
             base_imported_paths: [], repair_authored_paths: []))
 
@@ -106,12 +107,29 @@ RSpec.describe ConflictRepairs::ReassessScope do
       expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "base-sha")
     end
 
+    it "publishes a provider timeout after standalone cleanup uses its reserve" do
+      elapsed = 0.0
+      allow(Process).to receive(:clock_gettime).and_call_original
+      allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
+      allow(ConflictRepairs::AssessScope).to receive(:call) do |deadline:, **|
+        elapsed = deadline + 6
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "provider timed out",
+          base_imported_paths: [], repair_authored_paths: [], failure_category: "transient_harness_timeout")
+      end
+
+      result = described_class.call(agent_run: run, requested_by: requester)
+
+      expect(elapsed).to be < 85
+      expect(result.evidence).to have_attributes(status: "unavailable", explanation: "provider timed out")
+      expect(result.reason).to eq("transient_harness_timeout")
+    end
+
     # @spec AUTO-MERGE-011 AUTO-MERGE-015
     it "does not renew semantic authority after comparisons consume the work budget" do
       elapsed = 0.0
       allow(Process).to receive(:clock_gettime).and_call_original
       allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
-      allow(client).to receive(:compare_summary) { elapsed += 20; { files: [] } }
+      allow(client).to receive(:compare_summary) { elapsed += 43; { files: [] } }
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
       result = described_class.call(agent_run: run, requested_by: requester)

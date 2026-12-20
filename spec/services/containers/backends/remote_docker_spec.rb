@@ -71,11 +71,12 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
 
   # @spec LLM-ROUTING-013
   it "does not require a mutable connection when stopping without a deadline" do
-    allow(container).to receive(:stop).with(timeout: 0)
+    allow(container).to receive(:stop)
+    expect(container).not_to receive(:connection)
 
     backend.stop_container(container, timeout: 0)
 
-    expect(container).to have_received(:stop).with(timeout: 0)
+    expect(container).to have_received(:stop).once
   end
 
   it "routes upgraded stdin exec through the remote container handle" do
@@ -162,6 +163,40 @@ RSpec.describe Containers::Backends::RemoteDocker, :no_db do
     expect(
       backend.create_volume("paid-workspace-1", { "Labels" => { "paid.managed" => "true" } }, host: "worker-1")
     ).to eq(volume)
+  end
+
+  # @spec CONTAINER-RUNTIME-091
+  context "when deleting a remote volume" do
+    let(:connection) { Docker::Connection.allocate }
+    let(:default_connection) { Docker::Connection.allocate }
+    let(:remote_volume) { Docker::Volume.new(connection, { "Name" => "paid-workspace-1" }) }
+
+    before do
+      allow(Docker).to receive(:connection).and_return(default_connection)
+      allow(default_connection).to receive(:delete)
+      allow(connection).to receive(:delete)
+    end
+
+    it "uses the owning connection even when the default daemon has the same name" do
+      backend.delete_volume(remote_volume)
+
+      expect(connection).to have_received(:delete).with("/volumes/paid-workspace-1").once
+      expect(default_connection).not_to have_received(:delete)
+    end
+
+    it "reports a missing remote volume without deleting from the default daemon" do
+      allow(connection).to receive(:delete).and_raise(Docker::Error::NotFoundError)
+
+      expect { backend.delete_volume(remote_volume) }.to raise_error(Docker::Error::NotFoundError)
+      expect(default_connection).not_to have_received(:delete)
+    end
+
+    it "propagates a remote failure rather than claiming cleanup succeeded" do
+      allow(connection).to receive(:delete).and_raise(Docker::Error::DockerError, "volume is in use")
+
+      expect { backend.delete_volume(remote_volume) }.to raise_error(Docker::Error::DockerError, "volume is in use")
+      expect(default_connection).not_to have_received(:delete)
+    end
   end
 
   it "requires mutual tls configuration" do

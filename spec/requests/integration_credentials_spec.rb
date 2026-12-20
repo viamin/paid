@@ -16,13 +16,13 @@ RSpec.describe "IntegrationCredentials" do
       runner = owner_user.runners.find_or_create_by!(runner_key: "claude")
       active = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "claude", name: "Claude Runner OAuth", token: "runner-oauth-secret",
-        expires_at: 2.days.from_now)
+        expires_at: 2.days.from_now, metadata: { "source" => "browser_completed_login" })
       expired = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "claude", name: "Expired Claude Runner OAuth", token: "expired-runner-oauth-secret",
-        expires_at: 1.hour.ago)
+        expires_at: 1.hour.ago, metadata: { "source" => "browser_completed_login" })
       revoked = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "claude", name: "Revoked Claude Runner OAuth", token: "revoked-runner-oauth-secret",
-        revoked_at: 1.hour.ago)
+        revoked_at: 1.hour.ago, metadata: { "source" => "browser_completed_login" })
 
       get integration_credentials_path(category: "llm_provider", service_key: "claude")
 
@@ -40,7 +40,8 @@ RSpec.describe "IntegrationCredentials" do
     # @spec SUBSCRIPTION-RUNNER-AUTH-017
     it "does not imply that an empty API-key list means no runner OAuth connection exists" do
       create(:runner_credential, account: account, created_by: owner_user,
-        runner_key: "claude", name: "Claude Runner OAuth", expires_at: 2.days.from_now)
+        runner_key: "claude", name: "Claude Runner OAuth", expires_at: 2.days.from_now,
+        metadata: { "source" => "browser_completed_login" })
 
       get integration_credentials_path(category: "llm_provider", service_key: "claude")
 
@@ -50,12 +51,24 @@ RSpec.describe "IntegrationCredentials" do
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-017
     it "does not display another account's runner OAuth connection" do
-      other_credential = create(:runner_credential, runner_key: "claude", name: "Other Account OAuth")
+      other_credential = create(:runner_credential, runner_key: "claude", name: "Other Account OAuth",
+        metadata: { "source" => "browser_completed_login" })
 
       get integration_credentials_path(category: "llm_provider", service_key: "claude")
 
       expect(response).to have_http_status(:ok)
       expect(response.body).not_to include(other_credential.name)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not list manual setup tokens as runner OAuth connections" do
+      setup_token = create(:runner_credential, account: account, created_by: owner_user,
+        runner_key: "claude", name: "Manual setup token")
+
+      get integration_credentials_path(category: "llm_provider", service_key: "claude")
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include(setup_token.name)
     end
 
     it "filters credentials by category" do
@@ -195,7 +208,7 @@ RSpec.describe "IntegrationCredentials" do
           service_key: "github_signing",
           category: "signing",
           auth_kind: "signing_token",
-          secret: "signing-secret-123"
+          secret: "test"
         }
       }
 

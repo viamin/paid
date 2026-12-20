@@ -61,6 +61,43 @@ technical acceptance/integration stops instead of `paid-hold-review`. Existing
 labels are never automatically reclassified from prose. Converting a verified
 technical hold requires enforcing its internal replacement before label removal.
 
+### Technical acceptance follow-up
+
+An otherwise idle ready PR with valid explicit technical blockers is eligible for
+an ordinary PR follow-up. A `tdd_review_capability` blocker is the exception:
+it remains a technical wait, with only the bounded `test_contract` review
+recovery described in [TDD-PR-010](../tdd-test-review-prs/tdd-test-review-prs-specs.md#tdd-pr-010).
+The run targets that PR; its responsible same-project issue is a reference, not
+authorization to activate another work item. Derived main-CI diagnostics are not
+work requests. Missing or paused owners, malformed state, unavailable checks,
+and pending checks remain technical waits.
+
+The scanner passes the current head, exact blocker entries and stable check
+identities/status/conclusions through the existing focus-evidence payload. Queue
+admission stores that snapshot on the normal run. A started attempt with the
+same snapshot suppresses repeated polling. A changed head, blocker version, or
+check observation permits reconsideration under the existing follow-up limits.
+Unstarted cancellations do not permanently consume the work.
+
+Queue and dequeue revalidate the task before execution. Changed head or entries
+invalidate unstarted work; unavailable provider data defers it. Running work is
+not cancelled. The prompt asks the delegated agent to verify release conditions,
+record attributable evidence, and resolve only the matching version through the
+public tool. Evidence-only work does not require a fabricated source edit.
+Neither a queued task nor green CI resolves a blocker or grants merge approval.
+Provider-read failures defer only that follow-up, allowing the remaining poll
+decisions to proceed. Handled provider outages log at warn severity;
+authentication failures retain error severity so credential repair is visible.
+Existing scan trust, pauses, phase policy, pending-review gates, deduplication,
+budgets, capacity, human holds and final merge gates remain authoritative.
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Reuse PR follow-ups | Activate the responsible issue | Keeps same-work authority and avoids duplicate implementation PRs. |
+| Snapshot existing internal entries | Interpret diagnostic prose | Bounds work and preserves separate main-repair controls. |
+| Reuse run history and follow-up limits | Add a recovery ledger or scheduler | Existing retry and admission boundaries already own this work. |
+| Agent verifies release conditions | Clear on green CI | Semantic acceptance requires evidence beyond check status. |
+
 This segment captures the shipped behavior rather than the abandoned umbrella
 PR strategy discussed in RDR-022.
 
@@ -196,7 +233,7 @@ record the missing capability and restoration action without renewing the origin
 job identity, deadline, consumed attempts or follow-up allowance.
 Execution rechecks
 current authority before external work and immutable publication, and fences the
-admitted provider range. Each execution retains its 45-second ceiling; retries
+admitted provider range. Each execution retains its 90-second ceiling; retries
 are separately reserved deliveries. A
 delivery that ended with `ActiveJob::UnknownJobClassError` before the request
 started may receive one replacement delivery through the existing transactional
@@ -264,7 +301,14 @@ inventory or the per-path evidence cannot be held within the established
 bounds, or when path metadata contains control characters that could forge
 inventory lines, the assessment fails closed before the harness call with an
 explicit input-coverage reason rather than sending hidden or truncated
-evidence. Output validation stays strict and mechanical: every actual result
+evidence. Mechanically verified imports remain in the complete input inventory
+but need not be repeated in the model's output. Paid assembles those proven
+paths into the final result; the model must still return approval or rejection
+and classify every unverified path. Empty model arrays cannot approve a request
+without a successful semantic response or account for an unverified path.
+Response path arrays contain only nonempty strings; invalid fields or members
+are refused before filling in imports, without coercion or silent removal.
+Output validation stays strict and mechanical: every actual result
 path must be accounted for, a path outside the base-import range cannot be
 claimed as a base import, a blob-verified import cannot be classified as
 repair-authored, and malformed or path-incomplete results classify as
@@ -363,10 +407,12 @@ and head refs, then rechecks both before publication. Normalized PR metadata
 cannot establish those identities. Missing refs or a moved range retain the
 scope stop within the existing deadline.
 
-Artifact-only scope recovery shares its existing 45-second perform ceiling across
+Artifact-only scope recovery shares its 90-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor
-reserves publication time within that ceiling and uses a dedicated abort that
+gives container teardown its own deadline before the publication reserve.
+Automatic attempts use the time remaining in their execution window when it is
+shorter than the job ceiling. The assessor uses a dedicated abort that
 ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured

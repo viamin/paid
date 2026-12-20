@@ -1065,6 +1065,21 @@
   *Test:* `spec/services/inbox/clarifying_question_page_spec.rb`,
   `spec/requests/inbox_spec.rb`.
 
+- [x] **OPERATOR-INBOX-029** — When an authorized operator records that a
+  retained layered-verification finding has been independently verified
+  repaired, the Inbox, scoped bearer API, and MCP SHALL invoke the same
+  revision-bound resolution command and expose matching list/count state. The
+  command SHALL retain the evidence and rationale that justified each action in
+  an append-only resolution history, so resolving a recurrence appends a new
+  receipt without discarding earlier repair audit history. It SHALL refuse
+  stale source or code scope and incomplete/failed acceptance evidence, and
+  leave canonical-intent approval on its separate workflow.
+  *Code:* `Inbox::ResolveVerifiedLayeredVerificationFinding`,
+  `InboxController`, `Api::V1::InboxController`,
+  `Tools::ResolveVerifiedLayeredVerificationFinding`.
+  *Test:* `spec/services/inbox/resolve_verified_layered_verification_finding_spec.rb`,
+  `spec/requests/inbox_spec.rb`, `spec/requests/api/v1/inbox_spec.rb`,
+  `spec/mcp/tools/resolve_verified_layered_verification_finding_spec.rb`.
 - [x] **OPERATOR-INBOX-030** — When a no-output run is technically blocked by
   an existing owner or external prerequisite, Inbox and its API projection
   SHALL render the persisted prerequisite and release condition as an
@@ -1078,3 +1093,19 @@
   *Code:* `app/services/inbox/queue.rb`,
   `app/serializers/api/v1/inbox_entry_serializer.rb`,
   `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
+
+- [x] **OPERATOR-INBOX-031** — When source-closure recovery remains
+  unscheduled or blocked on an original run, Paid SHALL reuse the blocking
+  `action_required` notification lane with the original run and pinned revision,
+  technical blocker, responsible work, and verifiable release condition. Repeat
+  observations SHALL deduplicate, a changed stop SHALL update the same entry,
+  and a scheduled, claimed, or completed recovery SHALL resolve it. The entry
+  SHALL preserve tenant visibility and SHALL NOT create a human-review hold or
+  authorize replacement coding. A bounded periodic reconciliation SHALL surface
+  unchanged parked records that predate the lifecycle callback.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery_inbox.rb`,
+  `app/jobs/partial_closeout_projection_reconciliation_sweep_job.rb`,
+  `app/services/notifications/publish.rb`, `app/services/inbox/queue.rb`.
+  *Test:* `spec/services/partial_closeouts/source_closure_recovery_inbox_spec.rb`,
+  `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
+  `spec/requests/inbox_spec.rb`.

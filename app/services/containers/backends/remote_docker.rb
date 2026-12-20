@@ -70,8 +70,9 @@ module Containers
         with_deadline(container, deadline) { container.start }
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def stop_container(container, deadline: nil, **options)
-        with_deadline(container, deadline) { container.stop(**options) }
+        with_deadline(container, deadline) { container.stop(options.stringify_keys) }
       end
 
       def delete_container(container, deadline: nil, **options)
@@ -140,8 +141,9 @@ module Containers
         Docker::Volume.get(name, connection)
       end
 
+      # @spec CONTAINER-RUNTIME-091
       def delete_volume(volume, **options)
-        volume.remove(**options)
+        volume.remove(options, connection)
       end
 
       private

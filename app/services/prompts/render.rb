@@ -16,7 +16,7 @@ module Prompts
   #     fallback: -> { legacy_inline_prompt }
   #   )
   class Render
-    def self.call(slug:, fallback:, project: nil, variables: {})
+    def self.call(slug:, fallback:, project: nil, variables: {}, &template_transform)
       # Prompt.resolve includes global scope as a fallback (project > account > global),
       # so passing a project for a global-only slug still finds the prompt.
       prompt = if project
@@ -36,7 +36,7 @@ module Prompts
         return fallback.call
       end
 
-      version.render(variables)
+      version.render(variables, &template_transform)
     end
 
     # Single-pass `{{var}}` interpolation. Unlike a sequence of `gsub` calls,

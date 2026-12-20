@@ -14,6 +14,12 @@ module PartialCloseouts
     def self.claim!(...) = new(...).claim!
     def self.release_claim!(...) = new(...).release_claim!
     def self.record_assessment_request!(...) = new(...).record_assessment_request!
+    def self.operator_admission(...) = new(...).operator_admission
+    def self.claim_active?(...) = new(...).claim_active?
+
+    def self.record_denial!(agent_run:, reason:)
+      new(agent_run:).record_denial!(reason)
+    end
 
     def initialize(agent_run:, category: nil, attempts: nil, now: Time.current, expected_recovery_attempt: nil,
       operator: AUTOMATIC_CLAIM, auto_retry: true)
@@ -44,14 +50,14 @@ module PartialCloseouts
     end
 
     def claim!
-      agent_run.with_lock do
+      claimed = agent_run.with_lock do
         agent_run.reload
-        return false unless agent_run.waiting_recovery? && claim_available?
-        return false if @expected_recovery_attempt && state.fetch("recovery_attempt", 0).to_i != @expected_recovery_attempt
-        return stop!(budget_exhausted_reason) unless budget_available?
+        next false unless agent_run.waiting_recovery? && claim_available?
+        next false if @expected_recovery_attempt && state.fetch("recovery_attempt", 0).to_i != @expected_recovery_attempt
+        next stop!(budget_exhausted_reason) unless budget_available?
 
         admission = SourceClosureRecoveryAdmission.call(agent_run:, operator: @operator, operator_claim: operator_claim?)
-        return stop!(admission.reason) unless admission.allowed
+        next stop!(admission.reason) unless admission.allowed
 
         agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge(
           "claimed_at" => now.iso8601,
@@ -63,6 +69,7 @@ module PartialCloseouts
         )))
         true
       end
+      claimed
     end
 
     def record_assessment_request!
@@ -78,14 +85,40 @@ module PartialCloseouts
       end
     end
 
-    def release_claim!
+    # Retains a denied operator request's disposition on the original run so
+    # the record, not only the request response, explains why it is blocked.
+    # @spec PARTIAL-CLOSEOUT-066
+    def record_denial!(reason)
       agent_run.with_lock do
+        agent_run.reload
+        return false unless agent_run.waiting_recovery? && claim_available?
+        return false if reason.blank?
+
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge("stop_reason" => reason)))
+        true
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    def operator_admission
+      return denied_admission("not_waiting_recovery") unless agent_run.waiting_recovery?
+      return denied_admission("operator_recovery_claimed") unless claim_available?
+      return denied_admission(budget_exhausted_reason) unless budget_available?
+
+      SourceClosureRecoveryAdmission.read_only(agent_run:, operator: @operator, operator_claim: true)
+    end
+
+    def claim_active? = !claim_available?
+
+    def release_claim!
+      released = agent_run.with_lock do
         agent_run.reload
         return false unless state["recovery_attempt"].to_i == @attempts.to_i
 
         agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge("claimed_at" => nil)))
         true
       end
+      released
     end
 
     private
@@ -135,6 +168,8 @@ module PartialCloseouts
     def budget_exhausted_reason
       operator_claim? ? "operator_recovery_budget_exhausted" : "automatic_recovery_budget_exhausted"
     end
+
+    def denied_admission(reason) = SourceClosureRecoveryAdmission.denied(reason)
 
     def stop_reason_for_parking
       return "automatic_recovery_budget_exhausted" if automatic_attempts >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS

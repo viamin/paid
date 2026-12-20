@@ -50,6 +50,23 @@ RSpec.describe Containers::Provision do
     build_multi_preparation(preparation_write(outside_path), preparation_write(inside_path))
   end
 
+  def stub_cancellable_execution(container)
+    started = Queue.new
+    allow(container).to receive(:exec) do |command, **_options, &stream|
+      if command.first == "touch"
+        FileUtils.touch(command.fetch(1))
+        [ [], [], 0 ]
+      else
+        started << true
+        stdout, stderr, status = Open3.capture3(*command)
+        stream&.call(:stdout, stdout) if stdout.present?
+        stream&.call(:stderr, stderr) if stderr.present?
+        [ [ stdout ], [ stderr ], status.exitstatus ]
+      end
+    end
+    started
+  end
+
   def initialize_preparation_repository(repository, remote)
     git!(repository, "init", "-q")
     git!(repository, "config", "user.email", "agent@example.test")
@@ -78,8 +95,20 @@ RSpec.describe Containers::Provision do
     stdout
   end
 
+  def create_learned_memory_profile(recommended_memory_limit_bytes)
+    create(:agent_run_resource_profile,
+      project: project,
+      account: project.account,
+      profile_level: "specific",
+      runner_key: agent_run.resource_profile_runner_key,
+      goal: agent_run.goal,
+      sample_count: 5,
+      recommended_memory_limit_bytes: recommended_memory_limit_bytes
+    )
+  end
+
   def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
-    backend = instance_double(Containers::Backends::Base)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder&.push(environment)
@@ -104,7 +133,7 @@ RSpec.describe Containers::Provision do
   # directory so relative preparation targets resolve as they would inside a
   # container whose working directory is the checkout.
   def chdir_preparation_service(repository, env_recorder)
-    backend = instance_double(Containers::Backends::Base)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder.push(environment)
@@ -487,7 +516,7 @@ RSpec.describe Containers::Provision do
           ]
         }
       })
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
 
       expect(described_class).not_to receive(:new)
 
@@ -500,7 +529,7 @@ RSpec.describe Containers::Provision do
     # @spec EXEC-INGRESS-001
     it "treats an ordinary run with no ingress metadata as default-deny compatible" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
 
       allow(described_class).to receive(:new).with(
@@ -545,7 +574,7 @@ RSpec.describe Containers::Provision do
     # @spec CONTAINER-RUNTIME-043
     it "returns an incompatible result when deriving default capability requirements hits a retired image reference" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
       error = Containers::RuntimeImageCatalog::UnknownReferenceError.new("unknown image reference")
 
@@ -682,7 +711,7 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#make_workspace_read_only!" do
-    let(:backend) { instance_double(Containers::Backends::Base) }
+    let(:backend) { instance_double(Containers::Backends::Base, identifier: "local") }
 
     before do
       service.instance_variable_set(:@container, mock_container)
@@ -913,6 +942,15 @@ RSpec.describe Containers::Provision do
       expect(Containers::RuntimeImageSelector).not_to have_received(:select)
     end
 
+    # @spec CONTAINER-RUNTIME-027
+    it "uses the selected backend memory default for direct provisioning" do
+      create(:docker_host, :local, account: project.account, identifier: "local", default_agent_memory_gib: 3)
+      svc = described_class.new(agent_run: agent_run, worktree_path: worktree_path)
+
+      expect(svc.options[:memory_bytes]).to eq(3.gigabytes)
+      expect(svc.send(:host_config)).to include("Memory" => 3.gigabytes, "MemorySwap" => 3.gigabytes)
+    end
+
     it "applies container_memory_bytes from user settings" do
       create(:user_setting, user: project.created_by, container_memory_bytes: 2 * 1024 * 1024 * 1024)
 
@@ -943,6 +981,27 @@ RSpec.describe Containers::Provision do
 
       expect(svc.options[:memory_bytes]).to eq(3 * 1024 * 1024 * 1024)
       expect(settings.reload.container_memory_limit_mode).to eq(UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "applies a learned profile to a queued snapshot containing resolved defaults" do
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        "requested_resources" => {
+          "cpu_quota" => 200_000,
+          "memory_bytes" => 6.gigabytes,
+          "disk_bytes" => Capacity::RequestedResources::DISK_BYTES_DEFAULT,
+          "profile" => nil,
+          "workload_requested" => false
+        }
+      ))
+      create(:user_setting,
+        user: project.created_by,
+        container_memory_limit_mode: UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO,
+        container_memory_bytes: 6.gigabytes
+      )
+      create_learned_memory_profile(3.gigabytes)
+
+      expect(described_class.new(agent_run: agent_run, worktree_path: worktree_path).options[:memory_bytes]).to eq(3.gigabytes)
     end
 
     it "falls back to container_memory_bytes when auto mode has no profile" do
@@ -1082,7 +1141,7 @@ RSpec.describe Containers::Provision do
 
   describe ".ensure_network!" do
     it "delegates to NetworkPolicy.ensure_network! so the network is created when missing" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       network = instance_double(Docker::Network)
 
       expect(NetworkPolicy).to receive(:ensure_network!)
@@ -1279,8 +1338,6 @@ RSpec.describe Containers::Provision do
       # mkmf's File.executable? check fail when bundle install builds native
       # gem extensions in /tmp — surfacing as a misleading "compiler failed
       # to generate an executable file" error (e.g. bigdecimal extconf).
-      # Agent containers default Bundler to /tmp/bundle and the
-      # coding/review/rebase flows all run bundle install early.
       it "mounts /tmp tmpfs with exec so bundle install can build native gems" do
         expect(Docker::Container).to receive(:create) do |config|
           tmp_options = config.dig("HostConfig", "Tmpfs", "/tmp")
@@ -1605,16 +1662,48 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "sets writable Bundler and Yarn cache paths for all agent containers" do
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps native dependency installation on the disk-backed workspace" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
-          expect(env).to include("BUNDLE_PATH=/tmp/bundle")
+          expect(env).to include("BUNDLE_PATH=/workspace/.bundle/gems")
+          expect(env).to include("CARGO_HOME=/workspace/.bundle/cargo")
           expect(env).to include("BUNDLE_APP_CONFIG=/tmp/bundle-config")
           expect(env).to include("YARN_CACHE_FOLDER=/workspace/.yarn-cache")
+          expect(Containers::GitOperations::CONTAINER_ARTIFACT_EXCLUDES.lines.map(&:strip)).to include(".bundle/")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "Tmpfs")).not_to have_key("/workspace")
           mock_container
         end
 
         service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "uses the configured workspace mount for native dependency storage" do
+        provision = described_class.new(agent_run: agent_run, worktree_path: worktree_path, workspace_mount: "/checkout")
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config["Env"]).to include("BUNDLE_PATH=/checkout/.bundle/gems", "CARGO_HOME=/checkout/.bundle/cargo")
+          expect(config.dig("HostConfig", "Binds")).to include("#{worktree_path}:/checkout:rw")
+          mock_container
+        end
+
+        provision.provision
+      end
+
+      %w[maintenance layered_verification_audit].each do |goal|
+        # @spec CONTAINER-RUNTIME-088
+        # @spec LAYERED-VERIFY-010
+        it "keeps dependency state outside the sealed #{goal} checkout" do
+          agent_run.assign_attributes(goal: goal)
+          expect(Docker::Container).to receive(:create) do |config|
+            expect(config["Env"]).to include("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")
+            expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+            mock_container
+          end
+
+          service.provision
+        end
       end
 
       it "writes preview tunnel client config when preview metadata is provided" do
@@ -3177,7 +3266,7 @@ RSpec.describe Containers::Provision do
 
     # @spec CONTAINER-RUNTIME-061
     it "rejects a failed restricted remote firewall in the legacy provisioning path" do
-      remote_backend = instance_double(Containers::Backends::Base, remote?: true)
+      remote_backend = instance_double(Containers::Backends::Base, remote?: true, identifier: "remote")
       service.instance_variable_set(:@container, mock_container)
       allow(agent_run).to receive(:log!)
       allow(service).to receive_messages(backend: remote_backend, firewall_service_destinations: [],
@@ -3437,6 +3526,39 @@ RSpec.describe Containers::Provision do
         expect(result[:exit_code]).to eq(0)
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "cancels only the active exec and leaves the container running" do
+        exec_started = stub_cancellable_execution(mock_container)
+
+        execution = Thread.new do
+          service.execute(
+            [ "ruby", "-e", "reader, writer = IO.pipe; reader.read" ],
+            timeout: 35,
+            cancellable: true
+          )
+        end
+        exec_started.pop
+
+        expect(service.cancel_current_execution).to be(true)
+        result = Timeout.timeout(10) { execution.value }
+
+        expect(result).not_to be_success
+        expect(result[:exit_code]).to eq(143)
+        expect(service).to be_container_running
+        expect(mock_container).not_to have_received(:stop)
+      ensure
+        execution&.kill
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "raises when the active exec cannot be signaled" do
+        service.send(:register_execution_cancellation)
+        allow(mock_container).to receive(:exec).and_return([ [], [ "touch failed" ], 1 ])
+
+        expect { service.cancel_current_execution }
+          .to raise_error(Containers::Provision::ProvisionError, "Could not signal active execution cancellation")
+      end
+
       it "logs command execution" do
         expect(agent_run).to receive(:log!).with("system", "container.execute.input_sizes",
           metadata: hash_including(argv_count: 3, argv_bytes: a_kind_of(Integer)))
@@ -3498,6 +3620,43 @@ RSpec.describe Containers::Provision do
           "container.execute.start",
           metadata: hash_including(command: satisfy { |command| !command.include?("super-secret") })
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "preserves installed dependency paths when executing in an existing container" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo")))
+
+        service.execute([ "bundle", "check" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "lets explicit command overrides replace configured dependency paths" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/explicit-bundle")))
+
+        service.execute([ "bundle", "check" ], env: { "BUNDLE_PATH" => "/tmp/explicit-bundle" })
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps sealed-run caches writable when claiming an ordinary warm container" do
+        agent_run.assign_attributes(goal: "layered_verification_audit")
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/workspace/.bundle/gems", "CARGO_HOME=/workspace/.bundle/cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")))
+
+        service.execute([ "bundle", "check" ])
       end
 
       # @spec CONTAINER-RUNTIME-019
@@ -3759,7 +3918,7 @@ RSpec.describe Containers::Provision do
       it "stops the container immediately" do
         service.execute("kilo run --auto", abort_patterns: abort_patterns) rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs the abort pattern match with stream type" do
@@ -3885,7 +4044,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs stdout as the stream type when structured JSONL triggers abort" do
@@ -3924,7 +4083,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "falls back to raw stdout matching for malformed brace-prefixed fatal output" do
@@ -3940,7 +4099,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "checks a buffered brace-prefixed fatal fragment when the stream ends" do
@@ -3956,7 +4115,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
     end
 
@@ -3997,7 +4156,7 @@ RSpec.describe Containers::Provision do
 
         service.execute("codex exec --json") rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "handles JSONL events split across chunks" do
@@ -4378,7 +4537,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 10)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
         expect(mock_container).to receive(:delete).with(force: false, v: true)
 
         service.cleanup
@@ -4404,7 +4563,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "force stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
 
         service.cleanup(force: true)
@@ -4842,7 +5001,7 @@ RSpec.describe Containers::Provision do
 
     # @spec CONTAINER-RUNTIME-054
     it "keeps the original failure and invalidates when the rollback exec raises a connection error" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       allow(backend).to receive(:exec_in_container).and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
       preparation_service = described_class.new(agent_run: agent_run, worktree_path: worktree_path, backend: backend)
       preparation_service.instance_variable_set(:@container, mock_container)
@@ -5527,16 +5686,16 @@ RSpec.describe Containers::Provision do
         }.to raise_error(described_class::IdleTimeoutError)
       end
 
+      # @spec TEST-SUITE-062
       it "suppresses wall-clock timeout when heartbeat is fresh" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|
-          Thread.new do
-            20.times do
-              FileUtils.touch(heartbeat_path)
-              sleep 0.01
-            end
+          # The monitored command touches its own heartbeat while it runs; a
+          # fresh heartbeat suppresses the wall-clock deadline that elapses
+          # during the exec.
+          25.times do
+            FileUtils.touch(heartbeat_path)
+            sleep 0.01
           end
-          # With heartbeat suppressing wall-clock timeout, exec completes normally
-          sleep 0.25
           [ [], [], 0 ]
         end
 
@@ -5670,6 +5829,7 @@ RSpec.describe Containers::Provision do
       allow(service).to receive(:watchdog_poll_interval).and_return(0.05)
     end
 
+    # @spec TEST-SUITE-062
     it "queues unexpected poll errors and keeps running" do
       heartbeat_checks = 0
       resumed_polling = Queue.new
@@ -5689,6 +5849,39 @@ RSpec.describe Containers::Provision do
       ])
       expect(heartbeat_checks).to be >= 2
       expect(watchdog_state[:timeout_reason]).to be_nil
+    end
+
+    # @spec TEST-SUITE-062
+    it "fails the bounded progress wait when recovery after the first poll error is disabled" do
+      # Negative control for the recovery case above: when no subsequent poll
+      # completes after the first handled error — the condition the PR5370
+      # acceptance failure observed — the bounded wait must fail on its timeout
+      # rather than pass on elapsed time, and the fixture still stops its watchdog.
+      allow(service).to receive(:log_system)
+      heartbeat_checks = 0
+      resumed_polling = Queue.new
+      watchdog_thread = nil
+      allow(service).to receive(:heartbeat_age_seconds).with("/tmp/heartbeat") do
+        watchdog_thread ||= Thread.current
+        heartbeat_checks += 1
+        raise Errno::ELOOP, "/tmp/heartbeat" if heartbeat_checks == 1
+
+        # Recovery disabled: the follow-up poll never completes, so no
+        # observed-progress signal can arrive.
+        Queue.new.pop
+      end
+
+      expect {
+        with_running_watchdog { expect(resumed_polling.pop(timeout: 0.5)).to be(true) }
+      }.to raise_error(RSpec::Expectations::ExpectationNotMetError)
+
+      expect(heartbeat_checks).to be >= 1
+      expect(watchdog_ctx.log_events.pop(true)).to match([
+        "container.watchdog.poll_failed",
+        hash_including(error: anything, error_class: "Errno::ELOOP", observed_at: a_kind_of(String))
+      ])
+      expect(watchdog_state[:timeout_reason]).to be_nil
+      expect(watchdog_thread.alive?).to be false
     end
   end
 
@@ -5921,6 +6114,89 @@ RSpec.describe Containers::Provision do
     end
   end
 
+  describe "#keep_warm_claude_credentials!" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    let(:credential_directory) { Dir.mktmpdir("claude-maintenance") }
+    let(:maintenance_service) { described_class.new(credential_maintenance: true) }
+    let(:maintenance_logs) { [] }
+
+    before do
+      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(credential_directory)
+      allow(Rails.logger).to receive(:info) { |entry| maintenance_logs << entry }
+      allow(Rails.logger).to receive(:warn)
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_BASE_PATH", File.join(credential_directory, "auth"))
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude).and_return(success: true)
+      File.write(File.join(credential_directory, ".credentials.json"), JSON.generate(
+        "claudeAiOauth" => { "accessToken" => "synthetic-access", "expiresAt" => 5.minutes.from_now.to_i * 1000 }
+      ))
+    end
+
+    after { FileUtils.rm_rf(credential_directory) }
+
+    it "refreshes projectless host credentials through the real logging and lock path" do
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token).with(:claude)
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired", project_id: nil, agent_run_id: nil
+      ))
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.released"
+      ))
+    end
+
+    it "retains project and run correlation in application and per-run logs" do
+      expect(service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired",
+        project_id: project.id, agent_run_id: agent_run.id
+      ))
+      expect(agent_run.agent_run_logs.where(content: "container.claude_auth_lock.acquired")).to exist
+    end
+
+    it "does not attempt account-bound telemetry without an owning project or run" do
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(Rails.logger).not_to have_received(:warn).with(hash_including(
+        message: "runners.auth_attempt.record_failed"
+      ))
+    end
+
+    it "reports provider rejection as a failed refresh" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+    end
+
+    it "keeps provider exception contents out of maintenance logs" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(maintenance_logs.to_json).not_to include("synthetic-refresh-secret")
+      expect(maintenance_logs).to include(hash_including(
+        message: "container_manager.container.claude_auth_refresh_failed",
+        error_class: "AgentHarness::AuthenticationError"
+      ))
+    end
+
+    it "does not exchange credentials while another lease owner holds the real file lock" do
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_TIMEOUT", 0)
+      lockfile = maintenance_service.send(:claude_auth_lockfile_path)
+
+      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+        owner.flock(File::LOCK_EX)
+        expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+      end
+
+      expect(AgentHarness::Authentication).not_to have_received(:exchange_refresh_token)
+    end
+  end
+
   describe "Claude credential keep-warm (RDR-041 Phase 3)" do
     let(:claude_config_dir) { Dir.mktmpdir("claude-config") }
     let(:service) { described_class.new(agent_run: agent_run, project: project) }
@@ -6150,13 +6426,13 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      it "still yields when lock times out" do
+      it "does not yield when lock times out" do
         allow(service).to receive(:acquire_lock_with_timeout).and_return(false)
 
         yielded = false
         service.send(:with_claude_auth_lock) { yielded = true }
 
-        expect(yielded).to be true
+        expect(yielded).to be false
         expect(service).to have_received(:log_system).with(
           "container.claude_auth_lock.timeout", anything
         )
@@ -6215,7 +6491,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::AuthenticationError")
           )
         end
 
@@ -6227,7 +6503,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::Error")
           )
         end
       end
@@ -6339,7 +6615,7 @@ RSpec.describe Containers::Provision do
         create(:runner_credential, account: project.account, created_by: project.created_by,
           runner_key: "claude", auth_kind: "oauth_token",
           token: file_fixture("claude_credentials_expired.json").read)
-        backend = instance_double(Containers::Backends::Base)
+        backend = instance_double(Containers::Backends::Base, identifier: "local")
         allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
         provisioner = described_class.new(agent_run: agent_run, backend: backend)
 

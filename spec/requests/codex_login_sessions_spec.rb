@@ -262,7 +262,7 @@ RSpec.describe "CodexLoginSessions" do
     it "redirects a completed login to the runner OAuth connection it saved" do
       credential = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "codex", name: "Renewed Codex Connect Login", token: "renewed-codex-oauth-secret",
-        expires_at: 2.days.from_now)
+        expires_at: 2.days.from_now, metadata: { "source" => "device_code_login" })
       session_record.update!(status: "completed", runner_credential: credential)
 
       get codex_login_session_path(session_record.external_id)
@@ -277,7 +277,8 @@ RSpec.describe "CodexLoginSessions" do
     # @spec SUBSCRIPTION-RUNNER-AUTH-017
     it "preserves a safe provider return path for an OpenCode login" do
       credential = create(:runner_credential, account: account, created_by: owner_user,
-        runner_key: "opencode", name: "OpenCode Connect Login", expires_at: 2.days.from_now)
+        runner_key: "opencode", name: "OpenCode Connect Login", expires_at: 2.days.from_now,
+        metadata: { "source" => "device_code_login" })
       return_to = integration_credentials_path(category: "llm_provider", service_key: "opencode")
       session_record.update!(status: "completed", runner_credential: credential,
         metadata: { "target_runner_key" => "opencode", "return_to" => return_to })

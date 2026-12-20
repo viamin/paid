@@ -1066,19 +1066,45 @@ RSpec.describe "Inbox" do
 
     def record_closeout_assessment(issue, criteria:)
       run = create(:agent_run, :completed, project:, issue:)
+      intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
       inventory = criteria.map do |criterion|
         { "id" => PartialCloseouts::Assessment.inventory_id(issue:,
-          intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: criterion.fetch("criterion")),
+          intent_revision:, criterion: criterion.fetch("criterion")),
           "criterion" => criterion.fetch("criterion") }
       end
       assessment = PartialCloseouts::Assessment.snapshot(run, {
         "classification" => "complete",
         "criterion_inventory" => inventory,
+        "criterion_inventory_source_revision" => intent_revision,
         "criteria" => criteria,
         "gaps" => [],
         "next_action" => { "kind" => "close_on_github", "explanation" => "Close the accepted issue." }
       })
       run.update!(reconciliation: { "assessment" => assessment })
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    def render_owner_withdrawal_pane
+      allow(ProjectWorkflowManager).to receive(:start_polling)
+      owner_user = create(:user, :owner, account: account)
+      owner_project = create(:project, account: account, created_by: owner_user, active: true,
+        auto_pick_enabled: true, owner: "acme", repo: "delta")
+      owner_issue = create(:issue, project: owner_project, github_number: 518, paid_state: "in_progress")
+      create(:issue, :pull_request, project: owner_project, github_number: 519, github_state: "closed",
+        pr_review_phase: "merged", parent_issue: owner_issue, created_at: 2.days.ago)
+      create(:notification, :error, account: account, subject: owner_issue,
+        source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE,
+        title: "Owner decision requested", description: "Optional human evaluation requested",
+        metadata: { "prerequisites" => [
+          { "identity" => "pilot-results", "criterion" => "Pilot results" },
+          { "identity" => "accessibility-review", "criterion" => "Accessibility review" }
+        ] })
+      sign_out user
+      sign_in owner_user
+
+      get inbox_entry_path(entry_id(Inbox::Queue::PARTIAL_CLOSEOUT_KIND, owner_issue),
+        project_id: owner_project.id, kind: Inbox::Queue::PARTIAL_CLOSEOUT_KIND)
+      [ owner_project, owner_issue ]
     end
 
     it "lists the decision paths and links the operator guide" do
@@ -1226,6 +1252,27 @@ RSpec.describe "Inbox" do
       document = Nokogiri::HTML(response.body)
       expect(document.css("#prerequisite_legacy-pilot-results_evidence_url").size).to eq(1)
       expect(response.body).to include("Submit for validation")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "offers each occurrence's withdrawal to the project's effective owner" do
+      owner_project, owner_issue = render_owner_withdrawal_pane
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body.scan(project_closeout_requirement_withdrawals_path(owner_project)).size).to eq(2)
+      expect(response.body).to include("Withdraw requirement")
+      expect(response.body).to include(PartialCloseouts::Assessment.intent_revision_for(owner_issue))
+      expect(response.body).to include("does not attest missing evidence")
+    end
+
+    it "hides the withdrawal control from the effective owner without update authority" do # @spec PARTIAL-CLOSEOUT-072
+      create_evidence_notification
+      user.add_role(:member, account)
+
+      render_guided_pane
+
+      expect(response.body).to include("Submit for validation")
+      expect(response.body).not_to include(project_closeout_requirement_withdrawals_path(project))
     end
 
     # @spec PARTIAL-CLOSEOUT-023
@@ -3129,6 +3176,74 @@ RSpec.describe "Inbox" do
     expect(finding.reload).to have_attributes(status: "open")
   end
 
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
+  it "resolves a finding from the Inbox only with current targeted successful evidence" do
+    finding = create_layered_verification_finding
+    enable_layered_verification(finding.project)
+    source = "PAYMENTS-017 requires one captured charge."
+    finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
+    record_finding_observation(finding)
+    results = create_list(:layered_verification_check_result, 2, obligation: finding.obligation, agent_run: finding.agent_run,
+      execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "b" * 40, "external_revision" => finding.obligation.external_revision })
+    key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
+    allow(github_client).to receive(:ref).with("acme/alpha", "heads/main")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+    allow(github_client).to receive(:file_content)
+      .with("acme/alpha", path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
+
+    post resolve_verified_layered_verification_finding_path(key), params: {
+      resolution: { code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+                    check_result_ids: [ results.map(&:id).join(", ") ], reason: "The scoped acceptance checks now pass." }
+    }
+
+    expect(response).to redirect_to(inbox_path)
+    expect(finding.reload.status).to eq("resolved")
+    expect(finding.decision.dig("verified_repair_resolutions", 0, "check_result_ids")).to eq(results.map(&:id))
+  end
+
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
+  it "keeps a finding open and reports stale code scope from the Inbox" do
+    finding = create_layered_verification_finding
+    enable_layered_verification(finding.project)
+    source = "PAYMENTS-017 requires one captured charge."
+    finding.obligation.update!(external_revision: Digest::SHA256.hexdigest(source))
+    record_finding_observation(finding)
+    result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
+      execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "a" * 40, "external_revision" => finding.obligation.external_revision })
+    key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
+    allow(github_client).to receive(:ref).with("acme/alpha", "heads/main")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+
+    post resolve_verified_layered_verification_finding_path(key), params: {
+      resolution: { code_revision: "a" * 40, source_revision: finding.obligation.external_revision,
+                    check_result_ids: [ result.id ], reason: "The scoped acceptance check now passes." }
+    }
+
+    expect(response).to redirect_to(inbox_entry_path(key))
+    expect(flash[:alert]).to eq("The code revision changed; review fresh acceptance evidence before resolving.")
+    expect(finding.reload.status).to eq("open")
+  end
+
+  # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033
+  it "refuses a verified repair when layered verification is disabled" do
+    finding = create_layered_verification_finding
+    key = entry_id(Inbox::Queue::LAYERED_VERIFICATION_FINDING_KIND, finding)
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?)
+      .with(:layered_verification_add_on, project: finding.project).and_return(false)
+
+    post resolve_verified_layered_verification_finding_path(key), params: {
+      resolution: { code_revision: "b" * 40, source_revision: finding.obligation.external_revision,
+                    check_result_ids: [ 123 ], reason: "The scoped acceptance check now passes." }
+    }
+
+    expect(response).to redirect_to(inbox_entry_path(key))
+    expect(flash[:alert]).to eq("layered verification is not enabled for this project")
+    expect(finding.reload.status).to eq("open")
+  end
+
   def create_layered_verification_finding
     source = "PAYMENTS-017 requires one captured charge."
     allow(github_client).to receive(:file_content)
@@ -3146,6 +3261,18 @@ RSpec.describe "Inbox" do
       decision: { "question" => "How should this discrepancy be handled?",
                   "options" => %w[request_repair approve_clarification defer],
                   "consequences" => [ "Repair requires separate authorization." ] })
+  end
+
+  def enable_layered_verification(project)
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?).with(:layered_verification_add_on, project:).and_return(true)
+  end
+
+  def record_finding_observation(finding)
+    result = create(:layered_verification_check_result, obligation: finding.obligation, agent_run: finding.agent_run,
+      execution_state: "failed_assertion", obligation_coverage: "contradicted", cause_signature: finding.cause_signature)
+    finding.add_observation!(obligation: finding.obligation, agent_run: finding.agent_run,
+      check_result_ids: [ result.id ], evidence: { observed_behavior: { "check_results" => [ result.id ] } })
   end
 
   def create_finding_with_observation

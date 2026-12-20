@@ -94,6 +94,29 @@ finding remains actionable, as does any review whose comment data cannot be
 fetched. Changed files are not closure evidence; partial or unrelated changes
 continue to require an open thread or a fresh reviewer disposition.
 
+## Existing-PR no-change presentation
+
+An existing-PR coding run can finish without a Git diff after producing an
+agent answer, attempting an external follow-up, or reaching an unavailable or
+inconclusive verification boundary. The persisted `no_output`/`no_changes`
+lifecycle records Git change detection; it is not a claim that the agent had
+no answer or that follow-up verification did not run.
+
+Run detail, list, and authorized API projections derive a compact outcome only
+for existing-PR `no_changes` runs. The projection reports no Git changes,
+whether a main-agent attempt preserved output, and the existing
+review-thread assessment/receipt state. Recorded output follows the run's
+observable-work rule — successful and timed-out main runner commands preserve
+their output in the attempt record — while `no_output` rows with no main-agent
+attempt remain unknown. Absence of an assessment is displayed
+as not run; unrecognized structured state remains unknown. The projection
+never examines agent prose and does not persist a new disposition. The
+recorded status label stays in the run-list badge; the no-change fact is
+appended beside it rather than replacing it.
+
+This is presentation evidence only. It does not alter run status, admission,
+retry, holds, budgets, thread closure, review readiness, or source closure.
+
 ## Focus-scoped quality scoring
 
 Quality weights are selected per focus (`QualityMetric::FOCUS_WEIGHTS`,

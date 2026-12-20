@@ -149,6 +149,11 @@ budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.
 
+After a collector container is provisioned, workspace setup failures retain the
+setup action and the underlying Docker error in the raised collection error.
+This makes a failed setup diagnosable without logging repository contents or
+environment values.
+
 ### Derived vector indexing
 
 Embeddings are generated for active chunks that still need vectors, then synced
@@ -233,6 +238,8 @@ schema — Postgres/Qdrant remain the runtime retrieval engine:
   `Knowledge::DashboardStats#usage_by_lane` bucket existing
   `knowledge_usage_stats` rows (already keyed by `artifact_type`) into
   curated/derived totals rather than requiring a new usage-tracking column.
+  The account dashboard reuses one aggregate grouped by artifact type and goal
+  for all three usage summaries, avoiding repeated scans without caching usage.
 - **Context bundles** — `Knowledge::ContextBundle::Build::SECTION_ORDER`
   places every curated section (business context, imported documents, OKF,
   decisions, change intents) before every derived section (routes, symbols,

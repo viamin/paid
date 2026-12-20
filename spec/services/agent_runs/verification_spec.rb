@@ -409,7 +409,7 @@ RSpec.describe AgentRuns::Verification do
       it "replaces the stale container so the browser alias resolves on the current network" do
         result = provisioner.call
 
-        expect(stale_container).to have_received(:stop).with(timeout: 10)
+        expect(stale_container).to have_received(:stop).with("timeout" => 10)
         expect(stale_container).to have_received(:delete).with(force: true, v: true)
         expect(Docker::Container).to have_received(:create).with(hash_including("name" => browser_container_name))
         expect(result.container_id).to eq("browser-xyz")

@@ -126,7 +126,8 @@ module Development
             observed_findings: collection.findings,
             actionable_findings: actionable,
             rows: rows,
-            collected_categories: collection.coverage.select { |_, status| status == :collected }.keys.to_set)
+            collected_categories: collection.coverage.select { |_, status| status == :collected }.keys.to_set,
+            recovery_samples: collection.recovery_samples)
 
         result = Result.from_filing(collection, filing).with(dry_run: @dry_run)
         log_scan(result, duration_ms: elapsed_ms(started_at))

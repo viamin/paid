@@ -14,11 +14,15 @@ RSpec.describe Committee::Drivers do
       "/inbox/entries/{entry_id}",
       "/inbox/entries/{entry_id}/chat",
       "/inbox/entries/{entry_id}/resolve_reopen_review",
+      "/inbox/entries/{entry_id}/resolve_verified_layered_verification_finding",
       "/inbox/entries/{entry_id}/remove",
       "/inbox/entries/{entry_id}/restore",
       "/feature_intents/{id}/cancel",
       "/feature_intents/{id}/reopen",
       "/projects/{project_id}/delegation",
+      # @spec OUTCOME-FEEDBACK-009
+      "/projects/{project_id}/outcome_feedback",
+      "/projects/{project_id}/outcome_feedback/{id}/withdraw",
       "/projects/{project_id}/automation_phases",
       "/projects/{project_id}/automation_phases/continuation_grants/{id}",
       "/projects/{project_id}/layered_verification_review_packages",
@@ -151,7 +155,7 @@ RSpec.describe Committee::Drivers do
     )
   end
 
-  # @spec MOBILE-API-009 MOBILE-API-016
+  # @spec MOBILE-API-009 MOBILE-API-016 MOBILE-API-021
   it "documents only implemented routes with valid bearer requirements and PAT scopes" do
     expect(schema.fetch("paths").keys).to match_array(implemented_paths)
     bearer_operations.each do |operation|
@@ -187,11 +191,14 @@ RSpec.describe Committee::Drivers do
       "/inbox/entries/{entry_id}" => { "get" => [ "inbox" ] },
       "/inbox/entries/{entry_id}/chat" => { "post" => [ "chat" ] },
       "/inbox/entries/{entry_id}/resolve_reopen_review" => { "post" => [ "inbox" ] },
+      "/inbox/entries/{entry_id}/resolve_verified_layered_verification_finding" => { "post" => [ "inbox" ] },
       "/inbox/entries/{entry_id}/remove" => { "post" => [ "inbox" ] },
       "/inbox/entries/{entry_id}/restore" => { "post" => [ "inbox" ] },
       "/feature_intents/{id}/cancel" => { "post" => [ "inbox" ] },
       "/feature_intents/{id}/reopen" => { "post" => [ "inbox" ] },
       "/projects/{project_id}/delegation" => { "get" => [ "inbox" ] },
+      "/projects/{project_id}/outcome_feedback" => { "post" => [ "inbox" ] },
+      "/projects/{project_id}/outcome_feedback/{id}/withdraw" => { "post" => [ "inbox" ] },
       "/projects/{project_id}/automation_phases" => { "get" => [ "inbox" ], "patch" => [ "inbox" ] },
       "/projects/{project_id}/automation_phases/continuation_grants/{id}" => {
         "delete" => [ "inbox" ], "patch" => [ "inbox" ]

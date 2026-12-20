@@ -500,7 +500,7 @@ RSpec.describe Containers::ServiceProvisioner do
         expect { provisioner.provision(agent_run) }
           .to raise_error(Containers::ServiceProvisioner::Error, /Failed to start/)
 
-        expect(docker_container).to have_received(:stop).with(timeout: 10)
+        expect(docker_container).to have_received(:stop).with("timeout" => 10)
         expect(docker_container).to have_received(:delete).with(force: true, v: true)
         expect(service_container.reload.status).to eq("error")
         expect(service_container.docker_container_id).to be_nil
@@ -1505,7 +1505,7 @@ RSpec.describe Containers::ServiceProvisioner do
 
       provisioner.cleanup(agent_run)
 
-      expect(docker_container).to have_received(:stop).with(timeout: 10)
+      expect(docker_container).to have_received(:stop).with("timeout" => 10)
       expect(docker_container).to have_received(:delete).with(force: true, v: true)
       expect(service_container.reload.status).to eq("stopped")
     end

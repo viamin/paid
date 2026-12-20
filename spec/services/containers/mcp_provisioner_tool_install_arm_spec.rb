@@ -611,7 +611,7 @@ RSpec.describe Containers::McpProvisioner do # @spec TOOL-SIDECAR-002 # @spec TO
       it "stops and removes tool sidecar containers" do
         provisioner.cleanup_tool_sidecars(agent_run)
 
-        expect(docker_container).to have_received(:stop).with(timeout: 10)
+        expect(docker_container).to have_received(:stop).with("timeout" => 10)
         expect(docker_container).to have_received(:delete).with(force: true, v: true)
       end
 

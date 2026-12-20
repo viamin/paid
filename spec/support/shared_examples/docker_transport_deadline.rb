@@ -87,4 +87,56 @@ RSpec.shared_examples "bounded Docker HTTP transport" do
     expect(actual_container.connection).to equal(connection)
     expect(connection.options).to eq(before)
   end
+
+  [ 0, 2 ].each do |grace|
+    # @spec CONTAINER-RUNTIME-082
+    it "forwards an explicit #{grace}-second stop grace through the pinned SDK" do
+      actual_container = backend.get_container(transport_fixture_id)
+      request = stub_request(:post, "#{transport_url}/containers/#{transport_fixture_id}/stop")
+        .with(query: { "t" => grace.to_s }, body: "{}").to_return(status: 204)
+
+      expect(backend.stop_container(actual_container, timeout: grace)).to equal(actual_container)
+
+      expect(request).to have_been_requested.once
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-082
+  it "keeps daemon stop grace separate from the remaining HTTP budget" do
+    actual_container = backend.get_container(transport_fixture_id)
+    connection = actual_container.connection
+    before = connection.options.dup
+    request = stub_request(:post, "#{transport_url}/containers/#{transport_fixture_id}/stop")
+      .with(query: { "t" => "0" }, body: "{}").to_return(status: 204)
+
+    backend.stop_container(actual_container, timeout: 0, deadline: 0.125)
+
+    expect(request).to have_been_requested.once
+    expect(scoped_connection_options).to include(timeout: 0.125, connect_timeout: 0.125,
+      read_timeout: 0.125, write_timeout: 0.125, retry_limit: 0)
+    expect(actual_container.connection).to equal(connection)
+    expect(connection.options).to eq(before)
+  end
+
+  # @spec CONTAINER-RUNTIME-082
+  it "preserves a caller's string-keyed stop grace" do
+    actual_container = backend.get_container(transport_fixture_id)
+    request = stub_request(:post, "#{transport_url}/containers/#{transport_fixture_id}/stop")
+      .with(query: { "t" => "1" }, body: "{}").to_return(status: 204)
+
+    backend.stop_container(actual_container, **{ "timeout" => 1 })
+
+    expect(request).to have_been_requested.once
+  end
+
+  # @spec CONTAINER-RUNTIME-082
+  it "retains the daemon's default grace when no stop timeout is requested" do
+    actual_container = backend.get_container(transport_fixture_id)
+    request = stub_request(:post, "#{transport_url}/containers/#{transport_fixture_id}/stop")
+      .with(query: {}, body: "{}").to_return(status: 204)
+
+    backend.stop_container(actual_container)
+
+    expect(request).to have_been_requested.once
+  end
 end

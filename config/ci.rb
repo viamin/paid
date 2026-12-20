@@ -7,6 +7,8 @@ CI.run do
 
   step "ApplicationJob queue inventory", "bin/rspec spec/config/application_job_queue_priority_spec.rb"
 
+  step "Execution admission producer conformance", "bin/rails execution_admission:producer_conformance"
+
   step "Lint", "bin/lint"
   step "Security audit", "bin/audit"
 

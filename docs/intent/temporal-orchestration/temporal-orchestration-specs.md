@@ -32,11 +32,44 @@
   *Code:* `Paid::TemporalDataConverter`, `Paid.temporal_client`,
   `Paid.temporal_worker_client`.
 
+- [x] **TEMPORAL-ORCHESTRATION-035** — When a prompt-evolution or
+  coordination-policy-evolution workflow is replayed from a `json/plain`
+  history, the worker and replay verifier SHALL use
+  `Paid::TemporalDataConverter` before workflow code runs. The compatibility
+  path SHALL preserve the workflow's original identity, input scope, activity
+  routing, retry policies, budget decisions, and retained business work; it
+  SHALL NOT cancel, terminate, reset, restart, or mark the execution complete.
+  A `RUNNING` execution or an empty pending-activity list SHALL NOT be reported
+  as proof of forward progress. An opaque historical workflow-task failure is
+  evidence of its recorded failure only: an operator SHALL retain the exact
+  run identity, loaded worker identity, decoded failure, and a before/after
+  progress receipt before any separately authorized recovery action.
+  *Tests:* `spec/temporal/workflow_replay_fixtures_spec.rb`.
+  *Code:* `Paid::TemporalDataConverter`, `Paid.temporal_worker_client`,
+  `bin/temporal_worker`.
+
 - [x] **TEMPORAL-ORCHESTRATION-023** — Before executing workflows, a worker
   SHALL eagerly load application constants outside workflow execution so
-  deterministic constant lookup does not invoke Zeitwerk synchronization.
-  *Tests:* `spec/lib/paid/temporal_worker_boot_spec.rb`.
-  *Code:* `bin/temporal_worker`.
+  deterministic lookup does not invoke Zeitwerk synchronization. Evolution
+  workflows SHALL resolve
+  autoload-managed application constants at workflow-file load time (worker
+  boot), not from inside workflow execution. A cold worker that lazily
+  resolves them during `execute` runs Zeitwerk's Monitor-locked directory
+  autoload on the workflow thread, which the SDK's illegal-call tracer
+  rejects as nondeterminism, failing the workflow task and leaving the
+  execution retrying. Cold-worker replay verification SHALL boot a separate
+  development replay process without eager loading, follow the historical
+  route/activity/workflow boot order, prove the coordination-policy and
+  prompt-evolution namespaces are still pending autoloads after activities and
+  before workflows load, and replay each
+  checked-in evolution history with `Paid::TemporalDataConverter` without a
+  replay failure.
+  *Tests:* `spec/lib/paid/temporal_worker_boot_spec.rb`,
+  `spec/temporal/workflow_replay_fixtures_cold_worker_spec.rb`,
+  `script/temporal/replay_cold_worker.rb`.
+  *Code:* `bin/temporal_worker`, `Workflows::CoordinationPolicyEvolutionWorkflow`,
+  `Workflows::PromptEvolutionWorkflow`, `Workflows::StrategyEvolutionWorkflow`,
+  `Workflows::StyleGuideEvolutionWorkflow`.
 
 ## Worker Resource Sizing
 
@@ -357,6 +390,12 @@
   terminal run before it starts agent work. Retried setup SHALL retain the original run and
   workflow identity, tolerate already-persisted idempotent side effects, and
   remain bounded by the existing activity deadline and retry policy (#5356).
+  The resumed startup result SHALL preserve the persisted TDD phase and runner
+  identity, so eligible successful `test_fixing` runs, including no-change
+  results, reach the existing bounded refactor transition. Returning to test
+  review, cancellation and follow-up admission SHALL retain their existing gates.
+  Shared result construction SHALL preserve existing goal-specific deadline
+  contracts, including the queued verification-audit budget.
   Post-start provisioning bookkeeping SHALL preserve resume ownership and
   terminal evidence persisted after the scheduler loaded the run.
   *Tests:* `spec/temporal/activities/create_agent_run_activity_spec.rb`,
@@ -401,7 +440,14 @@
   Rate-budget exhaustion, including GitHub rate-limit exceptions during signal
   collection, SHALL preserve collected decisions and end the pass.
   Notification coverage SHALL exclude PRs at and after the interruption.
-  Activity failure SHALL remain unavailable coverage, and cancellation and
+  A returnable page's diagnostics SHALL commit atomically without acknowledging
+  actionable decisions. An uncaught error, metadata write failure, or lost
+  activity completion SHALL leave actionable work eligible for retry without a
+  GitHub update. Only a no-action observation SHALL advance the unchanged-state
+  scan timestamp; ordinary admission deduplication and finite budgets SHALL
+  remain authoritative. Cache invalidation failure after the diagnostics commit
+  SHALL NOT fail the handoff. Activity
+  failure SHALL remain unavailable coverage, and cancellation and
   authentication failures SHALL propagate. Recorded unpaged histories SHALL
   retain their existing command sequence.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
@@ -516,3 +562,23 @@
   *Tests:* `spec/jobs/stale_run_detector_job_terminal_workflow_spec.rb`,
   `spec/jobs/stale_run_detector_job_spec.rb`.
   *Code:* `StaleRunDetectorJob`.
+
+- [x] **TEMPORAL-ORCHESTRATION-034** — While `RunAgent` waits for a container
+  execution or model-recovery operation, it SHALL submit periodic Temporal
+  heartbeats without treating provider output as heartbeat evidence. It SHALL
+  record bounded, secret-free stage observations before the first heartbeat RPC,
+  after the server acknowledges it, and for a delivery failure. A heartbeat
+  delivery failure SHALL stop the in-flight execution cooperatively and propagate
+  to the existing finite activity retry policy; it SHALL not be swallowed as
+  provider failure, stop the shared container, or fabricate progress. The retry
+  SHALL be able to reconnect to the still-running container. Healthy quiet
+  execution SHALL remain live, while a genuinely hung provider remains bounded
+  by its existing execution timeout.
+  Run-scoped heartbeat observations during preflight and post-run bookkeeping
+  SHALL NOT enable main-output loop detection in those stages.
+  Cancellation and a late attempt's terminal-state guard SHALL retain their
+  existing cleanup and ownership behavior (#5969).
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `Activities::RunAgentActivity#with_periodic_heartbeat`,
+  `Containers::Provision#cancel_current_execution`.

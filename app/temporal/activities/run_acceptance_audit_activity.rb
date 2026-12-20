@@ -53,7 +53,8 @@ module Activities
     def assess(agent_run, fallbacks) # @spec LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-010
       Llm::AnalyzePartialCloseout.call(agent_run: agent_run,
         fallback_runner_identifiers: fallbacks,
-        timeout: [ Llm::AnalyzePartialCloseout::TIMEOUT * (fallbacks.size + 1), MAX_ASSESSMENT_TIMEOUT ].min)
+        # Inventory and verdict share this budget; each runner remains capped.
+        timeout: [ 2 * Llm::AnalyzePartialCloseout::TIMEOUT * (fallbacks.size + 1), MAX_ASSESSMENT_TIMEOUT ].min)
     rescue Llm::AnalyzePartialCloseout::AssessmentFailure => error
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "acceptance_audit_failure" => failure_diagnostic(error)

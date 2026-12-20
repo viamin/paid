@@ -73,7 +73,9 @@ module Capacity
 
       mode = @mode || user.settings.run_concurrency_mode
       decision = if mode == UserSetting::RUN_CONCURRENCY_MODE_AUTO
-        auto_result
+        auto_result(mode:)
+      elsif docker_snapshot
+        sampled_manual_result(mode:)
       else
         manual_result(mode: mode)
       end
@@ -157,9 +159,13 @@ module Capacity
       }
     end
 
-    def auto_result
+    def sampled_manual_result(mode:)
+      auto_result(mode:)
+    end
+
+    def auto_result(mode: UserSetting::RUN_CONCURRENCY_MODE_AUTO)
       snapshot = docker_snapshot || DockerSnapshot.fetch(backend: selected_backend)
-      return degraded_result(snapshot) unless snapshot[:available]
+      return degraded_result(snapshot, mode:) unless snapshot[:available]
 
       estimated_memory_per_run_bytes = candidate_memory_bytes
       reserved_agent_memory_bytes = active_selected_host_agent_reserved_bytes
@@ -184,7 +190,7 @@ module Capacity
 
       decision = {
         allowed: remaining_slots.positive?,
-        mode: UserSetting::RUN_CONCURRENCY_MODE_AUTO,
+        mode: mode,
         reason: denial_reason(remaining_memory_slots: remaining_memory_slots),
         selected_host: selected_host,
         host_active_count: host_active_count,
@@ -219,14 +225,14 @@ module Capacity
       decision
     end
 
-    def degraded_result(snapshot)
-      return degraded_sampling_timeout_result(snapshot) if snapshot[:reason] == "container_sampling_budget_exceeded"
+    def degraded_result(snapshot, mode:)
+      return degraded_sampling_timeout_result(snapshot, mode:) if snapshot[:reason] == "container_sampling_budget_exceeded"
 
-      degraded_manual_result(snapshot)
+      degraded_manual_result(snapshot, mode:)
     end
 
-    def degraded_manual_result(snapshot)
-      manual_result(mode: UserSetting::RUN_CONCURRENCY_MODE_AUTO).merge(
+    def degraded_manual_result(snapshot, mode:)
+      manual_result(mode: mode).merge(
         degraded: true,
         docker_reason: snapshot[:reason],
         docker_degraded_reasons: snapshot[:degraded_reasons],
@@ -239,7 +245,7 @@ module Capacity
       )
     end
 
-    def degraded_sampling_timeout_result(snapshot)
+    def degraded_sampling_timeout_result(snapshot, mode:)
       slot_reason = denial_reason(remaining_memory_slots: nil)
       reserved_memory_bytes = [
         active_selected_host_agent_reserved_bytes,
@@ -249,7 +255,7 @@ module Capacity
 
       {
         allowed: false,
-        mode: UserSetting::RUN_CONCURRENCY_MODE_AUTO,
+        mode: mode,
         reason: slot_reason || DOCKER_SAMPLING_TIMEOUT_REASON,
         selected_host: selected_host,
         host_active_count: host_active_count,
@@ -293,6 +299,7 @@ module Capacity
         requested_cpu_quota: requested[:cpu_quota],
         requested_memory_bytes: requested[:memory_bytes],
         requested_disk_bytes: requested[:disk_bytes],
+        requested_resources: requested.dup,
         current_global_requested_cpu_quota: current_global_requested_cpu_quota,
         current_global_requested_memory_bytes: current_global_requested_memory_bytes,
         current_global_requested_disk_bytes: current_global_requested_disk_bytes,
@@ -612,7 +619,7 @@ module Capacity
     def candidate_memory_bytes
       return @requested_resource_override[:memory_bytes] if @requested_resource_override
 
-      user.settings.container_memory_bytes.presence || DEFAULT_ESTIMATED_MEMORY_BYTES
+      requested_resources[:memory_bytes]
     end
 
     def requested_resources
@@ -620,7 +627,8 @@ module Capacity
       @requested_resources ||= Capacity::RequestedResources.for_context(
         user: user,
         project: project,
-        external_metadata: agent_run&.external_metadata
+        external_metadata: agent_run&.external_metadata,
+        container_host: selected_host
       )
     end
 

@@ -8,9 +8,11 @@ RSpec.describe Containers::BackendScheduler do
   let(:local_backend) { instance_double(Containers::Backends::LocalDocker, identifier: "local") }
   let(:elguapo_backend) { instance_double(Containers::Backends::RemoteDocker, identifier: "elguapo") }
   let(:aws_backend) { instance_double(Containers::Backends::RemoteDocker, identifier: "aws-runner-1") }
+  let(:api_key_default_host) { nil }
   let(:registry) do
     Containers::HostRegistry::Registry.new(
       default_host: "local",
+      api_key_default_host: api_key_default_host,
       fallback_policy: "first_healthy",
       hosts: [
         Containers::HostRegistry::HostDefinition.new(identifier: "local", backend: local_backend, max_concurrent_runs: 2, fallback_enabled: true),
@@ -62,6 +64,27 @@ RSpec.describe Containers::BackendScheduler do
       .and_return(Containers::Provision::CompatibilityResult.new(compatible: true, error_message: nil))
   end
 
+  # @spec CONTAINER-RUNTIME-089
+  it "preserves container ownership when no API default remains configured" do
+    agent_run.update!(container_id: "existing-container", container_host: "elguapo")
+
+    result = described_class.call(agent_run:, registry:)
+
+    expect(result.selection_source).to eq("existing")
+    expect(result.candidate_hosts).to eq([ "elguapo" ])
+    expect(result.fallback_policy).to eq("disabled")
+  end
+
+  # @spec LLM-ROUTING-015
+  it "keeps legacy container metadata from moving standalone text execution off its actual backend" do
+    agent_run.update!(goal: "analyze_issue", container_id: "legacy-container", container_host: "elguapo")
+
+    result = described_class.call(agent_run:, registry:)
+
+    expect(result.requested_host).to eq("local")
+    expect(result.candidate_hosts).to eq([ "local" ])
+  end
+
   it "keeps explicit host selection pinned to that host" do
     agent_run.update!(external_metadata: { "container_host_selection" => { "explicit_host" => "elguapo" } })
 
@@ -69,6 +92,144 @@ RSpec.describe Containers::BackendScheduler do
 
     expect(result.selection_source).to eq("explicit")
     expect(result.candidate_hosts).to eq([ "elguapo" ])
+  end
+
+  # @spec CONTAINER-RUNTIME-089
+  context "with an API-runner default host" do
+    let(:api_key_default_host) { "elguapo" }
+    let(:runner) do
+      create(:runner, :api_key, user: project.created_by, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user: project.created_by, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+    end
+    let(:agent_run) { create(:agent_run, :queued, project: project, runner: runner) }
+
+    # @spec LLM-ROUTING-015
+    AgentRun::TEXT_ONLY_GOALS.each do |goal|
+      it "admits #{goal} only on its actual default text backend" do
+        agent_run.update!(goal: goal)
+        result = described_class.call(agent_run: agent_run, registry: registry)
+        expect(result.requested_host).to eq("local")
+        expect(result.candidate_hosts).to eq([ "local" ])
+      end
+    end
+
+    it "keeps enhancement on the API runner's ordinary host selection" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "enhance_issue")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("elguapo")
+      expect(result.candidate_hosts).to include("elguapo")
+    end
+
+    it "honors an explicit remote enhancement host" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "enhance_issue", external_metadata: { container_host_selection: { explicit_host: "elguapo" } })
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.candidate_hosts).to eq([ "elguapo" ])
+    end
+
+    it "accepts a configured alias of the actual text backend" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "analyze_issue")
+      alias_registry = Containers::HostRegistry::Registry.new(
+        default_host: "text-alias", api_key_default_host: "elguapo", fallback_policy: "first_healthy",
+        hosts: [
+          Containers::HostRegistry::HostDefinition.new(identifier: "text-alias", backend: local_backend, max_concurrent_runs: 2, fallback_enabled: true),
+          Containers::HostRegistry::HostDefinition.new(identifier: "elguapo", backend: elguapo_backend, max_concurrent_runs: 4, fallback_enabled: true)
+        ])
+      result = described_class.call(agent_run: agent_run, registry: alias_registry)
+      expect(result.candidate_hosts).to eq([ "text-alias" ])
+    end
+
+    it "does not silently move an explicitly remote text request to local execution" do # @spec LLM-ROUTING-015
+      agent_run.update!(goal: "analyze_issue", external_metadata: { container_host_selection: { explicit_host: "elguapo" } })
+      result = described_class.call(agent_run: agent_run, registry: registry)
+      expect(result.candidate_hosts).to be_empty
+      expect(result.compatibility_failures["elguapo"]).to include("default backend local")
+    end
+
+    context "with only an account-level API default" do
+      let(:api_key_default_host) { nil }
+
+      before do
+        create(:docker_host, account: project.account, identifier: "elguapo")
+        project.account.tenant_setting!.update_column(:api_runner_docker_host_identifier, "elguapo")
+      end
+
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      AgentRun::TEXT_ONLY_GOALS.each do |goal|
+        it "keeps #{goal} on the actual text backend despite the account API preference" do
+          agent_run.update!(goal: goal)
+
+          result = described_class.call(agent_run: agent_run, registry: registry)
+
+          expect(result.requested_host).to eq("local")
+          expect(result.candidate_hosts).to eq([ "local" ])
+        end
+      end
+
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      it "uses the account API preference for enhancement" do
+        agent_run.update!(goal: "enhance_issue")
+
+        result = described_class.call(agent_run: agent_run, registry: registry)
+
+        expect(result.requested_host).to eq("elguapo")
+      end
+    end
+
+    it "uses API authentication rather than the provider name for default placement" do
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("elguapo")
+      expect(result.candidate_hosts.first).to eq("elguapo")
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "disables host fallback for tentative API coding placement without persisting a selection" do
+      original_metadata = agent_run.external_metadata.deep_dup
+
+      result = described_class.call(agent_run:, registry:)
+
+      expect(result.candidate_hosts).to eq([ "elguapo" ])
+      expect(result.fallback_policy).to eq("disabled")
+      expect(agent_run.reload.external_metadata).to eq(original_metadata)
+      expect(agent_run).not_to be_selected_runner_only
+    end
+
+    it "preserves an explicit local selection" do
+      agent_run.update!(external_metadata: { "container_host_selection" => { "explicit_host" => "local" } })
+
+      expect(described_class.call(agent_run: agent_run, registry: registry).candidate_hosts).to eq([ "local" ])
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "prefers account configuration over the deployment API default" do
+      create(:docker_host, account: project.account, identifier: "aws-runner-1")
+      project.account.tenant_setting!.update_column(:api_runner_docker_host_identifier, "aws-runner-1")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.requested_host).to eq("aws-runner-1")
+    end
+
+    it "keeps subscription runners on the shared default" do
+      subscription = project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      agent_run.update!(runner: subscription, agent_type: "claude_code")
+
+      expect(described_class.call(agent_run: agent_run, registry: registry).requested_host).to eq("local")
+    end
+
+    it "preserves existing container ownership without host fallback" do
+      agent_run.update!(container_id: "existing-container", container_host: "local")
+
+      result = described_class.call(agent_run: agent_run, registry: registry)
+
+      expect(result.selection_source).to eq("existing")
+      expect(result.candidate_hosts).to eq([ "local" ])
+    end
   end
 
   it "falls back to the next compatible host for preferred host placement" do

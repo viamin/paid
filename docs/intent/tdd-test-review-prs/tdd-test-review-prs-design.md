@@ -58,6 +58,14 @@ and the run-scoped file boundary checks in
   The review strategy must retain that stop rather than turn its diagnostic
   into a generic coding follow-up. The normal decision audit retains its
   diagnostic; the legacy dispatch list stays empty.
+- Verified capability-stop recovery: when the scanner observes a clean,
+  current-head review that is bound to a completed `test_contract` run, it
+  resolves only the matching `tdd_review_capability` blocker version and
+  records the native review/run evidence in the resolution audit. A generic
+  clean review, a stale review, a label, or green CI cannot resolve that stop.
+  A retained capability stop is a technical wait, not generic coding work: the
+  scanner may request the bounded purpose-bound review while eligible, but it
+  never dispatches a `create_pr` repair from that stop alone.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the
@@ -80,6 +88,30 @@ and the run-scoped file boundary checks in
   is accessible, or a `no_changes` run has already consumed that same snapshot,
   the scanner escalates the PR for manual review instead of queueing an empty
   follow-up indefinitely.
+
+## Consuming test approval
+
+An approval may start implementation beyond the draft review-round cap, but
+must not repeatedly start the same completed work. The scanner identifies the
+approval time and latest published test revision and snapshots that identity on
+its queued implementation run. A completed implementation after both boundaries
+consumes the approval only with a published commit and without returning the run
+to test review; active-run admission still prevents concurrent owners.
+Failed, interrupted and unverified no-change attempts do not consume it.
+New approvals or test revisions remain eligible, and independent feedback still
+passes through the normal draft scan.
+
+GitHub event history is bounded. The scanner reads the newest event page through
+the provider's pagination link instead of searching an oldest-first prefix.
+Missing, ambiguous or unavailable approval evidence remains permissive: duplicate
+work is preferable to making incomplete history a new execution prerequisite.
+Verdict currency uses the newest known approval across both bounded history
+windows: missing recent evidence cannot erase a known stale verdict, and an old
+verdict cannot override a newer observed approval.
+A recorded approval snapshot must match the current approval/test revision;
+late dispatch of an old decision cannot consume a new approval.
+Legacy completed runs can establish consumption from their persisted phase and
+timestamps when the current approval and test-revision boundaries are known.
 
 ## Test outline rendering
 
