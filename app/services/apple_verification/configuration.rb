@@ -19,10 +19,6 @@ module AppleVerification
       checks_by(required: false)
     end
 
-    def required_capabilities
-      profiles.filter_map { |profile| "xcodegen" if profile.bootstrap == "xcodegen" }.uniq
-    end
-
     private
 
     def checks_by(required:)

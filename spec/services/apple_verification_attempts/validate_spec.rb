@@ -201,7 +201,7 @@ RSpec.describe AppleVerificationAttempts::Validate do
     expect(subject.reload).to have_attributes(status: "failed", failure_classification: "unsupported_capability")
   end
 
-  it "marks an xcodegen workflow invalid while guest execution remains unavailable" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
+  it "marks xcodegen unsupported before guest execution" do # @spec APPLE-VERIFY-006
     subject = attempt
     content = <<~YAML
       version: 1
@@ -221,7 +221,7 @@ RSpec.describe AppleVerificationAttempts::Validate do
     result = described_class.call(attempt: subject)
 
     expect(result).to have_attributes(valid: false, classification: "project_configuration",
-      reason: 'unsupported guest operation "generate_xcode_project"')
+      reason: /unsupported bootstrap system xcodegen/)
   end
 
   it "returns the first failing check when multiple preconditions fail" do

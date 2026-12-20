@@ -55,15 +55,14 @@
   materialization and before package resolution, build, test, or capture, and
   reject arbitrary generator paths or setup commands. The guest SHALL report an
   unavailable capability or failed generation explicitly and SHALL not treat
-  unexecuted required tests as passed.
+  unexecuted required tests as passed. Until the guest executor implements and
+  verifies that operation, configuration parsing SHALL reject `xcodegen` as an
+  unsupported bootstrap system so no workflow can approve or dispatch it.
   *Tests:* `spec/services/apple_verification/configuration_parser_spec.rb`,
-  `spec/services/apple_verification/guest_manifest/build_spec.rb`,
   `spec/services/apple_verification/execute_guest_job_spec.rb`,
   `spec/lib/apple_verification/guest_protocol_spec.rb` (admission remains
   blocked pending guest-executor implementation and acceptance evidence),
   `spec/services/apple_verification_attempts/validate_spec.rb`,
   `spec/services/apple_verification_attempts/guest_result_spec.rb`.
   *Code:* `AppleVerification::ConfigurationParser`,
-  `AppleVerification::GuestManifest::Build`,
-  `AppleVerification::GuestProtocol`, `AppleVerificationAttempts::Validate`,
-  `AppleVerificationAttempts::GuestResult`.
+  `AppleVerification::GuestProtocol`, `AppleVerificationAttempts::GuestResult`.
