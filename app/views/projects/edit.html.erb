@@ -536,6 +536,15 @@
             <p class="mt-1 text-xs text-gray-500">Per-issue per-provider retry cap. After a provider fails this many times for one issue it is skipped and remaining providers are tried; leave blank to use the account default (<%= @project.account&.tenant_setting&.effective_agent_settings&.dig("max_issue_runner_failures") || Issue::DEFAULT_MAX_RUNNER_FAILURES %>).</p>
           </div>
 
+          <%# @spec PARTIAL-CLOSEOUT-CONFIG-002 %>
+          <div>
+            <%= form.label :acceptance_audit_max_attempts, "Acceptance audit attempts", class: "block text-sm font-medium leading-6 text-gray-900" %>
+            <div class="mt-2">
+              <%= form.number_field :acceptance_audit_max_attempts, min: 1, max: 2_147_483_647, step: 1, placeholder: Project::DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS, class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
+            </div>
+            <p class="mt-1 text-xs text-gray-500">Total acceptance audit attempts per issue and delivery revision, including the first audit and manual attempts. Leave blank for the default (<%= Project::DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS %>). Raising the limit permits eligible retries; lowering it preserves queued and running audits. Attempt history is retained.</p>
+          </div>
+
           <%# Review Settings Section %>
           <% rs = @project.effective_review_settings %>
           <fieldset id="review-settings" class="space-y-4 rounded-md border border-gray-200 p-4 <%= "opacity-50 pointer-events-none" if @project.upstream_disabled?(:review_settings) %>" data-project-settings-form-target="prTargetGatedField" data-attribute="review_settings">

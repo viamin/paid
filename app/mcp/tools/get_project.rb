@@ -22,7 +22,7 @@ module Tools
 
     def perform(project_id:)
       # @spec LID-RUNS-006
-      # @spec GITHUB-SYNC-009
+      # @spec GITHUB-SYNC-009 PARTIAL-CLOSEOUT-CONFIG-002
       project = project_for(project_id)
 
       recent_runs = project.agent_runs.recent.limit(5)
@@ -33,6 +33,8 @@ module Tools
         repo: project.full_name,
         active: project.active,
         default_branch: project.default_branch,
+        acceptance_audit_max_attempts: project.acceptance_audit_max_attempts,
+        effective_acceptance_audit_max_attempts: project.effective_acceptance_audit_max_attempts,
         lid: Interop::ExternalAgentLidContract.call(project: project),
         github_diagnostics: Projects::GithubDiagnostics.call(project: project),
         recent_runs: recent_runs.map { |r| run_summary(r) },

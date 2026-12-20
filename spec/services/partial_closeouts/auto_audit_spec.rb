@@ -10,7 +10,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
     TenantContext.with_system_access { create(:user, account:) }
   end
   let_it_be(:project, refind: true) do
-    TenantContext.with_system_access { create(:project, account:, created_by: owner, auto_pick_enabled: true) }
+    TenantContext.with_system_access { create(:project, acceptance_audit_max_attempts: 3, account:, created_by: owner, auto_pick_enabled: true) }
   end
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "completed") }
 

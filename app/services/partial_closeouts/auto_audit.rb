@@ -8,7 +8,6 @@ module PartialCloseouts
   # schedule the same retry.
   # @spec PARTIAL-CLOSEOUT-037 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-056 TRUSTED-MEASUREMENTS-006
   class AutoAudit
-    MAX_ATTEMPTS = 3
     LEGACY_PHASE_DEFERRAL_ERROR = "Authorization for analyze_issue was withdrawn before the run started " \
       "(phase_disabled); it will be re-seeded when the phase permits it again"
     RETRYABLE_STATUSES = %w[failed timeout retried].freeze
@@ -16,6 +15,12 @@ module PartialCloseouts
       def scheduled? = agent_run.present?
     end
     RetryState = Data.define(:code, :attempts, :max_attempts)
+
+    # Read persisted settings at admission rather than an earlier association cache.
+    # @spec PARTIAL-CLOSEOUT-CONFIG-003 PARTIAL-CLOSEOUT-CONFIG-004
+    def self.maximum_attempts(issue)
+      Project.find(issue.project_id).effective_acceptance_audit_max_attempts
+    end
 
     def self.call(...) = new(...).call
 
@@ -77,19 +82,21 @@ module PartialCloseouts
       newest = audit_runs(requests).first
       return nil if newest.blank?
       if deferred_attempt?(newest)
-        return nil if attempts < MAX_ATTEMPTS
+        return nil if attempts < maximum_attempts
 
-        return RetryState.new(code: :retry_exhausted, attempts:, max_attempts: MAX_ATTEMPTS)
+        return RetryState.new(code: :retry_exhausted, attempts:, max_attempts: maximum_attempts)
       end
 
       failure = AcceptanceAuditFailure.classify(newest)
-      code = failure == :transient_transport && attempts >= MAX_ATTEMPTS ? :retry_exhausted : failure
-      RetryState.new(code: code, attempts: attempts, max_attempts: MAX_ATTEMPTS)
+      code = failure == :transient_transport && attempts >= maximum_attempts ? :retry_exhausted : failure
+      RetryState.new(code: code, attempts: attempts, max_attempts: maximum_attempts)
     end
 
     private
 
     attr_reader :issue
+
+    def maximum_attempts = self.class.maximum_attempts(issue)
 
     # A human prerequisite notification remains an implementation and closure
     # hold. It is the one stale assessment blocker an audit may inspect so it
@@ -124,7 +131,7 @@ module PartialCloseouts
       # multiply the audit spend for the same evidence generation (#5002
       # review).
       attempt_count = audit_attempt_count(requests)
-      return :retry_exhausted if attempt_count >= MAX_ATTEMPTS
+      return :retry_exhausted if attempt_count >= maximum_attempts
       return if intent_runs.empty? || repairable_completion?(intent_runs.first, repair_snapshot)
 
       newest = intent_runs.first
@@ -216,7 +223,7 @@ module PartialCloseouts
     def audit_runs(requests, intent_revision: nil)
       scope = AgentRun.where(continuation_request_id: requests.select(:id)).joins(:continuation_request)
       scope = scope.where(intent_revision_sql, revision: intent_revision) if intent_revision
-      scope.order(id: :desc).limit(MAX_ATTEMPTS).to_a
+      scope.order(id: :desc).limit(maximum_attempts).to_a
     end
 
     def intent_revision_sql

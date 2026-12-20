@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Issues::RequestAcceptanceAudit do
   let(:account) { create(:account) }
   let(:user) { create(:user, account:) }
-  let(:project) { create(:project, account:, created_by: user, owner: "acme", repo: "alpha") }
+  let(:project) { create(:project, acceptance_audit_max_attempts: 3, account:, created_by: user, owner: "acme", repo: "alpha") }
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "in_progress") }
 
   def merged_partial_pr(body: "This is the issue body")

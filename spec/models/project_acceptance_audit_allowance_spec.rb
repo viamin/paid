@@ -25,6 +25,13 @@ RSpec.describe Project do
     end
 
     # @spec PARTIAL-CLOSEOUT-CONFIG-001
+    it "keeps project overrides independent" do
+      other_project = create(:project, account:, acceptance_audit_max_attempts: 2)
+      project.update!(acceptance_audit_max_attempts: 7)
+      expect(other_project.reload.effective_acceptance_audit_max_attempts).to eq(2)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-001
     it "uses a positive override and restores the default when cleared" do
       project.update!(acceptance_audit_max_attempts: 7)
       expect(project.reload.effective_acceptance_audit_max_attempts).to eq(7)
@@ -56,6 +63,27 @@ RSpec.describe Project do
       expect(issue.agent_runs.count).to eq(4)
       state = PartialCloseouts::AutoAudit.retry_state(issue)
       expect(state.max_attempts).to eq(5)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004
+    it "bounds direct operator requests at five without replenishing their shared allowance" do
+      5.times { failed_audit }
+      expect {
+        result = Issues::RequestAcceptanceAudit.call(issue:, actor: owner)
+        expect(result.code).to eq(:retry_exhausted)
+        expect(result.agent_run).to be_nil
+      }.not_to change(AgentRun, :count)
+      expect(PartialCloseouts::AutoAudit.retry_state(issue)).to have_attributes(
+        attempts: 5, max_attempts: 5, code: :retry_exhausted)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004
+    it "uses persisted configuration even when the issue cached an older project" do
+      run = failed_audit
+      issue.project
+      described_class.find(project.id).update!(acceptance_audit_max_attempts: 1)
+      expect(PartialCloseouts::AutoAudit.call(issue:).code).to eq(:retry_exhausted)
+      expect(AgentRuns::AcceptanceAuditRetryPolicy.new.assess(run).reason).to eq(:retry_budget_exhausted)
     end
 
     # @spec PARTIAL-CLOSEOUT-CONFIG-003
@@ -122,6 +150,24 @@ RSpec.describe Project do
     end
 
     # @spec PARTIAL-CLOSEOUT-CONFIG-002
+    it "clears the override and reports the effective default through the tool" do
+      update_limit(7)
+      result = update_limit(nil)
+      expect(project.reload.acceptance_audit_max_attempts).to be_nil
+      expect(result[:acceptance_audit_max_attempts]).to be_nil
+      expect(result[:effective_acceptance_audit_max_attempts]).to eq(5)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-002
+    it "cannot change the setting on a project from another tenant" do
+      other_project = create(:project)
+      expect {
+        Tools::UpdateProjectSettings.new(user: owner, session:).call(
+          project_id: other_project.id, settings: { "acceptance_audit_max_attempts" => 9 }, confirmed: true)
+      }.to raise_error(ActiveRecord::RecordNotFound)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-002
     it "rejects an invalid tool update" do
       expect { update_limit(0) }.to raise_error(ActiveRecord::RecordInvalid)
     end
@@ -147,6 +193,7 @@ RSpec.describe Project do
     it "rejects an invalid maximum without storing it" do
       patch project_path(project), params: { project: { acceptance_audit_max_attempts: 0 } }
       expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include('name="project[acceptance_audit_max_attempts]"')
       expect(project.reload.acceptance_audit_max_attempts).to be_nil
     end
   end

@@ -144,8 +144,8 @@ module Issues
 
       if acceptance_audit?
         return recovery_refusal if recovery&.code == :already_recovered
-        return recovery_budget_refusal if recovery_budget_exhausted?
         return assessment_current_refusal unless PartialCloseouts::AuditRefreshNeeded.call(issue:, recovery:)
+        return audit_budget_refusal if audit_budget_exhausted?
       end
 
       blocker = status.blockers.reject { |candidate| bypasses_human_prerequisite?(candidate) }.first
@@ -172,17 +172,15 @@ module Issues
         "it must finish before another audit is requested.")
     end
 
-    # A recovered input spends the source generation's existing attempt
-    # budget. A changed packet limit does not create a new one.
-    # @spec PARTIAL-CLOSEOUT-071
-    def recovery_budget_exhausted?
-      return false unless recovery&.recovered?
-
-      PartialCloseouts::AutoAudit.attempt_count(issue, recovery.source_revision) >=
-        PartialCloseouts::AutoAudit::MAX_ATTEMPTS
+    # All callers share the source-generation allowance, including operator audits.
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004 PARTIAL-CLOSEOUT-071
+    def audit_budget_exhausted?
+      revision = PartialCloseouts::Assessment.source_revision_for(issue)
+      PartialCloseouts::AutoAudit.attempt_count(issue, revision) >=
+        PartialCloseouts::AutoAudit.maximum_attempts(issue)
     end
 
-    def recovery_budget_refusal
+    def audit_budget_refusal
       failure(:retry_exhausted,
         "This evidence generation already spent its bounded audit attempts; no further audit is admitted for it.")
     end
