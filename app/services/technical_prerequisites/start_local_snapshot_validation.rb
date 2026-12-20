@@ -10,7 +10,7 @@ module TechnicalPrerequisites
     MAX_PATCH_BYTES = 1.megabyte
     SHA256 = /\A[0-9a-f]{64}\z/i
     REVISION = /\A[0-9a-f]{40}\z/i
-    FORBIDDEN_PATH = %r{(?:\A|/)\.env(?:\.|\z)|(?:\A|/)config/(?:credentials|master\.key|secrets\.yml)(?:[/\.]|\z)|\.(?:pem|key)\z}i
+    FORBIDDEN_PATH = %r{(?:\A|/)\.env(?:[/\.]|\z)|(?:\A|/)config/(?:credentials|master\.key|secrets\.yml)(?:[/\.]|\z)|\.(?:pem|key)\z}i
 
     def self.call(...) = new(...).call
 

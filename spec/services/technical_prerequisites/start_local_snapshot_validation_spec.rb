@@ -202,7 +202,7 @@ RSpec.describe TechnicalPrerequisites::StartLocalSnapshotValidation do
   # @spec PARTIAL-CLOSEOUT-072
   it "rejects credential-bearing paths at any directory depth" do
     [ "config/secrets.yml", "config/credentials/production.yml.enc", "config/production.key",
-      "secrets/service_account.pem", "config/.env" ].each do |path|
+      "secrets/service_account.pem", "config/.env", ".env/production", "config/.env/production" ].each do |path|
       unsafe_patch = patch.gsub("lib/example.rb", path)
 
       expect { submit(patch: unsafe_patch, patch_sha256: Digest::SHA256.hexdigest(unsafe_patch)) }
