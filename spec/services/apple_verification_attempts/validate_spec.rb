@@ -201,7 +201,7 @@ RSpec.describe AppleVerificationAttempts::Validate do
     expect(subject.reload).to have_attributes(status: "failed", failure_classification: "unsupported_capability")
   end
 
-  it "requires the selected profile to advertise xcodegen" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
+  it "marks an xcodegen workflow invalid while guest execution remains unavailable" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
     subject = attempt
     content = <<~YAML
       version: 1
@@ -220,33 +220,8 @@ RSpec.describe AppleVerificationAttempts::Validate do
 
     result = described_class.call(attempt: subject)
 
-    expect(result).to have_attributes(valid: false, classification: "unsupported_capability",
-      reason: "worker profile lacks xcodegen capability")
-  end
-
-  it "accepts xcodegen when the selected profile and image declare it" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
-    subject = attempt
-    content = <<~YAML
-      version: 1
-      profiles:
-        mac-app:
-          platform: macos
-          xcode:
-            project: ColorMatching.xcodeproj
-            scheme: ColorMatching
-          bootstrap: xcodegen
-    YAML
-    profile = subject.apple_worker_profile
-    create(:apple_verification_image, account:, digest: profile.image_digest)
-    profile.update_column(:capabilities, profile.capabilities.merge("capabilities" => %w[build test xcodegen]))
-    subject.apple_verification_workflow_revision.update_columns(
-      configuration_content: content,
-      content_digest: "sha256:#{Digest::SHA256.hexdigest(content)}"
-    )
-
-    result = described_class.call(attempt: subject)
-
-    expect(result).to have_attributes(valid: true, classification: nil, reason: nil)
+    expect(result).to have_attributes(valid: false, classification: "project_configuration",
+      reason: 'unsupported guest operation "generate_xcode_project"')
   end
 
   it "returns the first failing check when multiple preconditions fail" do
