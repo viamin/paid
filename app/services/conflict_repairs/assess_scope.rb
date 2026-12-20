@@ -71,12 +71,13 @@ module ConflictRepairs
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil)
+    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
       @agent_run = agent_run
       @base_comparison = base_comparison
       @result_comparison = result_comparison
       @timeout = timeout
       @deadline = deadline
+      @cleanup_deadline = cleanup_deadline
     end
 
     def call
@@ -88,6 +89,7 @@ module ConflictRepairs
 
       options = { prompt: prompt, agent_run: @agent_run, timeout: @timeout }
       options[:deadline] = @deadline if @deadline
+      options[:cleanup_deadline] = @cleanup_deadline if @cleanup_deadline
       response = Llm::Request.call(**options)
       return unavailable("Scope assessment did not complete") unless response.success?
 

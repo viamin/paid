@@ -72,15 +72,36 @@
   criteria but SHALL retain unrelated release, downstream-adoption, human, or
   external requirements. A changed source/intent revision SHALL require a
   fresh semantic assessment and preserve prior inventory history; a legacy
-  assessment without an inventory is incomplete for automatic or owner
-  closeout. Deterministic code validates inventory identity and completeness;
+  or provenance-mismatched assessment is incomplete for automatic or owner
+  closeout, is not an accepted projection, and its recorded inventory SHALL
+  remain eligible for a bounded inventory refresh. For an unchanged intent
+  revision, a fresh extraction SHALL receive and retain the union of recorded
+  inventories and distinct criteria across every assessment for that revision,
+  and SHALL be rejected when it omits or substitutes
+  any criterion from that scope. A persisted bounded rejection diagnostic SHALL
+  retain the omitted count and representative criterion labels. Scope beyond the supported extraction bound
+  SHALL remain unresolved, preserve every obligation, and report unavailable
+  scope capacity before issuing a semantic request. Deterministic code validates inventory
+  identity and completeness. Reused inventories and the final source-closing
+  disposition and accepted read projection SHALL also retain the complete same-intent historical scope.
+  A narrower provenance-bound record SHALL NOT retire an older obligation;
+  omitted obligations SHALL be presented as unknown without rewriting the stored
+  assessment. It SHALL request a normal bounded refresh without creating closure authority
+  or resetting the evidence-generation attempt allowance;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,
   `app/services/partial_closeouts/assessment.rb`,
-  `app/services/partial_closeouts/source_closure_disposition.rb`.
+  `app/services/partial_closeouts/source_closure_disposition.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_disposition_spec.rb`,
+  `spec/services/partial_closeouts/audit_refresh_needed_spec.rb`,
   `spec/services/partial_closeouts/assessment_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`,
+  `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
   `spec/services/issues/auto_resolve_closeout_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-063** — When an authorized operator records a durable shared-delivery association from an open source issue to one same-account, same-project merged pull request, Paid SHALL bind the association to that pull request's canonical URL and immutable merged revision without changing its original parent or producer history. Only while that exact PR remains merged at that revision and the association is unrevoked SHALL `Issues::CloseoutEvidence` admit it as terminal delivery evidence and the eager queue suppress replacement implementation work; a changed, revoked, unmerged, cross-project, or otherwise mismatched association SHALL fail closed. SQL admission SHALL bind both referenced issue rows to the association project, including same-account cross-project attempts; freshness and evidence consumption SHALL independently reject legacy project mismatches. The association SHALL admit only the ordinary, bounded report-only acceptance-audit path; it SHALL not satisfy acceptance criteria, bypass closure gates, or infer authority from dependencies or issue text.

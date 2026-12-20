@@ -258,7 +258,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:opencode)).to be(false)
     end
 
-    it "does not yet support Gemini refresh-token exchange (tracked by #5946)" do
+    it "does not yet support Gemini refresh-token exchange (tracked by #5946, upstream viamin/agent-harness#636)" do
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini)).to be(false)
     end
 
@@ -284,6 +284,16 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(outcome).to eq(:refresh_failed)
       expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "requires reconnection for an expired Gemini credential instead of attempting an exchange (#5946)" do
+      gemini_creds = file_fixture("gemini_oauth_creds.json").read
+      credential = create_credential(runner_key: "gemini", token: gemini_creds, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "gemini")).to eq(:unsupported_refresh)
+      expect(described_class.refresh_if_near_expiry!(credential, runner_key: "gemini", provision: true)).to eq(:not_rotating)
+      expect(credential.reload.token).to eq(gemini_creds)
     end
   end
 

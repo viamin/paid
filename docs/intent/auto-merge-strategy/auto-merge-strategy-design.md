@@ -233,7 +233,7 @@ record the missing capability and restoration action without renewing the origin
 job identity, deadline, consumed attempts or follow-up allowance.
 Execution rechecks
 current authority before external work and immutable publication, and fences the
-admitted provider range. Each execution retains its 45-second ceiling; retries
+admitted provider range. Each execution retains its 90-second ceiling; retries
 are separately reserved deliveries. A
 delivery that ended with `ActiveJob::UnknownJobClassError` before the request
 started may receive one replacement delivery through the existing transactional
@@ -407,10 +407,12 @@ and head refs, then rechecks both before publication. Normalized PR metadata
 cannot establish those identities. Missing refs or a moved range retain the
 scope stop within the existing deadline.
 
-Artifact-only scope recovery shares its existing 45-second perform ceiling across
+Artifact-only scope recovery shares its 90-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor
-reserves publication time within that ceiling and uses a dedicated abort that
+gives container teardown its own deadline before the publication reserve.
+Automatic attempts use the time remaining in their execution window when it is
+shorter than the job ceiling. The assessor uses a dedicated abort that
 ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured

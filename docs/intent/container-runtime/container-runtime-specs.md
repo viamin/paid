@@ -8,12 +8,19 @@
   stored preferred hosts SHALL take precedence. Invalid configuration SHALL
   fail clearly; normal compatibility, execution controls, capacity and quotas
   SHALL remain enforced, and existing running ownership SHALL NOT change.
-  Runs using the API default SHALL snapshot selected-runner-only execution,
-  preserve that admitted runner through automatic workflow startup and resume,
-  and disable host fallback; explicit or stored preferred selections SHALL retain
+  Unclaimed runs using the API default without an explicit runner restriction
+  SHALL retain automatic runner fallback and recompute auth-dependent host
+  placement for the replacement runner. Host admission deferrals SHALL NOT
+  manufacture selected-only runner restrictions
+  or stored API-default host preferences. Only a successful dispatch claim SHALL
+  snapshot selected-runner-only execution and preserve that admitted runner
+  through automatic workflow startup and resume, and disable host fallback;
+  explicit or stored preferred selections SHALL retain
   their existing runner policy and preflight rerouting, and the lightweight
   goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
-  Existing container ownership SHALL remain pinned.
+  Admission SHALL preserve the observed API placement decision when configuration
+  changes after host selection. Existing container ownership SHALL remain pinned
+  even when the API default is removed.
   Account owners and administrators SHALL manage the API preference through
   account Docker-host placement settings. It SHALL persist in the database,
   reference an enabled host belonging to that account, take precedence over
@@ -598,7 +605,17 @@
   carrying stable Paid ownership tags whose `paid.run_id` has no corresponding
   active `AgentRun`; and
   3. retry transient cleanup failures from a durable database-backed queue with
-  backoff until cleanup succeeds or an operator intervenes.
+  backoff until cleanup succeeds or an operator intervenes. The scheduled job
+  SHALL also reconcile due `ExecutionResource` environment cleanup records from the legacy
+  ledger, without replacing the newer provisioning-intent cleanup queue.
+  Active owners, retention holds and future retry deadlines SHALL be preserved.
+  Legacy retries SHALL revalidate provider, resource state and ownership under
+  the owner lock, use the recorded container identity when direct references
+  were cleared, and refuse conflicting current container identities. They SHALL
+  skip busy owners without waiting, preserve durable failure backoff and limit
+  each pass to 25 attempts. A modern
+  discovery failure SHALL NOT suppress legacy retries or become a successful
+  job result; job deadline exceptions SHALL stop processing.
   *Tests:* `spec/jobs/execution_resource_reconciliation_job_spec.rb`,
   `spec/models/execution_resource_cleanup_spec.rb`
   *Code:* `ExecutionResourceCleanup`,
@@ -722,6 +739,22 @@
   `spec/services/capacity/run_admission_spec.rb`
   *Code:* `ExecutionRunners::ExecutionResources`,
   `ExecutionRunners::RunSpec`, `Capacity::RunAdmission`
+
+  Host memory defaults SHALL be configurable per account and host. Candidate
+  admission SHALL resolve explicit workload values or named presets before the
+  host default, falling back to the user setting when the host has no default.
+  Missing dimensions in partial requests SHALL inherit their defaults. The
+  winning request SHALL be recorded before workflow dispatch and reused by
+  provisioning and reservations despite subsequent host configuration changes.
+  In auto memory mode, a recorded default-derived request SHALL continue to use
+  a learned workload-profile memory limit; an explicit workload request SHALL
+  remain fixed.
+  Changing defaults SHALL NOT resize admitted or running work. Spend timestamps
+  SHALL remain conditional on successful workflow dispatch.
+  *Tests:* `spec/services/capacity/requested_resources_spec.rb`,
+  `spec/models/docker_host_spec.rb`, `spec/requests/docker_hosts_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/services/technical_prerequisites/execution_admission_spec.rb`
 
 - [x] **CONTAINER-RUNTIME-028** — The system SHALL expose a coarse,
   provider-neutral networking intent vocabulary on
@@ -1216,6 +1249,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   automatic retry or budget renewal, and retain sanitized primary-monitor and
   secondary-cleanup errors separately. A concurrent delete or NotFound SHALL
   be idempotent only when an independent lookup proves owned-container absence.
+  A deferral before a container creation request SHALL verify cleanup without a
+  container lookup; after creation is requested, a missing container handle
+  SHALL remain unverified until ownership-bound daemon evidence resolves it.
   No incomplete image SHALL be selectable.
 - [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI

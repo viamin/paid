@@ -106,7 +106,10 @@ closure.
 
 Mapping admission validates the criterion against the current persisted
 closeout assessment, project/account scope, stage-to-phase pairing, and the
-existing permitted registry. Checkout validations resolve an enabled effective
+existing permitted registry. Historical criteria synthesized as unknown for display
+do not authorize approval or execution: the latest persisted report must
+actually assess the exact criterion key. Omission safety still retains those
+historical identities for the next complete audit. Checkout validations resolve an enabled effective
 `PreCommitRequirement`; live observations resolve only
 `TrustedMeasurements::ALLOWLIST`. The stored immutable digest is recomputed at
 admission, so a changed recipe/check makes the mapping ineligible.

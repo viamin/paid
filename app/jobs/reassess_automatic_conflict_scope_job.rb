@@ -5,7 +5,6 @@
 class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
   SCOPE_RECOVERY_PROTOCOL = 3
   self.enqueue_after_transaction_commit = false
-  self.perform_timeout = 45
   self.max_attempts = 1
 
   def perform(agent_run_id)
@@ -16,7 +15,9 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
     return unless request
 
     requester = User.find_by(id: request["requested_by_id"])
-    result = ConflictRepairs::AutomaticScopeReassessment.call(agent_run: run, requested_by: requester, deadline: @scope_deadline)
+    window_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + execution_window_remaining(request)
+    result = ConflictRepairs::AutomaticScopeReassessment.call(agent_run: run, requested_by: requester,
+      deadline: [ @scope_deadline, window_deadline ].min)
     finish_result(run, result)
   rescue PerformTimeoutError
     retry_or_stop(run, "transient_harness_timeout", "perform_timeout") if run
@@ -105,7 +106,11 @@ class ReassessAutomaticConflictScopeJob < ReassessConflictRepairScopeJob
   end
 
   def execution_window_elapsed?(request)
-    Time.current >= Time.iso8601(request.fetch("deadline_at"))
+    !execution_window_remaining(request).positive?
+  end
+
+  def execution_window_remaining(request)
+    Time.iso8601(request.fetch("deadline_at")) - Time.current
   end
 
   def attempts_exhausted?(request)
