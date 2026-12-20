@@ -104,7 +104,8 @@ class AppleVerificationImage < ApplicationRecord
 
   def toolchain_is_complete
     errors.add(:toolchain, "must record all macOS, Xcode, SDK, runtime, and executor facts") unless object_with_keys?(toolchain, TOOLCHAIN_KEYS)
-    errors.add(:toolchain, "must pin the XcodeGen version") if xcodegen_version_required? && toolchain["xcodegen_version"].blank?
+    toolchain_facts = toolchain.is_a?(Hash) ? toolchain : {}
+    errors.add(:toolchain, "must pin the XcodeGen version") if xcodegen_version_required? && toolchain_facts["xcodegen_version"].blank?
   end
 
   def xcodegen_version_required?

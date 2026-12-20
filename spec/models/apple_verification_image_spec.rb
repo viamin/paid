@@ -19,6 +19,15 @@ RSpec.describe AppleVerificationImage, type: :model do # @spec APPLE-VERIFY-001,
     expect(image.errors[:toolchain]).to include("must pin the XcodeGen version")
   end
 
+  it "reports malformed toolchain values as validation errors" do # @spec APPLE-VERIFY-006
+    [ nil, "not an object" ].each do |toolchain|
+      image.toolchain = toolchain
+
+      expect(image).not_to be_valid
+      expect(image.errors[:toolchain]).to include("must record all macOS, Xcode, SDK, runtime, and executor facts")
+    end
+  end
+
   it "preserves lifecycle updates for images published before XcodeGen support" do
     image = create(:apple_verification_image, :active)
     image.update_column(:toolchain, image.toolchain.except("xcodegen_version"))
