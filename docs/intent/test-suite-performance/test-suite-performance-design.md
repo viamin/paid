@@ -166,9 +166,7 @@ installer never becomes a cached result. An entry that cannot be installed is a
 miss as well: the installer reports the failure and falls through to the
 bounded download instead of claiming a restore. A cache-service or cache-write
 failure fails the restore step alone and leaves the bounded fresh install in
-force; the cache is an optimization over the supervised install: a restore is
-validated by executability and the pinned version, and a miss falls back to
-the checksum-verified, bounded, process-group-supervised download.
+force.
 
 ## Platform-dropped shard recovery
 
