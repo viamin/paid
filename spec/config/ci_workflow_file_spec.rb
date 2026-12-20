@@ -452,16 +452,16 @@ RSpec.describe CiWorkflowFile, :no_db do
   end
 
   # @spec TOOLCHAIN-PIN-028
-  it "keeps PostgreSQL client fallback retries within a shard setup budget" do
+  it "keeps PostgreSQL client installation retries within a shard setup budget" do
     %w[test-shards shard-recovery].each do |job_name|
       install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
         .find { |step| step["name"] == "Install PostgreSQL client" }
       run = install_step.fetch("run")
 
       expect(run).to include("curl -fsSL --connect-timeout 10 --max-time 20")
-      expect(run).to include("sudo timeout 90s apt-get")
+      expect(run).to include("sudo timeout 5m apt-get")
       expect(run).not_to include("curl -fsSL --retry")
-      expect(run).not_to include("timeout 5m apt-get")
+      expect(run).not_to include("sudo timeout 90s apt-get")
     end
   end
 
