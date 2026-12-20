@@ -86,6 +86,7 @@ module Workflows
 
     # @spec TEMPORAL-ORCHESTRATION-030
     def execute(input)
+      preserve_replaced_execution = false
       inherited_error = $!
       cleanup_after_outcome = Temporalio::Workflow.patched("cleanup-after-workflow-outcome-v1")
       project_id = input[:project_id]
@@ -644,9 +645,16 @@ module Workflows
           elsif issue_id.present? && !source_pull_request_number
             # Issue-based run with no code changes / no PR: classify as
             # needs_input or recommend_close and post an actionable GitHub comment.
-            run_activity(Activities::HandleNoOutputIssueRunActivity, # @spec NO-OUTPUT-ISSUE-010
+            ownership_guard = Temporalio::Workflow.patched("no-output-execution-ownership-v1")
+            no_output_result = run_activity(Activities::HandleNoOutputIssueRunActivity, # @spec NO-OUTPUT-ISSUE-010
               { agent_run_id: agent_run_id,
                 output_present: agent_result.fetch(:output_present, false) }, timeout: 120)
+            # @spec NO-OUTPUT-ISSUE-013
+            if ownership_guard && no_output_result.is_a?(Hash) && no_output_result[:skipped] &&
+                %w[execution_changed run_state_changed].include?(no_output_result[:outcome])
+              preserve_replaced_execution = no_output_result[:outcome] == "execution_changed"
+              return { success: true, agent_run_id: agent_run_id }.merge(no_output_result)
+            end
           else
             # Non-issue run or existing-PR run: mark completed
             complete_result = run_activity(Activities::MarkAgentRunCompleteActivity,
@@ -712,7 +720,7 @@ module Workflows
         # SDK task interruptions must fail the activation without yielding cleanup commands.
         pending_error = $!
         task_interrupted = pending_error && !pending_error.is_a?(StandardError) && !pending_error.equal?(inherited_error)
-        cleanup_permitted = !cleanup_after_outcome || !task_interrupted
+        cleanup_permitted = (!cleanup_after_outcome || !task_interrupted) && !preserve_replaced_execution
         cleanup_ownership = {}
         # Cleanup container (including workspace directory) and worktree DB records.
         # Each cleanup retries transient Docker failures (up to 5 attempts with exponential
