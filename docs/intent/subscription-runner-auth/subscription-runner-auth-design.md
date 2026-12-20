@@ -166,7 +166,12 @@ logging token contents. An expired Codex or OpenCode credential is selected
 only while its canonical unrevoked auth state can reach the configured
 provider-owned OpenAI OAuth client; OMP uses the agent-harness Claude exchange.
 The same row and lease serialize refresh and later rotation harvest. If that
-exchange cannot make the record fresh, no expired native file is materialized.
+exchange cannot make the record fresh, no expired native file is materialized,
+and a run that already selected the managed credential is rejected with
+`credential_refresh_failed` materialization telemetry rather than falling
+through to host-forwarded or API-key/proxy auth — silently switching a
+selected managed subscription run's billing or account identity after host
+admission is not an acceptable fallback.
 When concurrent records exist, a usable fresh credential takes precedence over
 a newer expired credential that cannot reach refresh; the latter cannot shadow
 the former at routing, readiness, materialization, or harvest boundaries.

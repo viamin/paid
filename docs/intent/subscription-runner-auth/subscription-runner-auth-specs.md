@@ -25,6 +25,11 @@
   and API-key billing substitution in harvested state, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
+  When a run's selected auth source is the managed credential and its pre-run
+  materialization fails — including a near-expiry credential whose serialized
+  refresh fails — provisioning SHALL reject that run with
+  `credential_refresh_failed` materialization telemetry instead of falling
+  through to host-forwarded or API-key/proxy auth.
   Codex credential leases SHALL cover only login preparation (refresh and native
   materialization), and SHALL be released before preflight or command execution.
   Coding and standalone text sessions sharing a Codex credential SHALL execute

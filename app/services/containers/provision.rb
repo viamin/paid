@@ -77,6 +77,19 @@ module Containers
       end
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    # Raised when a run whose auth selection resolved to a managed subscription
+    # credential cannot materialize it — typically because its serialized pre-run
+    # refresh failed, or because materialization provenance could not be bound.
+    # The run is rejected rather than falling through to host-forwarded or
+    # API-key/proxy auth, which would silently switch its billing and account
+    # identity after host selection admitted it on the managed credential.
+    class ManagedCredentialRefreshFailedError < ProvisionError
+      def initialize(runner_key)
+        super("Managed #{runner_key} credential refresh failed before the run")
+      end
+    end
+
     # Raised when command execution fails
     class ExecutionError < Error
       attr_reader :exit_code, :stdout, :stderr, :diagnostics
@@ -1952,8 +1965,17 @@ module Containers
       return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
 
       # Managed path (RDR-041 / #2962): materialize auth.json from the canonical
-      # encrypted RunnerCredential. No host bind mount is required.
-      if codex_managed_credential_active? && materialize_managed_codex_credentials!
+      # encrypted RunnerCredential. No host bind mount is required. When the
+      # managed credential is selected, a failed materialization rejects the
+      # run: falling through to host-forwarded or API-key/proxy auth would
+      # silently switch its billing and account identity after host selection
+      # admitted the run on the managed credential.
+      if codex_managed_credential_active?
+        unless materialize_managed_codex_credentials!
+          record_codex_managed_rejection!
+          raise ManagedCredentialRefreshFailedError, "codex"
+        end
+
         seed_codex_managed_config!
         seed_codex_notify_hook!
         return
@@ -1987,6 +2009,24 @@ module Containers
 
       prepared = with_codex_host_auth_lock { seed_host_codex_credentials!(codex_subscription_auth_mount) }
       raise ManagedCredentialBusyError, "codex" unless prepared
+    end
+
+    # Records the materialization-stage rejection for a run whose selected
+    # managed Codex credential could not be materialized, so the failed run is
+    # attributable to the managed credential rather than to the proxy fallback
+    # that never ran. The refresh stage row for a failed exchange is recorded
+    # separately by the refresh lease.
+    def record_codex_managed_rejection!
+      record_auth_attempt!(
+        runner_key: "codex",
+        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
+        auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        result: RunnerAuthAttempt::RESULT_REFRESH_FAILED,
+        refresh_state: RunnerAuthAttempt::REFRESH_REFRESH_FAILED,
+        failure_reason: "credential_refresh_failed",
+        runner_credential: codex_managed_runner_credential
+      )
     end
 
     def seed_host_codex_credentials!(mount)

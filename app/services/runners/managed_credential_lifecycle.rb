@@ -138,8 +138,10 @@ module Runners
       # Refreshes the canonical credential under a per-credential row lease when
       # its access token is near expiry. Codex rechecks expiry after acquiring
       # the row lease so simultaneous logins do not repeat a completed refresh.
-      # Exchange failures are non-fatal and reported as :refresh_failed; the
-      # caller proceeds with the existing token, as the provisioner does.
+      # Exchange failures are non-fatal and reported as :refresh_failed. The
+      # provisioner rejects a run whose selected credential is still not fresh
+      # after the failed exchange; other callers may proceed with the existing
+      # token while it remains valid.
       def refresh_if_near_expiry!(credential, runner_key:, provision: false)
         return :no_credential unless credential
         return :not_rotating unless rotating?(runner_key)

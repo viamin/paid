@@ -735,5 +735,75 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
         expect(result).to be_ineligible
       end
     end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects the run instead of switching to proxy auth when the pre-run refresh fails" do
+      near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
+      refresh_failed_service = build_service(backend: remote_backend, credential: near_expiry)
+      allow(refresh_failed_service).to receive(:seed_codex_config!)
+      allow(refresh_failed_service).to receive(:seed_codex_managed_config!)
+      allow(refresh_failed_service).to receive(:seed_codex_notify_hook!)
+      allow(refresh_failed_service).to receive(:write_container_file)
+      stub_codex_harness_exchange({ "error" => "invalid_grant", "error_description" => "refresh token rejected" })
+
+      expect { refresh_failed_service.send(:seed_codex_credentials!) }
+        .to raise_error(Containers::Provision::ManagedCredentialRefreshFailedError, /refresh failed/)
+
+      expect(refresh_failed_service).not_to have_received(:seed_codex_config!)
+      expect(refresh_failed_service).not_to have_received(:write_container_file)
+      expect(near_expiry.reload.token).to eq(valid_codex_auth)
+      attempt = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "materialization").last
+      expect(attempt).to have_attributes(
+        auth_source: "managed",
+        result: "refresh_failed",
+        failure_reason: "credential_refresh_failed",
+        runner_credential: near_expiry
+      )
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "still materializes a near-expiry credential whose pre-run refresh succeeds" do
+      near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
+      refreshed_service = build_service(backend: remote_backend, credential: near_expiry)
+      written = {}
+      allow(refreshed_service).to receive(:write_container_file) { |path, content| written[path] = content }
+      allow(refreshed_service).to receive(:seed_codex_managed_config!)
+      allow(refreshed_service).to receive(:seed_codex_notify_hook!)
+      refreshed = JSON.parse(valid_codex_auth)
+      refreshed["tokens"]["access_token"] = fresh_codex_access_token(account_id: refreshed.fetch("tokens").fetch("account_id"))
+      stub_codex_harness_exchange(refreshed)
+
+      refreshed_service.send(:seed_codex_credentials!)
+
+      expect(JSON.parse(written.fetch("/home/agent/.codex/auth.json")).dig("tokens", "access_token"))
+        .to eq(refreshed.fetch("tokens").fetch("access_token"))
+      attempt = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "materialization").last
+      expect(attempt).to have_attributes(auth_source: "managed", result: "materialized")
+      expect(RunnerAuthMaterialization.last).to have_attributes(
+        runner_credential: near_expiry, auth_source: "managed", container_id: container.id
+      )
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects the run when provenance cannot bind the materialized generation" do
+      conflicting = create_codex_credential(token: valid_codex_auth)
+      RunnerAuthMaterialization.create!(
+        account: account, project: project, agent_run: agent_run,
+        runner_credential: conflicting, runner_key: "codex", auth_source: "managed",
+        container_id: container.id, credential_updated_at: 1.hour.ago,
+        materialized_at: Time.current
+      )
+      provenance_service = build_service(backend: remote_backend, credential: credential)
+      allow(provenance_service).to receive(:write_container_file)
+      allow(provenance_service).to receive(:seed_codex_config!)
+      allow(provenance_service).to receive(:seed_codex_managed_config!)
+      allow(provenance_service).to receive(:seed_codex_notify_hook!)
+      allow(provenance_service).to receive(:refresh_codex_managed_credential!).and_return(nil)
+
+      expect { provenance_service.send(:seed_codex_credentials!) }
+        .to raise_error(Containers::Provision::ManagedCredentialRefreshFailedError)
+
+      expect(provenance_service).not_to have_received(:seed_codex_config!)
+    end
   end
 end
