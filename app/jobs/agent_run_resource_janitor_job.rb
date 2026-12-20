@@ -22,14 +22,15 @@ class AgentRunResourceJanitorJob < ApplicationJob
     agent_run.with_lock do
       return unless agent_run.finished?
       return if agent_run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
-      return if agent_run.container_retained?
+      reserve_existing_workspace(agent_run) unless agent_run.container_retained?
+      return if agent_run.container_retained? && !agent_run.workspace_only_retention?
 
       resource_snapshot = captured_resource_snapshot(agent_run)
       tracked_resource = ExecutionResource.environments.find_by(agent_run: agent_run)
       resource_was_active = tracked_resource&.active?
       ExecutionResource.schedule_cleanup_for!(agent_run: agent_run)
       container_cleaned = cleanup_container(agent_run)
-      volume_cleaned = cleanup_volume(agent_run)
+      volume_cleaned = agent_run.container_retained? ? false : cleanup_volume(agent_run)
       cleanup_succeeded = resource_was_active || container_cleaned || volume_cleaned
       # @spec EXEC-USAGE-009
       # Backfill usage even when a previous pass removed resources before its
@@ -54,6 +55,24 @@ class AgentRunResourceJanitorJob < ApplicationJob
   end
 
   private
+
+  def reserve_existing_workspace(agent_run)
+    return unless agent_run.status.in?(Containers::RetainFailedWorkspace::FAILURE_STATUSES)
+    return unless agent_run.started_at.present? && agent_run.create_pr_goal?
+    return if ExecutionRunners::WorkspaceStrategy.from_agent_run(agent_run).bind_mount?
+
+    entries = ContainerPoolEntry.claimed.where(agent_run:, project_id: agent_run.project_id)
+    entry = if agent_run.container_id.present?
+      entries.find_by(container_id: agent_run.container_id)
+    else
+      entries.order(claimed_at: :desc, id: :desc).first
+    end
+    volume_name = entry&.workspace_volume || ExecutionRunners::LocalDockerRunner.workspace_volume_name_for(agent_run.id)
+    backend = Containers.backend_for(entry&.container_host || agent_run.workspace_volume_host)
+    Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run:, volume_name:, backend:)
+  rescue Docker::Error::NotFoundError
+    nil
+  end
 
   def captured_resource_snapshot(agent_run)
     {

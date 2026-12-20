@@ -730,6 +730,22 @@
   *Code:* `ExecutionRunners::ExecutionResources`,
   `ExecutionRunners::RunSpec`, `Capacity::RunAdmission`
 
+  Host memory defaults SHALL be configurable per account and host. Candidate
+  admission SHALL resolve explicit workload values or named presets before the
+  host default, falling back to the user setting when the host has no default.
+  Missing dimensions in partial requests SHALL inherit their defaults. The
+  winning request SHALL be recorded before workflow dispatch and reused by
+  provisioning and reservations despite subsequent host configuration changes.
+  In auto memory mode, a recorded default-derived request SHALL continue to use
+  a learned workload-profile memory limit; an explicit workload request SHALL
+  remain fixed.
+  Changing defaults SHALL NOT resize admitted or running work. Spend timestamps
+  SHALL remain conditional on successful workflow dispatch.
+  *Tests:* `spec/services/capacity/requested_resources_spec.rb`,
+  `spec/models/docker_host_spec.rb`, `spec/requests/docker_hosts_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/services/technical_prerequisites/execution_admission_spec.rb`
+
 - [x] **CONTAINER-RUNTIME-028** — The system SHALL expose a coarse,
   provider-neutral networking intent vocabulary on
   `ExecutionRunners::NetworkingPolicy` with six intents:
@@ -1223,6 +1239,9 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   automatic retry or budget renewal, and retain sanitized primary-monitor and
   secondary-cleanup errors separately. A concurrent delete or NotFound SHALL
   be idempotent only when an independent lookup proves owned-container absence.
+  A deferral before a container creation request SHALL verify cleanup without a
+  container lookup; after creation is requested, a missing container handle
+  SHALL remain unverified until ownership-bound daemon evidence resolves it.
   No incomplete image SHALL be selectable.
 - [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
   Paid SHALL require a successful cleaned-up build and the exact published OCI
@@ -1513,6 +1532,44 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
   `spec/services/containers/git_operations_spec.rb`.
   *Code:* `Containers::GitOperations#validate_staged_files!`.
+
+- [x] **CONTAINER-RUNTIME-092** — When a started `create_pr` execution fails or
+  times out, cleanup SHALL reserve its named workspace on the recorded owning
+  backend before destructive preparation or terminal-run cleanup. Container
+  teardown SHALL still stop execution. The reservation SHALL retain the original
+  failure, identify its execution and workspace, remain pending inspection, and
+  use the existing bounded diagnostic retention and disk-pressure policy.
+  Repeated cleanup SHALL NOT extend or renew an expired execution reservation.
+  A later authorized execution SHALL bind a separate reservation to its own
+  start and container. Pre-agent
+  failures, successful runs, cancellations and stale container owners SHALL NOT
+  create this reservation. Normal cleanup and no-container fallback SHALL honor
+  it until expiry, after which ordinary cleanup SHALL reclaim the workspace.
+  While reserved, the workspace SHALL block blind replacement and destructive
+  provider-fallback re-cloning; pre-agent fallback SHALL remain available.
+  Janitors SHALL reserve discovered existing workspaces before first deletion,
+  including volume-only ownership. Recorded terminal failures SHALL anchor that
+  period to completion, not discovery. Pool deletion SHALL recheck ownership
+  under the run lock. Full diagnostic retention SHALL preserve its container
+  protection and pending-work guard after a confirmed stop; a failed or superseded
+  stop SHALL NOT report that promotion successful.
+  Retained or superseded cleanup SHALL NOT clear the owner's handles, schedule
+  its resource for deletion or report successful removal. Automatic cleanup
+  SHALL defer for a current running/claimed owner or full diagnostic retention.
+  Retention SHALL NOT grant execution, publication, acceptance or retry authority.
+  *Tests:* `spec/services/containers/retain_failed_workspace_spec.rb`,
+  `spec/services/containers/retain_failed_workspace_cleanup_review_spec.rb`,
+  `spec/services/containers/provision_failed_workspace_spec.rb`,
+  `spec/services/containers/pool_manager_workspace_retention_spec.rb`,
+  `spec/jobs/agent_run_resource_janitor_job_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`,
+  `spec/views/agent_runs/workspace_retention_partial_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_workspace_retention_spec.rb`.
+  *Code:* `Containers::RetainFailedWorkspace`, `Containers::Provision`, `AgentRun`,
+  `Containers::PoolManager`, `AgentRunResourceJanitorJob`, `DockerOrphanCleanupJob`,
+  `Tools::GetAgentRun`, `Activities::RunAgentActivity`, `Activities::CleanupContainerActivity`,
+  `app/views/agent_runs/_workspace_retention.html.erb`.
 
 - [x] **CONTAINER-RUNTIME-090** — Queue dispatch SHALL evaluate and cache capacity
   policy per candidate backend. Exhausted memory and sampling-budget failures
