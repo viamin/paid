@@ -64,6 +64,27 @@ RSpec.describe Containers::BackendScheduler do
       .and_return(Containers::Provision::CompatibilityResult.new(compatible: true, error_message: nil))
   end
 
+  # @spec CONTAINER-RUNTIME-089
+  it "preserves container ownership when no API default remains configured" do
+    agent_run.update!(container_id: "existing-container", container_host: "elguapo")
+
+    result = described_class.call(agent_run:, registry:)
+
+    expect(result.selection_source).to eq("existing")
+    expect(result.candidate_hosts).to eq([ "elguapo" ])
+    expect(result.fallback_policy).to eq("disabled")
+  end
+
+  # @spec LLM-ROUTING-015
+  it "keeps legacy container metadata from moving standalone text execution off its actual backend" do
+    agent_run.update!(goal: "analyze_issue", container_id: "legacy-container", container_host: "elguapo")
+
+    result = described_class.call(agent_run:, registry:)
+
+    expect(result.requested_host).to eq("local")
+    expect(result.candidate_hosts).to eq([ "local" ])
+  end
+
   it "keeps explicit host selection pinned to that host" do
     agent_run.update!(external_metadata: { "container_host_selection" => { "explicit_host" => "elguapo" } })
 
@@ -164,6 +185,18 @@ RSpec.describe Containers::BackendScheduler do
 
       expect(result.requested_host).to eq("elguapo")
       expect(result.candidate_hosts.first).to eq("elguapo")
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "disables host fallback for tentative API coding placement without persisting a selection" do
+      original_metadata = agent_run.external_metadata.deep_dup
+
+      result = described_class.call(agent_run:, registry:)
+
+      expect(result.candidate_hosts).to eq([ "elguapo" ])
+      expect(result.fallback_policy).to eq("disabled")
+      expect(agent_run.reload.external_metadata).to eq(original_metadata)
+      expect(agent_run).not_to be_selected_runner_only
     end
 
     it "preserves an explicit local selection" do

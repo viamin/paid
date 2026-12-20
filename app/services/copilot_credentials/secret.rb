@@ -21,6 +21,7 @@ module CopilotCredentials
   # side-effect free, native file generation lives on the parsed result, and the
   # `redacted_metadata` helper exposes only non-secret context so the telemetry
   # recorder never persists tokens.
+  # @spec SUBSCRIPTION-RUNNER-AUTH-021
   class Secret
     TOKEN_KEYS = %w[oauth_token oauthToken token].freeze
 

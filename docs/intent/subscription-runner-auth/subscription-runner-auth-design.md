@@ -33,8 +33,10 @@ server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
 login-scoped refresh/materialization lease with concurrent command execution, and intentionally remains
 `remote_safe: false` until the broader hardening bar is met. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
-remote-safe for the shipped acceptance scope, while their provider-owned login
-flows and harvest behavior remain deferred follow-on work.
+remote-safe for the shipped acceptance scope. Gemini's refresh/harvest is
+blocked on the `agent-harness` release that adds the Google OAuth2
+refresh-token exchange, and Copilot's provider-owned login flows and harvest
+behavior remain deferred follow-on work.
 
 Codex acquires its credential lease only for login preparation: canonical refresh
 and native credential materialization. The lease is released before CLI preflight
@@ -237,19 +239,27 @@ potentially sensitive message. The existing six-hour renewal window is unchanged
 
 - **Codex remote placement is still gated off.** The managed materializer is
   shipped, but remote-safe scheduling remains intentionally disabled.
-- **Gemini and Copilot refresh/harvest remain deferred, verified against the
-  pinned agent-harness release rather than assumed.** Gemini's credential shape
-  carries a real Google OAuth2 refresh token, but the harness exposes no
-  exchange for it yet (#5946). Copilot's authorized plaintext-session shape
-  remains unverified (#5947): [current GitHub CLI documentation](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
-  says the CLI
-  stores OAuth credentials in the system keychain by default and uses
-  `~/.copilot/config.json` only as a no-keychain fallback. The available local
-  config was unauthenticated and contained only initialization state, so it
-  cannot establish a refresh-token field or token-expiration setting. The
-  pinned harness exposes no Copilot exchange. Their shipped scope is managed
-  materialization plus fallback preservation, not full provider-owned lifecycle
-  management.
+- **Gemini refresh/harvest is blocked on an upstream `agent-harness` release,
+  verified against the pinned release rather than assumed.** Gemini's credential
+  shape carries a real Google OAuth2 refresh token, but the pinned harness
+  exposes no exchange for it (`exchange_refresh_token_supported?(:gemini)` is
+  `false`), so Paid does not implement a Google OAuth2 token exchange itself.
+  The capability request is
+  [viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636);
+  until a published release advertises the exchange, an expired Gemini managed
+  credential requires reconnection.
+- **Copilot refresh/harvest remains unsupported pending authorized-session
+  evidence and an `agent-harness` exchange capability.** Copilot's authorized
+  plaintext-session shape remains unverified (#5947): [current GitHub CLI
+  documentation](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+  says the CLI stores OAuth credentials in the system keychain by default and
+  uses `~/.copilot/config.json` only as a no-keychain fallback. The available
+  local config was unauthenticated and contained only initialization state, so
+  it cannot establish a refresh-token field or token-expiration setting. Its
+  parser's accepted legacy payload shapes do not establish a provider refresh
+  contract. The pinned harness exposes no Copilot exchange. The shipped scope
+  is managed materialization plus fallback preservation, not full
+  provider-owned lifecycle management.
 - **OpenCode's pre-run refresh is coded but not yet reachable at the pinned
   agent-harness release** (#5945); harvest-after-run is unaffected.
 - **The full cross-flow renewal-coverage matrix, including non-subscription

@@ -3,6 +3,7 @@
 require "rails_helper"
 require "json"
 
+# @spec SUBSCRIPTION-RUNNER-AUTH-021
 RSpec.describe CopilotCredentials::Secret do
   let(:fixture_path) { file_fixture("copilot_config.json").to_s }
   let(:fixture_payload) { JSON.parse(File.read(fixture_path)) }

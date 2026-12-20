@@ -19,10 +19,12 @@ RSpec.describe Issues::RequestAcceptanceAudit do
       closeout_resolved_by: user)
   end
 
-  def record_acceptance_audit(criteria:, gaps: [])
+  def record_acceptance_audit(criteria:, gaps: [], inventory: nil)
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
       pull_request_url: nil, pull_request_number: nil)
-    assessment = PartialCloseouts::Assessment.snapshot(run, { "criteria" => criteria, "gaps" => gaps })
+    payload = { "criteria" => criteria, "gaps" => gaps }
+    payload["criterion_inventory"] = inventory if inventory
+    assessment = PartialCloseouts::Assessment.snapshot(run, payload)
     run.update!(reconciliation: { "assessment" => assessment })
   end
 
@@ -129,6 +131,18 @@ RSpec.describe Issues::RequestAcceptanceAudit do
 
     expect(result.code).to eq(:assessment_current)
     expect(result.agent_run).to be_nil
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "admits a bounded audit when the recorded inventory is not bound to the current intent revision" do
+    merged_partial_pr
+    record_acceptance_audit(criteria: [ { "criterion" => "the work", "state" => "satisfied" } ],
+      inventory: [ { "id" => "the-work", "criterion" => "the work" } ])
+
+    result = described_class.call(issue:, actor: user)
+
+    expect(result).to be_success
+    expect(result.agent_run.goal).to eq("analyze_issue")
   end
 
   # @spec PARTIAL-CLOSEOUT-051
