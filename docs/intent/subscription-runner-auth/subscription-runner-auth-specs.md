@@ -316,7 +316,23 @@
   `spec/services/runners/managed_credential_lifecycle_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`.
 
-- [ ] **SUBSCRIPTION-RUNNER-AUTH-021** — When a managed native Claude access
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-021** — Before Paid scopes a Copilot managed
+  credential renewal flow, the system SHALL retain inspectable external
+  evidence from an authorized Copilot CLI session that identifies whether the
+  actual captured credential is a long-lived token or an expiring,
+  refreshable token under its owning organization's GitHub token-expiration
+  setting. Until that evidence and an agent-harness exchange capability are
+  available, Copilot refresh and harvest SHALL remain unsupported; parser
+  compatibility with previously stored JSON shapes SHALL NOT be treated as
+  evidence of a provider refresh-token contract.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation
+  (#5947).
+  *Tests:* `spec/services/copilot_credentials/secret_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `CopilotCredentials::Secret`,
+  `Runners::SubscriptionAuthProviders`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-022** — When a managed native Claude access
   token approaches or passes expiry and has a supported refresh grant, Paid
   SHALL attempt bounded renewal through agent-harness, without provider I/O
   under a database lock or changes to the parent process environment. Failed,

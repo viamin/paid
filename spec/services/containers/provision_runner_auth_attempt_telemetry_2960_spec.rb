@@ -119,7 +119,7 @@ RSpec.describe Containers::Provision do
       expect(attempt.project).to eq(project)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-021
+    # @spec SUBSCRIPTION-RUNNER-AUTH-022
     it "records a managed eligibility attempt for an expired refreshable RunnerCredential" do
       create_remote_safe_claude_credential
       RunnerCredential.update_all(expires_at: 1.hour.ago)

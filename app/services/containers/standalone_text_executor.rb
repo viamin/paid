@@ -174,11 +174,12 @@ module Containers
 
     attr_reader :diagnostics
 
-    def initialize(account:, runner:, timeout:, deadline: nil, clock: Process.method(:clock_gettime))
+    def initialize(account:, runner:, timeout:, deadline: nil, cleanup_deadline: nil, clock: Process.method(:clock_gettime))
       @account = account
       @runner = runner
       @timeout = timeout.to_i
       @deadline = deadline
+      @cleanup_deadline = cleanup_deadline || deadline
       @clock = clock
     end
 
@@ -601,14 +602,14 @@ module Containers
     def cleanup!
       return unless @container
 
-      Containers.backend.stop_container(@container, timeout: 0, **backend_deadline)
+      Containers.backend.stop_container(@container, timeout: 0, **backend_deadline(@cleanup_deadline))
     rescue Docker::Error::DockerError
       nil
     rescue DeadlineExceeded
       defer_cleanup!
     ensure
       begin
-        Containers.backend.delete_container(@container, force: true, **backend_deadline) if @container
+        Containers.backend.delete_container(@container, force: true, **backend_deadline(@cleanup_deadline)) if @container
       rescue Docker::Error::DockerError
         nil
       rescue DeadlineExceeded
@@ -633,18 +634,18 @@ module Containers
       @deadline && @deadline <= monotonic_now
     end
 
-    def backend_deadline
-      return {} unless @deadline
+    def backend_deadline(deadline = @deadline)
+      return {} unless deadline
 
-      { deadline: remaining_deadline }
+      { deadline: remaining_deadline(deadline) }
     end
 
     def command_backend_deadline(timeout)
       @deadline ? { deadline: timeout } : {}
     end
 
-    def remaining_deadline
-      remaining = @deadline - monotonic_now
+    def remaining_deadline(deadline = @deadline)
+      remaining = deadline - monotonic_now
       raise DeadlineExceeded unless remaining.positive?
 
       remaining

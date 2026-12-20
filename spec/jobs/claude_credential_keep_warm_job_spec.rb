@@ -41,7 +41,7 @@ RSpec.describe ClaudeCredentialKeepWarmJob do
           .and_return(true)
       end
 
-      context "with managed account credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-021
+      context "with managed account credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
         it "continues after an unreadable record without logging its failure message", :unreadable_renewal_regression do
           account = create(:account)
           unreadable = create(:runner_credential, account:, runner_key: "claude", expires_at: 1.minute.ago)

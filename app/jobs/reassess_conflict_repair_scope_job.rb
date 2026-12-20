@@ -7,7 +7,7 @@ class ReassessConflictRepairScopeJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   SCOPE_RECOVERY_PROTOCOL = 3
-  self.perform_timeout = 45
+  self.perform_timeout = ConflictRepairs::ReassessScope::TIMEOUT
   around_perform :with_perform_timeout, prepend: true
 
 queue_as :within_5_minutes

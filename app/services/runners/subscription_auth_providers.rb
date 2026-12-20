@@ -614,15 +614,18 @@ module Runners
     end
 
     # Copilot managed subscription auth (RDR-041 / #2964). The stored secret is
-    # the Copilot CLI's native `~/.copilot/config.json`, whose OAuth token may
-    # live under any of the keys the CLI has used across versions. The adapter
+    # the Copilot CLI's native `~/.copilot/config.json`. Current Copilot CLI
+    # stores OAuth credentials in the system keychain by default and uses that
+    # file only when no keychain is available; the authorized plaintext-session
+    # field contract is unverified (#5947), so these payload shapes do not
+    # establish a provider refresh contract. The adapter
     # regenerates a minimal config carrying only the OAuth token plus non-secret
     # lifecycle hints, so a managed credential can carry a run to a remote
     # Docker backend without a host bind mount.
     #
-    # Refresh and harvest are deferred until a provider login flow and
-    # lease-through-run harvest land (#2964 follow-up), so those methods return
-    # the unsupported contract result.
+    # Refresh and harvest remain unsupported until #5947 verifies the provider
+    # contract and agent-harness exposes an exchange capability.
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     class Copilot < Base
       CONFIG_PATH = "/home/agent/.copilot/config.json"
 

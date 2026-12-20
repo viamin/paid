@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Containers::ResolveHostForRun do # @spec SUBSCRIPTION-RUNNER-AUTH-021
+RSpec.describe Containers::ResolveHostForRun do # @spec SUBSCRIPTION-RUNNER-AUTH-022
   let(:user) { create(:user) }
   let(:account) { user.account }
   let(:project) { create(:project, created_by: user, account:) }

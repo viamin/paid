@@ -104,7 +104,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
   end
 
-  context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-021
+  context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
     let(:runner) { user.runners.find_by!(runner_key: "claude") }
     let(:native) do
       JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
@@ -464,6 +464,21 @@ RSpec.describe Containers::StandaloneTextExecutor do
       hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(7.0)))
     expect(swarm_backend).to have_received(:stop_container).with(container, deadline: 7.0, timeout: 0)
     expect(swarm_backend).to have_received(:delete_container).with(container, deadline: 7.0, force: true)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "uses the cleanup reserve after the candidate deadline expires" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+      cleanup_deadline: 114.0, clock: ->(_) { now })
+    executor.execute([ "codex", "exec", "hello" ])
+    now = 106.0
+    allow(backend).to receive(:stop_container) { now = 108.0 }
+
+    executor.close
+
+    expect(backend).to have_received(:stop_container).with(container, timeout: 0, deadline: 8.0)
+    expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 6.0)
   end
 
   # @spec LLM-ROUTING-013
