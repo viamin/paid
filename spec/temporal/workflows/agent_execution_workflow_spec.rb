@@ -1162,6 +1162,72 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
     end
   end
 
+  describe "no-output execution ownership" do
+    let(:input) { { project_id: 1, issue_id: 1, goal: "create_pr" } }
+    let(:called_activities) { [] }
+    let(:no_output_result) { { agent_run_id: 42, outcome: "execution_changed", skipped: true } }
+
+    before do
+      allow(Rails.application.config.x).to receive(:agent_timeout).and_return(3600)
+      allow(Temporalio::Workflow).to receive_messages(logger: Rails.logger, patched: true)
+      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
+        called_activities << activity_class
+        case activity_class.name
+        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42, runner_attempt_count: 1 }
+        when "Activities::RunAgentActivity" then { success: true, has_changes: false, output_present: true }
+        when "Activities::HandleNoOutputIssueRunActivity" then no_output_result
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
+        else {}
+        end
+      end
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "does not clean up resources belonging to the newer execution" do
+      expect(workflow.execute(input)).to include(skipped: true, outcome: "execution_changed")
+      expect(called_activities).not_to include(Activities::ResolveCleanupOwnershipActivity,
+        Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity, Activities::EnqueueJanitorActivity)
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "retains cleanup command behavior for histories without the ownership guard" do
+      allow(Temporalio::Workflow).to receive(:patched).with("no-output-execution-ownership-v1").and_return(false)
+
+      workflow.execute(input)
+
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "cleans up the original execution after its state changes to cancelled" do
+      no_output_result.replace(agent_run_id: 42, outcome: "run_state_changed", skipped: true)
+
+      expect(workflow.execute(input)).to include(skipped: true, outcome: "run_state_changed")
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+
+    context "with a legacy empty activity result" do
+      let(:no_output_result) { nil }
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "preserves the recorded cleanup behavior" do
+        workflow.execute(input)
+
+        expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+      end
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "retains ordinary cleanup for previously supported no-output results" do
+      no_output_result.replace(agent_run_id: 42, outcome: "needs_input")
+
+      workflow.execute(input)
+
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+  end
+
   describe "verification browser patch guard" do
     let(:input) { { project_id: 1, issue_id: 1, goal: "create_pr" } }
 
