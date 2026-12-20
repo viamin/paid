@@ -2628,6 +2628,7 @@ RSpec.describe Containers::Provision do
         expect(service_network).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
       end
 
+      # @spec SUBSCRIPTION-RUNNER-AUTH-022
       it "network_for matches agent container network in subscription-auth mode" do
         create(
           :runner_credential,
@@ -2637,6 +2638,7 @@ RSpec.describe Containers::Provision do
           auth_kind: "oauth_token",
           token: "sk-ant-oat01-managed-token"
         )
+        allow(service).to receive(:seed_claude_credentials!)
 
         container_network = nil
 
