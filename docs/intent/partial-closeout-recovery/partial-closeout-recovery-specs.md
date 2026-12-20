@@ -72,15 +72,36 @@
   criteria but SHALL retain unrelated release, downstream-adoption, human, or
   external requirements. A changed source/intent revision SHALL require a
   fresh semantic assessment and preserve prior inventory history; a legacy
-  assessment without an inventory is incomplete for automatic or owner
-  closeout. Deterministic code validates inventory identity and completeness;
+  or provenance-mismatched assessment is incomplete for automatic or owner
+  closeout, is not an accepted projection, and its recorded inventory SHALL
+  remain eligible for a bounded inventory refresh. For an unchanged intent
+  revision, a fresh extraction SHALL receive and retain the union of recorded
+  inventories and distinct criteria across every assessment for that revision,
+  and SHALL be rejected when it omits or substitutes
+  any criterion from that scope. A persisted bounded rejection diagnostic SHALL
+  retain the omitted count and representative criterion labels. Scope beyond the supported extraction bound
+  SHALL remain unresolved, preserve every obligation, and report unavailable
+  scope capacity before issuing a semantic request. Deterministic code validates inventory
+  identity and completeness. Reused inventories and the final source-closing
+  disposition and accepted read projection SHALL also retain the complete same-intent historical scope.
+  A narrower provenance-bound record SHALL NOT retire an older obligation;
+  omitted obligations SHALL be presented as unknown without rewriting the stored
+  assessment. It SHALL request a normal bounded refresh without creating closure authority
+  or resetting the evidence-generation attempt allowance;
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,
   `app/services/partial_closeouts/assessment.rb`,
-  `app/services/partial_closeouts/source_closure_disposition.rb`.
+  `app/services/partial_closeouts/source_closure_disposition.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_disposition_spec.rb`,
+  `spec/services/partial_closeouts/audit_refresh_needed_spec.rb`,
   `spec/services/partial_closeouts/assessment_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`,
+  `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
   `spec/services/issues/auto_resolve_closeout_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-063** — When an authorized operator records a durable shared-delivery association from an open source issue to one same-account, same-project merged pull request, Paid SHALL bind the association to that pull request's canonical URL and immutable merged revision without changing its original parent or producer history. Only while that exact PR remains merged at that revision and the association is unrevoked SHALL `Issues::CloseoutEvidence` admit it as terminal delivery evidence and the eager queue suppress replacement implementation work; a changed, revoked, unmerged, cross-project, or otherwise mismatched association SHALL fail closed. SQL admission SHALL bind both referenced issue rows to the association project, including same-account cross-project attempts; freshness and evidence consumption SHALL independently reject legacy project mismatches. The association SHALL admit only the ordinary, bounded report-only acceptance-audit path; it SHALL not satisfy acceptance criteria, bypass closure gates, or infer authority from dependencies or issue text.
@@ -1714,6 +1735,33 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/jobs/technical_prerequisite_validation_job_spec.rb`,
   `spec/services/staged_closeout_adoption/mappings_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When an authorized project operator submits a bounded UTF-8 unified patch
+  with a recorded immutable parent revision, digest, reviewed command, and
+  criterion, Paid SHALL retain those identities on one synthetic technical-
+  prerequisite validation run and submit it through the ordinary shared
+  scheduler. Paid SHALL reject cross-project actors or issues, parent
+  revisions that do not resolve through the project's repository credential,
+  digest mismatch,
+  traversal, credential-bearing paths, links, binary patches, unsafe modes,
+  oversized input, hunk bodies that diverge from their declared line counts,
+  and parent/patch races before execution. The isolated
+  execution environment SHALL clone the parent, recheck the patch digest,
+  apply the patch only there, retain the tested paths and command
+  capture/cleanup result, and recheck actor authorization before execution. A
+  local-snapshot pass SHALL remain private validation evidence and SHALL NOT
+  close an issue, publish source, or establish merged or operating adoption.
+  A selected prepared environment SHALL be a registered immutable image with a
+  successful project dependency build whose exact manifest inputs match the
+  submitted parent revision and remain outside the patch; missing capability SHALL
+  be reported as a technical prerequisite without rebuilding or substitution.
+  *Code:* `TechnicalPrerequisites::StartLocalSnapshotValidation`,
+  `Projects::AgentRunsController#validate_local_snapshot`,
+  `TechnicalPrerequisites::ValidateExecution`, `Containers::GitOperations`,
+  `ReviewDependencyImages::Selection`.
+  *Test:* `spec/services/technical_prerequisites/start_local_snapshot_validation_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/services/technical_prerequisites/validate_execution_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
   merged-revision native closeout checks SHALL enter ordinary
