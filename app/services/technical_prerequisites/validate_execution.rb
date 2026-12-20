@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module TechnicalPrerequisites
   # Runs a bounded prerequisite check in an AgentRun's isolated execution
   # environment. This is deliberately not a host diagnostic: placement is
@@ -12,7 +14,7 @@ module TechnicalPrerequisites
   # attached tool is exercised by provisioning it and publishing its endpoint
   # to the analyzer. The run's verification_result is the durable,
   # revision-bound evidence record consumed by closeout assessment.
-  # @spec PARTIAL-CLOSEOUT-032 PARTIAL-CLOSEOUT-050 PARTIAL-CLOSEOUT-057 STAGED-CLOSEOUT-ADOPTION-011
+  # @spec PARTIAL-CLOSEOUT-032 PARTIAL-CLOSEOUT-050 PARTIAL-CLOSEOUT-057 PARTIAL-CLOSEOUT-072 STAGED-CLOSEOUT-ADOPTION-011
   class ValidateExecution
     MAX_OUTPUT_BYTES = 20_000
     COMMAND_TIMEOUT = 5.minutes
@@ -48,6 +50,10 @@ module TechnicalPrerequisites
       return cancelled_result if cancelled?
 
       persist_terminal("failed", error: "Project services unavailable (#{error.class.name}); restore configured services before retrying.")
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      return cancelled_result if cancelled?
+
+      persist_unavailable(error: error.message)
     rescue Containers::Provision::Error, Containers::GitOperations::Error,
       ExecutionRunners::Error, Containers::McpProvisioner::Error,
       AgentRuns::Verification::Error => error
@@ -148,8 +154,26 @@ module TechnicalPrerequisites
       git_operations.clone_and_checkout_pinned_commit(
         branch_name: agent_run.branch_name, base_commit_sha: agent_run.base_commit_sha
       )
-      git_operations.head_sha
+      return git_operations.head_sha unless local_snapshot?
+
+      patch = recipe.fetch("patch")
+      expected = recipe.fetch("patch_sha256")
+      raise Containers::GitOperations::Error, "Local snapshot digest changed before execution" unless Digest::SHA256.hexdigest(patch).casecmp?(expected)
+
+      git_operations.apply_unified_patch(patch)
+      verify_prepared_checkout(execution_environment)
+      { "parent_revision" => agent_run.base_commit_sha, "patch_sha256" => expected, "tested_files" => recipe.fetch("tested_files") }
     end
+
+    def verify_prepared_checkout(execution_environment)
+      return unless agent_run.external_metadata.key?(ReviewDependencyImages::Selection::KEY)
+
+      ReviewDependencyImages::Verify.call(run: agent_run, container_service: execution_environment)
+    end
+
+    def local_snapshot? = recipe["source_kind"] == "local_snapshot"
+
+    def recipe = agent_run.external_metadata.to_h[RECIPE_KEY].to_h
 
     def provision_sidecars
       execution_runner.provision_mcp_servers(
@@ -337,8 +361,8 @@ module TechnicalPrerequisites
       native["exit_code"] == 0 ? "completed" : "failed"
     end
 
-    def persist_unavailable(inspection)
-      persist_terminal("unavailable", inspection: inspection.to_h, setup_action: inspection.setup_action,
+    def persist_unavailable(inspection = nil, error: nil)
+      persist_terminal("unavailable", error:, inspection: inspection&.to_h, setup_action: inspection&.setup_action,
         cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
     end
 
