@@ -4,7 +4,7 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe AbTests::AssignIssueCohort do
-  let(:project) { create(:project) }
+  let(:project) { create(:project, :inactive) }
   let(:issue) { create(:issue, project:) }
   let(:prompt) { create(:prompt, :with_version, project:, slug: "coding.issue_implementation") }
   let(:repair_prompt) { create(:prompt, :with_version, project:, slug: "coding.pr_review_rebase") }

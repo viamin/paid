@@ -9,14 +9,21 @@ module AbTests
     end
 
     def self.prompt_version_for(run)
-      assignment = run.ab_test_assignments.includes(:ab_test, ab_test_variant: [ :prompt_version, :repair_prompt_version ])
-        .where.not(ab_test_cohort_id: nil).first
+      assignment = assignment_for(run, includes: [ :ab_test, { ab_test_variant: [ :prompt_version, :repair_prompt_version ] } ])
       return unless assignment && !assignment.ab_test.cancelled? && run.goal == "create_pr"
       return if run.synthetic? || run.tdd_governed?
 
       variant = assignment.ab_test_variant
       version = run.source_pull_request_number.present? || run.issue&.is_pull_request? ? variant.repair_prompt_version : variant.prompt_version
       version if version&.activatable?
+    end
+
+    def self.assignment_for(run, includes: nil)
+      return unless run
+
+      assignments = run.ab_test_assignments.where.not(ab_test_cohort_id: nil)
+      assignments = assignments.includes(*includes) if includes
+      assignments.first
     end
 
     def initialize(run)
@@ -56,13 +63,15 @@ module AbTests
     attr_reader :run
 
     def existing_cohort
+      return @existing_cohort if defined?(@existing_cohort)
+
       direct = AbTestCohort.where(issue_id: run.issue_id).order(:id).last if run.issue_id
-      return direct if direct
+      return @existing_cohort = direct if direct
 
       number = run.source_pull_request_number || (run.issue.github_number if run.issue&.is_pull_request?)
-      return unless number
+      return @existing_cohort = nil unless number
 
-      AbTestCohort.joins(ab_test_assignments: :agent_run)
+      @existing_cohort = AbTestCohort.joins(ab_test_assignments: :agent_run)
         .where(agent_runs: { project_id: run.project_id, pull_request_number: number }).order(:id).last
     end
 

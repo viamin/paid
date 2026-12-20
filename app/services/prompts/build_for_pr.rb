@@ -186,8 +186,8 @@ module Prompts
     def effective_prompt_version
       return @effective_prompt_version if defined?(@effective_prompt_version)
 
-      cohort = agent_run&.ab_test_assignments&.where&.not(ab_test_cohort_id: nil)&.first
-      @effective_prompt_version = if cohort
+      assignment = AbTests::AssignIssueCohort.assignment_for(agent_run)
+      @effective_prompt_version = if assignment
         AbTests::AssignIssueCohort.prompt_version_for(agent_run) || Prompts::Resolve.call(slug: PROMPT_SLUG, project: project)
       else
         prompt_version

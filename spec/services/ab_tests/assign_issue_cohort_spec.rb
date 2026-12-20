@@ -4,7 +4,7 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe AbTests::AssignIssueCohort do
-  let(:project) { create(:project) }
+  let(:project) { create(:project, :inactive) }
   let(:issue) { create(:issue, project:) }
   let(:prompt) { create(:prompt, :with_version, project:, slug: "coding.issue_implementation") }
   let(:repair_prompt) { create(:prompt, :with_version, project:, slug: "coding.pr_review_rebase") }
@@ -85,12 +85,17 @@ RSpec.describe AbTests::AssignIssueCohort do
 
   # @spec PROMPT-EVOLUTION-007
   it "retains cohort membership without stamping custom or external followup work" do
-    implementation
+    enrolled = implementation
+    enrolled.update!(status: "failed")
 
-    [ { custom_prompt: "Explicit operator instructions" }, { execution_origin: "external" } ].each do |attributes|
+    [
+      { custom_prompt: "Explicit operator instructions" },
+      { execution_origin: "external", external_source_key: "cursor", external_run_key: "run-1" }
+    ].each do |attributes|
       run = implementation(**attributes)
       expect(run.ab_test_assignments).to be_present
       expect(run.reload.prompt_version_id).to be_nil
+      run.update!(status: "failed")
     end
   end
 
@@ -98,7 +103,7 @@ RSpec.describe AbTests::AssignIssueCohort do
   it "rejects a cohort attached to another project's issue" do
     run = implementation
     cohort = run.ab_test_assignments.sole.ab_test_cohort
-    cohort.issue = create(:issue)
+    cohort.issue = create(:issue, project: create(:project, :inactive))
     expect(cohort).not_to be_valid
   end
 
@@ -143,6 +148,18 @@ RSpec.describe AbTests::AssignIssueCohort do
       github_html_url: "https://github.com/upstream/repo/pull/78", pr_review_phase: "merged", closed_at: Time.current)
 
     expect(AbTests::DeliveryReport.call(ab_test: experiment)[:cohorts].sole).to include(outcome: "open", merged_at: nil)
+  end
+
+  # @spec PROMPT-EVOLUTION-008
+  it "leaves a number-only pull request outcome unknown when repositories collide" do
+    run = implementation
+    run.update!(pull_request_number: 79)
+    create(:issue, project:, github_number: 79, is_pull_request: true, github_state: "open",
+      github_html_url: "https://github.com/fork/repo/pull/79")
+    create(:issue, project:, github_number: 79, is_pull_request: true, github_state: "closed",
+      github_html_url: "https://github.com/upstream/repo/pull/79", pr_review_phase: "merged", closed_at: Time.current)
+
+    expect(AbTests::DeliveryReport.call(ab_test: experiment)[:cohorts].sole).to include(outcome: "unpublished", merged_at: nil)
   end
 
   # @spec PROMPT-EVOLUTION-008

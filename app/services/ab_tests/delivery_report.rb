@@ -73,7 +73,7 @@ module AbTests
 
     def runs_by_cohort
       @runs_by_cohort ||= AgentRun.joins(:ab_test_assignments)
-        .where(ab_test_assignments: { ab_test_id: test.id }).select(
+        .where(ab_test_assignments: { ab_test_id: test.id }, created_at: observation_range).select(
           "agent_runs.id", "agent_runs.created_at", "agent_runs.completed_at", "agent_runs.status",
           "agent_runs.duration_seconds", "agent_runs.tokens_input", "agent_runs.tokens_output",
           "agent_runs.pull_request_number", "agent_runs.source_pull_request_number", "agent_runs.pull_request_url",
@@ -89,7 +89,9 @@ module AbTests
         prs = Issue.where(project_id: test.prompt.project_id, is_pull_request: true)
           .where(github_html_url: urls).or(Issue.where(project_id: test.prompt.project_id, is_pull_request: true, github_number: numbers))
           .select(:id, :github_number, :github_html_url, :pr_review_phase, :closed_at, :github_created_at, :github_state)
-        { urls: prs.index_by { |pr| pull_request_url(pr) }, numbers: prs.index_by(&:github_number) }
+        numbers_by_pr = prs.group_by(&:github_number)
+        unambiguous_numbers = numbers_by_pr.filter_map { |number, matches| [ number, matches.sole ] if matches.one? }.to_h
+        { urls: prs.index_by { |pr| pull_request_url(pr) }, numbers: unambiguous_numbers }
       end
     end
 
@@ -105,6 +107,10 @@ module AbTests
 
     def pull_request_url(pr)
       pr.github_html_url.presence || "#{test.prompt.project.github_url}/pull/#{pr.github_number}"
+    end
+
+    def observation_range
+      test.started_at..test.ab_test_cohorts.maximum(:observation_ends_at)
     end
 
     def mean(rows, key)

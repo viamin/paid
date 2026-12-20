@@ -128,7 +128,7 @@ class AbTest < ApplicationRecord
     if issue_cohort? && !(prompt&.project_id.present? && prompt.slug == "coding.issue_implementation")
       errors.add(:prompt, "must be a project implementation prompt for issue experiments")
     end
-    if persisted? && (status_in_database != "draft" || ab_test_cohorts.exists?) &&
+    if issue_cohort? && persisted? && (status_in_database != "draft" || ab_test_cohorts.exists?) &&
         (will_save_change_to_assignment_unit? || will_save_change_to_observation_window_days? || will_save_change_to_prompt_id?)
       errors.add(:base, "experiment configuration is frozen after start")
     end

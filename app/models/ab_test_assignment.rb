@@ -20,7 +20,7 @@ class AbTestAssignment < ApplicationRecord
     end
     return unless ab_test_cohort
     unless ab_test_cohort.ab_test_id == ab_test_id && ab_test_cohort.ab_test_variant_id == ab_test_variant_id &&
-        ab_test_cohort.issue.project_id == agent_run.project_id
+        ab_test_cohort.issue&.project_id == agent_run&.project_id
       errors.add(:ab_test_cohort, "must match the experiment, variant and project")
     end
   end

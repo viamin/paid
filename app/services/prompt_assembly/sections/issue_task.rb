@@ -164,7 +164,7 @@ class PromptAssembly::Sections::IssueTask
   end
 
   def selected_prompt_version
-    assignment = agent_run&.ab_test_assignments&.where&.not(ab_test_cohort_id: nil)&.first
+    assignment = AbTests::AssignIssueCohort.assignment_for(agent_run)
     version = assignment ? AbTests::AssignIssueCohort.prompt_version_for(agent_run) : agent_run&.prompt_version
     return unless version&.prompt&.slug == PROMPT_SLUG
 
