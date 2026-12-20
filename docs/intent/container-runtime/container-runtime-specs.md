@@ -723,6 +723,22 @@
   *Code:* `ExecutionRunners::ExecutionResources`,
   `ExecutionRunners::RunSpec`, `Capacity::RunAdmission`
 
+  Host memory defaults SHALL be configurable per account and host. Candidate
+  admission SHALL resolve explicit workload values or named presets before the
+  host default, falling back to the user setting when the host has no default.
+  Missing dimensions in partial requests SHALL inherit their defaults. The
+  winning request SHALL be recorded before workflow dispatch and reused by
+  provisioning and reservations despite subsequent host configuration changes.
+  In auto memory mode, a recorded default-derived request SHALL continue to use
+  a learned workload-profile memory limit; an explicit workload request SHALL
+  remain fixed.
+  Changing defaults SHALL NOT resize admitted or running work. Spend timestamps
+  SHALL remain conditional on successful workflow dispatch.
+  *Tests:* `spec/services/capacity/requested_resources_spec.rb`,
+  `spec/models/docker_host_spec.rb`, `spec/requests/docker_hosts_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/services/technical_prerequisites/execution_admission_spec.rb`
+
 - [x] **CONTAINER-RUNTIME-028** — The system SHALL expose a coarse,
   provider-neutral networking intent vocabulary on
   `ExecutionRunners::NetworkingPolicy` with six intents:

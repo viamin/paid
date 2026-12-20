@@ -171,7 +171,7 @@ module Containers
 
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
-      memory_bytes: 4 * 1024 * 1024 * 1024, # 4GB RAM default; overridden by UserSetting#container_memory_bytes
+      memory_bytes: 4 * 1024 * 1024 * 1024, # Fallback when no workload, host, or user memory request is configured
       cpu_quota: 200_000,                        # 2 CPUs (100_000 per CPU)
       pids_limit: 500,                           # 500 process limit
       timeout_seconds: 3600,                     # 1 hour default timeout
@@ -1809,16 +1809,17 @@ module Containers
       Containers::ImageResolver.resolve(project, strict: true)
     end
 
-    # In manual mode the memory limit comes straight from
-    # +container_memory_bytes+. In auto mode Paid derives the limit from the
-    # learned AgentRunResourceProfile recommendation for this project's
-    # runner/goal, falling back to the user-configured ceiling when no profile
-    # has enough samples yet. The fallback ladder (specific → runner_goal →
-    # project → account → global → default) lives in
-    # AgentRunResourceProfiles::Resolve; we only clamp the resulting number
-    # to the user-configured auto band.
+    # Explicit workload requests win over host defaults and user settings.
+    # Default-derived snapshots retain learned auto-mode recommendations.
+    # @spec CONTAINER-RUNTIME-027
     def resolve_memory_limit_bytes(settings)
-      return settings.container_memory_bytes if settings.container_memory_limit_manual?
+      default_memory = Capacity::RequestedResources.for_context(
+        user: project.effective_owner, project: project,
+        external_metadata: agent_run&.external_metadata, container_host: backend.identifier
+      ).fetch(:memory_bytes)
+      request = agent_run&.external_metadata&.dig("requested_resources")
+      workload_requested = Capacity::RequestedResources.workload_requested?(request)
+      return default_memory if settings.container_memory_limit_manual? || workload_requested
 
       resolution = AgentRunResourceProfiles::Resolve.call(
         project: project,
@@ -1827,16 +1828,9 @@ module Containers
       )
 
       recommended = resolution[:recommended_memory_limit_bytes].to_i
-      # Treat "no profile found" (Resolve returns the built-in default) the
-      # same as no sample so first-run deployments honor the user's
-      # configured limit instead of silently switching to the global
-      # 4 GB estimate. Return the manual value directly — do NOT clamp it
-      # to the auto band — otherwise flipping to auto mode can quietly
-      # shrink a user's explicit container_memory_bytes (e.g. a 20 GB
-      # manual limit collapsing to the 16 GB default ceiling) before any
-      # profile has been learned. The floor/ceiling band constrains
-      # learned recommendations only.
-      return settings.container_memory_bytes if recommended <= 0 || resolution[:source] == "default"
+      # Missing learned evidence retains the resolved host/user default.
+      # The auto band must not silently shrink that configured request.
+      return default_memory if recommended <= 0 || resolution[:source] == "default"
 
       clamp_auto_memory_limit(recommended, settings)
     end
