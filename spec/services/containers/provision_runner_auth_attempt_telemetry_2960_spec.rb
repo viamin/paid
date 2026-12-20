@@ -285,6 +285,25 @@ RSpec.describe Containers::Provision do
       expect(File.read(File.join(codex_config_dir, "auth.json"))).to eq('{"user":"paid"}')
     end
 
+    # @spec CONTAINER-RUNTIME-016
+    it "records a skipped harvest when provenance ownership changed", :aggregate_failures do
+      agent_run.update!(container_id: container.id)
+      source = File.join(codex_config_dir, "auth.json")
+      service.instance_variable_set(:@codex_host_auth_digest, Digest::SHA256.file(source).hexdigest)
+      agent_run.update_column(:container_id, "replacement-container")
+      encoded = Base64.strict_encode64('{"rotated":"session"}')
+      allow(local_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+      service.send(:sync_codex_auth_file_to_source!)
+
+      attempt = RunnerAuthAttempt.where(attempt_stage: "harvest", runner_key: "codex").last
+      expect(attempt).to have_attributes(result: "skipped", failure_reason: "provenance_ownership_changed")
+      expect(service).to have_received(:log_system).with(
+        "container.codex_host_auth_digest_skipped_unowned", container_id: container.id
+      )
+      expect(service).not_to have_received(:log_system).with("container.codex_auth_synced", anything)
+    end
+
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "retains host writeback provenance after the activity reconnects" do
       digest = Digest::SHA256.file(File.join(codex_config_dir, "auth.json")).hexdigest

@@ -2519,6 +2519,18 @@ RSpec.describe AgentRun do
       end
 
       # @spec CONTAINER-RUNTIME-016
+      it "records Codex-auth provenance after its owned cleanup" do
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+        expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
+
+        expect(service.send(:record_codex_host_auth_digest!, "owned-digest")).to be(true)
+        expect(run.reload.external_metadata.fetch("codex_host_auth_snapshot")).to eq(
+          "container_id" => "stale-container", "digest" => "owned-digest"
+        )
+      end
+
+      # @spec CONTAINER-RUNTIME-016
       it "rejects stale Codex-auth provenance after cleanup loses ownership", :aggregate_failures do
         replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
         described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
