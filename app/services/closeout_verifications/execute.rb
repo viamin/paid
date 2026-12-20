@@ -113,8 +113,8 @@ module CloseoutVerifications
           record_terminal!("stale", error: "run is not an admitted closeout verification")
           return
         end
-        return if paused? || !Project.active.where(id: agent_run.project_id).exists?
-        return unless budget[:allowed]
+        return if Admission.paused?(agent_run:) || !Project.active.where(id: agent_run.project_id).exists?
+        return unless Admission.budget(agent_run:)[:allowed]
 
         mapping = StagedCloseoutMapping.find_by(id: agent_run.closeout_mapping_id)
         unless mapping && mapping.stage == "live_environment" && mapping.execution_path == "trusted_measurement" &&
@@ -170,15 +170,6 @@ module CloseoutVerifications
         external_issue_number: agent_run.issue.github_number,
         deployed_revision: agent_run.closeout_target_revision)
     end
-
-    # @spec STAGED-CLOSEOUT-ADOPTION-016
-    def paused?
-      project = agent_run.project
-      project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused? ||
-        Issue.where(id: agent_run.issue_id, project_id: project.id, paused: true).exists?
-    end
-
-    def budget = @budget ||= CostBudgets::Check.call(agent_run.project, agent_run:)
 
     def finish!(result, command:)
       agent_run.with_lock do

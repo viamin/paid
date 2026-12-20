@@ -54,7 +54,7 @@ module TechnicalPrerequisites
       return cancelled_result if cancelled?
 
       # @spec NATIVE-CLOSEOUT-VALIDATION-002
-      persist_unavailable(error: error.message)
+      persist_unavailable(error: error.message, cleanup: { "attempted" => @environment_provisioned == true })
     rescue Containers::Provision::Error, Containers::GitOperations::Error,
       ExecutionRunners::Error, Containers::McpProvisioner::Error,
       AgentRuns::Verification::Error => error
@@ -405,9 +405,10 @@ module TechnicalPrerequisites
       native["exit_code"] == 0 ? "completed" : "failed"
     end
 
-    def persist_unavailable(inspection = nil, error: nil)
+    def persist_unavailable(inspection = nil, error: nil,
+      cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
       persist_terminal("unavailable", error:, inspection: inspection&.to_h, setup_action: inspection&.setup_action,
-        cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
+        cleanup:)
     end
 
     def persist_terminal(status, error: nil, **attributes)
