@@ -360,6 +360,18 @@ or exceeds the new limit. Neither operation erases history, cancels already
 queued or running work, or reserves capacity. Concurrent requests still converge
 on one open continuation request and one queued audit.
 
+Retry-status rendering reads only the newest audit for its displayed terminal
+reason, independently of the configured maximum. Configuration checks select
+only the persisted limit and project identity rather than loading unrelated
+project payloads. A failure's substantive or authentication/configuration cause
+remains the primary retry diagnostic even when its allowance is also exhausted.
+
+The Inbox does not offer an audit-request action when the shared allowance is
+fully allocated. For a terminal stop at that limit, it explains the exhausted
+allowance and links project updaters to the audit limit setting; other viewers
+receive administrator guidance. An allocated queued or running attempt remains
+automated work and does not prompt a limit-change decision while it proceeds.
+
 The limit permits execution attempts, not repeated semantic verdicts. A usable
 assessment remains substantive, and authentication/configuration failures retain
 their recovery requirements. Trust, dependencies, pauses, cost budgets, and

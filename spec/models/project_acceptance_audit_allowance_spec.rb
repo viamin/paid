@@ -71,6 +71,7 @@ RSpec.describe Project do
       expect {
         result = Issues::RequestAcceptanceAudit.call(issue:, actor: owner)
         expect(result.code).to eq(:retry_exhausted)
+        expect(result.message).to include("project's audit attempt limit", "attempt history is retained")
         expect(result.agent_run).to be_nil
       }.not_to change(AgentRun, :count)
       expect(PartialCloseouts::AutoAudit.retry_state(issue)).to have_attributes(

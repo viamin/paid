@@ -182,7 +182,8 @@ module Issues
 
     def audit_budget_refusal
       failure(:retry_exhausted,
-        "This evidence generation already spent its bounded audit attempts; no further audit is admitted for it.")
+        "This evidence generation has exhausted the project's audit attempt limit. " \
+        "A project administrator can review the limit; attempt history is retained.")
     end
 
     # A stale assessment cannot determine whether its own human prerequisite

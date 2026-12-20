@@ -19,7 +19,9 @@ module PartialCloseouts
     # Read persisted settings at admission rather than an earlier association cache.
     # @spec PARTIAL-CLOSEOUT-CONFIG-003 PARTIAL-CLOSEOUT-CONFIG-004
     def self.maximum_attempts(issue)
-      Project.uncached { Project.find(issue.project_id).effective_acceptance_audit_max_attempts }
+      Project.uncached do
+        Project.select(:id, :acceptance_audit_max_attempts).find(issue.project_id).effective_acceptance_audit_max_attempts
+      end
     end
 
     def self.call(...) = new(...).call
@@ -79,7 +81,7 @@ module PartialCloseouts
       attempts = audit_attempt_count(requests)
       return nil if attempts.zero?
 
-      newest = audit_runs(requests).first
+      newest = audit_runs(requests, limit: 1).first
       return nil if newest.blank?
       if deferred_attempt?(newest)
         return nil if attempts < maximum_attempts
@@ -220,10 +222,10 @@ module PartialCloseouts
     # Attempts for one evidence generation, newest first. The approved-intent
     # filter also admits legacy audits that recorded their intent on the run's
     # persisted assessment instead of the request evidence.
-    def audit_runs(requests, intent_revision: nil)
+    def audit_runs(requests, intent_revision: nil, limit: maximum_attempts)
       scope = AgentRun.where(continuation_request_id: requests.select(:id)).joins(:continuation_request)
       scope = scope.where(intent_revision_sql, revision: intent_revision) if intent_revision
-      scope.order(id: :desc).limit(maximum_attempts).to_a
+      scope.order(id: :desc).limit(limit).to_a
     end
 
     def intent_revision_sql
