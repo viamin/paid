@@ -180,7 +180,14 @@ RSpec.describe Project do
   end
 
   describe "settings form", type: :request do
-    before { sign_in owner }
+    before do
+      sign_in owner
+      stub_request(:get, "https://api.github.com/repos/#{project.full_name}")
+        .to_return(status: 200, body: { full_name: project.full_name, fork: false }.to_json,
+          headers: { "Content-Type" => "application/json" })
+      stub_request(:get, "https://api.github.com/repos/#{project.full_name}/contents/.paid/screenshots.yml")
+        .to_return(status: 404, body: "{}", headers: { "Content-Type" => "application/json" })
+    end
 
     # @spec PARTIAL-CLOSEOUT-CONFIG-002
     it "persists the same maximum through project settings" do

@@ -19,7 +19,7 @@ module PartialCloseouts
     # Read persisted settings at admission rather than an earlier association cache.
     # @spec PARTIAL-CLOSEOUT-CONFIG-003 PARTIAL-CLOSEOUT-CONFIG-004
     def self.maximum_attempts(issue)
-      Project.find(issue.project_id).effective_acceptance_audit_max_attempts
+      Project.uncached { Project.find(issue.project_id).effective_acceptance_audit_max_attempts }
     end
 
     def self.call(...) = new(...).call
@@ -96,7 +96,7 @@ module PartialCloseouts
 
     attr_reader :issue
 
-    def maximum_attempts = self.class.maximum_attempts(issue)
+    def maximum_attempts = @maximum_attempts ||= self.class.maximum_attempts(issue)
 
     # A human prerequisite notification remains an implementation and closure
     # hold. It is the one stale assessment blocker an audit may inspect so it
