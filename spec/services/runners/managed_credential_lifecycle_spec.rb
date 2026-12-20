@@ -301,6 +301,32 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(ClaudeCredentials::Secret.parse(credential.reload.token).oauth_token).to eq("access")
     end
 
+    it "aborts a long-running operation when lease renewal raises a Redis error" do
+      renewal_failed = Queue.new
+      redis = instance_double(Redis, set: true)
+      allow(redis).to receive(:eval) do |script, **|
+        next 1 if script == described_class::SharedManagedAuthLease::RELEASE_SCRIPT
+
+        renewal_failed << true
+        raise Redis::BaseError, "synthetic renewal failure"
+      end
+      allow(described_class).to receive(:managed_auth_redis).and_return(redis)
+      allow(Rails.logger).to receive(:warn)
+      stub_const("#{described_class}::CLAUDE_LEASE_RENEW_INTERVAL_SECONDS", 0)
+
+      expect do
+        described_class.with_managed_auth_lease(runner_key: "claude", credential:, timeout: 0) do |lease|
+          renewal_failed.pop
+          lease.ensure_owned!
+          raise "rotation persisted without ownership"
+        end
+      end.to raise_error(described_class::CredentialLeaseLostError)
+
+      warning = hash_including(message: "runners.managed_credential_lifecycle.lease_renewal_failed",
+        error_class: "Redis::BaseError")
+      expect(Rails.logger).to have_received(:warn).with(warning)
+    end
+
     it "leaves ownership verification to a transferred lease receiver" do
       redis = instance_double(Redis, set: true, eval: 1)
       allow(described_class).to receive(:managed_auth_redis).and_return(redis)
