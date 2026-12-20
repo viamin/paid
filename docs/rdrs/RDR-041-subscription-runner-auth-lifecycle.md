@@ -56,7 +56,7 @@ being `Implemented`:
 | Provider | Managed auth | Remote-safe | Login flow | Refresh/harvest |
 |----------|-------------|-------------|------------|-----------------|
 | Claude Code | Managed `CLAUDE_CODE_OAUTH_TOKEN` or native `.credentials.json` | Yes | Browser capture + keep-warm refresh | Server-side refresh only |
-| Codex | Managed `auth.json` from device-code login | Yes (managed native-file materialization; gated at the August 2026 snapshot) | Device-code Connect Codex flow | Lease-through-run + harvest |
+| Codex | Managed `auth.json` from device-code login | Yes (managed native-file materialization) | Device-code Connect Codex flow | Lease-through-run + harvest |
 | Gemini | Managed native `oauth_creds.json` from `RunnerCredential` | Yes | Deferred | Deferred |
 | Copilot | Managed native `config.json` from `RunnerCredential` | Yes | Deferred | Deferred |
 
@@ -363,7 +363,7 @@ the Implementation Status table above for evidence traces per criterion.
 - Store Codex OAuth state in `RunnerCredential`.
 - Generate native `auth.json` inside the agent container.
 - Implement refresh-before-run and, if needed, lease-through-run plus post-run harvest.
-- Keep remote placement disabled for Codex until refresh/writeback is proven by tests and telemetry; managed native-file credentials are now remote-eligible, while unattended renewal across actual access-token expiry stays open (#5208/#5280/#5262).
+- Enable remote placement for managed native-file Codex credentials now that refresh/writeback is proven by tests and telemetry; unattended renewal across actual access-token expiry stays open (#5208/#5280/#5262).
 
 ### Phase 5: RDR-048 Scheduler Integration
 
