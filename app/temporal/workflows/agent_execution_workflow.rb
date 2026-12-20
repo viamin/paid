@@ -653,7 +653,7 @@ module Workflows
             if ownership_guard && no_output_result.is_a?(Hash) && no_output_result[:skipped] &&
                 %w[execution_changed run_state_changed].include?(no_output_result[:outcome])
               preserve_replaced_execution = no_output_result[:outcome] == "execution_changed"
-              return no_output_result
+              return { success: true, agent_run_id: agent_run_id }.merge(no_output_result)
             end
           else
             # Non-issue run or existing-PR run: mark completed

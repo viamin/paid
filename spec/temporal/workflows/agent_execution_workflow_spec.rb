@@ -1185,7 +1185,7 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
 
     # @spec NO-OUTPUT-ISSUE-013
     it "does not clean up resources belonging to the newer execution" do
-      expect(workflow.execute(input)).to include(skipped: true, outcome: "execution_changed")
+      expect(workflow.execute(input)).to include(success: true, agent_run_id: 42, skipped: true, outcome: "execution_changed")
       expect(called_activities).not_to include(Activities::ResolveCleanupOwnershipActivity,
         Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity, Activities::EnqueueJanitorActivity)
     end
