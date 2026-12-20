@@ -53,7 +53,7 @@ module CloseoutVerifications
         "verification_in_progress"
       elsif run.status == "cancelled"
         "retry_cancelled"
-      elsif run.status == "completed" && (current_result.nil? ? Evidence.current_for_run?(run) : current_result)
+      elsif current?(run, current_result)
         "result_current"
       elsif attempts >= maximum
         "retry_exhausted"

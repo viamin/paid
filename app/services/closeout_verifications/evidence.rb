@@ -22,8 +22,9 @@ module CloseoutVerifications
       closeout_recipe_version closeout_recipe_digest closeout_mapping_id completed_at verification_result
       closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation].freeze
 
-    def self.records_for(issue)
-      records_for_issues([ issue ]).fetch(issue.id, [])
+    def self.records_for(issue, runs: nil)
+      records = runs ? bound(project_records([ issue ], rows: rows_for(runs))) : records_for_issues([ issue ])
+      records.fetch(issue.id, [])
     end
 
     def self.records_for_issues(issues)
@@ -89,11 +90,11 @@ module CloseoutVerifications
     end
     private_class_method :canonical_receipt
 
-    def self.project_records(issues)
+    def self.project_records(issues, rows: nil)
       records = issues.index_by(&:id).transform_values { [] }
       return records if records.empty?
 
-      rows = fetch_rows(issues)
+      rows ||= fetch_rows(issues)
       return records if rows.empty?
 
       issues_by_id = issues.index_by(&:id)
@@ -115,6 +116,14 @@ module CloseoutVerifications
       records
     end
     private_class_method :project_records
+
+    def self.rows_for(runs)
+      runs.select { |run| run.status.in?(CloseoutVerifications::Execute::TERMINAL_STATUSES) }
+        .sort_by(&:id).map do |run|
+          Row.new(*PLUCK_COLUMNS.map { |column| run.public_send(column) })
+        end
+    end
+    private_class_method :rows_for
 
     def self.revision_for(issue, records: nil)
       records ||= records_for(issue)

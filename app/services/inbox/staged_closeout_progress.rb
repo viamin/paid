@@ -23,12 +23,22 @@ module Inbox
 
     attr_reader :issue
 
-    def readiness = @readiness ||= CloseoutVerifications::ClosureReadiness.new(issue:)
+    def readiness
+      @readiness ||= CloseoutVerifications::ClosureReadiness.new(
+        issue:, criteria: assessment.criteria.pluck("criterion"), records:
+      )
+    end
     def requirements = readiness.requirements
     def ready? = (@result ||= readiness.call).ready?
-    def assessment = @assessment ||= PartialCloseouts::Assessment.call(issue)
-    def records = @records ||= CloseoutVerifications::Evidence.records_for(issue)
-    def runs = @runs ||= issue.agent_runs.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true).order(id: :desc).limit(100).to_a
+    def assessment
+      @assessment ||= PartialCloseouts::Assessment.new(issue, closeout_verification_evidence: records).call
+    end
+    def records = @records ||= CloseoutVerifications::Evidence.records_for(issue, runs:)
+    def runs
+      @runs ||= issue.agent_runs.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true)
+        .select(*CloseoutVerifications::Evidence::PLUCK_COLUMNS, :status, :external_metadata, :container_id, :worktree_path)
+        .order(id: :desc).to_a
+    end
     def runs_by_mapping_id = @runs_by_mapping_id ||= runs.group_by(&:closeout_mapping_id)
     def mapping_runs(mapping) = runs_by_mapping_id.fetch(mapping.id, [])
     def latest_run(mapping) = mapping_runs(mapping).first
