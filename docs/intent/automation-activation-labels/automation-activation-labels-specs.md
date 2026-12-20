@@ -57,9 +57,11 @@
   repair eligible again. A paused source issue SHALL NOT pause a separate PR;
   explicit manual requests, already-queued reviews and executing workflow owners
   SHALL remain unaffected.
-  Label-triggered automatic source-issue coding SHALL honor terminal merged-PR
-  and no-code eligibility at admission and dequeue, regardless of its auto-pick
-  provenance flag. Existing current partial-closeout exceptions SHALL use the
+  Label-triggered automatic source-issue coding and implementation-preparation
+  analysis SHALL honor terminal merged-PR and no-code eligibility at admission
+  and dequeue, regardless of the auto-pick provenance flag or inherited manual
+  queue priority. Terminal checks SHALL read current persisted no-code state,
+  including changes recorded after an issue association was cached. Existing current partial-closeout exceptions SHALL use the
   shared eligibility decision; unknown acceptance alone SHALL NOT authorize
   replacement coding. Explicit manual runs, existing-PR repairs and scoped
   continuations SHALL retain their own admission paths. Acceptance audits SHALL

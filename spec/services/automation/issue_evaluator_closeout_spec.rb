@@ -21,6 +21,13 @@ RSpec.describe Automation::IssueEvaluator do # @spec AUTOMATION-ACTIVATION-004
     expect(decisions).to eq([ "noop" ])
   end
 
+  it "checks a no-code outcome persisted after the evaluator loaded its issue" do
+    evaluator = described_class.new(record: issue)
+    Issue.where(id: issue.id).update_all(no_code_required_at: 1.hour.ago)
+
+    expect(evaluator.call.decisions.map(&:type)).to eq([ "noop" ])
+  end
+
   it "uses run-recorded merged evidence when the PR parent was not synchronized" do
     pr = create(:issue, :pull_request, project:, github_state: "closed", pr_review_phase: "merged")
     create(:agent_run, :completed, project:, issue:, goal: "create_pr",
@@ -51,5 +58,23 @@ RSpec.describe Automation::IssueEvaluator do # @spec AUTOMATION-ACTIVATION-004
     run.update!(reconciliation: { "status" => "reconciled", "assessment" => assessment })
 
     expect(decisions).to eq([ "queue_create_pr_run" ])
+  end
+
+  context "with auto-enhancement enabled" do
+    let(:project) do
+      create(:project, auto_pick_enabled: true, auto_enhance_enabled: true, label_integration_mode: "ignored")
+    end
+    let(:issue) { create(:issue, project:, paid_state: "analyzed", paid_activation_state: "activated") }
+
+    it "does not start implementation-preparation analysis after a merge" do
+      create(:issue, :pull_request, project:, parent_issue: issue,
+        github_state: "closed", pr_review_phase: "merged")
+
+      expect(decisions).to eq([ "noop" ])
+    end
+
+    it "preserves implementation-preparation analysis without terminal evidence" do
+      expect(decisions).to eq([ "queue_analyze_issue_run" ])
+    end
   end
 end

@@ -183,23 +183,24 @@ module AgentRuns
       return false unless agent_run.issue_id.present? && !agent_run.review_goal?
 
       agent_run.auto_pick? ||
-        (automatic_source_issue_create_pr_run? && Issues::CloseoutEvidence.call(issue).present?)
+        (automatic_source_issue_run? && Issues::CloseoutEvidence.call(issue.reload).present?)
     end
 
     # @spec EAGER-QUEUE-018
     def produced_work_replacement?
-      return false unless automatic_source_issue_create_pr_run?
+      return false unless agent_run.create_pr_goal? && automatic_source_issue_run?
 
       @produced_work_hold = issue.auto_pick_create_pr_admission_hold
       @produced_work_hold.present? && @produced_work_hold.id != agent_run.id
     end
 
-    # Replacement coding re-implements a source issue. A create_pr run
+    # Ordinary analysis prepares implementation; report-only acceptance audits
+    # use their scoped continuation path before this predicate. A run
     # scoped to an existing pull request — source_pull_request_number set,
     # or an issue row that is itself a PR — is an ordinary PR repair with
     # its own retry semantics, so both existing-PR controls must be clear.
-    def automatic_source_issue_create_pr_run?
-      agent_run.automatic? && agent_run.create_pr_goal? && agent_run.issue_id.present? &&
+    def automatic_source_issue_run?
+      self.class.automatic_authorization?(agent_run) && agent_run.goal.in?(%w[create_pr analyze_issue]) && agent_run.issue_id.present? &&
         agent_run.source_pull_request_number.blank? && !issue.is_pull_request?
     end
 

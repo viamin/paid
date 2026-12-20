@@ -91,10 +91,13 @@ Existing phase revocation, trust, tenant, and merge guards still apply.
 
 Activation authorizes an automatic entry point; it does not authorize duplicate
 implementation after terminal delivery. Before label-triggered source-issue
-coding, terminal merged-PR and no-code evidence uses the existing auto-pick
-eligibility decision, including its current partial-closeout exceptions.
+coding or ordinary context analysis that prepares implementation, terminal
+merged-PR and no-code evidence uses the existing auto-pick eligibility decision,
+including its current partial-closeout exceptions.
 The same check runs again at dequeue for automatic source-issue coding even
-when the request was not created by the auto-pick scanner. Existing-PR repairs,
+when the request was not created by the auto-pick scanner. Terminal checks read
+the persisted issue state rather than a cached association; automatic authority
+is determined independently of inherited queue priority. Existing-PR repairs,
 explicit manual authority and scoped continuation requests retain their own
 admission paths. A completed implementation with unknown acceptance remains
 eligible only for the existing bounded report-only acceptance audit, not a new
