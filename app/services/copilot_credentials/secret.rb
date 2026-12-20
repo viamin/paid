@@ -8,9 +8,11 @@ module CopilotCredentials
   # GitHub Copilot OAuth session and materializes the minimal native CLI config
   # the Copilot CLI needs inside the container (RDR-041 / #2964).
   #
-  # The stored secret is the contents of the Copilot CLI's `~/.copilot/config.json`,
-  # whose OAuth token may live under any of the keys the CLI has used across
-  # versions (`oauth_token`, `oauthToken`, `token`, or nested under `auth`).
+  # Current Copilot CLI stores OAuth credentials in the system keychain by
+  # default and uses `~/.copilot/config.json` only when no keychain is
+  # available. The authorized plaintext-session field contract has not been
+  # verified, so this parser's accepted legacy payload shapes do not establish
+  # a provider refresh contract.
   # The materializer regenerates a minimal config carrying only the OAuth token
   # plus non-secret lifecycle hints, so a managed credential can carry a run to
   # a remote Docker backend without a host bind mount.

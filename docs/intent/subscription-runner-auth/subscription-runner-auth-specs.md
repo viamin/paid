@@ -298,3 +298,16 @@
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/services/runners/subscription_auth_providers_spec.rb`.
   *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — Before Paid scopes a Copilot managed
+  credential renewal flow, the system SHALL retain inspectable external
+  evidence from an authorized Copilot CLI session that identifies whether the
+  actual captured credential is a long-lived token or an expiring,
+  refreshable token under its owning organization's GitHub token-expiration
+  setting. Until that evidence and an agent-harness exchange capability are
+  available, Copilot refresh and harvest SHALL remain unsupported; parser
+  compatibility with previously stored JSON shapes SHALL NOT be treated as
+  evidence of a provider refresh-token contract.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation.
+  *Code:* `CopilotCredentials::Secret`,
+  `Runners::SubscriptionAuthProviders`.
