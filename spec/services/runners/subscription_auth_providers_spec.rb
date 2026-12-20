@@ -496,13 +496,15 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(serialized).not_to include("managed-gemini-refresh-token")
     end
 
-    it "returns unsupported refresh and harvest until the provider lifecycle lands" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "keeps Gemini refresh gated on the pinned harness Google OAuth exchange (#5946)" do
       provisioner = instance_double(Containers::Provision)
 
       refresh_result = gemini_provider.refresh(provisioner: provisioner)
       harvest_result = gemini_provider.harvest(provisioner: provisioner)
 
-      expect(refresh_result.supported?).to be(false)
+      expect(refresh_result.supported?).to be(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini))
+      expect(refresh_result.performed?).to be(false)
       expect(harvest_result.supported?).to be(false)
     end
   end

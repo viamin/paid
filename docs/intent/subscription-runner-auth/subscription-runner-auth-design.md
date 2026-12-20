@@ -60,8 +60,10 @@ and supports remote placement through its managed native-file materializer.
 Remote acceptance requires an actual selected-credential run and successful cleanup;
 registry eligibility alone does not establish operating acceptance. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
-remote-safe for the shipped acceptance scope, while their provider-owned login
-flows and harvest behavior remain deferred follow-on work.
+remote-safe for the shipped acceptance scope. Gemini's refresh/harvest is
+blocked on the `agent-harness` release that adds the Google OAuth2
+refresh-token exchange, and Copilot's provider-owned login flows and harvest
+behavior remain deferred follow-on work.
 
 Codex acquires its credential lease only for login preparation: canonical refresh
 and native credential materialization. The lease is released before CLI preflight

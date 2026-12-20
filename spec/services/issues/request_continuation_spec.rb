@@ -38,6 +38,7 @@ RSpec.describe Issues::RequestContinuation do # @spec PARTIAL-CLOSEOUT-003 @spec
     end
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, {
       "criterion_inventory" => inventory,
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => criteria, "gaps" => gaps
     }) })
   end
