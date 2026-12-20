@@ -12,6 +12,25 @@ module ReviewDependencyImages
       snapshot(project: project, image_id: image_id)
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def self.for_local_snapshot(project:, image_id:, parent_revision:, changed_paths:)
+      raise ArgumentError, "Prepared dependency pilot is disabled" unless FeatureFlags.enabled?(:prepared_review_dependencies, project: project)
+
+      selection = snapshot(project:, image_id:)
+      manifest = selection.fetch("manifest")
+      raise UnavailableError, "Prepared dependency inputs changed" if (changed_paths & manifest.fetch("inputs").keys).present?
+      client = project.client
+      raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent" unless client
+
+      parent_inputs = Requirements.inputs(project:, revision: parent_revision.downcase, client:)
+      raise UnavailableError, "Prepared dependency inputs do not match the snapshot parent" unless
+        parent_inputs == manifest.fetch("inputs")
+
+      selection.merge("selection_mode" => "local_snapshot")
+    rescue GithubClient::Error, Faraday::Error
+      raise UnavailableError, "Prepared dependency inputs are unavailable for the snapshot parent"
+    end
+
     def self.for_automatic_review(project:, image_id:)
       raise ArgumentError, "Automatic prepared review selection is disabled" unless FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)
 
@@ -81,8 +100,12 @@ module ReviewDependencyImages
         else
           raise ArgumentError, "Unknown prepared image selection mode"
         end
+      elsif local_snapshot_run?(run)
+        raise ArgumentError, "Prepared local snapshot requires the local snapshot selection mode" unless snapshot["selection_mode"] == "local_snapshot"
+        for_local_snapshot(project: run.project, image_id: snapshot.fetch("agent_image_id"),
+          parent_revision: run.base_commit_sha, changed_paths: run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "tested_files"))
       else
-        raise ArgumentError, "Prepared images are only available for PR review and reviewed native closeout"
+        raise ArgumentError, "Prepared images are only available for PR review, local snapshot validation, and reviewed native closeout"
       end
       raise ArgumentError, "Prepared image selection changed" unless current == snapshot
 
@@ -94,6 +117,11 @@ module ReviewDependencyImages
     # @spec NATIVE-CLOSEOUT-VALIDATION-001 CONTAINER-RUNTIME-090
     def self.closeout_run?(run)
       run.native_closeout_verification? && run.closeout_mapping_id.present?
+    end
+
+    def self.local_snapshot_run?(run)
+      run.goal == AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL &&
+        run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "source_kind") == "local_snapshot"
     end
 
     def self.provision_options(run, options)

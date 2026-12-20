@@ -46,6 +46,29 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     expect(AutoResolveCloseoutJob).not_to have_been_enqueued
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "preserves authoritative inventory through a second unchanged audit" do
+    criterion = "Preserve source acceptance provenance"
+    issue.update!(body: criterion)
+    intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    inventory = [ { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision:, criterion:),
+      "criterion" => criterion } ]
+    stub_closeout_responses(criterion:, inventory:)
+
+    described_class.new.execute(agent_run_id: run.id)
+    repeat_run = create(:agent_run, :queued, project:, issue:, goal: "analyze_issue")
+    described_class.new.execute(agent_run_id: repeat_run.id)
+
+    assessment = repeat_run.reload.reconciliation.fetch("assessment")
+    expect(assessment).to include("criterion_inventory" => inventory,
+      "criterion_inventory_source_revision" => intent_revision)
+    expect(PartialCloseouts::Assessment.inventory_complete?(assessment)).to be(true)
+    expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory)
+    expect(Llm::Request).to have_received(:call).with(hash_including(
+      prompt: a_string_starting_with("Inventory source criteria")
+    )).once
+  end
+
   # @spec PARTIAL-CLOSEOUT-050
   it "binds a report-only audit assessment to the source PR-producing run evidence" do
     source_run = create(:agent_run, :completed, project:, issue:, goal: "create_pr",
@@ -54,6 +77,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     run.update!(verification_result: { "status" => "not_run", "summary" => "report-only audit" })
     allow(Llm::AnalyzePartialCloseout).to receive(:call).and_return(
       "criterion_inventory" => [ { "id" => "works", "criterion" => "works" } ],
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "gaps" => [], "criteria" => [ { "criterion" => "works", "state" => "satisfied", "evidence" => [ { "label" => "spec/example_spec.rb:42" } ] } ]
     )
 
@@ -81,6 +105,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
       verification_result: { "status" => "passed", "summary" => "follow-up verification" })
     allow(Llm::AnalyzePartialCloseout).to receive(:call).and_return(
       "criterion_inventory" => [ { "id" => "works", "criterion" => "works" } ],
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "gaps" => [], "criteria" => [ { "criterion" => "works", "state" => "satisfied",
         "evidence" => [ { "label" => "spec/example_spec.rb:42" } ] } ]
     )
@@ -227,6 +252,18 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
   end
 
   private
+
+  def stub_closeout_responses(criterion:, inventory:)
+    allow(Llm::Request).to receive(:call) do |prompt:, **|
+      payload = if prompt.start_with?("Inventory source criteria")
+        { "criteria" => [ criterion ] }
+      else
+        { "gaps" => [], "criteria" => [ { "criterion" => criterion,
+          "criterion_id" => inventory.first.fetch("id"), "state" => "satisfied" } ] }
+      end
+      Struct.new(:output).new(payload.to_json)
+    end
+  end
 
   # Production shape: the checkpoint's questions come from a design run on
   # the audited issue, so the audit's re-recorded criteria are compared

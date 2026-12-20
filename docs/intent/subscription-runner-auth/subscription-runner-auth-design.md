@@ -247,9 +247,19 @@ potentially sensitive message. The existing six-hour renewal window is unchanged
   The capability request is
   [viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636);
   until a published release advertises the exchange, an expired Gemini managed
-  credential requires reconnection. Copilot's refreshability is unverified, not
-  confirmed absent (#5947). Their shipped scope is managed materialization plus
-  fallback preservation, not full provider-owned lifecycle management.
+  credential requires reconnection.
+- **Copilot refresh/harvest remains unsupported pending authorized-session
+  evidence and an `agent-harness` exchange capability.** Copilot's authorized
+  plaintext-session shape remains unverified (#5947): [current GitHub CLI
+  documentation](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+  says the CLI stores OAuth credentials in the system keychain by default and
+  uses `~/.copilot/config.json` only as a no-keychain fallback. The available
+  local config was unauthenticated and contained only initialization state, so
+  it cannot establish a refresh-token field or token-expiration setting. Its
+  parser's accepted legacy payload shapes do not establish a provider refresh
+  contract. The pinned harness exposes no Copilot exchange. The shipped scope
+  is managed materialization plus fallback preservation, not full
+  provider-owned lifecycle management.
 - **OpenCode's pre-run refresh is coded but not yet reachable at the pinned
   agent-harness release** (#5945); harvest-after-run is unaffected.
 - **The full cross-flow renewal-coverage matrix, including non-subscription
