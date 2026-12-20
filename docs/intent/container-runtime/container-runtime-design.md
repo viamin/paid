@@ -1108,7 +1108,7 @@ restarts.
   (`cleanup_attempts`, `next_cleanup_at`, `last_cleanup_error*`) so later
   reconciliation can retry with backoff even after the run record has cleared
   its direct container references.
-- `ExecutionResourceReconciliationJob` groups ledger rows by runner/provider and
+- The legacy `ExecutionResources::Reconcile` service groups ledger rows by runner/provider and
   asks the runner for a tagged resource listing when supported. That lets Paid
   compare “what the ledger says exists” against “what the provider still
   reports”, mark provider-missing rows cleaned (only when the owning agent run
@@ -1127,6 +1127,20 @@ restarts.
   `AgentRunResourceJanitorJob` still provide immediate cleanup during the
   migration, while the ledger reconciliation loop becomes the durable source of
   truth for retries and orphan adoption.
+- The scheduled job runs both ledger generations. Its legacy pass sends due
+  Docker environment records with finished, nonretained owners through
+  `AgentRunResourceJanitorJob`. Under the owner's lock it reloads the resource
+  and rechecks state, provider, retry deadline, host and any current container
+  identity. Targeted janitor retries lock and revalidate the ledger record and use its recorded
+  container identity when the run's direct reference has already been cleared.
+  Cleanup failures retain durable backoff, including non-Docker errors.
+- Each pass attempts at most 25 legacy cleanups; skipped records do not consume
+  that limit. Owners already locked by another operation are skipped without
+  waiting. A modern discovery failure does not suppress legacy retries, and
+  is still reported as a job failure. Job deadline exceptions stop either pass.
+  Missing owners, ambiguous host provenance, other providers and standalone
+  workspace records remain outside this Docker environment retry path. The
+  newer provisioning-intent reconciler retains periodic discovery ownership.
 
 ### Agent-image install failure diagnostics
 
