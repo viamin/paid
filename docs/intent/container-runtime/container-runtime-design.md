@@ -32,8 +32,12 @@ matches the implementation rather than the older worktree-first design text.
 
 ### API-runner default placement
 
-`API_RUNNER_CONTAINER_HOST` optionally names a configured backend to use as the
-default for API-key-authenticated runners. Subscription runners and unbound
+Account Docker-host placement settings store an optional API-runner host in
+`TenantSetting.api_runner_docker_host_identifier`. Owners and administrators can select an
+enabled host belonging to the account. Dispatch reads this preference from the
+database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
+deployment default and does not depend on a supervisor environment reload.
+Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.
@@ -385,6 +389,43 @@ restart an unexpired retained container on its recorded backend for debugging;
 normal cleanup still removes it when retention expires. Retention does not
 automatically restart any workload.
 
+Failed `create_pr` executions reserve their named Docker workspace before timeout or
+preparation-failure cleanup can remove it (#5287). Container teardown still stops
+execution and removes the container; the reservation protects the workspace only,
+using the existing diagnostic deadline and disk-pressure policy. Ordinary failed,
+timeout, retried and auth-expired cleanup also reserves started coding work.
+Reservation is bound to the recorded container, execution start and owning host.
+Repeated cleanup does not extend the deadline for that execution. A later
+authorized execution is a distinct reservation bound to its own start and
+container. Pre-agent failures, successful runs
+and cancellations do not create this reservation. An expired reservation is
+eligible for normal cleanup rather than automatically renewed.
+
+The run records the workspace identity, owning host, execution start, reason and
+inspection-pending disposition. Retention does not prove that a commit or useful
+changes exist. Recovery must inspect actual Git contents in isolation before
+publication or continuation; no status, attempt allowance or acceptance changes.
+Blind replacement and destructive fallback re-cloning remain held while this
+execution has an active workspace reservation. Pre-agent fallback remains available.
+Normal cleanup, runner cleanup and the no-container fallback respect the same
+reservation. Janitors retain their existing deadline and ownership checks. A
+workspace-only
+reservation must not suppress retries to stop or remove a failed container.
+Janitors that first discover a terminal run's existing workspace establish the
+same reservation before deletion, including when its container reference is
+already gone. For recorded terminal failures the period starts at completion,
+so a late sweep does not revive historical retention. Actual volume identity
+and recorded backend ownership remain
+required; a missing volume does not create a reservation. Pool cleanup holds
+the owner lock through its deletion decision. Explicit full diagnostic retention
+protects the full container before stopping it and confirms promotion only after
+a confirmed stop and a fresh claim-bound ownership check. Failed stops restore
+only their own reservation and mode, without losing the pending-work guard or
+extending its deadline.
+Retained or superseded pool cleanup does not clear resource handles or mark the
+resource pending deletion. Automatic cleanup defers for current running/claimed
+owners or full diagnostic retention, and reports that deferral truthfully.
+
 On the local backend, `docker start <container_id>` explicitly restarts a
 retained container for diagnostics; it does not extend its retention expiry.
 No delete or volume-removal command is needed to release retained workload
@@ -558,6 +599,46 @@ current orchestration phase keys while still labeling older persisted
   `Containers::Provision` itself is not modified. `ExecutionRunners.resolve`
   currently always returns `LocalDockerRunner`, since every existing backend
   (local Docker, remote Docker, Swarm) is a Docker transport.
+
+### Host-specific default agent memory
+
+Each account's Docker host owns an optional default agent memory request,
+editable alongside its capacity settings. The initial configured defaults are
+3 GiB for `hetzner-trial` and `digitalocean-trial`, and 4 GiB for `local`.
+Host identifiers are account-scoped; resolving one account's default must not
+read another account's configuration. Hosts without a configured default retain
+the existing user memory setting and provisioner fallback.
+
+Resource resolution applies explicit workload values and named presets before
+the host default. An explicit larger workload request remains larger and must
+pass ordinary capacity admission. Partial workload requests inherit only their
+missing dimensions. CPU, disk, service-container limits, and learned workload
+profiles retain their existing contracts.
+
+Capacity admission resolves the candidate request separately for each eligible
+host. Once a host wins admission, the queue records the complete resolved
+resource tuple with the planned host and whether it came from an explicit
+workload request before starting the workflow. Retries and reservation
+accounting consume that recorded tuple. In auto memory mode, a tuple that only
+records host/user defaults retains the learned workload-profile memory limit;
+an explicit workload request remains fixed. Editing host defaults affects
+future admissions; it does not resize running containers or change an admitted
+run's requirements. Provisioning timestamps and spend accounting still begin
+only after Temporal accepts the workflow start.
+
+Explicit resource memory reaches both the provider-neutral `ExecutionResources`
+and Docker's hard memory limit. The auto-mode learned-memory exception preserves
+the existing OOM-growth loop for default-derived requests. Host concurrency
+limits remain independent ceilings: increasing a remote ceiling to two does not
+override memory admission, OS headroom, shared service consumption, or explicit
+resource requirements.
+
+Acceptance covers differing host defaults, tenant isolation, partial and explicit
+requests, named presets, unchanged admitted requests after a settings edit, and
+agreement between explicit admission, reservations, `RunSpec`, and container
+limits.
+Operating acceptance records each configured host default and verifies actual
+container limits before claiming two-run capacity on either remote host.
 
 ### Persisted handle and recovery (historical execution-runner workstream)
 
@@ -1238,7 +1319,10 @@ cleanup delete that races with another deletion is idempotent only after an
 independent container lookup proves absence. The receipt retains sanitized
 primary monitor and secondary cleanup failures separately; it preserves the
 original execution receipt and consumed attempt without retrying or renewing
-the build budget.
+the build budget. A capacity deferral before a container creation request has
+no allocation to prove absent and finishes with verified cleanup; once
+creation is requested, a missing container handle is an unresolved cleanup
+outcome until ownership-bound daemon evidence resolves it.
 
 Scoped Docker calls, including image commit, use their remaining budget for both
 the read timeout and monotonic request deadline. A shorter inherited read timeout

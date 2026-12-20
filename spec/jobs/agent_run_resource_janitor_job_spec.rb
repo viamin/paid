@@ -42,6 +42,21 @@ RSpec.describe AgentRunResourceJanitorJob do # @spec CONTAINER-RUNTIME-032
         expect(agent_run.execution_usage.termination_reason).to eq("completed")
       end
 
+      # @spec CONTAINER-RUNTIME-092
+      it "still removes a failed runtime while preserving its reserved workspace" do
+        agent_run.update!(status: "timeout", container_id: "abc123", started_at: 1.minute.ago)
+        Containers::RetainFailedWorkspace.call(agent_run:, container_id: "abc123", reason: "timeout")
+        container = instance_double(Docker::Container)
+        allow(backend).to receive_messages(get_container: container, stop_container: true, delete_container: true)
+        expect(backend).not_to receive(:get_volume)
+
+        described_class.new.perform(agent_run.id)
+
+        expect(backend).to have_received(:delete_container).with(container, force: true, v: true)
+        expect(agent_run.reload.container_id).to be_nil
+        expect(agent_run).to be_container_retained
+      end
+
       it "removes the workspace volume for non-worktree runs" do
         volume = instance_double(Docker::Volume, remove: true)
         allow(backend).to receive(:get_volume)

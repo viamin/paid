@@ -4644,6 +4644,92 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(decision_types(result)).not_to include("merge", "queue_review_run")
       end
 
+      context "when a limited draft review has merge conflicts", :limited_review_conflicts do
+        before do
+          project.update!(auto_fix_merge_conflicts: true)
+          project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+          stub_github_for_pr(draft: true, mergeable: false, checks: [],
+            reviews: [ { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago } ])
+        end
+
+        # @spec REVIEW-PR-009
+        it "queues conflict repair without retrying review or granting merge permission" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "merge_conflicts")
+          expect(decision_types(result)).to include("queue_create_pr_run")
+          expect(decision_types(result)).not_to include("merge", "queue_review_run", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "discovers conflicts alongside unresolved findings from a limited review" do
+          allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+            { id: "limited-finding", is_resolved: false, comments: [
+              { author: "paid-code-reviewer[bot]", body: "Handle missing input before indexing it.",
+                path: "app/parser.rb", line: 10, created_at: 1.hour.ago }
+            ] }
+          ])
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "review_bot_threads", "merge_conflicts")
+          expect(decision_types(result)).to include("queue_create_pr_run")
+          expect(automation_scan_results(result).first[:focus]).to eq("merge_conflict")
+          expect(decision_types(result)).not_to include("merge", "queue_review_run", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "waits when GitHub has not determined mergeability" do
+          allow(github_client).to receive(:pull_request).with(project.full_name, 42).and_return(
+            OpenStruct.new(head: OpenStruct.new(sha: "abc123"), draft: true, mergeable: nil)
+          )
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("merge_conflicts")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge")
+        end
+
+        # @spec REVIEW-PR-009
+        it "does not overlap an active review" do
+          create(:agent_run, :running, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42)
+
+          result = activity.execute(project_id: project.id)
+
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "leaves ordinary draft conflicts to the existing draft workflow" do
+          stub_github_for_pr(draft: true, mergeable: false, reviews: [
+            { id: 2, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "Review complete.\n<!-- paid-review-clean -->", submitted_at: Time.current }
+          ])
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).not_to include("merge_conflicts", "review_environment_unavailable")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "merge")
+        end
+
+        # @spec REVIEW-PR-009
+        it "respects disabled automatic conflict repair" do
+          project.update!(auto_fix_merge_conflicts: false)
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("merge_conflicts")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge")
+        end
+      end
+
       context "when the PR is draft and CI is failing", :limited_review_repairs do
         before do
           project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
@@ -13442,7 +13528,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       })
     end
 
-    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123",
+    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123", review_head_sha: head_sha,
       reviewed_at: 1.hour.ago, review_posted_at: reviewed_at, review_id: 1)
       create(:agent_run, :completed,
         project: project,
@@ -13469,7 +13555,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           state: "COMMENTED",
           body: review_body,
           submitted_at: reviewed_at,
-          commit_id: head_sha
+          commit_id: review_head_sha
         } ],
         review_threads: [],
         head_sha:
@@ -14177,6 +14263,94 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .with(project.full_name, 42, "paid-tests-ready-for-review")
       expect(github_client).to have_received(:add_labels_to_issue)
         .with(project.full_name, 42, [ "paid-tests-approved" ])
+    end
+
+    it "resolves only the matching capability stop after a clean current-head test-contract review" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40, review_id: 6313449567)
+      blocker = PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "a" * 40)
+      expect(resolution.metadata.fetch("evidence")).to include("6313449567", "test_contract")
+    end
+
+    it "resolves a capability stop recorded before the clean current-head review" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_id: 6313449567)
+      blocker = PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
+    end
+
+    it "retains a capability stop when the clean review is not purpose-bound" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_current_non_strict_tdd_review(
+        review_body: "Tests look good. <!-- paid-review-clean -->", purpose_bound: false, head_sha: "a" * 40
+      )
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains a capability stop for a purpose-bound clean review of a stale head" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40,
+        review_head_sha: "b" * 40)
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "keeps a capability stop when its observed version changes during recovery" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40)
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+      allow(PullRequests::TechnicalMergeBlockers).to receive(:resolve_observed!).and_raise(ArgumentError, "changed")
+
+      expect { activity.execute(project_id: project.id) }.not_to raise_error
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
     end
 
     it "does not approve a clean review without a matching test-contract run" do # @spec TDD-PR-008

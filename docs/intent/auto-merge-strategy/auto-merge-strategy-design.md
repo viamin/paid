@@ -64,10 +64,13 @@ technical hold requires enforcing its internal replacement before label removal.
 ### Technical acceptance follow-up
 
 An otherwise idle ready PR with valid explicit technical blockers is eligible for
-an ordinary PR follow-up. The run targets that PR; its responsible same-project
-issue is a reference, not authorization to activate another work item. Derived
-main-CI diagnostics are not work requests. Missing or paused owners, malformed
-state, unavailable checks, and pending checks remain technical waits.
+an ordinary PR follow-up. A `tdd_review_capability` blocker is the exception:
+it remains a technical wait, with only the bounded `test_contract` review
+recovery described in [TDD-PR-010](../tdd-test-review-prs/tdd-test-review-prs-specs.md#tdd-pr-010).
+The run targets that PR; its responsible same-project issue is a reference, not
+authorization to activate another work item. Derived main-CI diagnostics are not
+work requests. Missing or paused owners, malformed state, unavailable checks,
+and pending checks remain technical waits.
 
 The scanner passes the current head, exact blocker entries and stable check
 identities/status/conclusions through the existing focus-evidence payload. Queue

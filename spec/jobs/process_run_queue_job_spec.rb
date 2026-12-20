@@ -24,6 +24,24 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   describe "post-start provisioning bookkeeping" do
+    # @spec CONTAINER-RUNTIME-027
+    it "records the admitted resources before dispatch even if the host default changes" do
+      run = create(:agent_run, :queued)
+      host = create(:docker_host, account: run.project.account, default_agent_memory_gib: 3)
+      request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes }
+      host.update!(default_agent_memory_gib: 4)
+      allow(temporal_client).to receive(:start_workflow) do
+        expect(run.reload.external_metadata["requested_resources"]).to eq(
+          request.stringify_keys.merge("workload_requested" => false)
+        )
+        expect(run.provisioning_started_at).to be_nil
+        workflow_handle
+      end
+
+      job.send(:start_claimed_run, run, planned_container_host: host.identifier, requested_resources: request)
+      expect(Capacity::RequestedResources.for_agent_run(run.reload)[:memory_bytes]).to eq(3.gigabytes)
+    end
+
     # @spec RUNNER-FALLBACK-016
     it "fails a missing selected-only runner before admission or rebinding" do
       run = create(:agent_run)
@@ -593,6 +611,20 @@ RSpec.describe ProcessRunQueueJob do
         expect(run.external_metadata["planned_container_host"]).to eq("local")
       end
 
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      it "retains automatic analysis fallback with only an account API preference" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy"))
+        create(:docker_host, account: project.account, identifier: "elguapo")
+        project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_present
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("local")
+      end
+
       it "retains automatic enhancement fallback on its ordinary host" do
         run = create(:agent_run, :queued, project:, runner: api_runner, goal: "enhance_issue")
 
@@ -675,7 +707,9 @@ RSpec.describe ProcessRunQueueJob do
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
       user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
       run = create(:agent_run, :queued, project: project, runner: nil)
-      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      create(:docker_host, account: project.account, identifier: "elguapo")
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+      project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
 
       described_class.new.perform
 
@@ -1666,6 +1700,7 @@ RSpec.describe ProcessRunQueueJob do
         expect(run.provisioning_started_at).to be_nil
         expect(run.external_metadata["provisioning_started_at"]).to be_nil
         expect(run.external_metadata["infrastructure_spend"]).to be_nil
+        expect(run.external_metadata["requested_resources"]).to be_present
 
         workflow_handle
       end

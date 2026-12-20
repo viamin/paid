@@ -8,7 +8,11 @@ module DockerHostsIndexPage
   def load_docker_hosts_index_data
     @docker_hosts = policy_scope(DockerHost).where(account: current_account).ordered
     @capacity_snapshots_by_host = capacity_snapshots_by_host(@docker_hosts)
+    registry = Containers.host_registry
     @enabled_docker_host_options = @docker_hosts.select(&:enabled?).map { |host| [ host.display_name, host.identifier ] }
+    @api_runner_docker_host_options = @docker_hosts
+      .select { |host| host.enabled? && registry.host(host.identifier) }
+      .map { |host| [ host.display_name, host.identifier ] }
     @projects = current_account.projects
       .includes(account: [ :tenant_setting, :docker_hosts ])
       .order(:name)

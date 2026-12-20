@@ -82,6 +82,7 @@ queue_as :within_5_minutes
     retained_ids = agent_runs_for_backend(backend, AgentRun.all)
       .where(id: numeric_ids)
       .where("container_retained_until > ?", Time.current)
+      .where("COALESCE(external_metadata->'failed_workspace_retention'->>'workspace_only', 'false') != 'true'")
       .pluck(:id)
       .map(&:to_s)
       .to_set
@@ -106,12 +107,31 @@ queue_as :within_5_minutes
     containers.each do |container|
       entry_id = container.info.dig("Labels", "paid.container_pool_entry_id")
       entry = pool_entries_for_backend(backend).find_by(id: entry_id) if entry_id.present?
-      next if entry&.status.in?(%w[warm warming claimed]) && pool_entry_active?(entry)
+      if entry&.status.in?(%w[warm warming claimed]) && pool_entry_active?(entry)
+        next unless entry.status == "claimed" && entry.agent_run&.workspace_only_retention?
+      end
 
-      removed += 1 if stop_and_remove_container(container, "pool", entry_id, backend: backend)
-      entry&.destroy!
+      if entry&.status == "claimed" && entry.agent_run
+        removed += 1 if cleanup_owned_pool_container(container, entry, backend:)
+      else
+        removed += 1 if stop_and_remove_container(container, "pool", entry_id, backend: backend)
+        entry&.destroy!
+      end
     end
     removed
+  end
+
+  def cleanup_owned_pool_container(container, entry, backend:)
+    owner = entry.agent_run
+    owner.with_lock do
+      return false if owner.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
+      return false if owner.container_retained? && !owner.workspace_only_retention?
+
+      Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run: owner, volume_name: entry.workspace_volume, backend:)
+      removed = stop_and_remove_container(container, "pool", entry.id, backend:)
+      entry.destroy! unless owner.container_retained?
+      removed
+    end
   end
 
   # Phase 3: Remove orphaned collector containers that are stopped or stale.
@@ -250,6 +270,7 @@ queue_as :within_5_minutes
       owns_workspace = host.blank? || backend.all_host_identifiers.include?(host) || backend.owns_host?(host)
       if owns_workspace
         return :active if run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
+        Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run: run, volume_name: volume.id, backend:) unless run.container_retained?
         return :retained if run.container_retained?
       end
 

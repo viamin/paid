@@ -273,6 +273,32 @@ but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
 
+### Recovery visibility
+
+The original run is the authoritative recovery subject. Its bounded recovery
+projection distinguishes a scheduled automatic retry, a lease-current claim,
+a blocked or exhausted record, a branch/head mismatch, a waiting legacy record
+with incomplete metadata, an authoritatively completed run lifecycle, and an
+inactive run that ended without completing recovery. An expired claim remains
+historical metadata and does not hide current operator admission. An absent
+retry timestamp is never completion evidence. The projection reports
+the preserved branch and revision, automatic and operator allowances, whether
+automation will retry, and only the next action currently permitted by the
+same authorization and admission boundaries. A queued operator request remains
+a request until the job has claimed it; it neither renews authority nor proves
+admission or completion.
+
+Unscheduled, unresolved source-closure records reuse the existing blocking
+notification and `action_required` Inbox lane, keyed to the original run. The
+notification retains the branch/revision and technical release condition,
+deduplicates repeated observation, updates when the stop changes, and resolves
+when a retry is scheduled, claimed, or the run lifecycle completes. This is a
+technical blocker, not a human-review hold: a human-only decision is created
+only when a separate owner decision or authority is genuinely required.
+The periodic partial-closeout projection reconciliation sweep also observes
+parked runs in batches so records that predate the notification callback gain
+the same Inbox blocker without requiring an unrelated row update.
+
 Before accepting an operator request into the queue, the same boundary exposes
 the current, non-mutating recovery admission disposition. It refuses a request
 when the original run is no longer waiting, a current claim owns the recovery,
@@ -1491,3 +1517,31 @@ index. Tenant policies remain active inside the source lookup. This avoids
 loading historical merged evidence across all projects for a small open-issue
 candidate set. Parent-linked and no-code evidence and admission exclusions stay
 unchanged for one project and project lists.
+
+## Owner-withdrawn requirements
+
+An authenticated owner may explicitly withdraw a prerequisite when changing
+current intent. Record the decision, actor, reason and withdrawn occurrence;
+preserve the original criterion and evidence history. The resolved notification
+uses `owner_requirement_withdrawn` to release its scheduling guard and recheck
+normal eligibility. Generic dismissal or resolution does not grant this release.
+Withdrawal does not satisfy a criterion, close an issue, renew an allowance or
+waive another occurrence. Human reference evaluation is optional feedback and
+must not become a mandatory dependency of autonomous factory work.
+
+Withdrawal is an owner-authorized, audited operation on a named current
+occurrence and expected issue intent revision. Lock the issue before its
+notification, matching reconciliation lock order. Archive only the withdrawn
+occurrence; a mixed notification remains held for its other occurrences. The
+last withdrawal binds its release to the audit event and exact remaining
+occurrence set. An unaudited marker is invalid. Upgrading a generic resolved
+notification to an authorized withdrawal must also recheck eligibility.
+
+The Inbox partial-closeout detail offers the withdrawal next to the evidence
+submission for each occurrence, visible only to the project's effective owner
+with project update authority. The form carries the notification, the named
+occurrence, the current intent revision at render time and the owner's reason;
+the revision binding keeps the decision attached to the intent the owner
+reviewed. The action posts to a project-scoped owner-authorized route that
+invokes the withdrawal command; argument failures return to the entry with the
+reason, and authorization failures keep the generic not-authorized response.

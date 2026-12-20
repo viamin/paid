@@ -4135,6 +4135,12 @@ module Activities
     end
 
     def recover_container_for_fallback!(agent_run:, runner:, error_type:, error_message:, fallback_remaining:)
+      # Re-cloning would overwrite the uninspected workspace we just preserved.
+      if agent_run.reload.failed_workspace_retained?
+        logger.warn(message: "agent_execution.fallback_requires_workspace_recovery", agent_run_id: agent_run.id)
+        return false
+      end
+
       if Array(fallback_remaining).blank?
         logger.error(
           message: "agent_execution.container_unavailable_breaking_runner_loop",

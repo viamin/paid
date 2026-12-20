@@ -24,11 +24,6 @@ module Containers
         end
       end
 
-      # @spec CONTAINER-RUNTIME-089
-      def default_host_for(auth_type:)
-        auth_type == "api_key" ? api_key_default_host || default_host : default_host
-      end
-
       def host(identifier)
         hosts.find { |entry| entry.identifier == identifier.to_s }
       end
