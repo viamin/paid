@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_18_155516) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_18_222222) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -87,7 +87,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_18_155516) do
     t.index ["prompt_id"], name: "index_ab_tests_one_running_per_prompt", unique: true, where: "((status)::text = 'running'::text)"
     t.index ["status"], name: "index_ab_tests_on_status"
     t.index ["winner_variant_id"], name: "index_ab_tests_on_winner_variant_id"
-    t.check_constraint "assignment_unit::text = ANY (ARRAY['agent_run'::character varying, 'issue'::character varying]::text[])", name: "ab_tests_assignment_unit"
+    t.check_constraint "assignment_unit::text = ANY (ARRAY['agent_run'::character varying::text, 'issue'::character varying::text])", name: "ab_tests_assignment_unit"
     t.check_constraint "observation_window_days >= 1 AND observation_window_days <= 90", name: "ab_tests_observation_window"
   end
 

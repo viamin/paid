@@ -9,6 +9,20 @@ class DockerHost < ApplicationRecord
 
   belongs_to :account
 
+  store_accessor :metadata, :default_agent_memory_gib
+
+  validates :default_agent_memory_gib, numericality: {
+    greater_than_or_equal_to: 0.5,
+    less_than_or_equal_to: UserSetting::MAX_CONTAINER_MEMORY_BYTES / 1.gigabyte
+  }, allow_blank: true
+
+  # @spec CONTAINER-RUNTIME-027
+  def default_agent_memory_bytes
+    return if default_agent_memory_gib.blank?
+
+    (BigDecimal(default_agent_memory_gib.to_s) * 1024).ceil * 1.megabyte
+  end
+
   encrypts :client_ca_pem
   encrypts :client_ca_key_pem
   encrypts :client_certificate_pem

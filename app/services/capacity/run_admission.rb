@@ -299,6 +299,7 @@ module Capacity
         requested_cpu_quota: requested[:cpu_quota],
         requested_memory_bytes: requested[:memory_bytes],
         requested_disk_bytes: requested[:disk_bytes],
+        requested_resources: requested.dup,
         current_global_requested_cpu_quota: current_global_requested_cpu_quota,
         current_global_requested_memory_bytes: current_global_requested_memory_bytes,
         current_global_requested_disk_bytes: current_global_requested_disk_bytes,
@@ -618,7 +619,7 @@ module Capacity
     def candidate_memory_bytes
       return @requested_resource_override[:memory_bytes] if @requested_resource_override
 
-      user.settings.container_memory_bytes.presence || DEFAULT_ESTIMATED_MEMORY_BYTES
+      requested_resources[:memory_bytes]
     end
 
     def requested_resources
@@ -626,7 +627,8 @@ module Capacity
       @requested_resources ||= Capacity::RequestedResources.for_context(
         user: user,
         project: project,
-        external_metadata: agent_run&.external_metadata
+        external_metadata: agent_run&.external_metadata,
+        container_host: selected_host
       )
     end
 

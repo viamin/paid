@@ -23,7 +23,13 @@ module RecoveredAuditInputHelper
   def record_complete_input_assessment!(project:, issue:, criteria: [ { "criterion" => "the bounded acceptance check", "state" => "unknown" } ])
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
       pull_request_url: nil, pull_request_number: nil, result_commit_sha: nil)
+    intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    inventory = criteria.map do |criterion|
+      text = criterion.fetch("criterion")
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision:, criterion: text), "criterion" => text }
+    end
     assessment = PartialCloseouts::Assessment.snapshot(run, {
+      "criterion_inventory" => inventory, "criterion_inventory_source_revision" => intent_revision,
       "criteria" => criteria, "gaps" => [],
       "input_coverage" => { "complete" => true, "reasons" => [], "warnings" => [] }
     })

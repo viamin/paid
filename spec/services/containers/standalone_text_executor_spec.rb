@@ -360,6 +360,21 @@ RSpec.describe Containers::StandaloneTextExecutor do
   end
 
   # @spec LLM-ROUTING-013
+  it "uses the cleanup reserve after the candidate deadline expires" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+      cleanup_deadline: 114.0, clock: ->(_) { now })
+    executor.execute([ "codex", "exec", "hello" ])
+    now = 106.0
+    allow(backend).to receive(:stop_container) { now = 108.0 }
+
+    executor.close
+
+    expect(backend).to have_received(:stop_container).with(container, timeout: 0, deadline: 8.0)
+    expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 6.0)
+  end
+
+  # @spec LLM-ROUTING-013
   it "does not block close past the remaining candidate deadline" do
     now = 100.0
     executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
