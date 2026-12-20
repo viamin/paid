@@ -211,11 +211,11 @@ RSpec.describe Llm::Request do
 
     expect do
       described_class.call(agent_run: run, prompt: "Assess", timeout: 60, per_runner_timeout: 60,
-        fallback_runner_identifiers: [ fallback.routing_key ], clock:)
+        fallback_runner_identifiers: [ fallback.routing_key ], clock:, cleanup_deadline: 168.0)
     end.to raise_error(AgentHarness::TimeoutError)
 
     expect(Containers::StandaloneTextExecutor).to have_received(:new).with(
-      hash_including(runner: runner, deadline: 160.0)
+      hash_including(runner: runner, deadline: 160.0, cleanup_deadline: 168.0)
     )
     expect(Containers::StandaloneTextExecutor).not_to have_received(:new).with(hash_including(runner: fallback))
   end

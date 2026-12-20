@@ -8,8 +8,9 @@ module ConflictRepairs
   # @spec AUTO-MERGE-011 AUTO-MERGE-017
   class ReassessScope
     SCOPE_RECOVERY_PROTOCOL = 3
-    TIMEOUT = 45
+    TIMEOUT = 90
     PUBLICATION_RESERVE_SECONDS = 5
+    CLEANUP_RESERVE_SECONDS = 8
     # Adapter rescues of StandardError must not renew the enclosing deadline.
     class DeadlineExceeded < Exception; end
     RequestingActorUnauthorized = Class.new(StandardError)
@@ -50,6 +51,7 @@ module ConflictRepairs
       @requested_by = requested_by
       @deadline = deadline || monotonic_now + TIMEOUT
       @publication_reserve = [ PUBLICATION_RESERVE_SECONDS, TIMEOUT / 4.0 ].min
+      @cleanup_reserve = [ CLEANUP_RESERVE_SECONDS, TIMEOUT / 4.0 ].min
     end
 
     def call
@@ -109,8 +111,10 @@ module ConflictRepairs
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
       decision = with_phase("semantic") do
+        cleanup_deadline = @deadline - @publication_reserve
+        provider_deadline = cleanup_deadline - @cleanup_reserve
         AssessScope.call(agent_run:, base_comparison: base, result_comparison: result,
-          timeout: work_seconds_remaining, deadline: @deadline - @publication_reserve)
+          timeout: provider_deadline - monotonic_now, deadline: provider_deadline, cleanup_deadline:)
       end
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
