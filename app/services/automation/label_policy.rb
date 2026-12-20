@@ -235,6 +235,7 @@ module Automation
       return Result.noop unless trigger
       return Result.noop unless authorized_trigger?(project, record, trigger)
       return Result.noop if blocked_by_dependencies?(project, record)
+      return Result.noop if trigger[:action] == "queue_create_pr_run" && terminal_coding_blocked?(project, record)
 
       decision = case trigger[:action]
       when "queue_create_pr_run"
@@ -251,6 +252,14 @@ module Automation
       end
 
       Result.new(decisions: [ decision ])
+    end
+
+    # @spec AUTOMATION-ACTIVATION-004
+    def terminal_coding_blocked?(project, record)
+      return false if record.is_pull_request? || !Issues::CloseoutEvidence.call(record).present?
+
+      !Automation::Strategies::AutoPick::DefaultCandidateSource
+        .eligible_for_dequeue?(project, record.id, excluding_run_id: nil)
     end
 
     def planning_host_selection(project)

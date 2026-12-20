@@ -179,9 +179,11 @@ module AgentRuns
       agent_run.continuation_request_id.present? && agent_run.issue_id.present?
     end
 
-    def recheck_applicable? # @spec EAGER-QUEUE-006 ISSUE-ENHANCEMENT-018
-      agent_run.auto_pick? && agent_run.issue_id.present? &&
-        !agent_run.review_goal?
+    def recheck_applicable? # @spec EAGER-QUEUE-006 ISSUE-ENHANCEMENT-018 AUTOMATION-ACTIVATION-004
+      return false unless agent_run.issue_id.present? && !agent_run.review_goal?
+
+      agent_run.auto_pick? ||
+        (automatic_source_issue_create_pr_run? && Issues::CloseoutEvidence.call(issue).present?)
     end
 
     # @spec EAGER-QUEUE-018

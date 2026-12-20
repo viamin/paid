@@ -87,6 +87,19 @@ Automatic authorization includes inherited manual queue priority and automatic
 follow-up metadata. Confirmation copy and column metadata describe this contract.
 Existing phase revocation, trust, tenant, and merge guards still apply.
 
+## Source-issue closeout routing
+
+Activation authorizes an automatic entry point; it does not authorize duplicate
+implementation after terminal delivery. Before label-triggered source-issue
+coding, terminal merged-PR and no-code evidence uses the existing auto-pick
+eligibility decision, including its current partial-closeout exceptions.
+The same check runs again at dequeue for automatic source-issue coding even
+when the request was not created by the auto-pick scanner. Existing-PR repairs,
+explicit manual authority and scoped continuation requests retain their own
+admission paths. A completed implementation with unknown acceptance remains
+eligible only for the existing bounded report-only acceptance audit, not a new
+coding request solely because an activation label remains present.
+
 ## Catchall behavior
 
 `paid-in-full` applies to issues and activates the issue-to-PR path:
