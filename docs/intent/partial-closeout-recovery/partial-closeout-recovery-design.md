@@ -1103,10 +1103,12 @@ reporting unmet criteria or incomplete input coverage — cancellation,
 authentication/configuration failure, budget exhaustion, rate-limit
 recovery, and any other deterministic failure never loops, and human
 prerequisites remain admission blockers rather than retry cues. Attempts
-are bounded at three per source revision — the evidence generation —
+are bounded by the project maximum, defaulting to five per source revision —
+the evidence generation —
 including operator-requested attempts and attempts made under an earlier
 approved-intent revision, because an issue-body edit changes the approved
-intent without changing the evidence; retries wait 30 and then 60 minutes.
+intent without changing the evidence; retries wait 30 minutes and then use
+a capped 60-minute delay.
 A changed approved intent may permit a further attempt against the same
 source revision without resetting that revision's attempt budget. When
 automatic retries stop, the Inbox detail pane shows the stop reason and
@@ -1114,7 +1116,8 @@ attempt count (`AutoAudit.retry_state`) with the supported operator
 action: repair the named cause and request a fresh audit, or let new
 terminal evidence earn a new bounded audit.
 The existing auto-pick control governs this work;
-there is no separate audit setting. The GitHub-sync repair leaves a gap-free,
+there is no separate audit enablement toggle. The project attempt maximum
+controls only the bounded execution allowance. The GitHub-sync repair leaves a gap-free,
 audit-pending source issue out of manual review while its non-closing PR is
 open. After merge it places the source issue in this lane rather than treating
 its premerge source-closure disposition as final acceptance. Operator-requested

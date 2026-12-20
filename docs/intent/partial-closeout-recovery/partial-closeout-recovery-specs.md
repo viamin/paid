@@ -1510,8 +1510,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   timeout that ends the audit before it can record a typed failure, and an
   exhausted runner pool that
   never reached one — and the issue remains eligible for an audit, Paid SHALL
-  retry after bounded increasing delays, with at most three attempts for the
-  current source revision, counting operator-requested attempts and attempts
+  retry after bounded increasing delays within the configured project maximum,
+  defaulting to five total attempts for the current source revision, counting
+  operator-requested attempts and attempts
   made under an earlier approved-intent revision. A changed approved intent MAY
   permit a further attempt against the same source revision, but SHALL NOT
   reset that revision's attempt budget. Paid SHALL NOT automatically repeat a
