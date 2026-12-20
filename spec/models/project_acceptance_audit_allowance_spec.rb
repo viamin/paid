@@ -125,6 +125,40 @@ RSpec.describe Project do
     end
 
     # @spec PARTIAL-CLOSEOUT-CONFIG-004
+    it "loads only the newest audit when reporting retry state with a large configured allowance" do
+      project.update!(acceptance_audit_max_attempts: 50)
+      8.times { failed_audit }
+      instantiated = 0
+      subscriber = lambda do |event|
+        instantiated += event.payload[:record_count] if event.payload[:class_name] == "AgentRun"
+      end
+
+      ActiveSupport::Notifications.subscribed(subscriber, "instantiation.active_record") do
+        state = PartialCloseouts::AutoAudit.retry_state(issue)
+        expect(state).to have_attributes(attempts: 8, max_attempts: 50)
+      end
+      expect(instantiated).to eq(1)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004
+    it "retains an authentication stop reason when a lowered limit is also exhausted" do
+      run = failed_audit
+      run.update!(reconciliation: { "acceptance_audit_failure" => { "category" => "authentication_unavailable" } })
+      project.update!(acceptance_audit_max_attempts: 1)
+
+      expect(AgentRuns::AcceptanceAuditRetryPolicy.new.assess(run).reason).to eq(:authentication_or_configuration)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004
+    it "retains a substantive verdict stop reason at the configured limit" do
+      run = failed_audit
+      run.update!(status: "completed", reconciliation: { "assessment" => { "gaps" => [] } })
+      project.update!(acceptance_audit_max_attempts: 1)
+
+      expect(AgentRuns::AcceptanceAuditRetryPolicy.new.assess(run).reason).to eq(:substantive_assessment_recorded)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004
     it "does not retry a substantive assessment after increasing the limit" do
       run = failed_audit
       run.update!(status: "completed", reconciliation: { "assessment" => { "gaps" => [] } })
