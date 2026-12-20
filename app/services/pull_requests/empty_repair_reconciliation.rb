@@ -5,12 +5,9 @@ module PullRequests
   # empty. An empty range is evidence about the PR, never proof that its source
   # issue was delivered. The source-closure assessment remains the semantic
   # authority for the only no-change closeout that can be represented.
-  # @spec FOCUSED-RUN-012 PARTIAL-CLOSEOUT-029
+  # @spec FOCUSED-RUN-008 PARTIAL-CLOSEOUT-029
   class EmptyRepairReconciliation
-    Result = Data.define(:outcome, :base_sha, :head_sha) do
-      def empty? = outcome.in?(%i[already_represented withdrawn])
-      def withdrawn? = outcome == :withdrawn
-    end
+    Result = Data.define(:outcome, :base_sha, :head_sha)
 
     def self.call(...) = new(...).call
 
@@ -27,8 +24,10 @@ module PullRequests
       before = refs
       return result(:comparison_unavailable) unless valid_refs?(before)
 
-      comparison = client.compare(project.full_name, before[:base], before[:head])
-      return result(:comparison_unavailable, before) unless empty_comparison?(comparison)
+      files = client.detailed_pull_request_files(
+        project.full_name, pull_request.github_number, base_sha: before[:base], head_sha: before[:head]
+      )
+      return result(:not_applicable) unless files.empty?
 
       after = refs
       return result(:comparison_moved, before) unless before == after
@@ -37,8 +36,10 @@ module PullRequests
         issue: source_issue, assessment: PartialCloseouts::Assessment.call(source_issue).assessment
       ).fetch("disposition")
       result(disposition == PartialCloseouts::SourceClosureDisposition::CLOSE ? :already_represented : :withdrawn, before)
-    rescue GithubClient::Error, Faraday::Error
-      result(:comparison_unavailable)
+    rescue GithubClient::ComparisonMovedError
+      result(:comparison_moved, before)
+    rescue GithubClient::IncompleteComparisonError, GithubClient::Error, Faraday::Error
+      result(:comparison_unavailable, before)
     end
 
     private
@@ -61,10 +62,6 @@ module PullRequests
 
     def valid_refs?(value)
       value.is_a?(Hash) && %i[base head].all? { |key| value[key].is_a?(String) && value[key].match?(/\A[0-9a-f]{40}\z/) }
-    end
-
-    def empty_comparison?(comparison)
-      comparison.respond_to?(:files) && comparison.files.is_a?(Array) && comparison.files.empty?
     end
 
     def result(outcome, refs = nil)

@@ -25,6 +25,7 @@ module Activities
     STOP_RESERVE_SECONDS = 5
     MINIMUM_REQUEST_SECONDS = 1
     DEFAULT_ACTIVITY_DEADLINE_SECONDS = 60
+    EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS = 10
 
     # Raised only by the bounded stop-path publication wrapper so the typed
     # ConflictRepairScopeRejected stop survives slow or hung publication.
@@ -293,11 +294,14 @@ module Activities
       )
     end
 
-    # @spec FOCUSED-RUN-012 PARTIAL-CLOSEOUT-029
+    # @spec FOCUSED-RUN-008 PARTIAL-CLOSEOUT-029
     def record_empty_repair_reconciliation(agent_run, client)
-      outcome = PullRequests::EmptyRepairReconciliation.call(
-        pull_request: agent_run.issue, agent_run:, client:
-      )
+      budget = bounded_request_budget(cap: EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS)
+      outcome = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
+        PullRequests::EmptyRepairReconciliation.call(
+          pull_request: agent_run.issue, agent_run:, client:
+        )
+      end
       return if outcome.outcome == :not_applicable
 
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
@@ -308,6 +312,15 @@ module Activities
           "recorded_at" => Time.current.iso8601
         }.compact
       ))
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue => e
+      logger.warn(
+        message: "agent_execution.empty_repair_reconciliation_failed",
+        agent_run_id: agent_run.id,
+        error_class: e.class.name,
+        error: e.message
+      )
     end
 
     # @spec TDD-PR-007

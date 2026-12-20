@@ -117,7 +117,7 @@
 
 ## Follow-up loop breaker
 
-- [x] **FOCUSED-RUN-012** — When an existing implementation PR completes after
+- [x] **FOCUSED-RUN-008** — When an existing implementation PR completes after
   a repair and its current named-base/head comparison has zero files, Paid SHALL
   re-read the named refs and refuse reconciliation if comparison evidence is
   unavailable or either ref moved. With no competing active owner, Paid SHALL
@@ -126,6 +126,9 @@
   record `withdrawn`, preserving the original source issue and existing PR for
   actionable repair. An empty comparison SHALL NOT itself claim source delivery,
   close the source issue, weaken normal gates, or create replacement work.
+  This reconciliation record is evidence for later lifecycle consumers; it SHALL
+  NOT by itself rewrite delivery summaries, source associations, technical
+  outcomes, next actions, labels, or merge blockers.
   *Code:* `PullRequests::EmptyRepairReconciliation`,
   `Activities::CompleteExistingPrRunActivity`.
   *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,

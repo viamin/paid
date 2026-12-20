@@ -130,6 +130,11 @@ the source issue or weakens review, CI, MainCI, intent, allowance, or technical
 gates. The latter remains actionable on the existing PR; it is not a request to
 create a replacement PR.
 
+This completion boundary records evidence only. It does not rewrite delivery
+summaries, source associations, technical outcomes, next actions, labels, or
+merge blockers; those surfaces retain their existing authoritative lifecycles
+until a consumer explicitly adopts this evidence.
+
 ## Focus-scoped quality scoring
 
 Quality weights are selected per focus (`QualityMetric::FOCUS_WEIGHTS`,

@@ -81,14 +81,15 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
       expect(agent_run.pull_request_number).to eq(42)
     end
 
-    it "records a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-012
+    it "records a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-008
       source = create(:issue, project: project)
       issue.update!(parent_issue: source)
       allow(github_client).to receive(:pull_request_ref_oids)
         .with(project.full_name, 42, named_base: true)
         .and_return({ base: "a" * 40, head: "b" * 40 })
-      allow(github_client).to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
-        .and_return(instance_double(Sawyer::Resource, files: []))
+      allow(github_client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, 42, base_sha: "a" * 40, head_sha: "b" * 40)
+        .and_return([])
       allow(PartialCloseouts::Assessment).to receive(:call).with(source)
         .and_return(instance_double(PartialCloseouts::Assessment, assessment: {}))
       allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "track")
@@ -99,6 +100,20 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         "outcome" => "withdrawn", "base_sha" => "a" * 40, "head_sha" => "b" * 40
       )
       expect(source.reload.paid_state).not_to eq("completed")
+    end
+
+    it "continues post-completion work when empty-repair reconciliation fails" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, 42, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files).and_raise(StandardError, "unexpected failure")
+
+      expect { activity.execute(agent_run_id: agent_run.id) }
+        .to have_enqueued_job(ProcessRunQueueJob)
+      expect(agent_run.reload.status).to eq("completed")
+      expect(agent_run.reconciliation).not_to have_key("empty_repair_reconciliation")
     end
 
     it "does not add an update comment by default" do
