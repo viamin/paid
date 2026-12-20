@@ -1093,3 +1093,19 @@
   *Code:* `app/services/inbox/queue.rb`,
   `app/serializers/api/v1/inbox_entry_serializer.rb`,
   `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
+
+- [x] **OPERATOR-INBOX-031** — When source-closure recovery remains
+  unscheduled or blocked on an original run, Paid SHALL reuse the blocking
+  `action_required` notification lane with the original run and pinned revision,
+  technical blocker, responsible work, and verifiable release condition. Repeat
+  observations SHALL deduplicate, a changed stop SHALL update the same entry,
+  and a scheduled, claimed, or completed recovery SHALL resolve it. The entry
+  SHALL preserve tenant visibility and SHALL NOT create a human-review hold or
+  authorize replacement coding. A bounded periodic reconciliation SHALL surface
+  unchanged parked records that predate the lifecycle callback.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery_inbox.rb`,
+  `app/jobs/partial_closeout_projection_reconciliation_sweep_job.rb`,
+  `app/services/notifications/publish.rb`, `app/services/inbox/queue.rb`.
+  *Test:* `spec/services/partial_closeouts/source_closure_recovery_inbox_spec.rb`,
+  `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
+  `spec/requests/inbox_spec.rb`.

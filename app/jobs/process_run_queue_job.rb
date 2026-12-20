@@ -215,13 +215,11 @@ class ProcessRunQueueJob < ApplicationJob
         # Auth-dependent placement must use the runner actually selected for
         # this attempt, including a runner resolved by an earlier reroute.
         # Every goal binds here so placement sees the resolved runner's auth
-        # type; only the API-default pin below is skipped for lightweight
-        # goals, which keep their automatic runner and host fallback.
+        # type. Strict API runner placement is recorded only after admission.
         # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
-        if Containers.host_registry.api_key_default_host.present? && !next_run.native_queue_run?
+        if !next_run.native_queue_run? && Containers::ApiRunnerHost.for(project: next_run.project).present?
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
-          next unless pin_api_default_runner(next_run)
         end
 
         host_selection = queue_host_selection(next_run)
@@ -321,7 +319,8 @@ class ProcessRunQueueJob < ApplicationJob
           skipped_ids.add(next_run.id)
           log_host_selection(next_run, host_selection, selected_host, admission, host_placement_decision: host_placement_decision)
           begin
-            if TechnicalPrerequisites::ExecutionAdmission.dispatch(agent_run: next_run, host: selected_host)
+            if TechnicalPrerequisites::ExecutionAdmission.dispatch(agent_run: next_run, host: selected_host,
+              requested_resources: admission[:requested_resources])
               record_started_capacity(next_run, selected_host, admission, capacity_accounting)
               starts_count += 1
               consecutive_failures = 0
@@ -426,7 +425,9 @@ class ProcessRunQueueJob < ApplicationJob
         result = start_claimed_run(
           agent_run,
           planned_container_host: selected_host,
-          host_placement_decision: host_placement_decision
+          host_placement_decision: host_placement_decision,
+          api_default_host: host_selection.selection_source == "api_default" ? selected_host : nil,
+          requested_resources: admission[:requested_resources]
         )
         if result == :budget_blocked
           # Budget-blocked is not a workflow failure and not a real start —
@@ -1285,7 +1286,8 @@ class ProcessRunQueueJob < ApplicationJob
       .mark_probe_dispatched!(agent_run_id: agent_run.id)
   end
 
-  def start_claimed_run(agent_run, planned_container_host: nil, host_placement_decision: nil)
+  def start_claimed_run(agent_run, planned_container_host: nil, host_placement_decision: nil, api_default_host: nil,
+    requested_resources: nil)
     admission = FeatureIntents::RunAdmission.call(issue: agent_run.issue) if agent_run.create_pr_goal? && agent_run.issue
     # @spec CONFIDENCE-DELIVERY-009 — a queued confidence-delivery run retains
     # its immutable admission snapshot. A revised scope must get a fresh run
@@ -1352,7 +1354,7 @@ class ProcessRunQueueJob < ApplicationJob
       temporal_workflow_id: workflow_id,
       status: "running",
       completed_at: nil,
-      external_metadata: agent_run.external_metadata
+      external_metadata: admitted_api_runner_metadata(agent_run, api_default_host)
     }
     if planned_container_host.present?
       update_attributes[:container_host] = nil
@@ -1361,6 +1363,16 @@ class ProcessRunQueueJob < ApplicationJob
       }).tap do |metadata|
         metadata["host_placement_decision"] = serialize_host_placement_decision(host_placement_decision) if host_placement_decision.present?
       end
+    end
+
+    if requested_resources.present?
+      update_attributes[:external_metadata] = update_attributes[:external_metadata].merge(
+        "requested_resources" => requested_resources.stringify_keys.merge(
+          "workload_requested" => Capacity::RequestedResources.workload_requested?(
+            agent_run.external_metadata["requested_resources"]
+          )
+        )
+      )
     end
 
     # Write the planned workflow_id before starting the workflow so
@@ -1417,7 +1429,7 @@ class ProcessRunQueueJob < ApplicationJob
   end
 
   # @spec OBSERVABILITY-002 — record provisioning_started_at and
-  # requested_resources only after Temporal accepted the workflow start so
+  # spend metadata only after Temporal accepted the workflow start so
   # failed dispatch attempts do not create phantom infrastructure spend.
   # @spec TEMPORAL-ORCHESTRATION-019
   def record_provisioning_start!(agent_run, planned_container_host)
@@ -1425,7 +1437,6 @@ class ProcessRunQueueJob < ApplicationJob
     agent_run.with_lock do
       metadata = agent_run.external_metadata.merge(
         "provisioning_started_at" => started_at.iso8601,
-        "requested_resources" => Capacity::RequestedResources.persistable_for(agent_run),
         "infrastructure_spend" => {
           "rate_cents_per_hour" => Capacity::InfrastructureLimits.rate_cents_per_hour(host: planned_container_host),
           "projection_seconds" => Capacity::InfrastructureLimits.current(host: planned_container_host)[:infra_spend_projection_seconds]
@@ -1598,29 +1609,21 @@ class ProcessRunQueueJob < ApplicationJob
     false
   end
 
-  # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
-  def pin_api_default_runner(agent_run)
-    # Lightweight goals keep automatic runner and host fallback: snapshotting
-    # the run as selected-only with fallback disabled would suppress both.
-    return true if AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal)
+  # @spec CONTAINER-RUNTIME-089
+  def admitted_api_runner_metadata(agent_run, planned_host)
+    metadata = agent_run.external_metadata
+    return metadata if agent_run.container_id.present? || AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal) || !agent_run.runner&.api_key?
+    return metadata if planned_host.blank?
 
-    agent_run.with_lock do
-      next false unless agent_run.queued? && !agent_run.claimed?
-      next true if agent_run.container_id.present? || agent_run.runner&.auth_type != "api_key"
+    selection = agent_run.container_host_selection
+    return metadata if selection["explicit_host"].present? || selection["preferred_host"].present?
 
-      selection = agent_run.container_host_selection
-      next true if selection["explicit_host"].present? || selection["preferred_host"].present?
-
-      host = Containers.host_registry.api_key_default_host
-      metadata = agent_run.external_metadata.merge(
-        "runner_selection_mode" => "selected_only",
-        "container_host_selection" => {
-          "preferred_host" => host, "fallback" => "disabled", "source" => "api_runner_default"
-        }
-      )
-      agent_run.update!(external_metadata: metadata)
-      true
-    end
+    metadata.merge(
+      "runner_selection_mode" => "selected_only",
+      "container_host_selection" => {
+        "preferred_host" => planned_host, "fallback" => "disabled", "source" => "api_runner_default"
+      }
+    )
   end
 
   def queue_host_selection(agent_run)

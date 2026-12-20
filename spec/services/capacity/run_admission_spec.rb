@@ -44,6 +44,26 @@ RSpec.describe Capacity::RunAdmission do
     allow(Capacity::InfrastructureLimits).to receive(:current).and_return(infra_limits)
   end
 
+  # @spec CONTAINER-RUNTIME-027
+  it "uses the candidate host memory for both its capacity check and recorded request" do
+    host = create(:docker_host, account: account, default_agent_memory_gib: 3)
+    docker_snapshot[:effective_agent_budget_bytes] = 3.5.gigabytes
+    decision = described_class.preview(user: user, project: project, selected_host: host.identifier,
+      docker_snapshot: docker_snapshot)
+
+    expect(decision[:allowed]).to be(true)
+    expect(decision[:requested_memory_bytes]).to eq(3.gigabytes)
+    expect(decision[:requested_resources]).to include(memory_bytes: 3.gigabytes)
+  end
+
+  # @spec CONTAINER-RUNTIME-027
+  it "keeps the workload preset in the request returned to the dispatcher" do
+    run = create(:agent_run, project: project, external_metadata: { "requested_resources" => { "profile" => "small" } })
+    decision = described_class.preview(user: user, project: project, agent_run: run, docker_snapshot: docker_snapshot)
+
+    expect(decision[:requested_resources]).to include(profile: "small")
+  end
+
   # @spec CONTAINER-RUNTIME-064
   it "admits the explicit build request rather than the user's agent default" do
     infra_limits[:max_execution_memory_bytes_limit] = 2.gigabytes

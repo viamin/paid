@@ -922,11 +922,10 @@ module Activities
         all_triggers.concat(ci_triggers)
       end
 
-      # Surface merge_conflicts for restarted PRs so the loop can break out of
-      # a stuck review cycle (#2324). True draft PRs are work-in-progress and
-      # may carry temporary conflicts, but a "restarted" PR was previously
-      # ready and now has a real conflict the owner expects automation to fix.
-      if issue.pr_review_phase == "restarted"
+      # Repair conflicts when a limited review cannot advance the draft, or
+      # when a previously ready PR has restarted its review cycle (#2324).
+      environment_blocked = blocking_triggers.any? { |trigger| trigger[:type] == "review_environment_unavailable" }
+      if issue.pr_review_phase == "restarted" || environment_blocked
         pr_data ||= fetch_pr_data(client, project, issue)
         all_triggers.concat(check_merge_conflicts(project, issue, pr_data))
       end

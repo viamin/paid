@@ -4973,6 +4973,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_18_222222) do
     t.bigint "account_id", null: false
     t.jsonb "agent_settings", default: {}, null: false
     t.text "allowed_runner_keys", default: [], array: true
+    t.string "api_runner_docker_host_identifier", comment: "Account API runner host preference; must match an enabled runtime-configured Docker host."
     t.jsonb "auto_pick_skip_labels", comment: "Optional tenant-level override for labels that make auto-pick skip an issue. Null means use built-in defaults."
     t.datetime "created_at", null: false
     t.jsonb "default_budgets", default: {}, null: false

@@ -40,9 +40,10 @@ module Tools
         agent_run_id: run.id,
         status: run.status,
         request_status: result.status,
-        queued: true,
+        queued: result.queued? || result.queued_without_audit?,
         admitted: false,
         executed: false,
+        message: "Recovery request queued; admission and execution remain pending.",
         audit_persisted: result.queued?
       }
     end

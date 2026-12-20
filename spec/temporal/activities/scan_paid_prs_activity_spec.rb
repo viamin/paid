@@ -4644,6 +4644,92 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(decision_types(result)).not_to include("merge", "queue_review_run")
       end
 
+      context "when a limited draft review has merge conflicts", :limited_review_conflicts do
+        before do
+          project.update!(auto_fix_merge_conflicts: true)
+          project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+          stub_github_for_pr(draft: true, mergeable: false, checks: [],
+            reviews: [ { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago } ])
+        end
+
+        # @spec REVIEW-PR-009
+        it "queues conflict repair without retrying review or granting merge permission" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "merge_conflicts")
+          expect(decision_types(result)).to include("queue_create_pr_run")
+          expect(decision_types(result)).not_to include("merge", "queue_review_run", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "discovers conflicts alongside unresolved findings from a limited review" do
+          allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+            { id: "limited-finding", is_resolved: false, comments: [
+              { author: "paid-code-reviewer[bot]", body: "Handle missing input before indexing it.",
+                path: "app/parser.rb", line: 10, created_at: 1.hour.ago }
+            ] }
+          ])
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "review_bot_threads", "merge_conflicts")
+          expect(decision_types(result)).to include("queue_create_pr_run")
+          expect(automation_scan_results(result).first[:focus]).to eq("merge_conflict")
+          expect(decision_types(result)).not_to include("merge", "queue_review_run", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "waits when GitHub has not determined mergeability" do
+          allow(github_client).to receive(:pull_request).with(project.full_name, 42).and_return(
+            OpenStruct.new(head: OpenStruct.new(sha: "abc123"), draft: true, mergeable: nil)
+          )
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("merge_conflicts")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge")
+        end
+
+        # @spec REVIEW-PR-009
+        it "does not overlap an active review" do
+          create(:agent_run, :running, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42)
+
+          result = activity.execute(project_id: project.id)
+
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "leaves ordinary draft conflicts to the existing draft workflow" do
+          stub_github_for_pr(draft: true, mergeable: false, reviews: [
+            { id: 2, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "Review complete.\n<!-- paid-review-clean -->", submitted_at: Time.current }
+          ])
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).not_to include("merge_conflicts", "review_environment_unavailable")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "merge")
+        end
+
+        # @spec REVIEW-PR-009
+        it "respects disabled automatic conflict repair" do
+          project.update!(auto_fix_merge_conflicts: false)
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("merge_conflicts")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge")
+        end
+      end
+
       context "when the PR is draft and CI is failing", :limited_review_repairs do
         before do
           project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
