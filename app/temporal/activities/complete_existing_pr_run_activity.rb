@@ -109,8 +109,8 @@ module Activities
 
         record_draft_review_round_if_needed(agent_run)
         capture_session_summary_if_needed(agent_run)
-        refresh_pull_request_body(client, project, pr, agent_run)
-        record_empty_repair_reconciliation(agent_run, client)
+        empty_repair_outcome = record_empty_repair_reconciliation(agent_run, client)
+        refresh_pull_request_body(client, project, pr, agent_run, empty_repair_outcome:)
         publish_tdd_test_revision(agent_run, pr.number)
         post_update_comment(client, project, pr.number, agent_run)
 
@@ -274,8 +274,9 @@ module Activities
     end
 
     # @spec TDD-PR-001
-    def refresh_pull_request_body(client, project, pr, agent_run)
+    def refresh_pull_request_body(client, project, pr, agent_run, empty_repair_outcome: nil)
       updated_body = PullRequests::ReviewSurface.call(body: pr.body.to_s, agent_run: agent_run)
+      updated_body = empty_repair_closeout_body(updated_body, agent_run, empty_repair_outcome)
       return if updated_body == pr.body.to_s
 
       client.update_pull_request(project.full_name, pr.number, body: updated_body)
@@ -298,20 +299,13 @@ module Activities
     def record_empty_repair_reconciliation(agent_run, client)
       budget = bounded_request_budget(cap: EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS)
       outcome = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
-        PullRequests::EmptyRepairReconciliation.call(
+        PullRequests::EmptyRepairReconciliation.record!(
           pull_request: agent_run.issue, agent_run:, client:
         )
       end
       return if outcome.outcome == :not_applicable
 
-      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
-        "empty_repair_reconciliation" => {
-          "outcome" => outcome.outcome.to_s,
-          "base_sha" => outcome.base_sha,
-          "head_sha" => outcome.head_sha,
-          "recorded_at" => Time.current.iso8601
-        }.compact
-      ))
+      outcome.outcome
     rescue Temporalio::Error::CanceledError
       raise
     rescue => e
@@ -320,6 +314,15 @@ module Activities
         agent_run_id: agent_run.id,
         error_class: e.class.name,
         error: e.message
+      )
+      nil
+    end
+
+    def empty_repair_closeout_body(body, agent_run, outcome)
+      return body unless %i[already_represented withdrawn].include?(outcome)
+
+      PullRequests::EmptyRepairCloseoutBody.call(
+        body:, issue: agent_run.issue.parent_issue, project: agent_run.project, outcome:
       )
     end
 

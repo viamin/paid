@@ -53,6 +53,16 @@ RSpec.describe PullRequests::EmptyRepairReconciliation do
     expect(client).not_to have_received(:detailed_pull_request_files)
   end
 
+  it "refuses reconciliation when an owner starts while source acceptance is assessed" do # @spec FOCUSED-RUN-008
+    allow(PartialCloseouts::SourceClosureDisposition).to receive(:call) do
+      create(:agent_run, :running, project:, issue: pull_request, source_pull_request_number: 42)
+      { "disposition" => "track" }
+    end
+
+    expect(described_class.record!(pull_request:, agent_run:, client:).outcome).to eq(:active_owner)
+    expect(agent_run.reload.reconciliation.dig("empty_repair_reconciliation", "outcome")).to eq("active_owner")
+  end
+
   it "does not record available non-empty comparison evidence as unavailable" do # @spec FOCUSED-RUN-008
     allow(client).to receive(:detailed_pull_request_files).and_return([ { filename: "app/models/issue.rb" } ])
 

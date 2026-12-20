@@ -81,7 +81,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
       expect(agent_run.pull_request_number).to eq(42)
     end
 
-    it "records a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-008
+    it "publishes a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-008
       source = create(:issue, project: project)
       issue.update!(parent_issue: source)
       allow(github_client).to receive(:pull_request_ref_oids)
@@ -100,6 +100,29 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         "outcome" => "withdrawn", "base_sha" => "a" * 40, "head_sha" => "b" * 40
       )
       expect(source.reload.paid_state).not_to eq("completed")
+      expect(github_client).to have_received(:update_pull_request).with(
+        project.full_name, issue.github_number,
+        body: a_string_including("## Delivery closeout", "Repair withdrawn", "Tracks ##{source.github_number}")
+      )
+    end
+
+    it "publishes represented source acceptance after reconciling an empty repair" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files).and_return([])
+      allow(PartialCloseouts::Assessment).to receive(:call).with(source)
+        .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
+      allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "close")
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(github_client).to have_received(:update_pull_request).with(
+        project.full_name, issue.github_number,
+        body: a_string_including("## Delivery closeout", "Already represented", "Closes ##{source.github_number}")
+      )
     end
 
     it "continues post-completion work when empty-repair reconciliation fails" do # @spec FOCUSED-RUN-008

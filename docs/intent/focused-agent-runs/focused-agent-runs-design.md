@@ -130,10 +130,12 @@ the source issue or weakens review, CI, MainCI, intent, allowance, or technical
 gates. The latter remains actionable on the existing PR; it is not a request to
 create a replacement PR.
 
-This completion boundary records evidence only. It does not rewrite delivery
-summaries, source associations, technical outcomes, next actions, labels, or
-merge blockers; those surfaces retain their existing authoritative lifecycles
-until a consumer explicitly adopts this evidence.
+The completion boundary publishes this evidence through the existing PR body:
+it replaces delivery and technical-outcome claims, normalizes the source
+association to `Closes` only when source acceptance is already represented,
+and gives the applicable next action. It re-checks ownership immediately before
+recording that outcome. Labels and merge blockers retain their existing
+authoritative lifecycles.
 
 ## Focus-scoped quality scoring
 

@@ -126,9 +126,13 @@
   record `withdrawn`, preserving the original source issue and existing PR for
   actionable repair. An empty comparison SHALL NOT itself claim source delivery,
   close the source issue, weaken normal gates, or create replacement work.
-  This reconciliation record is evidence for later lifecycle consumers; it SHALL
-  NOT by itself rewrite delivery summaries, source associations, technical
-  outcomes, next actions, labels, or merge blockers.
+  Paid SHALL publish either result on the existing PR: it SHALL replace stale
+  delivery and technical-outcome claims with the reconciliation outcome,
+  normalize the source association to `Closes` only for `already_represented`
+  (otherwise `Tracks`), and state the next action. This publication SHALL NOT
+  change labels or merge blockers. Paid SHALL re-check for a competing active
+  owner immediately before recording either outcome and refuse reconciliation
+  if one exists.
   *Code:* `PullRequests::EmptyRepairReconciliation`,
   `Activities::CompleteExistingPrRunActivity`.
   *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,

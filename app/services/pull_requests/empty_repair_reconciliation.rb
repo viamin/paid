@@ -11,6 +11,8 @@ module PullRequests
 
     def self.call(...) = new(...).call
 
+    def self.record!(...) = new(...).record!
+
     def initialize(pull_request:, agent_run:, client:)
       @pull_request = pull_request
       @agent_run = agent_run
@@ -42,6 +44,16 @@ module PullRequests
       result(:comparison_unavailable, before)
     end
 
+    def record!
+      outcome = call
+      return outcome unless recordable?(outcome)
+
+      outcome = result(:active_owner, outcome_refs(outcome)) if reconciliation_outcome?(outcome) && active_owner?
+
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge("empty_repair_reconciliation" => reconciliation(outcome)))
+      outcome
+    end
+
     private
 
     attr_reader :agent_run, :client, :pull_request
@@ -66,6 +78,23 @@ module PullRequests
 
     def result(outcome, refs = nil)
       Result.new(outcome:, base_sha: refs&.fetch(:base, nil), head_sha: refs&.fetch(:head, nil))
+    end
+
+    def recordable?(outcome)
+      outcome.outcome != :not_applicable
+    end
+
+    def reconciliation_outcome?(outcome)
+      %i[already_represented withdrawn].include?(outcome.outcome)
+    end
+
+    def outcome_refs(outcome)
+      { base: outcome.base_sha, head: outcome.head_sha }.compact
+    end
+
+    def reconciliation(outcome)
+      { "outcome" => outcome.outcome.to_s, "base_sha" => outcome.base_sha, "head_sha" => outcome.head_sha,
+        "recorded_at" => Time.current.iso8601 }.compact
     end
   end
 end
