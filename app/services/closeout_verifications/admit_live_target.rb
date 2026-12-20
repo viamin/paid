@@ -54,15 +54,21 @@ module CloseoutVerifications
     end
 
     def admit(mapping)
-      history = runs_for(mapping)
+      identity_history = identity_runs_for(mapping)
+      history = identity_history.select { |run| run.closeout_mapping_id == mapping.id }
       retry_state = RetryPolicy.for(mapping:, run: existing_run(mapping, history:), history:)
       unless retry_state.generation
         @existing_reason = retry_state.reason
         return
       end
+      generation = next_generation(identity_history)
+      unless generation < RetryPolicy::MAX_ATTEMPTS
+        @existing_reason = "retry_exhausted"
+        return
+      end
 
       AgentRun.transaction do
-        run = AgentRun.create!(attributes_for(mapping).merge(closeout_verification_generation: retry_state.generation))
+        run = AgentRun.create!(attributes_for(mapping).merge(closeout_verification_generation: generation))
         CloseoutVerificationJob.perform_later(run.id)
         run
       end
@@ -81,11 +87,17 @@ module CloseoutVerifications
     end
 
     def runs_for(mapping)
+      identity_runs_for(mapping).select { |run| run.closeout_mapping_id == mapping.id }
+    end
+
+    def identity_runs_for(mapping)
       AgentRun.where(project:, issue: mapping.issue, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
-        closeout_mapping_id: mapping.id, closeout_criterion_key: mapping.criterion_key, closeout_recipe_version: mapping.target_version,
+        closeout_criterion_key: mapping.criterion_key, closeout_recipe_version: mapping.target_version,
         closeout_environment: mapping.environment_class, closeout_target_revision: target_revision)
         .order(:closeout_verification_generation).to_a
     end
+
+    def next_generation(history) = (history.last&.closeout_verification_generation || -1) + 1
 
     def attributes_for(mapping)
       {

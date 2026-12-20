@@ -52,6 +52,20 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     expect(AgentRun.where(goal: "closeout_verification").count).to eq(2)
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "continues the admission generation after a live mapping is re-approved" do
+    first_mapping = mapping
+    first = described_class.call(project:, target_revision:).runs.sole
+    replacement = mapping
+
+    admitted = described_class.call(project:, target_revision:).runs.sole
+
+    expect(first_mapping.reload.status).to eq("superseded")
+    expect(admitted).to have_attributes(closeout_mapping_id: replacement.id,
+      closeout_verification_generation: 1)
+    expect(first.reload.closeout_verification_generation).to eq(0)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-012
   it "does not admit another tenant's mapping" do
     mapping

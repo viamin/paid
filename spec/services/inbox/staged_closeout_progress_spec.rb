@@ -8,6 +8,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
   let(:owner) { create(:user, :owner, account: project.account) }
   let(:issue) { create(:issue, project:) }
   let(:criterion) { "Planning-hold observation" }
+  let(:retry_policy) { {} }
 
   around do |example|
     prior = ENV["PAID_DEPLOYED_REVISION"]
@@ -31,7 +32,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
-      environment_class: Rails.env.to_s, freshness_seconds: 60 })
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: })
   end
 
   def verification
@@ -94,6 +95,29 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       expect(verification.state).to eq("stale")
       expect(verification.next_action).to include("attempt allowance is exhausted")
       expect(verification.evidence.sole).to include(attempt: 1, maximum_attempts: 1, retry_reason: "retry_exhausted")
+    end
+  end
+
+  context "with separate renewal and failure allowances" do
+    let(:retry_policy) do
+      { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60,
+        "retryable_outcomes" => [] }
+    end
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    it "shows exhausted renewal guidance from the complete mapping history" do
+      first = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(first.id)
+
+      travel 61.seconds
+      second = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(second.id)
+      travel 61.seconds
+
+      expect(verification.next_action).to include("renewal allowance is exhausted")
+      expect(verification.evidence.sole).to include(retry_reason: "renewal_exhausted")
+    ensure
+      travel_back
     end
   end
 
