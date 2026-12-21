@@ -13513,6 +13513,25 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       stub_current_non_strict_tdd_review(review_body:, **options)
     end
 
+    def stub_owner_approved_omnifocus_contract(changed_paths: [])
+      project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40,
+        checks: [ { name: "rspec", conclusion: "failure" } ], reviews: [
+          { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 },
+          { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED", body: "Add weekend weekday and quarter-tag examples.", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
+        ], review_threads: [])
+      allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "c" * 40, "a" * 40, max_files: 100)
+        .and_return([ { filename: "spec/models/omnifocus/task_spec.rb" }, { filename: "docs/omnifocus-date-tags.md" } ])
+      allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
+        .and_return(changed_paths.map { |filename| { filename: } })
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.", owner_issue_id: source_issue.id,
+        release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+    end
+
     def disable_regular_paid_agent_reviews!(max_review_rounds: 3, max_review_goal_retries: nil)
       termination = { "max_review_rounds" => max_review_rounds }
       termination["max_review_goal_retries"] = max_review_goal_retries if max_review_goal_retries
@@ -13826,7 +13845,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         hash_including(type: "paid_agent_review_pending")
       )
       expect(decision_types_for(result)).to include("queue_review_run")
-      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
       expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-ready-for-review")
       expect(github_client).not_to have_received(:remove_label_from_issue)
         .with(project.full_name, 42, "paid-tests-ready-for-review")
@@ -13903,7 +13922,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       result = activity.execute(project_id: project.id)
 
       expect(automation_scan_results(result)).to be_empty
-      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
     end
 
     it "starts implementation after an approved test verdict even when draft rounds are exhausted" do # @spec TDD-PR-007
@@ -14217,7 +14236,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
         hash_including(type: "paid_agent_review_pending")
       )
-      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
 
@@ -14282,6 +14301,32 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
       expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "a" * 40)
       expect(resolution.metadata.fetch("evidence")).to include("6313449567", "test_contract")
+    end
+
+    it "honors an unchanged owner-approved test contract while retaining the later coverage finding" do # @spec TDD-PR-011
+      blocker = stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      trigger = automation_scan_results(result).first.fetch(:triggers).sole
+      expect(trigger).to include(type: "tdd_tests_approved", owner_approved_test_contract: true)
+      expect(trigger.fetch(:review_findings).fetch("reviews").sole).to include("review_id" => 274)
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
+      expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
+    end
+
+    it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
     end
 
     it "resolves a capability stop recorded before the clean current-head review" do # @spec TDD-PR-010
@@ -14819,6 +14864,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     draft: false,
     author_login: "someone-else",
     base_branch: "main",
+    base_sha: "base-sha",
     head_repo_fork: false,
     checks: [ { name: "ci", conclusion: "success" } ],
     workflow_runs: [],
@@ -14833,7 +14879,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     pr_number: 42
   )
     pr_data = OpenStruct.new(
-      base: OpenStruct.new(ref: base_branch, sha: "base-sha"),
+      base: OpenStruct.new(ref: base_branch, sha: base_sha),
       head: OpenStruct.new(sha: head_sha, repo: OpenStruct.new(fork: head_repo_fork)),
       mergeable: mergeable,
       draft: draft,

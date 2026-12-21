@@ -66,6 +66,17 @@ and the run-scoped file boundary checks in
   A retained capability stop is a technical wait, not generic coding work: the
   scanner may request the bounded purpose-bound review while eligible, but it
   never dispatches a `create_pr` repair from that stop alone.
+- Owner-approved contract recovery: a trusted owner's GitHub approval may
+  authorize the exact red-phase test contract when the scanner can prove, from
+  complete immutable comparisons, that the approved tests and LID intent files
+  are unchanged at the current head. A later automated coverage finding remains
+  visible with its review provenance, but cannot by itself retain the obsolete
+  `tdd_review_capability` stop or rewrite the frozen contract. Missing,
+  ambiguous, incomplete, or changed comparison evidence retains the normal
+  purpose-bound automated-review gate. This reconciliation records the owner
+  approval, contract paths, and any retained finding in the blocker audit; it
+  grants neither another implementation attempt nor any CI, technical-blocker,
+  hold, or merge-authority exemption.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the
