@@ -360,8 +360,8 @@ module Activities
       return unless observed
 
       head_sha = observed[:head_sha]
-      checks = @check_run_results[[ issue.project_id, issue.github_number, head_sha, observed[:draft] ]]
-      reviews = @observed_reviews[issue.id]
+      checks = check_run_results[[ issue.project_id, issue.github_number, head_sha, observed[:draft] ]]
+      reviews = observed_reviews[issue.id]
       snapshot = auto_merge_snapshots[issue.id]
       retry_receipt = issue.ci_retry_receipt
       details = {
@@ -2976,10 +2976,9 @@ module Activities
       return [] unless pr_data
 
       key = [ project.id, pr_data.number, pr_data.head.sha, pr_data.draft ]
-      @check_run_results ||= {}
-      return @check_run_results[key] if @check_run_results.key?(key)
+      return check_run_results[key] if check_run_results.key?(key)
 
-      @check_run_results[key] = pull_request_collector(project).fetch_check_runs(pr_data:)
+      check_run_results[key] = pull_request_collector(project).fetch_check_runs(pr_data:)
     end
 
     # Cooldown period after requesting a CI retry. Prevents triggering another
@@ -3878,7 +3877,7 @@ module Activities
     end
 
     def fetch_reviews(client, project, issue)
-      @observed_reviews[issue.id] = pull_request_collector(project, client:).fetch_reviews(issue:)
+      observed_reviews[issue.id] = pull_request_collector(project, client:).fetch_reviews(issue:)
     end
 
     def changes_requested_from_reviews(project, reviews, last_run)
@@ -4786,6 +4785,14 @@ module Activities
 
     def auto_merge_snapshots
       @auto_merge_snapshots ||= {}
+    end
+
+    def check_run_results
+      @check_run_results ||= {}
+    end
+
+    def observed_reviews
+      @observed_reviews ||= {}
     end
 
     def auto_merge_head_shas
