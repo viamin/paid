@@ -311,7 +311,7 @@ class ProjectsController < ApplicationController
     audit_event("project.dependabot_alerts_enablement_failed", subject: @project, metadata: {
       repository: @project.full_name, error_class: e.class.name
     })
-    redirect_to edit_project_path(@project), alert: "GitHub could not enable or verify Dependabot alerts: #{e.message}. Check Administration: write and Dependabot alerts read access at #{github_security_settings_url(@project)}."
+    redirect_to edit_project_path(@project), alert: "GitHub could not enable or verify Dependabot alerts: #{e.message}. Check Administration: write and Dependabot alerts read access at #{@project.github_security_settings_url}."
   end
 
   def toggle_auto_pick
@@ -1213,9 +1213,5 @@ class ProjectsController < ApplicationController
       project_id: project.id,
       error_class: e.class.name
     )
-  end
-
-  def github_security_settings_url(project)
-    "https://github.com/#{project.full_name}/settings/security_analysis"
   end
 end

@@ -1049,7 +1049,7 @@
                   <%= form.button "Enable Dependabot alerts", formaction: enable_dependabot_alerts_project_path(@project), formmethod: :post, class: "mt-2 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
                 <% elsif @dependabot_ingestion_notification.present? %>
                   <p class="mt-1 text-amber-700">Paid cannot read Dependabot alerts. Grant the project GitHub App or fallback token the required access, then retry.</p>
-                  <%= link_to "Open GitHub security settings", @dependabot_ingestion_notification.metadata["github_settings_url"] || "https://github.com/#{@project.full_name}/settings/security_analysis", class: "mt-1 inline-block text-indigo-600 underline", target: "_blank", rel: "noopener" %>
+                  <%= link_to "Open GitHub security settings", @project.github_security_settings_url, class: "mt-1 inline-block text-indigo-600 underline", target: "_blank", rel: "noopener" %>
                 <% end %>
               </div>
             </div>

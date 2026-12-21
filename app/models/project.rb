@@ -675,6 +675,11 @@ class Project < ApplicationRecord
     "https://github.com/#{full_name}"
   end
 
+  # @spec DEPENDABOT-COVERAGE-002
+  def github_security_settings_url
+    "https://github.com/#{full_name}/settings/security_analysis"
+  end
+
   def header_external_links(tracker_configuration:)
     links = [ { label: repository_link_label(tracker_configuration), url: github_url } ]
     issue_tracker_link = external_issue_tracker_link(tracker_configuration)

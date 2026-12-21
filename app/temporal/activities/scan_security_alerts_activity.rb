@@ -342,13 +342,9 @@ module Activities
         account: project.account, source: "dependabot_alert_coverage_ingestion", subject: project,
         severity: :error, blocking: true, nav_section: "projects",
         title: disabled ? "Dependabot alerts are disabled for this repository" : "Dependabot alert access is unavailable",
-        description: disabled ? "Enable alerts and the dependency graph in GitHub for #{project.full_name}. Automatic security update pull requests remain a separate choice. Open #{github_security_settings_url(project)}." : "#{message} Review Administration: write and Dependabot alert access at #{github_security_settings_url(project)}.",
-        metadata: { project_id: project.id, reason: reason, github_settings_url: github_security_settings_url(project) }
+        description: disabled ? "Enable alerts and the dependency graph in GitHub for #{project.full_name}. Automatic security update pull requests remain a separate choice. Open #{project.github_security_settings_url}." : "#{message} Review Administration: write and Dependabot alert access at #{project.github_security_settings_url}.",
+        metadata: { project_id: project.id, reason: reason }
       )
-    end
-
-    def github_security_settings_url(project)
-      "https://github.com/#{project.full_name}/settings/security_analysis"
     end
 
     # A recovered scan (or disabling Dependabot scanning) ends the ingestion

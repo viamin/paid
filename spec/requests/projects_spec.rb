@@ -27,6 +27,15 @@ RSpec.describe "Projects" do
     Projects::Screenshots::RepoConfig::Result.new(config: config, content: content, error: error)
   end
 
+  def publish_dependabot_ingestion_notification(project, reason:)
+    Notifications::Publish.call(
+      account: project.account, source: "dependabot_alert_coverage_ingestion", subject: project,
+      severity: :error, blocking: true, nav_section: "projects",
+      title: "Dependabot alerts are disabled for this repository", description: "Disabled",
+      metadata: { project_id: project.id, reason: reason }
+    )
+  end
+
   # Asserts every pr_target-gated wrapper carries opacity-50 when upstream is
   # selected. The matchers tolerate either order for class= and data-attribute=.
   def assert_gated_sections_greyed_out(body)
@@ -3487,6 +3496,72 @@ RSpec.describe "Projects" do
           expect(response).to have_http_status(:unprocessable_content)
           expect(project.reload.review_settings).to eq({})
         end
+      end
+    end
+  end
+
+  describe "POST /projects/:id/enable_dependabot_alerts" do
+    context "when not authenticated" do
+      it "redirects to the sign in page" do
+        project = create(:project, account: account, github_token: github_token)
+        post enable_dependabot_alerts_project_path(project)
+        expect(response).to redirect_to(new_user_session_path)
+      end
+    end
+
+    context "when authenticated" do
+      before { sign_in user }
+
+      it "does not allow users from another account to enable alerts" do
+        project = create(:project, account: account, github_token: github_token)
+        other_user = create(:user)
+        sign_out user
+        sign_in other_user
+
+        post enable_dependabot_alerts_project_path(project)
+
+        expect(response).to have_http_status(:not_found)
+      end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "enables alerts, records the actor and repository, and resolves the ingestion warning" do
+        project = create(:project, account: account, github_token: github_token,
+          security_alert_types: [ "dependabot" ])
+        client = instance_double(GithubClient)
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name).and_return(false, true)
+        allow(client).to receive(:enable_dependabot_alerts).with(project.full_name).and_return(true)
+        allow(client).to receive(:dependabot_alerts).with(project.full_name).and_return([])
+        publish_dependabot_ingestion_notification(project, reason: "disabled_repository_configuration")
+
+        post enable_dependabot_alerts_project_path(project)
+
+        expect(response).to redirect_to(edit_project_path(project))
+        expect(flash[:notice]).to include("alert discovery was verified")
+        event = account.account_activity_events.where(action: "project.dependabot_alerts_enabled", subject: project).last
+        expect(event).to be_present
+        expect(event.actor).to eq(user)
+        expect(event.metadata["repository"]).to eq(project.full_name)
+        expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_nil
+      end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "retains the warning and shows the GitHub settings route when enablement is denied" do
+        project = create(:project, account: account, github_token: github_token,
+          security_alert_types: [ "dependabot" ])
+        client = instance_double(GithubClient)
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name).and_return(false)
+        allow(client).to receive(:enable_dependabot_alerts).with(project.full_name)
+          .and_raise(GithubClient::ApiError.new("Resource not accessible by integration", status: 403))
+        publish_dependabot_ingestion_notification(project, reason: "disabled_repository_configuration")
+
+        post enable_dependabot_alerts_project_path(project)
+
+        expect(response).to redirect_to(edit_project_path(project))
+        expect(flash[:alert]).to include(project.github_security_settings_url)
+        expect(account.account_activity_events.where(action: "project.dependabot_alerts_enablement_failed", subject: project)).to be_present
+        expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_present
       end
     end
   end

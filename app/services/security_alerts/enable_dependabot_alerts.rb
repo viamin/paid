@@ -2,7 +2,7 @@
 
 module SecurityAlerts
   class EnableDependabotAlerts
-    Result = Data.define(:status, :settings_url)
+    Result = Data.define(:status)
 
     def self.call(...) = new(...).call
 
@@ -20,7 +20,7 @@ module SecurityAlerts
       record_verified_discovery
       resolve_ingestion_notification
 
-      Result.new(enabled ? :already_enabled : :enabled, settings_url)
+      Result.new(enabled ? :already_enabled : :enabled)
     end
 
     private
@@ -50,7 +50,5 @@ module SecurityAlerts
         subject: project
       )
     end
-
-    def settings_url = "https://github.com/#{project.full_name}/settings/security_analysis"
   end
 end
