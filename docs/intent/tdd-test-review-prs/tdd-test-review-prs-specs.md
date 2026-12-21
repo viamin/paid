@@ -154,8 +154,9 @@
   `spec/services/pull_requests/technical_merge_blockers_spec.rb`.
 
 - [x] **TDD-PR-011** — When a trusted owner approval is bound to an immutable
-  red-phase revision and complete comparisons prove that both the approved test
-  files and LID intent files are unchanged at the current PR head, the scanner
+  red-phase revision, its revision is an ancestor of the current PR head, and
+  complete comparisons prove that both the approved test files and LID intent
+  files are unchanged at the current PR head, the scanner
   SHALL reconcile only the matching `tdd_review_capability` blocker. It SHALL
   retain later automated coverage findings with review provenance and record
   the owner approval, contract identity, and reconciliation in the blocker

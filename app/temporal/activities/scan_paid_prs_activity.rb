@@ -1145,6 +1145,7 @@ module Activities
       contract_paths = approved_files.filter_map { |file| file[:filename] if tdd_contract_path?(file[:filename]) }
       return unless contract_paths.any? { |path| PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path) }
       return unless contract_paths.any? { |path| tdd_intent_path?(path) }
+      return unless owner_approved_contract_reaches_head?(client, project, approved_sha, head_sha)
 
       changed_paths = client.detailed_compare_files(project.full_name, approved_sha, head_sha, max_files: 100)
         .flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact
@@ -1153,6 +1154,10 @@ module Activities
       { review_id: approval[:id], approved_sha:, contract_paths: contract_paths.sort }
     rescue GithubClient::Error
       nil
+    end
+
+    def owner_approved_contract_reaches_head?(client, project, approved_sha, head_sha)
+      client.compare(project.full_name, approved_sha, head_sha).status.in?(%w[ahead identical])
     end
 
     def tdd_contract_path?(path)

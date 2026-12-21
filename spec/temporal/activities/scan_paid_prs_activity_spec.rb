@@ -13513,7 +13513,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       stub_current_non_strict_tdd_review(review_body:, **options)
     end
 
-    def stub_owner_approved_omnifocus_contract(changed_paths: [])
+    def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead")
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
       source_issue = create(:issue, project: project)
@@ -13527,6 +13527,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .and_return([ { filename: "spec/models/omnifocus/task_spec.rb" }, { filename: "docs/omnifocus-date-tags.md" } ])
       allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
         .and_return(changed_paths.map { |filename| { filename: } })
+      allow(github_client).to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
+        .and_return(OpenStruct.new(status: comparison_status))
       PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
         key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.", owner_issue_id: source_issue.id,
         release_condition: "Verify a purpose-bound test-contract review on this PR head.")
@@ -13845,6 +13847,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         hash_including(type: "paid_agent_review_pending")
       )
       expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
       expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-ready-for-review")
       expect(github_client).not_to have_received(:remove_label_from_issue)
@@ -13922,7 +13925,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       result = activity.execute(project_id: project.id)
 
       expect(automation_scan_results(result)).to be_empty
-      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
 
     it "starts implementation after an approved test verdict even when draft rounds are exhausted" do # @spec TDD-PR-007
@@ -14236,7 +14239,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
         hash_including(type: "paid_agent_review_pending")
       )
-      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(decision_types_for(result)).to include("queue_review_run")
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
 
@@ -14321,6 +14324,16 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011
       stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains the capability stop when a reverted head excludes the approved contract" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(comparison_status: "behind")
 
       result = activity.execute(project_id: project.id)
 
