@@ -220,16 +220,18 @@ that includes queue delay and activity retries. An expired assessment deadline
 parks the original recovery record through the ordinary activity failure path,
 re-arms only remaining automatic capacity, and then runs detached cleanup.
 
-Automatic source-closure recovery has a lineage-wide budget of three recovery
-claims in addition to each workflow's bounded activity retry policy. The
+Automatic source-closure recovery has a project-configured lineage-wide budget
+of recovery claims (five by default) in addition to each workflow's bounded
+activity retry policy. The
 durable recovery record owns this counter, so re-parking, restarts, lease
 expiry, and delayed duplicate jobs cannot create a fresh budget. Exhaustion
 retains the original run, pinned branch and commit, failure category, claim
 history, and a visible stop reason; it neither reruns coding nor changes
 publication authority. The record separately counts assessment requests from
 claims because a claim is ownership evidence, not proof that a model request
-started. An authorized operator may consume one separately recorded recovery
-claim through the existing confirmed retry boundary. The claim rechecks the
+started. An authorized operator may consume separately recorded recovery
+claims within the project operator limit (five by default) through the existing
+confirmed retry boundary. The claim rechecks the
 requesting operator's current run permission without requiring automatic picking
 to be enabled, while retaining the current source trust, pause, and hard-budget
 guards. This does not reset the automatic budget or mint a new run, and repeated
@@ -244,6 +246,24 @@ environment or assessment request. If an operator recovery parks after a
 recoverable assessment failure, its separately-budgeted operator claim does not
 suppress the already-authorized automatic chain: the retry timestamp and queued
 automatic retry remain paired while automatic capacity is available.
+
+Project settings and the authorized settings tool expose independent nullable
+`source_closure_automatic_max_attempts` and `source_closure_operator_max_attempts`
+positive-integer limits. Blank uses five; explicit lower limits support expensive
+operations. Claim admission, retry scheduling and status projections read current
+persisted limits, preserving all prior claim counts, including legacy consumption.
+Raising a limit permits another eligible request without resetting history or
+queueing work by itself. Lowering a limit does not revoke an active claim. These
+limits are separate from acceptance-audit attempts and hard cost budgets.
+Cost-budget denial is recorded as `automatic_recovery_cost_budget_exhausted` or
+`operator_recovery_cost_budget_exhausted`, distinct from claim-count exhaustion.
+Status retains branch/head mismatch guidance when more claim allowance becomes
+available. A concurrent settings change can deny a request, but cannot crash
+status rendering or authorize recovery from stale displayed allowance.
+Inbox recovery guidance is projected from the current run and this request's
+batch-loaded project limits. Historical notification text remains unchanged;
+it cannot override current allowance guidance. A supplied project snapshot must
+belong to the run. Read projections neither queue work nor resolve notifications.
 
 Failed isolated assessments retain a bounded diagnostic packet on the original
 run. The packet distinguishes setup, provider execution, and cleanup timing and

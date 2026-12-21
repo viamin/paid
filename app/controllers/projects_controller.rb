@@ -748,6 +748,8 @@ class ProjectsController < ApplicationController
       :plan_review_timeout_hours,
       :max_issue_runner_failures,
       :acceptance_audit_max_attempts,
+      :source_closure_automatic_max_attempts,
+      :source_closure_operator_max_attempts,
       :agent_run_lifecycle_sync_enabled,
       :pr_target, :upstream_full_name,
       auto_pick_skip_labels: [],
