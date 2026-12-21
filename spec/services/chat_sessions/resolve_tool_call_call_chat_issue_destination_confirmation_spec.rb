@@ -58,6 +58,30 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
   end
 
   # @spec CHAT-TOOL-CONFIRMATION-006
+  it "keeps the confirmation pending when the destination repository changes before approval" do
+    expect(ChatSessions::AgentLoop.new(chat_session:, llm_client:).run).to be_nil
+
+    pending = chat_session.messages.find_by!(tool_status: "pending")
+    destination_project.update!(repo: "renamed-crystalball")
+
+    approve_without_creation(pending)
+
+    expect(pending.reload).to have_attributes(
+      tool_status: "pending",
+      metadata: hash_including("destination_repository" => "viamin/renamed-crystalball")
+    )
+    expect(github_client).not_to have_received(:create_issue)
+    expect(AccountActivityEvent.where(action: "issue.created")).to be_empty
+
+    approve_without_creation(pending)
+
+    expect(github_client).to have_received(:create_issue).with(
+      "viamin/renamed-crystalball", title: "Clarify settings", body: "", labels: [], assignees: []
+    ).once
+    expect(pending.reload.tool_status).to eq("approved")
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
   it "proposes the current project when the request clearly belongs there" do
     initial_response[:content] = "I will file this for Paid."
     initial_response[:tool_calls].first[:arguments]["project_id"] = current_project.id
@@ -103,6 +127,10 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
     expect {
       described_class.call(chat_session:, tool_call_message: pending, decision: :approve, llm_client:)
     }.to change(AccountActivityEvent, :count).by(1)
+  end
+
+  def approve_without_creation(pending)
+    described_class.call(chat_session:, tool_call_message: pending, decision: :approve, llm_client:)
   end
 
   def expect_confirmed_destination(pending)

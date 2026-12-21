@@ -53,8 +53,7 @@ module ChatSessions
       result = if post_dispatch_confirmation?
         resolve_post_dispatch_confirmation!
       else
-        resolve_pending_tool_call!
-        resume_loop_unless_other_pending
+        resume_loop_unless_other_pending if resolve_pending_tool_call!
       end
       chat_turn&.complete!(result) if result
       result
@@ -135,7 +134,35 @@ module ChatSessions
     end
 
     def resolve_pending_tool_call!
+      return refresh_destination_confirmation! if destination_repository_changed?
+
       approve? ? approve_tool_call! : deny_tool_call!
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def destination_repository_changed?
+      return false unless approve? && tool_call_message.tool_name == "create_issue"
+
+      destination_project&.full_name != tool_call_message.metadata["destination_repository"]
+    end
+
+    def refresh_destination_confirmation!
+      metadata = tool_call_message.metadata.merge(
+        "destination_project_id" => destination_project_id,
+        "destination_repository" => destination_project&.full_name
+      )
+      tool_call_message.update!(tool_status: "pending", metadata:)
+      on_tool_call_resolved&.call(tool_call_message)
+      false
+    end
+
+    def destination_project
+      @destination_project ||= Project.where(account: chat_session.account)
+        .find_by(id: destination_project_id)
+    end
+
+    def destination_project_id
+      tool_call_message.metadata["destination_project_id"] || tool_call_message.tool_arguments["project_id"]
     end
 
     # Post-dispatch tools run their mutating second phase (e.g. activating or

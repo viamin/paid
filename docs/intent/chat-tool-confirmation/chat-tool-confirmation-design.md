@@ -32,10 +32,13 @@ by the chat model through `agent_harness`, not by keyword routing in a tool.
 
 Once the assistant proposes an explicit `project_id`, the pending confirmation
 snapshots that project's repository for the confirmation card. Approval
-dispatches the persisted `project_id` unchanged; normal tenant-scoped Pundit
-authorization and project policy are rechecked at dispatch. The issue-created
-audit record binds the selected project ID and repository to the resulting
-issue, so the confirmed destination is inspectable after the write.
+dispatches the persisted `project_id` unchanged only while the project still
+names the snapshotted repository. If the repository changes, Paid refreshes the
+pending confirmation with the new destination and requires another approval.
+Normal tenant-scoped Pundit authorization and project policy are rechecked at
+dispatch. The issue-created audit record binds the selected project ID and
+repository to the resulting issue, so the confirmed destination is inspectable
+after the write.
 
 For a confirmed review run, `trigger_agent_run` derives the source PR number
 from the selected pull-request issue in the authorized project. An ordinary

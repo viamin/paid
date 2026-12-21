@@ -11,9 +11,11 @@
   judgment SHALL remain in the `agent_harness` chat model rather than tool-code
   keyword routing. A pending `create_issue` confirmation SHALL display the
   proposed repository, and approval SHALL dispatch the persisted `project_id`
-  unchanged. The resulting `issue.created` audit event SHALL record that
-  project ID and repository after normal tenant authorization and project-policy
-  checks.
+  unchanged only while that project's repository still matches the displayed
+  snapshot. If the repository changes before approval, the confirmation SHALL
+  remain pending and require reconfirmation without dispatching the write. The
+  resulting `issue.created` audit event SHALL record that project ID and
+  repository after normal tenant authorization and project-policy checks.
 
   *Tests:* `spec/system/chat_issue_destination_confirmation_spec.rb`,
   `spec/services/chat_sessions/build_system_prompt_spec.rb`,
@@ -21,7 +23,7 @@
   `spec/services/chat_sessions/resolve_tool_call_call_chat_issue_destination_confirmation_spec.rb`.
   *Code:* `ChatSessions::BuildSystemPrompt::DEFAULT_BASE_IDENTITY`,
   `ChatSessions::AgentLoop#persist_tool_call_message`,
-  `ChatSessions::ResolveToolCall#confirmed_arguments`,
+  `ChatSessions::ResolveToolCall#destination_repository_changed?`,
   `Tools::CreateIssue#perform`.
 
 - [x] **CHAT-TOOL-CONFIRMATION-005** - When a confirmed `trigger_agent_run`
