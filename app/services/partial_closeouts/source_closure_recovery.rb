@@ -7,8 +7,15 @@ module PartialCloseouts
     AUTOMATIC_CLAIM = Object.new.freeze
     KEY = "source_closure_recovery"
     RETRY_DELAY = 10.minutes
-    MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 3
-    MAX_OPERATOR_RECOVERY_ATTEMPTS = 1
+
+    # Read persisted limits rather than an association cached before a settings change.
+    # @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061
+    def self.project_limits(agent_run)
+      Project.uncached do
+        Project.select(:id, :source_closure_automatic_max_attempts, :source_closure_operator_max_attempts)
+          .find(agent_run.project_id)
+      end
+    end
 
     def self.park!(...) = new(...).park!
     def self.claim!(...) = new(...).claim!
@@ -132,7 +139,12 @@ module PartialCloseouts
 
     def attempt_key = operator_claim? ? "operator_recovery_attempt" : "automatic_recovery_attempt"
 
-    def maximum_attempts = operator_claim? ? MAX_OPERATOR_RECOVERY_ATTEMPTS : MAX_AUTOMATIC_RECOVERY_ATTEMPTS
+    def configured_limits = @configured_limits ||= self.class.project_limits(agent_run)
+
+    def maximum_attempts
+      operator_claim? ? configured_limits.effective_source_closure_operator_max_attempts :
+        configured_limits.effective_source_closure_automatic_max_attempts
+    end
 
     def budget_available? = attempts_for_claim < maximum_attempts
 
@@ -149,7 +161,7 @@ module PartialCloseouts
     end
 
     def next_retry_at
-      return nil unless @auto_retry && automatic_attempts < MAX_AUTOMATIC_RECOVERY_ATTEMPTS
+      return nil unless @auto_retry && automatic_attempts < configured_limits.effective_source_closure_automatic_max_attempts
 
       (now + RETRY_DELAY).iso8601
     end
@@ -172,7 +184,7 @@ module PartialCloseouts
     def denied_admission(reason) = SourceClosureRecoveryAdmission.denied(reason)
 
     def stop_reason_for_parking
-      return "automatic_recovery_budget_exhausted" if automatic_attempts >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS
+      return "automatic_recovery_budget_exhausted" if automatic_attempts >= configured_limits.effective_source_closure_automatic_max_attempts
 
       state["stop_reason"]
     end

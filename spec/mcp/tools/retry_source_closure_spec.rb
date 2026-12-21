@@ -7,7 +7,7 @@ RSpec.describe Tools::RetrySourceClosure do
   let(:account) { create(:account) }
   let(:user) { create(:user, :member, account:) }
   let(:session) { create(:chat_session, account:, created_by: user) }
-  let(:project) { create(:project, account:) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:) }
   let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery", result_commit_sha: "a" * 40) }
   let(:tool) { described_class.new(user:, session:) }
 

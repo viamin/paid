@@ -40,6 +40,8 @@ module Tools
       data_classification
       max_execution_seconds
       acceptance_audit_max_attempts
+      source_closure_automatic_max_attempts
+      source_closure_operator_max_attempts
       max_tokens_per_run
       plan_review_timeout_hours
       max_draft_review_rounds
@@ -145,7 +147,9 @@ module Tools
 
     def serialize(project)
       PERMITTED_ATTRIBUTES.each_with_object({ id: project.id,
-        effective_acceptance_audit_max_attempts: project.effective_acceptance_audit_max_attempts }) do |attribute, hash|
+        effective_acceptance_audit_max_attempts: project.effective_acceptance_audit_max_attempts,
+        effective_source_closure_automatic_max_attempts: project.effective_source_closure_automatic_max_attempts,
+        effective_source_closure_operator_max_attempts: project.effective_source_closure_operator_max_attempts }) do |attribute, hash|
         hash[attribute] = project.public_send(attribute)
       end
     end

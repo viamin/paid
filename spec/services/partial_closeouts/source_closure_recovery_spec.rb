@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe PartialCloseouts::SourceClosureRecovery do
   let(:account) { create(:account) }
   let(:operator) { create(:user, :member, account:) }
-  let(:project) { create(:project, account:, created_by: operator, auto_pick_enabled: true) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:, created_by: operator, auto_pick_enabled: true) }
   let(:run) { create(:agent_run, project:, status: "running", branch_name: "paid/4886", result_commit_sha: "a" * 40) }
 
   # @spec PARTIAL-CLOSEOUT-044
@@ -121,7 +121,7 @@ RSpec.describe PartialCloseouts::SourceClosureRecovery do
       authorization: [ -> { run.project.update!(auto_pick_enabled: false) }, "automatic_recovery_authorization_withdrawn" ],
       trust: [ -> { run.project.update!(allowed_github_usernames: [ "another-user" ]) }, "automatic_recovery_source_untrusted" ],
       pause: [ -> { run.project.update!(scheduler_paused_at: Time.current) }, "automatic_recovery_paused" ],
-      budget: [ -> { create(:cost_budget, :hard_stop, project: run.project, current_usage_cents: 100_000) }, "automatic_recovery_budget_exhausted" ]
+      budget: [ -> { create(:cost_budget, :hard_stop, project: run.project, current_usage_cents: 100_000) }, "automatic_recovery_cost_budget_exhausted" ]
     }
 
     cases.each do |kind, (deny, expected_reason)|

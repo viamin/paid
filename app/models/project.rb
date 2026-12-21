@@ -92,6 +92,7 @@ class Project < ApplicationRecord
   PR_TARGETS = %w[own_repo upstream].freeze
   DEFAULT_PR_TARGET = "own_repo".freeze
   DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS = 5
+  DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS = 5
   # Field set disabled in the settings UI whenever pr_target=upstream because
   # Paid no longer owns or trusts the host repository. Server-side enforcement
   # lives in a follow-up issue. This list intentionally excludes
@@ -447,6 +448,11 @@ class Project < ApplicationRecord
 
   # @spec PARTIAL-CLOSEOUT-CONFIG-001
   validates :acceptance_audit_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
+    allow_nil: true
+
+  # @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061
+  validates :source_closure_automatic_max_attempts, :source_closure_operator_max_attempts,
     numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
     allow_nil: true
 
@@ -972,6 +978,16 @@ class Project < ApplicationRecord
   # @spec PARTIAL-CLOSEOUT-CONFIG-001
   def effective_acceptance_audit_max_attempts
     acceptance_audit_max_attempts || DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
+  def effective_source_closure_automatic_max_attempts
+    source_closure_automatic_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-060
+  def effective_source_closure_operator_max_attempts
+    source_closure_operator_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
   end
 
   # Returns the effective per-issue per-provider retry cap for this project.
