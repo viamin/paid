@@ -179,7 +179,7 @@ class ProjectsController < ApplicationController
     load_screenshot_settings_context
   end
 
-  # @spec PR-ESCALATION-030 PR-ESCALATION-031
+  # @spec PR-ESCALATION-030 PR-ESCALATION-031 PARTIAL-CLOSEOUT-CONFIG-002
   def update
     authorize @project
     @github_tokens = policy_scope(GithubToken).where(revoked_at: nil)
@@ -747,6 +747,7 @@ class ProjectsController < ApplicationController
       :auto_release_granularity,
       :plan_review_timeout_hours,
       :max_issue_runner_failures,
+      :acceptance_audit_max_attempts,
       :agent_run_lifecycle_sync_enabled,
       :pr_target, :upstream_full_name,
       auto_pick_skip_labels: [],

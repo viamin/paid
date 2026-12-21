@@ -156,8 +156,10 @@
   execution attempt for that same identity through the shared retry mechanism
   (`RetryableAttempts::RetryAttempt` with
   `AgentRuns::AcceptanceAuditRetryPolicy`),
-  after bounded increasing backoff (30, then 60 minutes) and at most three
-  attempts per source revision, counting operator-requested attempts. The
+  after bounded increasing backoff (30 minutes, then capped at 60 minutes)
+  and within the effective project acceptance-audit maximum, defaulting to five
+  total attempts per source revision, counting the initial audit and
+  operator-requested attempts. The
   claim SHALL recheck, under the issue lock, that the failed attempt is still
   the current transient attempt, that terminal evidence has not changed the
   logical identity, that no continuation authorization is open, and that
@@ -189,6 +191,18 @@
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
   `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
   `spec/requests/inbox_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-001** — Where a project has no acceptance-audit attempt override, Paid SHALL resolve `acceptance_audit_max_attempts` to five total attempts for both existing and new projects; when an authorized project updater saves an override, Paid SHALL accept only positive integers and SHALL restore the default when the override is cleared.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-002** — When an authorized user reads or changes a project's acceptance-audit maximum through project settings or Paid's project-settings tool, Paid SHALL expose the same effective value, validation and project-update authorization; unauthorized or cross-tenant requests SHALL NOT change the setting. When a terminal audit stops at the shared limit, the Inbox SHALL link authorized project updaters to that setting, show administrator guidance to other viewers, and SHALL NOT offer an audit request that the exhausted allowance cannot admit; an allocated queued or running audit SHALL NOT prompt a limit-change decision.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/mcp/tools/get_project_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-003** — When a project's acceptance-audit maximum changes, Paid SHALL retain every counted audit for each issue and source-evidence revision, SHALL permit exhausted transient failures to resume through ordinary sweep and admission when the increased limit and existing backoff allow it, and SHALL refuse further admissions at or above a decreased limit without cancelling existing queued or running audits; approved-intent edits SHALL NOT reset the retained count.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`, `spec/services/partial_closeouts/auto_audit_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-004** — When Paid reports or admits an acceptance-audit retry, automatic sweeps, delayed jobs, operator requests and status projections SHALL use the current effective project maximum and the same source-generation attempt count; admission SHALL retain locked deduplication and current trust, dependency, pause, cost and execution-authority guards, SHALL NOT retry a usable semantic verdict to obtain a different result, and SHALL NOT renew acceptance-check mapping or post-push source-closure recovery allowances. Retry diagnostics SHALL preserve a substantive or authentication/configuration stop reason before considering allowance exhaustion, and status reads SHALL fetch only the newest audit independently of the configured attempt maximum.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/services/partial_closeouts/retry_acceptance_audit_spec.rb`, `spec/jobs/acceptance_audit_retry_job_spec.rb`, `spec/services/issues/request_acceptance_audit_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-058** — When a report-only acceptance-audit response
   is transport-successful but fails JSON or strict assessment validation, Paid
@@ -1517,8 +1531,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   timeout that ends the audit before it can record a typed failure, and an
   exhausted runner pool that
   never reached one — and the issue remains eligible for an audit, Paid SHALL
-  retry after bounded increasing delays, with at most three attempts for the
-  current source revision, counting operator-requested attempts and attempts
+  retry after bounded increasing delays within the configured project maximum,
+  defaulting to five total attempts for the current source revision, counting
+  operator-requested attempts and attempts
   made under an earlier approved-intent revision. A changed approved intent MAY
   permit a further attempt against the same source revision, but SHALL NOT
   reset that revision's attempt budget. Paid SHALL NOT automatically repeat a

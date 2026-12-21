@@ -29,6 +29,8 @@ RSpec.describe Tools::GetProject do
       expect(result[:id]).to eq(project.id)
       expect(result[:name]).to eq(project.name)
       expect(result[:repo]).to eq(project.full_name)
+      expect(result[:acceptance_audit_max_attempts]).to be_nil
+      expect(result[:effective_acceptance_audit_max_attempts]).to eq(5)
       expect(result[:github_diagnostics]).to be_a(Hash)
       expect(result[:recent_runs]).to be_an(Array)
     end

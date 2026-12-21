@@ -39,6 +39,7 @@ module Tools
       fitness_settings
       data_classification
       max_execution_seconds
+      acceptance_audit_max_attempts
       max_tokens_per_run
       plan_review_timeout_hours
       max_draft_review_rounds
@@ -87,7 +88,7 @@ module Tools
       false
     end
 
-    # @spec PR-ESCALATION-030 PR-ESCALATION-031
+    # @spec PR-ESCALATION-030 PR-ESCALATION-031 PARTIAL-CLOSEOUT-CONFIG-002
     def perform(project_id:, settings:, confirmed:)
       raise ArgumentError, "Confirmation required: set confirmed=true to update project settings" unless confirmed
       raise ArgumentError, "settings must be an object" unless settings.is_a?(Hash)
@@ -143,7 +144,8 @@ module Tools
     end
 
     def serialize(project)
-      PERMITTED_ATTRIBUTES.each_with_object({ id: project.id }) do |attribute, hash|
+      PERMITTED_ATTRIBUTES.each_with_object({ id: project.id,
+        effective_acceptance_audit_max_attempts: project.effective_acceptance_audit_max_attempts }) do |attribute, hash|
         hash[attribute] = project.public_send(attribute)
       end
     end

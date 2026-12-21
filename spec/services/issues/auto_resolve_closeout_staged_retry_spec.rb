@@ -6,7 +6,12 @@ require "rails_helper"
 # Actual profile/measurement/audit admission,
 # simulated semantic completion and mocked external GitHub mutation.
 RSpec.describe Issues::AutoResolveCloseout do
-  let(:project) { create(:project, :with_github_installation, owner: "acme", repo: "live-closeout-fixture") }
+  # The malformed completions below must reach the attempt cap, so this
+  # fixture spends a three-attempt allowance instead of the project default.
+  let(:project) do
+    create(:project, :with_github_installation, acceptance_audit_max_attempts: 3,
+      owner: "acme", repo: "live-closeout-fixture")
+  end
   let(:owner) { create(:user, :owner, account: project.account) }
   # GitHub issues and PRs share a number namespace; keep this fixture distinct.
   let(:issue) { create(:issue, project:, github_number: 42, github_state: "open", body: "## Acceptance\n- Closed planning-hold count reaches zero") }
