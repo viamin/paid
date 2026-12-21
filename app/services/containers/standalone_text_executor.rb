@@ -263,10 +263,11 @@ module Containers
       input = stdin_data.to_s
       command = Array(command).map(&:to_s)
       preparation = preparation_file_writes(preparation)
-      argv_bytes = command.sum(&:bytesize)
+      command_bytes = command.sum(&:bytesize)
       header = { "command" => command, "preparation" => preparation, "stdin_bytes" => input.bytesize,
-                 "command_bytes" => argv_bytes, "argv_bytes" => argv_bytes,
-                 "environment_bytes" => environment.sum { |key, value| key.to_s.bytesize + value.to_s.bytesize },
+                 "command_bytes" => command_bytes,
+                 "argv_bytes" => command.sum { |argument| argument.bytesize + 1 },
+                 "environment_bytes" => environment.sum { |key, value| key.to_s.bytesize + value.to_s.bytesize + 2 },
                  "preparation_bytes" => preparation.sum { |write| write.fetch("content").to_s.bytesize },
                  "diagnostic_path" => @diagnostic_path }.to_json
       payload = header.dup.force_encoding(Encoding::BINARY)

@@ -472,7 +472,8 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     header, body = payload.call.split("\n", 2)
     diagnostic = JSON.parse(header)
-    expect(diagnostic).to include("stdin_bytes" => "private prompt".bytesize, "argv_bytes" => "cursor".bytesize + "-p".bytesize)
+    expect(diagnostic).to include("stdin_bytes" => "private prompt".bytesize,
+      "argv_bytes" => [ "cursor", "-p" ].sum { |argument| argument.bytesize + 1 })
     expect(diagnostic.fetch("environment_bytes")).to be > 0
     expect(diagnostic.to_json).not_to include("private prompt")
     expect(body).to eq("private prompt")
