@@ -337,6 +337,48 @@ recorded input and deadlines through registered patch guards; their activity
 attempts retain the previous 60/100-second request budgets. These allowances
 do not reset recovery counters or weaken response validation.
 
+### Acceptance-audit attempt configuration
+
+Each project has an `acceptance_audit_max_attempts` setting: a positive integer
+that defaults to five total attempts per issue and closeout-evidence source
+revision. The initial audit is attempt one. A missing project override resolves
+to five for existing and newly created projects. Project settings and the
+existing project-settings tool expose the same value, validation, authorization,
+and effective default. Zero, negative, fractional, and nonnumeric values are
+rejected; clearing an override restores the default.
+
+Automatic sweeps, delayed retries, and operator requests use the same effective
+project limit and count all audit runs admitted for that evidence revision.
+Changing approved intent does not create another allowance for unchanged source
+evidence. The ordinary locked admission boundary rechecks the effective limit;
+status projections report that same limit and retained count.
+
+Increasing the limit makes exhausted transient failures eligible for another
+normal sweep and admission once backoff and all existing guards permit it.
+Decreasing the limit prevents further admissions when the retained count reaches
+or exceeds the new limit. Neither operation erases history, cancels already
+queued or running work, or reserves capacity. Concurrent requests still converge
+on one open continuation request and one queued audit.
+
+Retry-status rendering reads only the newest audit for its displayed terminal
+reason, independently of the configured maximum. Configuration checks select
+only the persisted limit and project identity rather than loading unrelated
+project payloads. A failure's substantive or authentication/configuration cause
+remains the primary retry diagnostic even when its allowance is also exhausted.
+
+The Inbox does not offer an audit-request action when the shared allowance is
+fully allocated. For a terminal stop at that limit, it explains the exhausted
+allowance and links project updaters to the audit limit setting; other viewers
+receive administrator guidance. An allocated queued or running attempt remains
+automated work and does not prompt a limit-change decision while it proceeds.
+
+The limit permits execution attempts, not repeated semantic verdicts. A usable
+assessment remains substantive, and authentication/configuration failures retain
+their recovery requirements. Trust, dependencies, pauses, cost budgets, and
+execution authority remain independent admission guards. Native acceptance-check
+mapping allowances and post-push source-closure recovery allowances are separate
+policies. Extending the audit limit does not renew either of them.
+
 ### Malformed report-only assessment recovery (#5184)
 
 The report-only acceptance-audit path treats a transport-successful response
@@ -354,8 +396,8 @@ diagnostics: provider/model provenance, request and attempt identities,
 category, timestamp, and at most ten rejected field paths with expected and
 actual types. It never stores prompt text, model output, credentials, raw
 values, or arbitrary error payloads. Invalid JSON and invalid assessment are
-explicit transient audit-execution failures: the existing three-attempt,
-30/60-minute shared acceptance-audit policy may create a fresh report-only
+explicit transient audit-execution failures: the project-configured
+acceptance-audit policy, with 30/60-minute capped backoff, may create a fresh report-only
 attempt through ordinary admission. Each attempt records its successor lineage
 and terminal reason. A valid assessment with unmet or unknown criteria remains
 substantive and is never retried to seek a different verdict. This path is
@@ -1073,10 +1115,12 @@ reporting unmet criteria or incomplete input coverage — cancellation,
 authentication/configuration failure, budget exhaustion, rate-limit
 recovery, and any other deterministic failure never loops, and human
 prerequisites remain admission blockers rather than retry cues. Attempts
-are bounded at three per source revision — the evidence generation —
+are bounded by the project maximum, defaulting to five per source revision —
+the evidence generation —
 including operator-requested attempts and attempts made under an earlier
 approved-intent revision, because an issue-body edit changes the approved
-intent without changing the evidence; retries wait 30 and then 60 minutes.
+intent without changing the evidence; retries wait 30 minutes and then use
+a capped 60-minute delay.
 A changed approved intent may permit a further attempt against the same
 source revision without resetting that revision's attempt budget. When
 automatic retries stop, the Inbox detail pane shows the stop reason and
@@ -1084,7 +1128,8 @@ attempt count (`AutoAudit.retry_state`) with the supported operator
 action: repair the named cause and request a fresh audit, or let new
 terminal evidence earn a new bounded audit.
 The existing auto-pick control governs this work;
-there is no separate audit setting. The GitHub-sync repair leaves a gap-free,
+there is no separate audit enablement toggle. The project attempt maximum
+controls only the bounded execution allowance. The GitHub-sync repair leaves a gap-free,
 audit-pending source issue out of manual review while its non-closing PR is
 open. After merge it places the source issue in this lane rather than treating
 its premerge source-closure disposition as final acceptance. Operator-requested
@@ -1486,6 +1531,12 @@ explicitly excluded from the rank with a diagnostic count, so they cannot be
 mistaken for actionable roots.
 
 ## Alternatives considered
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Project-configured audit maximum, default five | Fixed global maximum | Projects can bound recovery spend according to their operating needs. |
+| Preserve evidence-generation attempt history when the limit changes | Reset the counter on settings or intent changes | Counter resets multiply authorized execution without recording its prior spend. |
+| Re-evaluate exhausted transient failures through ordinary admission | Immediately enqueue every exhausted audit after a settings edit | Ordinary admission preserves backoff, capacity, deduplication, and current authority. |
 
 - *Generic picker over project checks*: rejected because a check being enabled
   does not establish that it proves this issue's criterion. The semantic

@@ -78,3 +78,12 @@
   *Code:* `AppleVerificationWorkflowRevisions::SyncFromConfiguration`,
   `AppleVerificationWorkers::VersionRequirement`,
   `AppleVerification::GuestManifest::Build`
+
+- [x] **APPLE-WORKER-014** — When a repository configuration declares
+  `bootstrap: xcodegen` before the guest executor supports generation, parsing
+  SHALL reject it before workflow sync or guest provisioning. A worker profile
+  that advertises the reserved `xcodegen` capability SHALL reference an image
+  with a pinned XcodeGen version.
+  *Tests:* `spec/services/apple_verification/configuration_parser_spec.rb`,
+  `spec/models/apple_verification_workers_spec.rb`.
+  *Code:* `AppleVerification::ConfigurationParser`, `AppleWorkerProfile`.
