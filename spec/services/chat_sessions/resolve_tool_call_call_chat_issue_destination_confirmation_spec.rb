@@ -11,7 +11,17 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
   let(:chat_session) { create(:chat_session, account:, created_by: user, project: current_project) }
   let(:github_client) { instance_double(GithubClient) }
   let(:created_issue) { Struct.new(:number, :html_url).new(42, "https://github.com/viamin/crystalball/issues/42") }
-  let(:final_response) { { content: "Filed.", tool_calls: [], tokens_input: 4, tokens_output: 2, model: "gpt-4o" } }
+  let(:initial_response) do
+    {
+      content: "I will file this for Crystalball.",
+      tool_calls: [
+        { id: "create-crystalball-issue", name: "create_issue", arguments: { "project_id" => destination_project.id, "title" => "Clarify settings" } }
+      ],
+      tokens_input: 40,
+      tokens_output: 15,
+      model: "gpt-4o"
+    }
+  end
   let(:llm_client) do
     Class.new do
       def initialize(responses)
@@ -24,18 +34,7 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
         @index += 1
         response
       end
-    end.new([
-      {
-        content: "I will file this for Crystalball.",
-        tool_calls: [
-          { id: "create-crystalball-issue", name: "create_issue", arguments: { "project_id" => destination_project.id, "title" => "Clarify settings" } }
-        ],
-        tokens_input: 40,
-        tokens_output: 15,
-        model: "gpt-4o"
-      },
-      final_response
-    ])
+    end.new([ initial_response, { content: "Filed.", tool_calls: [], tokens_input: 4, tokens_output: 2, model: "gpt-4o" } ])
   end
 
   before do
@@ -56,6 +55,38 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
     chat_session.update!(project: later_current_project)
     approve(pending)
     expect_confirmed_destination(pending)
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "proposes the current project when the request clearly belongs there" do
+    initial_response[:content] = "I will file this for Paid."
+    initial_response[:tool_calls].first[:arguments]["project_id"] = current_project.id
+
+    expect(ChatSessions::AgentLoop.new(chat_session:, llm_client:).run).to be_nil
+
+    expect(chat_session.messages.find_by!(tool_status: "pending")).to have_attributes(
+      tool_arguments: hash_including("project_id" => current_project.id),
+      metadata: hash_including("destination_project_id" => current_project.id, "destination_repository" => "paid/paid")
+    )
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "asks for the destination without persisting a create_issue call when ownership is unclear" do
+    initial_response.replace(
+      content: "Should I file this in paid/paid or viamin/crystalball?",
+      tool_calls: [],
+      tokens_input: 35,
+      tokens_output: 12,
+      model: "gpt-4o"
+    )
+
+    ChatSessions::AgentLoop.new(chat_session:, llm_client:).run
+
+    expect(chat_session.messages.where(tool_name: "create_issue")).to be_empty
+    expect(chat_session.messages.last).to have_attributes(
+      role: "assistant",
+      content: "Should I file this in paid/paid or viamin/crystalball?"
+    )
   end
 
   private
