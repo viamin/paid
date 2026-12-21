@@ -33,6 +33,9 @@ chain per project commit and skip when a continuation is already pending;
 continuation jobs can enqueue despite that limit and share an execution key with
 legacy full collection. A queued batch stops when its branch has advanced to a
 newer commit, allowing the current commit's chain to use the knowledge worker.
+Collector registration is published as one complete replacement during Rails
+reload preparation, so a concurrently running targeted batch cannot observe a
+partially rebuilt registry.
 The import-time enqueue job and collector execution retry transient worktree
 and PostgreSQL connection failures with bounded backoff; they report the
 failure only when that retry policy is exhausted. Terminal failure marking at
