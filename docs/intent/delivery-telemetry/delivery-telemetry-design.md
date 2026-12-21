@@ -76,7 +76,7 @@ manual runs remain visible. Intervals with missing endpoints stay unknown.
 
 From the devcontainer, run `PROJECT_ID=19 bin/rails delivery_telemetry:pull_requests`
 for a JSON report. `DAYS` changes the merged lookback. Open PRs remain
-eligible regardless of age and appear first. Results include a truncation flag
-when more than 100 PRs qualify. Observed intervals measure the time between scanner receipts, so
+eligible regardless of age and appear first. Run and observation history is
+limited to the same lookback. Results flag when more than 100 PRs qualify. Observed intervals measure the time between scanner receipts, so
 their boundaries describe Paid's observations. A missing scan receipt cannot
 establish when a provider transition occurred.

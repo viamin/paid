@@ -2323,6 +2323,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           paid_state: "completed")
       end
 
+      let(:failed_workflow) do
+        { id: 12345, head_sha: "abc123", run_attempt: 1, name: "CI", status: "completed", conclusion: "failure" }
+      end
+
       before do
         pr_issue
         allow(github_client).to receive_messages(check_run_log: "", rerun_workflow_run: true, rerun_workflow_run_failed_jobs: true)
@@ -2330,8 +2334,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "retries transient CI failures instead of triggering agent run" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2346,14 +2351,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       # @spec AUTO-MERGE-014
       it "retries transient job failures when the workflow rollup also reports failure" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
-          ],
-          workflow_runs: [
-            { id: 12345, name: "CI", status: "completed", conclusion: "failure",
-              html_url: "https://github.com/owner/repo/actions/runs/12345" }
           ]
         )
 
@@ -2368,11 +2370,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "regenerates sibling receipts through one complete workflow retry" do
         allow(github_client).to receive(:rerun_workflow_run).and_return(true)
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec shard 0", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec shard 0", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" },
-            { id: 2, name: "rspec shard 1", conclusion: "failure",
+            { id: 2, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec shard 1", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67891" }
           ]
@@ -2388,7 +2391,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       # @spec AUTO-MERGE-020
       it "waits for the requested attempt and acts on its terminal failure" do
-        stale_red = { name: "old check", conclusion: "failure", workflow_run_id: 12345 }
+        stale_red = { name: "old check", conclusion: "failure", app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123" }
         pr_issue.update!(ci_retry_requested_at: 2.minutes.ago,
           ci_retry_receipt: { head_sha: "abc123", runs: { "12345" => 2 } })
         running = { id: 12345, head_sha: "abc123", run_attempt: 2, name: "CI", status: "in_progress" }
@@ -2419,8 +2422,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "calls rerun_workflow_run with the correct run_id" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2436,8 +2440,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:ci_retry_requested_at, 10.minutes.ago)
 
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2453,8 +2458,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:ci_retry_requested_at, 45.minutes.ago)
 
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2467,8 +2473,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not retry non-transient CI failures" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "SyntaxError: unexpected end of input",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2483,8 +2490,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "falls through to normal trigger when rerun fails" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2499,10 +2507,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result).first[:triggers].first[:type]).to eq("ci_failure")
       end
 
-      it "falls through when check has no details_url for run_id extraction" do
+      it "falls through when the failed check has no provider workflow identity" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: nil }
           ]

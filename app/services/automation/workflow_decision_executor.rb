@@ -10,7 +10,11 @@ module Automation
     def self.admitted_followup?(result)
       return false unless result
 
-      result[:queued] || (result[:duplicate] && result[:cross_goal] == false && result[:agent_run_id].present?)
+      return true if result[:queued]
+      return result[:same_admission] if result.key?(:same_admission)
+
+      # Previously recorded activity results lack the admission marker.
+      result[:duplicate] && result[:cross_goal] == false && result[:agent_run_id].present?
     end
 
     def initialize(workflow:, project_id:, require_followup_admission:)

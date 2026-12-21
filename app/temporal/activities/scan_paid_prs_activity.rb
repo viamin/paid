@@ -114,6 +114,17 @@ module Activities
 
     # @spec TEMPORAL-ORCHESTRATION-025
     def execute(input)
+      # Temporal shares a registered activity instance between concurrent tasks.
+      if Temporalio::Activity::Context.current_or_nil
+        return dup.execute_scan(input)
+      end
+
+      execute_scan(input)
+    end
+
+    protected
+
+    def execute_scan(input)
       @pr_progress_states = {}
       @failure_streak_recovery_states = {}
       @failure_streak_feedback_states = {}
@@ -2973,7 +2984,7 @@ module Activities
 
     # Cooldown period after requesting a CI retry. Prevents triggering another
     # retry or agent run while the rerun is still in progress.
-    CI_RETRY_COOLDOWN = 30.minutes
+    CI_RETRY_COOLDOWN = Ci::RetryReceipt::OBSERVATION_WINDOW
     CI_FAILURE_CONCLUSIONS = %w[failure cancelled timed_out stale].freeze
 
     # @spec AUTO-MERGE-014
@@ -2991,15 +3002,15 @@ module Activities
     # @spec AUTO-MERGE-014
     def ci_failure_triggers_with_retry(checks, client:, project:, issue:)
       head_sha = live_pr_states.dig(issue.id, :head_sha)
-      receipt = Ci::RetryReceipt.new(receipt: issue.ci_retry_receipt, head_sha:,
-        observing: ci_retry_cooling_down?(issue), checks:)
+      observing = ci_retry_cooling_down?(issue)
+      receipt = Ci::RetryReceipt.new(receipt: issue.ci_retry_receipt, head_sha:, observing:, checks:)
       failed_checks = receipt.actionable(failed_checks_from(checks))
       return [] if failed_checks.empty?
 
-      job_failures = failed_checks.reject { |check| check[:workflow_run] }
-      if !(issue.ci_retry_receipt.blank? && ci_retry_cooling_down?(issue)) &&
-          transient_failures?(job_failures, client, project)
-        failed_checks = attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:)
+      rerunnable = failed_checks.select { |check| receipt.rerunnable?(check) }
+      legacy_cooldown = issue.ci_retry_receipt.blank? && observing
+      if !legacy_cooldown && transient_failures?(rerunnable, client, project)
+        failed_checks = attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:, rerunnable:)
       end
 
       ci_failure_triggers(failed_checks)
@@ -3015,7 +3026,7 @@ module Activities
       return [] if checks.nil?
 
       completed = checks.select { |c| c[:conclusion].present? }
-      completed.select { |c| CI_FAILURE_CONCLUSIONS.include?(c[:conclusion]) }
+      completed.select { |c| CI_FAILURE_CONCLUSIONS.include?(c[:conclusion]) && !Ci::RetryReceipt.incomplete_inventory?(c) }
     end
 
     def transient_failures?(failed_checks, client, project)
@@ -3027,13 +3038,10 @@ module Activities
     end
 
     # @spec AUTO-MERGE-018
-    def attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:)
-      run_ids = failed_checks.reject { |check| check[:workflow_run] }
-        .filter_map { |check| Ci::RetryReceipt.run_id(check) }.uniq
+    def attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:, rerunnable:)
+      run_ids = rerunnable.map { |check| Ci::RetryReceipt.run_id(check) }.uniq
       requested = {}
       run_ids.each do |run_id|
-        next if receipt.tracked?(run_id)
-
         client.rerun_workflow_run(project.full_name, run_id)
         requested[run_id] = receipt.next_attempt(run_id)
         existing = issue.ci_retry_receipt || {}
@@ -3047,6 +3055,7 @@ module Activities
             head_sha:,
             runs: existing.fetch("runs", {}).merge(requested),
             prior_checks: existing.fetch("prior_checks", {}).merge(run_id => prior_checks),
+            requested_at_by_run: existing.fetch("requested_at_by_run", {}).merge(run_id => requested_at.iso8601),
             requested_at: requested_at.iso8601
           })
       rescue GithubClient::AuthenticationError, GithubClient::RateLimitError

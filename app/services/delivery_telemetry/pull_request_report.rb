@@ -21,6 +21,8 @@ module DeliveryTelemetry
     def call
       candidates = project.issues.where(is_pull_request: true)
         .where("github_state = 'open' OR (pr_review_phase = 'merged' AND closed_at >= ?)", since)
+        .select(:id, :github_number, :github_state, :github_created_at, :closed_at, :pr_review_phase,
+          :pr_ready_cycle_started_at, :pr_ready_cycle_head_sha)
         .order(Arel.sql("(github_state = 'open') DESC"), github_updated_at: :desc, id: :desc)
         .limit(limit + 1).to_a
       issues = candidates.first(limit)
@@ -44,12 +46,12 @@ module DeliveryTelemetry
 
     def observations(numbers)
       keys = numbers.map { |number| RecordPullRequestObservation.subject_key(project.id, number) }
-      InboxHistoryEvent.where(account: project.account, project:, subject_key: keys, occurred_at: ..as_of)
+      InboxHistoryEvent.where(account: project.account, project:, subject_key: keys, occurred_at: since..as_of)
         .order(:occurred_at, :id).group_by(&:subject_key)
     end
 
     def runs_by_number(numbers)
-      scope = project.agent_runs.where(synthetic: false, goal: %w[create_pr review], created_at: ..as_of)
+      scope = project.agent_runs.where(synthetic: false, goal: %w[create_pr review], created_at: since..as_of)
       scope.where(source_pull_request_number: numbers)
         .or(scope.where(source_pull_request_number: nil, pull_request_number: numbers))
         .select(*RUN_COLUMNS, Arel.sql("external_metadata ->> 'admitted_pr_head' AS admitted_pr_head"),

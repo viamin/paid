@@ -63,8 +63,9 @@ technical hold requires enforcing its internal replacement before label removal.
 
 ### Follow-up admission accounting
 
-Ready-phase follow-up accounting requires an admitted coding run or a durable
-same-goal duplicate. An admission refusal or cross-goal collision preserves the
+Ready-phase follow-up accounting requires an admitted coding run or an activity
+retry that can identify its own prior admission, including a run that already
+finished. An admission refusal or cross-goal collision preserves the
 follow-up allowance and actionable labels. Recording an admitted run remains
 idempotent across workflow replay.
 
@@ -451,8 +452,9 @@ candidate, plan and attempt identities.
 
 ## Rerun observation and repeated repair
 
-A successful Actions rerun request records its PR head, workflow run IDs and
-expected attempts. Prior red jobs from those runs are suppressed while the
+Paid requests a rerun only for a GitHub Actions check whose failed workflow
+and attempt are in provider inventory for the current head. It records each
+requested attempt and its own observation deadline. Prior red jobs from those runs are suppressed while the
 attempt is unconfirmed within the observation window or explicitly pending.
 A new red attempt can trigger repair. A successful attempt supersedes red jobs
 for repair routing. Other failures and new heads remain independent.

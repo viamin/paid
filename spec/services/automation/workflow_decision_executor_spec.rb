@@ -77,6 +77,13 @@ RSpec.describe Automation::WorkflowDecisionExecutor do
       end
     end
 
+    it "preserves follow-up accounting when a different request owns the in-flight run" do
+      result = { queued: false, duplicate: true, cross_goal: false, agent_run_id: 11, same_admission: false }
+
+      expect(described_class.admitted_followup?(result)).to be false
+      expect(described_class.admitted_followup?(result.merge(same_admission: true))).to be true
+    end
+
     it "records a PR follow-up when create_pr queueing returns a queued result" do
       allow(workflow).to receive(:execute_automation_decision)
         .with(project_id: 1, decision: hash_including(type: "queue_create_pr_run"))
