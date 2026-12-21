@@ -76,6 +76,24 @@ RSpec.describe AppleVerification::ConfigurationParser do
     expect(configuration.required_checks).to be_empty
   end
 
+  it "rejects xcodegen until guest execution is supported" do # @spec APPLE-VERIFY-006, APPLE-WORKER-014
+    yaml = <<~YAML
+      version: 1
+      profiles:
+        mac-app:
+          platform: macos
+          xcode:
+            project: ColorMatching.xcodeproj
+            scheme: ColorMatching
+          bootstrap: xcodegen
+          tests:
+            required: true
+    YAML
+
+    expect { described_class.call(content: yaml) }
+      .to raise_error(described_class::UnsupportedBootstrapSystemError, /unsupported bootstrap system xcodegen/)
+  end
+
   it "executes a mixed repository's multiple iOS and macOS profiles" do # @spec APPLE-WORKER-011
     yaml = <<~YAML
       version: 1
