@@ -244,7 +244,7 @@ module Workflows
     end
 
     def scan_paid_pr_page(project_id, **cursor)
-      activity_options = poll_activity_options(timeout: 300)
+      activity_options = poll_activity_options(timeout: 330)
       scan_result = begin
         run_activity(Activities::ScanPaidPrsActivity,
           { project_id: project_id, **cursor }, **activity_options)

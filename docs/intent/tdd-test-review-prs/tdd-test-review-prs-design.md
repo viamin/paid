@@ -45,8 +45,11 @@ and the run-scoped file boundary checks in
   verdict.
 - Non-strict verdict routing: trusted feedback from an earlier or mixed-purpose
   review is classified through agent_harness before Paid chooses the next
-  phase. Classification has a five-minute total request budget, including
-  runner setup and fallback attempts. Missing-implementation-only feedback
+  phase. Classification has a five-minute (300-second Numeric) total request
+  budget, including runner setup and fallback attempts. Its enclosing PR-scan
+  activity allows 330 seconds so the classification result or technical stop
+  can be persisted after the request completes. Missing-implementation-only
+  feedback
   cannot verify the proposed test contract, so Paid retains the red-phase gate
   and retries the purpose-bound review within its existing budget.
   Capability-only feedback follows the same
