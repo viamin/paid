@@ -798,7 +798,7 @@ class GithubClient
           workflow_run_id: actions_run_id_from_url(repo, cr.details_url),
           job_id: actions_job_id_from_url(cr.details_url),
           output_text: check_run_output_text(cr)
-        }
+        }.merge(cr.to_h.slice(:started_at, :completed_at).compact)
       end
     end
   end
@@ -934,7 +934,7 @@ class GithubClient
           head_sha: wr.head_sha,
           superseded_run_ids: superseded || [],
           html_url: wr.html_url
-        }
+        }.merge(wr.to_h.slice(:run_attempt).compact)
       end
 
       # When the response is truncated, older workflow runs may have been

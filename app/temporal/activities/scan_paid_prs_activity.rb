@@ -120,6 +120,7 @@ module Activities
       @live_pr_states = {}
       @review_environment_recoveries = {}
       @check_run_results = {}
+      @observed_reviews = {}
       @label_applied_at_cache = {}
       # Per-scan caches must be reset each execute: bin/temporal_worker builds
       # activity instances once at boot and the temporalio SDK invokes execute
@@ -200,7 +201,10 @@ module Activities
           result = scan_pr(project, client, issue)
           apply_head_resolution_to_progress_state!(project, issue, result)
           lifecycle_signals = build_lifecycle_signals(project, issue)
-          next if result == :skipped
+          if result == :skipped
+            record_delivery_observation(issue, outcome: "incomplete")
+            next
+          end
           scanned_count += 1
           scanned_issues << issue unless review_environment_waiting?(result)
           pending_review_states << pending_review_state(issue, result)
@@ -303,7 +307,10 @@ module Activities
           :failure_streak_limit_reached, :pr_auto_continue_token_limit_reached, :active_run_exists).any?
         recovery = ConflictRepairs::AutomaticScopeRecovery.call(project: issue.project, issue:,
           head_sha: observed[:head_sha], base_sha: observed[:base_sha])
-        return if recovery
+        if recovery
+          record_delivery_observation(issue, outcome: "scope_reassessment")
+          return
+        end
       end
 
       scan_outcome = Automation::StrategyCoordinator.new(project: issue.project)
@@ -314,10 +321,58 @@ module Activities
           strategy_types: %i[auto_continue]
         )
 
-      prs_to_trigger << scan_outcome.legacy_trigger if scan_outcome.legacy_trigger
-      return if scan_outcome.noop?
+      payload = scan_outcome.to_h
+      decisions = payload.fetch(:decisions)
+      park = repeated_repair_park(issue, observed, decisions)
+      if park
+        decisions = decisions.reject { |decision| decision[:type].in?(%w[queue_create_pr_run record_pr_followup]) }
+        payload = payload.merge(decisions:)
+      elsif scan_outcome.legacy_trigger
+        prs_to_trigger << scan_outcome.legacy_trigger
+      end
 
-      automation_results << scan_outcome.to_h
+      record_delivery_observation(issue, outcome: park ? "repair_parked" : "evaluated",
+        decisions: decisions.pluck(:type), triggers: result.is_a?(Hash) ? Array(result[:triggers]).pluck(:type) : [], park:)
+      automation_results << payload unless decisions.all? { |decision| decision[:type] == "noop" }
+    end
+
+    def repeated_repair_park(issue, observed, decisions)
+      coding_decision = decisions.find { |decision| decision[:type] == "queue_create_pr_run" }
+      return unless observed && coding_decision
+
+      PullRequests::RepeatedRepairFailure.call(issue:, head_sha: observed[:head_sha],
+        focus: coding_decision[:focus] || "general")
+    end
+
+    def record_delivery_observation(issue, outcome:, decisions: [], triggers: [], park: nil)
+      observed = live_pr_states[issue.id]
+      return unless observed
+
+      head_sha = observed[:head_sha]
+      checks = @check_run_results[[ issue.project_id, issue.github_number, head_sha, observed[:draft] ]]
+      reviews = @observed_reviews[issue.id]
+      snapshot = auto_merge_snapshots[issue.id]
+      retry_receipt = issue.ci_retry_receipt
+      details = {
+        phase: issue.pr_review_phase,
+        decisions: decisions.sort,
+        triggers: triggers.compact.uniq.sort,
+        blockers: Array(snapshot&.fetch("failed", nil)).filter_map { |blocker| blocker["reason_code"] }.sort,
+        checks_status: checks.nil? ? "unobserved" : delivery_checks_status(checks),
+        ci_rerun: retry_receipt&.fetch("head_sha", nil) == head_sha ? retry_receipt.slice("runs", "requested_at") : nil,
+        ci_started_at: Array(checks).filter_map { |check| check[:started_at]&.to_s }.min,
+        ci_completed_at: checks.present? && !checks_pending?(checks) ? checks.filter_map { |check| check[:completed_at]&.to_s }.max : nil,
+        review_at: Array(reviews).select { |review| review[:commit_id] == head_sha }
+          .filter_map { |review| review[:submitted_at]&.to_s }.max,
+        repair_park: park
+      }.compact
+      DeliveryTelemetry::RecordPullRequestObservation.call(issue:, head_sha:, outcome:, details:)
+    end
+
+    def delivery_checks_status(checks)
+      return "pending" if checks_pending?(checks)
+
+      all_checks_green?(checks) ? "green" : "blocked"
     end
 
     def build_lifecycle_signals(project, issue)
@@ -2935,21 +2990,25 @@ module Activities
     # ci_failure trigger so no agent run is started.
     # @spec AUTO-MERGE-014
     def ci_failure_triggers_with_retry(checks, client:, project:, issue:)
-      failed_checks = failed_checks_from(checks)
+      head_sha = live_pr_states.dig(issue.id, :head_sha)
+      receipt = Ci::RetryReceipt.new(receipt: issue.ci_retry_receipt, head_sha:,
+        observing: ci_retry_cooling_down?(issue), checks:)
+      failed_checks = receipt.actionable(failed_checks_from(checks))
       return [] if failed_checks.empty?
 
-      triggers = [ { type: "ci_failure", details: failed_checks.map { |c| c[:name] } } ]
-
-      return triggers if ci_retry_cooling_down?(issue)
       job_failures = failed_checks.reject { |check| check[:workflow_run] }
-      return triggers unless transient_failures?(job_failures, client, project)
+      if !(issue.ci_retry_receipt.blank? && ci_retry_cooling_down?(issue)) &&
+          transient_failures?(job_failures, client, project)
+        failed_checks = attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:)
+      end
 
-      attempt_ci_rerun(job_failures, client, project, issue) ? [] : triggers
+      ci_failure_triggers(failed_checks)
     end
 
     def ci_retry_cooling_down?(issue)
-      issue.ci_retry_requested_at.present? &&
-        issue.ci_retry_requested_at > CI_RETRY_COOLDOWN.ago
+      requested_at = issue.ci_retry_receipt&.fetch("requested_at", nil)
+      requested_at = requested_at ? Time.iso8601(requested_at) : issue.ci_retry_requested_at
+      requested_at.present? && requested_at > CI_RETRY_COOLDOWN.ago
     end
 
     def failed_checks_from(checks)
@@ -2968,14 +3027,30 @@ module Activities
     end
 
     # @spec AUTO-MERGE-018
-    def attempt_ci_rerun(failed_checks, client, project, issue)
-      run_ids = failed_checks.filter_map { |c| Ci::FailureContext.actions_run_id_from_url(c[:details_url]) }.uniq
-      return false if run_ids.empty?
-
-      rerun_succeeded = false
+    def attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:)
+      run_ids = failed_checks.reject { |check| check[:workflow_run] }
+        .filter_map { |check| Ci::RetryReceipt.run_id(check) }.uniq
+      requested = {}
       run_ids.each do |run_id|
+        next if receipt.tracked?(run_id)
+
         client.rerun_workflow_run(project.full_name, run_id)
-        rerun_succeeded = true
+        requested[run_id] = receipt.next_attempt(run_id)
+        existing = issue.ci_retry_receipt || {}
+        existing = {} unless existing&.fetch("head_sha", nil) == head_sha
+        prior_checks = failed_checks.reject { |check| check[:workflow_run] }.filter_map do |check|
+          Ci::RetryReceipt.check_identity(check) if Ci::RetryReceipt.run_id(check) == run_id
+        end
+        requested_at = Time.current
+        issue.update_columns(ci_retry_requested_at: requested_at,
+          ci_retry_receipt: {
+            head_sha:,
+            runs: existing.fetch("runs", {}).merge(requested),
+            prior_checks: existing.fetch("prior_checks", {}).merge(run_id => prior_checks),
+            requested_at: requested_at.iso8601
+          })
+      rescue GithubClient::AuthenticationError, GithubClient::RateLimitError
+        raise
       rescue GithubClient::Error => e
         logger.warn(
           message: "pr_scanner.ci_rerun_failed",
@@ -2986,17 +3061,7 @@ module Activities
         )
       end
 
-      if rerun_succeeded
-        issue.update_columns(ci_retry_requested_at: Time.current)
-        logger.info(
-          message: "pr_scanner.transient_ci_retry_requested",
-          project_id: project.id,
-          issue_id: issue.id,
-          run_ids: run_ids
-        )
-      end
-
-      rerun_succeeded
+      failed_checks.reject { |check| requested.key?(Ci::RetryReceipt.run_id(check)) }
     end
 
     def all_checks_green?(checks)
@@ -3804,7 +3869,7 @@ module Activities
     end
 
     def fetch_reviews(client, project, issue)
-      pull_request_collector(project, client:).fetch_reviews(issue:)
+      @observed_reviews[issue.id] = pull_request_collector(project, client:).fetch_reviews(issue:)
     end
 
     def changes_requested_from_reviews(project, reviews, last_run)

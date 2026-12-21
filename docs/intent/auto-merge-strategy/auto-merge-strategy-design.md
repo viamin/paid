@@ -448,3 +448,18 @@ Run-ID deduplication, transient classification, cooldowns, authorization and
 existing budgets remain in force. A retry does not grant approval or make checks
 green. The evidence verifier continues to require matching run, head, base,
 candidate, plan and attempt identities.
+
+## Rerun observation and repeated repair
+
+A successful Actions rerun request records its PR head, workflow run IDs and
+expected attempts. Prior red jobs from those runs are suppressed while the
+attempt is unconfirmed within the observation window or explicitly pending.
+A new red attempt can trigger repair. A successful attempt supersedes red jobs
+for repair routing. Other failures and new heads remain independent.
+
+Automatic coding follow-up pauses after two consecutive matching validation
+or infrastructure failures for the same PR head and focus. The park names the
+failure and release condition. A new revision, a successful manual attempt,
+or an explicit operational reset reopens the work. The scanner still evaluates
+merge, review and independently focused work. The park does not reset or
+invalidate existing artifact-only recovery.

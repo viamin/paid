@@ -2386,6 +2386,37 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(pr_issue.reload.ci_retry_requested_at).to be_present
       end
 
+      # @spec AUTO-MERGE-020
+      it "waits for the requested attempt and acts on its terminal failure" do
+        stale_red = { name: "old check", conclusion: "failure", workflow_run_id: 12345 }
+        pr_issue.update!(ci_retry_requested_at: 2.minutes.ago,
+          ci_retry_receipt: { head_sha: "abc123", runs: { "12345" => 2 } })
+        running = { id: 12345, head_sha: "abc123", run_attempt: 2, name: "CI", status: "in_progress" }
+        stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running ])
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+
+        pr_issue.update_column(:last_pr_scan_at, nil)
+        stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running.merge(status: "completed", conclusion: "failure") ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).sole[:triggers]).to include(type: "ci_failure", details: [ "Workflow: CI" ])
+        expect(github_client).not_to have_received(:rerun_workflow_run)
+      end
+
+      # @spec AUTO-MERGE-021
+      it "parks repeated automatic failures of the same focused repair" do
+        2.times do
+          create(:agent_run, project:, issue: pr_issue, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+            trigger_type: "automatic", status: "failed", expected_remote_head_sha: "abc123", completed_at: 1.minute.ago,
+            error_message: "Post-run dependency lockfile validation failed: Unable to inspect dependency lockfiles")
+        end
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+        observation = InboxHistoryEvent.find_by!(project:, result: "repair_parked")
+        expect(observation.metadata.dig("repair_park", "reason")).to eq("lockfile_inspection")
+      end
+
       it "calls rerun_workflow_run with the correct run_id" do
         stub_github_for_pr(
           checks: [

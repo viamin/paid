@@ -134,6 +134,11 @@ module Activities
           elsif enhancement_round_limit_reached?(project, issue, goal, trigger_type)
             [ nil, false, true, false, nil ]
           else
+            if automatic_authorization && goal == "create_pr" && issue&.is_pull_request? &&
+                issue.github_number == source_pull_request_number
+              parked = PullRequests::RepeatedRepairFailure.call(issue:, head_sha: issue.last_scanned_head_sha, focus:)
+              return { queued: false, skipped: true, reason: "repeated_repair_failure" } if parked
+            end
             run = AgentRun.new(
               project: project,
               issue: issue,
@@ -157,7 +162,7 @@ module Activities
                 source_pull_request_number: source_pull_request_number,
                 tdd_approval: focus_evidence["tdd_approval"],
                 ci_validation_context: ci_validation_context
-              ),
+              ).merge(pr_admission_head(issue, source_pull_request_number)),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
               expected_draft_review_count: expected_draft_review_count,
@@ -283,6 +288,12 @@ module Activities
     end
 
     # @spec AUTO-MERGE-012
+    def pr_admission_head(issue, number)
+      return {} unless issue&.is_pull_request? && issue.github_number == number && issue.last_scanned_head_sha.present?
+
+      { PullRequests::RepeatedRepairFailure::HEAD_KEY => issue.last_scanned_head_sha }
+    end
+
     def technical_followup_head(issue)
       PullRequests::TechnicalMergeBlockers.followup_head(issue)
     rescue Automation::Providers::RepositoryProvider::ProviderError, GithubClient::AuthenticationError => error

@@ -29,6 +29,7 @@ module Activities
           agent_run.fail!(error: error)
           agent_run.log!("system", "Agent run failed: #{error}")
         end
+        record_pr_repair_failure(agent_run)
       end
       # @spec FOCUSED-RUN-006
       record_draft_review_round_if_needed(agent_run)
@@ -180,6 +181,16 @@ module Activities
     end
 
     # @spec ISSUE-ENHANCEMENT-021
+    def record_pr_repair_failure(run)
+      return unless run.existing_pr? && run.create_pr_goal? && run.status == "failed"
+
+      key = PullRequests::RepeatedRepairFailure::FAILURE_KEY
+      return if run.external_metadata.key?(key)
+
+      code = PullRequests::RepeatedRepairFailure.failure_code(run)
+      run.update!(external_metadata: run.external_metadata.merge(key => code)) if code
+    end
+
     def record_technical_enhancement_stop!(agent_run)
       classification = IssueEnhancements::TechnicalStopRecovery.classification(agent_run.error_message)
       return unless classification && agent_run.automatic? && agent_run.enhance_issue_goal? && agent_run.issue
