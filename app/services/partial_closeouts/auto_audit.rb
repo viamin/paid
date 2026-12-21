@@ -19,10 +19,19 @@ module PartialCloseouts
     # Read persisted settings at admission rather than an earlier association cache.
     # @spec PARTIAL-CLOSEOUT-CONFIG-003 PARTIAL-CLOSEOUT-CONFIG-004
     def self.maximum_attempts(issue)
-      Project.uncached do
-        Project.select(:id, :acceptance_audit_max_attempts).find(issue.project_id).effective_acceptance_audit_max_attempts
-      end
+      persisted_project(issue)&.effective_acceptance_audit_max_attempts ||
+        Project::DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS
     end
+
+    # A run without an issue or project has no configured allowance, so the
+    # project default applies.
+    def self.persisted_project(issue)
+      project_id = issue&.project_id
+      return if project_id.blank?
+
+      Project.uncached { Project.select(:id, :acceptance_audit_max_attempts).find_by(id: project_id) }
+    end
+    private_class_method :persisted_project
 
     def self.call(...) = new(...).call
 

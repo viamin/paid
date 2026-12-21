@@ -58,7 +58,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
     expect(second).to be_scheduled
     expect(second.agent_run.goal).to eq("analyze_issue")
     expect(described_class.attempt_count(issue, first.agent_run.continuation_request.evidence.fetch("source_revision"))).to eq(2)
-    expect(described_class.maximum_attempts(issue)).to eq(Project::DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS)
+    expect(described_class.maximum_attempts(issue)).to eq(project.acceptance_audit_max_attempts)
   end
 
   # @spec PARTIAL-CLOSEOUT-066
