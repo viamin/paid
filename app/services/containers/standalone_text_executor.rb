@@ -31,7 +31,7 @@ module Containers
     DIAGNOSTIC_FIELDS = %i[
       process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes
       memory_baseline_bytes memory_observed_peak_anon_bytes memory_observed_peak_file_bytes
-      memory_observed_peak_shmem_bytes command_bytes preparation_bytes stdin_bytes diagnostic_status
+      memory_observed_peak_shmem_bytes command_bytes argv_bytes environment_bytes preparation_bytes stdin_bytes diagnostic_status
     ].freeze
     READ_DIAGNOSTIC = "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read(4097))".freeze
     OUTPUT_LIMIT_EXIT_CODE = 86
@@ -158,6 +158,8 @@ module Containers
               "memory_observed_peak_file_bytes": component_peaks["file"],
               "memory_observed_peak_shmem_bytes": component_peaks["shmem"],
               "command_bytes": header.get("command_bytes"),
+              "argv_bytes": header.get("argv_bytes"),
+              "environment_bytes": header.get("environment_bytes"),
               "preparation_bytes": header.get("preparation_bytes"),
               "stdin_bytes": header.get("stdin_bytes"),
           }
@@ -204,7 +206,7 @@ module Containers
         raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
 
         run(materialized_command, timeout: timeout, env: execution_env,
-          input: input_payload(command, preparation, stdin_data), output_observer: output_observer)
+          input: input_payload(command, preparation, stdin_data, execution_env), output_observer: output_observer)
       end
     rescue DeadlineExceeded
       close
@@ -257,12 +259,14 @@ module Containers
 
     # Command, preparation, and stdin travel as one bounded stream.
     # Docker exec requires an upgraded connection to attach stdin reliably.
-    def input_payload(command, preparation, stdin_data)
+    def input_payload(command, preparation, stdin_data, environment)
       input = stdin_data.to_s
       command = Array(command).map(&:to_s)
       preparation = preparation_file_writes(preparation)
+      argv_bytes = command.sum(&:bytesize)
       header = { "command" => command, "preparation" => preparation, "stdin_bytes" => input.bytesize,
-                 "command_bytes" => command.sum(&:bytesize),
+                 "command_bytes" => argv_bytes, "argv_bytes" => argv_bytes,
+                 "environment_bytes" => environment.sum { |key, value| key.to_s.bytesize + value.to_s.bytesize },
                  "preparation_bytes" => preparation.sum { |write| write.fetch("content").to_s.bytesize },
                  "diagnostic_path" => @diagnostic_path }.to_json
       payload = header.dup.force_encoding(Encoding::BINARY)
