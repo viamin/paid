@@ -1053,7 +1053,7 @@ module Activities
       end
       return unless consumed
 
-      if !draft_review_limit_reached?(project, issue) && (conflicts = check_merge_conflicts(project, issue, pr_data)).any?
+      if (conflicts = check_merge_conflicts(project, issue, pr_data)).any?
         return draft_trigger_payload(issue, conflicts)
       end
 
@@ -1072,9 +1072,9 @@ module Activities
     end
 
     def tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews:)
-      threads = fetch_unresolved_threads(client, project, issue) unless project.max_draft_review_rounds.zero?
+      threads = fetch_unresolved_threads(client, project, issue)
       human_feedback = human_review_thread_triggers(project, threads)
-      return human_feedback if human_feedback.any? || draft_review_limit_reached?(project, issue)
+      return human_feedback if human_feedback.any?
 
       checks = fetch_check_runs(client, project, pr_data) if pr_data
       ci_failure_triggers_with_retry(checks, client:, project:, issue:) +

@@ -14363,12 +14363,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     [ [ true, "ci_failure" ], [ false, "merge_conflicts" ] ].each do |mergeable, trigger|
-      it "preserves #{trigger} while a consumed approval waits for a test-contract review" do # @spec TDD-PR-010
+      it "preserves #{trigger} at the draft-round cap while a consumed approval waits for a test-contract review" do # @spec TDD-PR-010
         project.update!(tdd_mode: "strict", max_draft_review_rounds: 5, auto_fix_merge_conflicts: true)
         project.effective_owner.add_role(:owner, project.account)
         source_issue = create(:issue, project: project)
         pull_request.update!(parent_issue: source_issue,
-          labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+          labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ], draft_review_count: 5)
         stub_started_tdd_implementation_after_approval
         stub_github_for_pr(draft: true, mergeable:, reviews: [], head_sha: "b" * 40,
           checks: [ { name: "rspec", conclusion: "failure" } ])
@@ -14381,6 +14381,28 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: trigger))
         expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).not_to be_empty
       end
+    end
+
+    it "preserves trusted unresolved feedback when a consumed approval waits for review with no draft-round cap" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "strict", max_draft_review_rounds: 0)
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_github_for_pr(draft: true, reviews: [], head_sha: "b" * 40,
+        checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [ {
+          id: "human-test-feedback",
+          is_resolved: false,
+          comments: [ { body: "Please cover the authorization failure.", path: "spec/foo_spec.rb", line: 5, author: "viamin" } ]
+        } ])
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "review_threads"))
     end
 
     it "resolves a capability stop recorded before the clean current-head review" do # @spec TDD-PR-010
