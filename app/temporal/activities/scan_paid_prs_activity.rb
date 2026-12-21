@@ -356,8 +356,8 @@ module Activities
     end
 
     def record_delivery_observation(issue, outcome:, decisions: [], triggers: [], park: nil)
-      observed = live_pr_states[issue.id]
-      return unless observed
+      observed = live_pr_states[issue.id] || { head_sha: issue.last_scanned_head_sha }
+      return if observed[:head_sha].blank?
 
       head_sha = observed[:head_sha]
       checks = check_run_results[[ issue.project_id, issue.github_number, head_sha, observed[:draft] ]]
@@ -3049,14 +3049,16 @@ module Activities
           Ci::RetryReceipt.check_identity(check) if Ci::RetryReceipt.run_id(check) == run_id
         end
         requested_at = Time.current
+        receipt_state = {
+          head_sha:,
+          runs: existing.fetch("runs", {}).merge(requested),
+          prior_checks: existing.fetch("prior_checks", {}).merge(run_id => prior_checks),
+          requested_at_by_run: existing.fetch("requested_at_by_run", {}).merge(run_id => requested_at.iso8601),
+          requested_at: requested_at.iso8601
+        }
+        issue.ci_retry_receipt = receipt_state
         issue.update_columns(ci_retry_requested_at: requested_at,
-          ci_retry_receipt: {
-            head_sha:,
-            runs: existing.fetch("runs", {}).merge(requested),
-            prior_checks: existing.fetch("prior_checks", {}).merge(run_id => prior_checks),
-            requested_at_by_run: existing.fetch("requested_at_by_run", {}).merge(run_id => requested_at.iso8601),
-            requested_at: requested_at.iso8601
-          })
+          ci_retry_receipt: receipt_state)
       rescue GithubClient::AuthenticationError, GithubClient::RateLimitError
         raise
       rescue GithubClient::Error => e

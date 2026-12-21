@@ -2390,6 +2390,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec AUTO-MERGE-020
+      it "retains per-run evidence when requesting multiple workflow retries" do
+        second_workflow = failed_workflow.merge(id: 67_890, name: "System")
+        stub_github_for_pr(
+          workflow_runs: [ failed_workflow, second_workflow ],
+          checks: [
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12_345, head_sha: "abc123", name: "rspec", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443" },
+            { id: 2, app_slug: "github-actions", workflow_run_id: 67_890, head_sha: "abc123", name: "rubocop", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443" }
+          ]
+        )
+
+        activity.execute(project_id: project.id)
+
+        receipt = pr_issue.reload.ci_retry_receipt
+        expect(receipt.fetch("prior_checks").keys).to contain_exactly("12345", "67890")
+        expect(receipt.fetch("requested_at_by_run").keys).to contain_exactly("12345", "67890")
+      end
+
+      # @spec AUTO-MERGE-020
       it "waits for the requested attempt and acts on its terminal failure" do
         stale_red = { name: "old check", conclusion: "failure", app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123" }
         pr_issue.update!(ci_retry_requested_at: 2.minutes.ago,
@@ -11801,7 +11821,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "skips escalation when pr_data fetch fails in ready phase at retry limit" do
-        pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3)
+        pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3, last_scanned_head_sha: "known-head")
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
 
         allow(github_client).to receive(:pull_request)
@@ -11811,6 +11831,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to be_empty
+        expect(InboxHistoryEvent.find_by!(project:, revision: "known-head", result: "incomplete").metadata)
+          .to include("checks_status" => "unobserved")
       end
 
       it "does not emit review_goal_retry when pr_data fetch fails in ready phase" do
