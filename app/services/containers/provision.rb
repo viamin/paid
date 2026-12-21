@@ -3223,7 +3223,9 @@ module Containers
       rejections = []
       rejections << worktree_mount_rejection if !backend.supports_host_paths? && host_worktree_path.present?
       auth_results = subscription_auth_eligibility_results
-      rejections.concat(subscription_auth_rejections(auth_results))
+      auth_rejections = subscription_auth_rejections(auth_results)
+      auth_rejections = [] if auth_rejections.any? && fallback_auth_eligible?
+      rejections.concat(auth_rejections)
       record_eligibility_attempts!(auth_results) if record_telemetry
       return if rejections.empty?
 

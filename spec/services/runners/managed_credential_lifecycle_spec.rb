@@ -170,8 +170,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
 
     it "does not touch non-rotating runners" do
-      credential = create_credential(runner_key: "claude", token: "opaque")
-      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "claude", provision: true)
+      credential = create_credential(runner_key: "gemini", token: "opaque")
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "gemini", provision: true)
 
       expect(outcome).to eq(:not_rotating)
     end

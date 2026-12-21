@@ -24,7 +24,7 @@ module Runners
   # call sites this extraction exists to unify.
   # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-005
   class ManagedCredentialLifecycle
-    ROTATING_RUNNER_KEYS = %w[codex opencode omp].freeze
+    ROTATING_RUNNER_KEYS = %w[claude codex opencode omp].freeze
     REFRESH_WINDOW_SECONDS = 600
     DEFAULT_LOCK_TIMEOUT_SECONDS = 30
     # The harness reads CLAUDE_CONFIG_DIR from process-global ENV and does not
@@ -145,18 +145,21 @@ module Runners
       # the row lease so simultaneous logins do not repeat a completed refresh.
       # Exchange failures are non-fatal and reported as :refresh_failed; the
       # caller proceeds with the existing token, as the provisioner does.
-      def refresh_if_near_expiry!(credential, runner_key:, provision: false)
+      def refresh_if_near_expiry!(credential, runner_key:, provision: false, lease_held: false)
         return :no_credential unless credential
         return :not_rotating unless rotating?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
 
-        credential.with_lock do
+        refresh = lambda do
           if (provision && runner_key.to_s != "codex") || near_expiry?(credential.reload, runner_key: runner_key)
             exchange_refresh_token!(credential, runner_key: runner_key) ? :refreshed : :refresh_failed
           else
             :not_needed
           end
         end
+        return refresh.call if lease_held
+
+        credential.with_lock(&refresh)
       rescue AgentHarness::AuthenticationError, AgentHarness::Error, Error, ArgumentError,
              JSON::ParserError, SystemCallError => e
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.refresh_failed",
@@ -178,7 +181,7 @@ module Runners
         payload = case runner_key.to_s
         when "opencode"
           AgentHarness::Authentication.exchange_refresh_token(runner_key.to_sym).to_h
-        when "omp"
+        when "claude", "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
@@ -292,7 +295,7 @@ module Runners
         return nil if token.blank?
 
         case runner_key.to_s
-        when "omp" then ClaudeCredentials::Secret.parse(token)
+        when "claude", "omp" then ClaudeCredentials::Secret.parse(token)
         when "codex", "opencode" then CodexCredentials::Secret.parse(token)
         end
       end
@@ -333,7 +336,7 @@ module Runners
         case runner_key.to_s
         when "codex" then apply_codex_refresh_result!(credential, payload)
         when "opencode" then apply_opencode_refresh_result!(credential, payload)
-        when "omp" then apply_omp_refresh_result!(credential, payload)
+        when "claude", "omp" then apply_omp_refresh_result!(credential, payload)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
         end

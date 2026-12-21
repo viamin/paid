@@ -104,6 +104,7 @@ RSpec.describe Containers::Provision do
 
   def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
     backend = instance_double(Containers::Backends::Base)
+    allow(backend).to receive(:identifier).and_return("local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder&.push(environment)
@@ -129,6 +130,7 @@ RSpec.describe Containers::Provision do
   # container whose working directory is the checkout.
   def chdir_preparation_service(repository, env_recorder)
     backend = instance_double(Containers::Backends::Base)
+    allow(backend).to receive(:identifier).and_return("local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder.push(environment)
@@ -2249,10 +2251,9 @@ RSpec.describe Containers::Provision do
           runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
         agent_run.update!(runner: selected)
         managed_credential.update!(expires_at: 1.minute.ago)
-        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
+        expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
 
         expect(service.provision).to be_success
-        expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
@@ -2261,10 +2262,9 @@ RSpec.describe Containers::Provision do
         selected = create(:runner, :api_key, user: project.created_by, runner_key: "claude", provider_api_key: key)
         agent_run.update!(runner: selected)
         managed_credential.update!(expires_at: 1.minute.ago)
-        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
+        expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
 
         expect(service.provision).to be_success
-        expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
@@ -2294,13 +2294,13 @@ RSpec.describe Containers::Provision do
         project.created_by.settings.update!(fallback_enabled: true, fallback_runners: [ claude.routing_key ])
         expect(service.provision).to be_success
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude")).not_to exist
-        allow(Runners::RefreshClaudeCredential).to receive(:call) do |credential:|
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential:, **_|
           credential.update!(expires_at: 8.hours.from_now)
           true
         end
 
         expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
-        expect(Runners::RefreshClaudeCredential).to have_received(:call).once
+        expect(Runners::ManagedCredentialLifecycle).to have_received(:exchange_refresh_token!).once
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude", runner_credential: managed_credential)).to exist
       end
 
@@ -2309,7 +2309,7 @@ RSpec.describe Containers::Provision do
         service.instance_variable_set(:@container, mock_container)
         RunnerAuthMaterialization.create!(account: project.account, project:, agent_run:,
           runner_key: "claude", auth_source: "host_forwarded", container_id: mock_container.id, materialized_at: Time.current)
-        expect(Runners::RefreshClaudeCredential).not_to receive(:call)
+        expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
         original = managed_credential.token
 
         expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
@@ -2333,7 +2333,7 @@ RSpec.describe Containers::Provision do
         rotated = JSON.parse(managed_credential.token)
         rotated.fetch("claudeAiOauth")["accessToken"] = "refreshed-access"
         rotated.fetch("claudeAiOauth")["expiresAt"] = 8.hours.from_now.iso8601
-        allow(Runners::RefreshClaudeCredential).to receive(:call) do |credential:|
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential:, **_|
           credential.update!(token: JSON.generate(rotated), expires_at: 8.hours.from_now)
           true
         end
@@ -2352,7 +2352,7 @@ RSpec.describe Containers::Provision do
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
       it "fails closed without substituting host credentials when managed renewal fails" do
         managed_credential.update!(expires_at: 1.minute.ago)
-        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!).and_raise(Runners::ManagedCredentialLifecycle::Error, "exchange_failed")
         expect { service.provision }
           .to raise_error(Containers::Provision::ProvisionError, "Managed Claude renewal is temporarily unavailable")
       end
@@ -2360,9 +2360,9 @@ RSpec.describe Containers::Provision do
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
       it "reports reconnection instead of a temporary outage for a rejected refresh grant" do
         managed_credential.update!(expires_at: 1.minute.ago)
-        failure = Runners::RefreshClaudeCredential::Error.new("refresh_token_revoked",
-          error_category: "authentication", retryable: false)
-        allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(failure)
+        expired = JSON.parse(managed_credential.token)
+        expired.fetch("claudeAiOauth").delete("refreshToken")
+        managed_credential.update!(token: JSON.generate(expired))
         expect { service.provision }
           .to raise_error(Containers::Provision::ProvisionError, "Managed Claude credential requires reconnecting")
         expect(managed_credential.reload).not_to be_revoked
