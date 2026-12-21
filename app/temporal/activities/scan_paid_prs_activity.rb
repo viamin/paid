@@ -1021,20 +1021,64 @@ module Activities
       record_strict_tdd_label_verdict_head!(project, issue, pr_head_sha(pr_data)) if tdd_mode == "strict"
       review_state = effective_tdd_review_state_for_current_revision(project, issue)
 
-      if review_state == "approved" &&
-          tdd_implementation_completed_for_current_revision?(project, issue)
-        return :not_applicable
-      end
+      if review_state == "approved"
+        consumed = tdd_implementation_completed_for_current_revision?(project, issue)
+        recovery = recover_approved_tdd_review_stop(project, client, issue, pr_data:, consumed:, tdd_mode:)
+        return recovery if recovery
+        return :not_applicable if consumed
 
-      return tdd_followup_trigger(issue,
-        type: "tdd_tests_approved",
-        details: "Test review approved; implementation may begin") if review_state == "approved"
+        return tdd_followup_trigger(issue,
+          type: "tdd_tests_approved",
+          details: "Test review approved; implementation may begin")
+      end
 
       return tdd_rejection_trigger(project, client, issue, tdd_mode:, pr_data:) if review_state == "changes_requested"
 
       return nil if tdd_mode == "strict"
 
       scan_non_strict_tdd_draft_pr(project, client, issue, pr_data: pr_data)
+    end
+
+    # @spec TDD-PR-010
+    def recover_approved_tdd_review_stop(project, client, issue, pr_data:, consumed:, tdd_mode:)
+      return unless PullRequests::TechnicalMergeBlockers.entries(issue).any? { |entry| entry["key"] == "tdd_review_capability" }
+
+      head_sha = pr_head_sha(pr_data)
+      reviews = fetch_reviews(client, project, issue) if head_sha.present?
+      current_reviews = Array(reviews).select { |review| review[:commit_id] == head_sha }
+      review, run = completed_tdd_test_contract_review(project, issue, current_reviews, include_manual: true)
+      if review
+        remaining = reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+        return if remaining && remaining.none? { |entry| entry["key"] == "tdd_review_capability" }
+      end
+      return unless consumed
+
+      if (conflicts = check_merge_conflicts(project, issue, pr_data)).any?
+        return draft_trigger_payload(issue, conflicts)
+      end
+
+      if reviews && tdd_mode == "non_strict" && project.review_method_enabled?("paid_agent")
+        pending = check_paid_agent_review_status(project, issue).map do |trigger|
+          trigger.merge(tdd_review_purpose: "test_contract")
+        end
+        return draft_trigger_payload(issue, pending) if pending.any?
+      end
+
+      independent = tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews:)
+      return draft_trigger_payload(issue, independent) if independent.any?
+
+      tdd_followup_trigger(issue, type: "tdd_review_technical_stop",
+        details: "Waiting for a verified test-contract review on the current PR head")
+    end
+
+    def tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews:)
+      threads = fetch_unresolved_threads(client, project, issue)
+      human_feedback = human_review_thread_triggers(project, threads)
+      return human_feedback if human_feedback.any?
+
+      checks = fetch_check_runs(client, project, pr_data) if pr_data
+      ci_failure_triggers_with_retry(checks, client:, project:, issue:) +
+        changes_requested_from_reviews(project, reviews, last_completed_run(project, issue))
     end
 
     # Strict TDD receives its verdict through the human-applied label workflow.
@@ -1101,6 +1145,7 @@ module Activities
     def reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
       head_sha = pr_head_sha(pr_data)
       return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+      return unless review[:commit_id] == head_sha
 
       entry = PullRequests::TechnicalMergeBlockers.entries(issue)
         .find { |item| item["key"] == "tdd_review_capability" }
@@ -1148,11 +1193,12 @@ module Activities
       created_at.is_a?(String) ? Time.parse(created_at) : created_at
     end
 
-    def completed_tdd_test_contract_review(project, issue, reviews)
+    def completed_tdd_test_contract_review(project, issue, reviews, include_manual: false)
       latest = latest_allowed_bot_review(reviews, tdd_paid_agent_review_logins)
+      return unless latest&.dig(:state).to_s.upcase.in?(%w[COMMENTED APPROVED])
       return unless review_bot_review_status_from(reviews, latest) == :clean
 
-      run = tracked_tdd_test_contract_review_run(project, issue, latest[:id])
+      run = tracked_tdd_test_contract_review_run(project, issue, latest[:id], include_manual:)
       [ latest, run ] if run&.external_metadata.to_h["tdd_review_purpose"] == AgentRun::TDD_TEST_REVIEW_PURPOSE
     end
 
@@ -1160,11 +1206,12 @@ module Activities
     # local completion time. The review URL contains GitHub's stable review ID;
     # callers retain GitHub's timestamp for ordering review-thread comments.
     # @spec TDD-PR-008
-    def tracked_tdd_test_contract_review_run(project, issue, review_id)
+    def tracked_tdd_test_contract_review_run(project, issue, review_id, include_manual:)
       review_id = review_id.to_s
       return unless review_id.match?(/\A\d+\z/)
 
-      attempted_automatic_review_runs(project, issue).completed
+      runs = include_manual ? all_review_runs(project, issue) : attempted_automatic_review_runs(project, issue)
+      runs.paid_native.completed
         .where("review_url LIKE ?", "%#pullrequestreview-#{review_id}")
         .order(review_posted_at: :desc)
         .first
@@ -1251,15 +1298,37 @@ module Activities
     end
 
     def newest_label_applied_at(project, issue, label)
-      label_applied_at(project, issue, label, cache_scope: :newest_event_page) do
-        project.client.recent_issue_events(project.full_name, issue.github_number)
+      event = cached_label_evidence(project, issue, [ project.id, issue.github_number, label, :newest_event_page ]) do
+        events = project.client.recent_issue_events(project.full_name, issue.github_number)
+        latest_label_transition(events, label)
       end
+      return event.created_at if event&.event == "labeled"
+      return unless label == TDD_TESTS_APPROVED_LABEL
+
+      repository_events = cached_label_evidence(project, issue, [ project.id, label, :repository_event_window ]) do
+        project.client.recent_repository_label_events(project.full_name, label)
+      end
+      fallback = repository_events&.[](issue.github_number)
+      return unless fallback&.event == "labeled"
+      return if event && (label_transition_order(fallback) <=> label_transition_order(event)) != 1
+      return if (historical = historical_label_applied_at(project, issue, label)) && historical > fallback.created_at
+
+      fallback.created_at
+    end
+
+    def latest_label_transition(events, label)
+      Array(events).select do |event|
+        %w[labeled unlabeled].include?(event.event) && event.created_at &&
+          Automation::LabelPolicy.event_label_name(event) == label
+      end.max_by { |event| label_transition_order(event) }
+    end
+
+    def label_transition_order(event)
+      [ event.created_at, event.respond_to?(:id) ? event.id.to_i : 0 ]
     end
 
     def latest_label_applied_at(project, issue, label)
-      historical = label_applied_at(project, issue, label, cache_scope: :history_window) do
-        Automation::LabelPolicy.label_events_for(project, issue)
-      end
+      historical = historical_label_applied_at(project, issue, label)
       return historical unless label == TDD_TESTS_APPROVED_LABEL
 
       # Missing recent evidence cannot erase a known verdict; a newer approval
@@ -1267,15 +1336,19 @@ module Activities
       [ historical, newest_label_applied_at(project, issue, label) ].compact.max
     end
 
-    def label_applied_at(project, issue, label, cache_scope:)
-      cache_key = [ project.id, issue.github_number, label, cache_scope ]
+    def historical_label_applied_at(project, issue, label)
+      cached_label_evidence(project, issue, [ project.id, issue.github_number, label, :history_window ]) do
+        Array(Automation::LabelPolicy.label_events_for(project, issue))
+          .select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
+          .filter_map(&:created_at)
+          .max
+      end
+    end
+
+    def cached_label_evidence(project, issue, cache_key)
       return @label_applied_at_cache[cache_key] if @label_applied_at_cache.key?(cache_key)
 
-      events = yield
-      @label_applied_at_cache[cache_key] = Array(events)
-        .select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
-        .filter_map(&:created_at)
-        .max
+      @label_applied_at_cache[cache_key] = yield
     rescue GithubClient::RateLimitError
       raise
     rescue => e

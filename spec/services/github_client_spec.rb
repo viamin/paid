@@ -695,6 +695,43 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#recent_repository_label_events" do # @spec TDD-PR-009
+    let(:events_url) { "#{api_base}/repos/owner/repo/issues/events" }
+
+    def stub_repository_event_page(page, events, has_next: false)
+      headers = { "Content-Type" => "application/json" }
+      headers["Link"] = "<#{events_url}?per_page=100&page=#{page + 1}>; rel=\"next\"" if has_next
+      stub_request(:get, events_url).with(query: { per_page: 100, page: })
+        .to_return(status: 200, body: events.to_json, headers:)
+    end
+
+    def approval_event(id, number:, action: "labeled")
+      { id:, issue: { number: }, event: action, label: { name: "paid-tests-approved" },
+        created_at: "2026-12-11T07:45:21Z" }
+    end
+
+    it "indexes each issue separately across both pages" do
+      stub_repository_event_page(1, [ approval_event(2, number: 43) ], has_next: true)
+      stub_repository_event_page(2, [ approval_event(1, number: 42) ])
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved").transform_values(&:id)).to eq(42 => 1, 43 => 2)
+    end
+
+    it "keeps the latest label transition when a prior approval was removed" do
+      stub_repository_event_page(1, [ approval_event(2, number: 42, action: "unlabeled"),
+        approval_event(1, number: 42) ])
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved").fetch(42).event).to eq("unlabeled")
+    end
+
+    it "stops after two pages when there is no matching event" do
+      stub_repository_event_page(1, [], has_next: true)
+      stub_repository_event_page(2, [], has_next: true)
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved")).to be_empty
+    end
+  end
+
   describe "#pull_request" do
     let(:repo) { "owner/repo" }
 

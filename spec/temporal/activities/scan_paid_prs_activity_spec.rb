@@ -143,6 +143,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       issue_events: []
     )
     allow(github_client).to receive(:recent_issue_events) { |repo, number| github_client.issue_events(repo, number) }
+    allow(github_client).to receive(:recent_repository_label_events).and_return({})
     allow(github_client).to receive(:remove_label_from_issue)
     # Default: no label history. Escalation dismissal is driven by a trusted
     # user's removal *event* (PR-ESCALATION-009/019), so any escalated PR whose
@@ -13529,7 +13530,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123", review_head_sha: head_sha,
-      reviewed_at: 1.hour.ago, review_posted_at: reviewed_at, review_id: 1)
+      reviewed_at: 1.hour.ago, review_posted_at: reviewed_at, review_id: 1, review_state: "COMMENTED", review_trigger: "automatic")
       create(:agent_run, :completed,
         project: project,
         source_pull_request_number: 42,
@@ -13540,7 +13541,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         create(:agent_run, :completed, :review_goal,
           project: project,
           source_pull_request_number: 42,
-          trigger_type: "automatic",
+          trigger_type: review_trigger,
           review_posted_at:,
           review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-#{review_id}",
           completed_at: 50.minutes.ago,
@@ -13552,7 +13553,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         reviews: [ {
           id: review_id,
           user_login: "paid-code-reviewer[bot]",
-          state: "COMMENTED",
+          state: review_state,
           body: review_body,
           submitted_at: reviewed_at,
           commit_id: review_head_sha
@@ -13951,6 +13952,44 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       end
 
+      it "recognizes a consumed approval missing from both PR event windows" do
+        event = github_client.issue_events(project.full_name, 42).first
+        allow(github_client).to receive_messages(issue_events: [], recent_issue_events: [])
+        allow(github_client).to receive(:recent_repository_label_events)
+          .with(project.full_name, "paid-tests-approved").and_return(42 => event)
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "ready_for_owner"))
+      end
+
+      it "does not consume a repository approval superseded by removal in the PR feed" do
+        approval = github_client.issue_events(project.full_name, 42).first
+        removal = OpenStruct.new(event: "unlabeled", label: approval.label, created_at: 10.minutes.ago)
+        allow(github_client).to receive_messages(
+          recent_issue_events: [ approval, removal ],
+          recent_repository_label_events: { 42 => approval }
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "keeps a newer approval eligible when the repository window returns an older one" do
+        approval = github_client.issue_events(project.full_name, 42).first
+        newer = OpenStruct.new(event: "labeled", label: approval.label, created_at: 10.minutes.ago)
+        allow(github_client).to receive_messages(
+          issue_events: [ newer ],
+          recent_issue_events: [],
+          recent_repository_label_events: { 42 => approval }
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
       %w[failed cancelled timeout no_output].each do |status|
         it "allows another implementation after #{status}" do
           run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
@@ -14282,6 +14321,88 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
       expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "a" * 40)
       expect(resolution.metadata.fetch("evidence")).to include("6313449567", "test_contract")
+    end
+
+    it "reconciles a capability stop even when the test approval was already consumed" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_trigger: "manual")
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] }).not_to include(
+        hash_including(type: "tdd_tests_approved")
+      )
+    end
+
+    it "retains a capability stop when the current-head clean review was dismissed" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_state: "DISMISSED")
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).not_to be_empty
+    end
+
+    [ [ true, "ci_failure" ], [ false, "merge_conflicts" ] ].each do |mergeable, trigger|
+      it "preserves #{trigger} at the draft-round cap while a consumed approval waits for a test-contract review" do # @spec TDD-PR-010
+        project.update!(tdd_mode: "strict", max_draft_review_rounds: 5, auto_fix_merge_conflicts: true)
+        project.effective_owner.add_role(:owner, project.account)
+        source_issue = create(:issue, project: project)
+        pull_request.update!(parent_issue: source_issue,
+          labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ], draft_review_count: 5)
+        stub_started_tdd_implementation_after_approval
+        stub_github_for_pr(draft: true, mergeable:, reviews: [], head_sha: "b" * 40,
+          checks: [ { name: "rspec", conclusion: "failure" } ])
+        PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+          key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+          owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: trigger))
+        expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).not_to be_empty
+      end
+    end
+
+    it "preserves trusted unresolved feedback when a consumed approval waits for review with no draft-round cap" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "strict", max_draft_review_rounds: 0)
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_github_for_pr(draft: true, reviews: [], head_sha: "b" * 40,
+        checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [ {
+          id: "human-test-feedback",
+          is_resolved: false,
+          comments: [ { body: "Please cover the authorization failure.", path: "spec/foo_spec.rb", line: 5, author: "viamin" } ]
+        } ])
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "review_threads"))
     end
 
     it "resolves a capability stop recorded before the clean current-head review" do # @spec TDD-PR-010
