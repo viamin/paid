@@ -519,7 +519,8 @@
 - [x] **PARTIAL-CLOSEOUT-061** — When recoverable source-closure assessment
   failures re-park the same original run, pushed commit, failed step, and
   lineage across workflow epochs or process restarts, Paid SHALL admit no more
-  than three automatic recovery claims, including the legacy
+  than the current project automatic source-closure recovery limit (five by
+  default) in recovery claims, including the legacy
   `recovery_attempt` claim history recorded before the automatic counter was
   introduced; once the dedicated automatic counter is present, operator claims
   SHALL NOT consume automatic capacity. It SHALL preserve prior claim history,
@@ -552,14 +553,26 @@
 
 - [x] **PARTIAL-CLOSEOUT-060** — When an authorized operator explicitly
   requests source-closure recovery through the existing run-detail or confirmed
-  MCP boundary, Paid SHALL consume at most one separately recorded operator
-  recovery claim without resetting automatic claims or creating a replacement
+  MCP boundary, Paid SHALL consume separately recorded operator
+  recovery claims up to the current project operator limit (five by default) without resetting automatic claims or creating a replacement
   run. The locked claim SHALL recheck the requesting operator's current run
   permission without requiring automatic picking, and SHALL retain current
   source-trust, pause, and hard-cost-budget guards. A denied request SHALL not
   consume either claim counter. Operator allowance exhaustion SHALL remain
-  visible as `operator_recovery_budget_exhausted`. The recovery SHALL remain
-  assessment-only and retain the original commit, branch, failure evidence,
+  visible as `operator_recovery_budget_exhausted`. Both limits SHALL be
+  independently configurable as nullable positive integers through project
+  settings and authorized agent tools. Claim admission, scheduling and remaining
+  allowance projections SHALL use current persisted values. Raising a limit
+  SHALL preserve consumed claims; lowering it SHALL not revoke an active claim.
+  Changing a limit SHALL not itself dispatch work or bypass trust, pause,
+  ownership or cost-budget guards. Status SHALL preserve branch/head mismatch
+  guidance after a limit increase and SHALL report a concurrent admission denial
+  without raising or authorizing recovery from stale displayed allowance.
+  Cost-budget denial SHALL remain distinguishable from claim-count exhaustion.
+  Inbox guidance SHALL use current run state and request-scoped project limits
+  without per-notification settings queries, mutating notification history,
+  resolving notifications or dispatching recovery.
+  The recovery SHALL remain assessment-only and retain the original commit, branch, failure evidence,
   and publication checks. When an operator recovery parks after a recoverable
   assessment failure, the independently-budgeted automatic retry chain SHALL
   remain scheduled while automatic capacity remains; `next_retry_at` SHALL be

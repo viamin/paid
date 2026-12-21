@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe PartialCloseouts::RequestSourceClosureRecovery do
   let(:account) { create(:account) }
   let(:user) { create(:user, :member, account:) }
-  let(:project) { create(:project, account:, created_by: user) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:, created_by: user) }
   let(:issue) { create(:issue, project:) }
   let(:run) { create(:agent_run, project:, issue:, status: "waiting_recovery", branch_name: "paid/source-closure", result_commit_sha: "a" * 40) }
 
