@@ -61,6 +61,13 @@ technical acceptance/integration stops instead of `paid-hold-review`. Existing
 labels are never automatically reclassified from prose. Converting a verified
 technical hold requires enforcing its internal replacement before label removal.
 
+### Follow-up admission accounting
+
+Ready-phase follow-up accounting requires an admitted coding run or a durable
+same-goal duplicate. An admission refusal or cross-goal collision preserves the
+follow-up allowance and actionable labels. Recording an admitted run remains
+idempotent across workflow replay.
+
 ### Technical acceptance follow-up
 
 An otherwise idle ready PR with valid explicit technical blockers is eligible for

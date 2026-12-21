@@ -142,12 +142,11 @@ RSpec.describe Workflows::GitHubPollWorkflow do
     # @spec PR-ESCALATION-008
     it "queues follow-up work after operational recovery" do
       allow(workflow).to receive(:run_activity)
-        .with(
-          Activities::DismissEscalationActivity,
-          operational_dismissal.except(:type, :pr_number),
-          timeout: 30
-        )
+        .with(Activities::DismissEscalationActivity, operational_dismissal.except(:type, :pr_number), timeout: 30)
         .and_return(operational_dismissal_result)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::QueueAgentRunActivity, hash_including(issue_id: 7, goal: "create_pr"), timeout: 30)
+        .and_return({ queued: true, agent_run_id: 11 })
 
       workflow.execute_automation_decision(project_id:, decision: operational_dismissal)
 
