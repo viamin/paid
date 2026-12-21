@@ -63,9 +63,9 @@ and the run-scoped file boundary checks in
   resolves only the matching `tdd_review_capability` blocker version and
   records the native review/run evidence in the resolution audit. A generic
   clean review, a stale review, a label, or green CI cannot resolve that stop.
-  A retained capability stop is a technical wait, not generic coding work: the
   The scanner checks for this evidence even while a test approval is visible
   or has already been consumed. A dismissed review cannot release the stop.
+  A retained capability stop is a technical wait, not generic coding work: the
   scanner may request the bounded purpose-bound review while eligible, but it
   never dispatches a `create_pr` repair from that stop alone. Independently
   observed conflicts, failed CI, and trusted human feedback can still route
@@ -95,13 +95,13 @@ and the run-scoped file boundary checks in
 
 ## Consuming test approval
 
-An approval may start implementation beyond the draft review-round cap, but
 If the PR-specific event feed omits the current approval, the scanner checks
 the two newest pages of the repository event feed with the project's GitHub
 credential. The scan shares that repository snapshot across PRs. It matches
 the PR number and label and reconciles the transition with newer evidence
 already visible in the PR's event feeds.
 
+An approval may start implementation beyond the draft review-round cap, but
 must not repeatedly start the same completed work. The scanner identifies the
 approval time and latest published test revision and snapshots that identity on
 its queued implementation run. A completed implementation after both boundaries
