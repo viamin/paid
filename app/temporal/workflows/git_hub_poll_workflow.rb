@@ -13,6 +13,11 @@ module Workflows
   class GitHubPollWorkflow < BaseWorkflow
     MAX_ITERATIONS = 100
     JITTER_FRACTION = 0.15
+    # A page can contain ten PRs, and rejected non-strict TDD PRs are
+    # classified serially within ScanPaidPrsActivity. This retains the
+    # original scan allowance plus one classifier budget per PR.
+    PR_SCAN_ACTIVITY_TIMEOUT = Tdd::ClassifyTestReviewFeedback::TIMEOUT *
+      (Activities::ScanPaidPrsActivity::PR_PAGE_SIZE + 1)
 
     workflow_signal
     def request_sync
@@ -244,7 +249,7 @@ module Workflows
     end
 
     def scan_paid_pr_page(project_id, **cursor)
-      activity_options = poll_activity_options(timeout: 330)
+      activity_options = poll_activity_options(timeout: PR_SCAN_ACTIVITY_TIMEOUT)
       scan_result = begin
         run_activity(Activities::ScanPaidPrsActivity,
           { project_id: project_id, **cursor }, **activity_options)
