@@ -442,6 +442,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       agent_run = create(:agent_run, project: project)
       provision = Containers::Provision.new(agent_run: agent_run, project: project,
         backend: instance_double(Containers::Backends::Base, identifier: "local"))
+      allow(provision).to receive(:codex_managed_runner_credential).and_return(credential)
 
       path = described_class.managed_auth_lockfile_path(runner_key: "codex", credential: credential)
 

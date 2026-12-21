@@ -37,6 +37,7 @@ module Runners
     }.freeze
 
     class Error < StandardError; end
+    class CredentialBusyError < Error; end
 
     # Raised when a refresh exchange returns a payload that is not usable
     # native auth state; the canonical credential is left untouched.
@@ -66,6 +67,10 @@ module Runners
 
       def transferred?
         @transferred
+      end
+
+      def ensure_owned!
+        raise CredentialBusyError unless @acquired
       end
 
       def release!
@@ -260,6 +265,7 @@ module Runners
         unless acquired
           Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_timeout",
             runner_key: runner_key, credential_id: credential&.id, lock_timeout_seconds: timeout)
+          raise CredentialBusyError
         end
 
         lease = ManagedAuthLease.new(file:, acquired:)

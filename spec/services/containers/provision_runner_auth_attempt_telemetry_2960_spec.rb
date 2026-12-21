@@ -33,10 +33,6 @@ RSpec.describe Containers::Provision do
   let(:runner) { project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
   let(:agent_run) { create(:agent_run, project: project, runner: runner) }
 
-  before do
-    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
-  end
-
   def create_remote_safe_claude_credential
     create_claude_credential(token: JSON.generate(
       "claudeAiOauth" => {

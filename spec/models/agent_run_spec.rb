@@ -2866,20 +2866,21 @@ RSpec.describe AgentRun do
           expect(agent_run.reload).to have_attributes(container_id: "replacement", external_metadata: replacement_metadata)
         end
 
-        def with_synthetic_codex_auth
-          Dir.mktmpdir("synthetic-codex-auth") do |directory|
-            create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
-            File.write(File.join(directory, "auth.json"), '{"refresh_token":"synthetic-fixture-only"}')
-            allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(directory)
-            yield
-          end
+        def with_managed_codex_auth(project)
+          create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
+          runner = create(:runner, user: project.effective_owner, runner_key: "codex")
+          create(:runner_credential, account: project.account, created_by: project.effective_owner,
+            runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
+          yield runner
         end
 
         %w[dead missing].each do |state|
-          # @spec CONTAINER-RUNTIME-016
-          it "reprovisions a #{state} environment with host Codex authentication and records provenance" do
-            with_synthetic_codex_auth do
-              run = create(:agent_run, worktree_path: worktree_path, container_id: "stale-container")
+          # @spec CONTAINER-RUNTIME-016 SUBSCRIPTION-RUNNER-AUTH-016
+          it "reprovisions a #{state} environment with managed Codex authentication" do
+            project = create(:project)
+            with_managed_codex_auth(project) do |runner|
+              run = create(:agent_run, project: project, runner: runner, worktree_path: worktree_path,
+                container_id: "stale-container")
               if state == "dead"
                 allow(Docker::Container).to receive(:get).with("stale-container").and_return(dead_container_double("stale-container"))
               end
@@ -2888,7 +2889,9 @@ RSpec.describe AgentRun do
 
               expect(result).to be_success
               expect(run.reload.container_id).to eq("abc123container")
-              expect(run.external_metadata.dig("codex_host_auth_snapshot", "container_id")).to eq("abc123container")
+              expect(RunnerAuthMaterialization.find_by!(agent_run: run, runner_key: "codex")).to have_attributes(
+                auth_source: "managed", container_id: "abc123container"
+              )
             end
           end
         end

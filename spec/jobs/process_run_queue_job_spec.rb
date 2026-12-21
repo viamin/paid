@@ -2525,8 +2525,22 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     context "when runner preflight fails" do
+      def create_project_with_managed_claude(**attributes)
+        create(:project, **attributes).tap do |project|
+          create(:runner_credential, account: project.account, created_by: project.created_by,
+            runner_key: "claude", token: file_fixture("claude_credentials_valid.json").read)
+        end
+      end
+
+      def create_managed_codex_runner(user:)
+        create(:runner, user: user, runner_key: "codex").tap do |runner|
+          create(:runner_credential, account: user.account, created_by: user, runner_key: "codex",
+            token: file_fixture("codex_auth_valid.json").read)
+        end
+      end
+
       it "skips the run when the runner circuit is open" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: user, runner_name: runner.state_key)
@@ -2545,7 +2559,7 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "skips the run when the runner is rate limited" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
@@ -2564,7 +2578,7 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "falls back to a healthy runner when an API-key runner has no secret" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         provider_api_key = create(:provider_api_key, user: user)
         runner = create(:runner, user: user, runner_key: "cursor", auth_type: "api_key", provider_api_key: provider_api_key)
@@ -2591,13 +2605,13 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "starts a run from another project when one runner fails preflight" do
-        blocked_project = create(:project)
+        blocked_project = create_project_with_managed_claude
         blocked_user = blocked_project.created_by
         blocked_runner = blocked_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: blocked_user, runner_name: blocked_runner.state_key)
         blocked_run = create(:agent_run, :queued, project: blocked_project, runner: blocked_runner, created_at: 2.minutes.ago)
 
-        other_project = create(:project)
+        other_project = create_project_with_managed_claude
         other_run = create(:agent_run, :queued, project: other_project, created_at: 1.minute.ago)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
@@ -2612,7 +2626,7 @@ RSpec.describe ProcessRunQueueJob do
       it "bulk-skips runs with the same failed runner without repeated preflight checks" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         user.settings.update!(max_concurrent_runs: 10)
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
@@ -2628,11 +2642,11 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "reroutes a pinned run to a healthy alternative when its runner is rate limited" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
-        codex_runner = create(:runner, user: user, runner_key: "codex")
+        codex_runner = create_managed_codex_runner(user: user)
         queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
@@ -2648,11 +2662,11 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "reroutes a manually pinned run when its runner circuit is open" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: user, runner_name: claude_runner.state_key)
-        codex_runner = create(:runner, user: user, runner_key: "codex")
+        codex_runner = create_managed_codex_runner(user: user)
         queued_run = create(:agent_run, :queued, project: project, runner: claude_runner, trigger_type: "manual")
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
@@ -2663,7 +2677,7 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "restores the pin and keeps the run queued when no healthy alternative exists" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
@@ -2680,7 +2694,7 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec INFRA-SPEND-002
       it "parks the run when the runner spend threshold is exceeded and no alternative exists" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         user.runners.kept_only.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
@@ -2706,7 +2720,7 @@ RSpec.describe ProcessRunQueueJob do
       # @spec INFRA-SPEND-002
       # @spec INFRA-SPEND-003
       it "applies runner spend enforcement after late binding an auto-pick run" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         user.runners.kept_only.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
@@ -2739,11 +2753,11 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "reroutes a pinned run to a healthy alternative inside a block window" do
-          project = create(:project)
+          project = create_project_with_managed_claude
           user = project.created_by
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
-          codex_runner = create(:runner, user: user, runner_key: "codex")
+          codex_runner = create_managed_codex_runner(user: user)
           queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
 
           expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
@@ -2758,11 +2772,11 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "parks the run when every alternative is also time-window-blocked" do
-          project = create(:project)
+          project = create_project_with_managed_claude
           user = project.created_by
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
-          codex_runner = create(:runner, user: user, runner_key: "codex")
+          codex_runner = create_managed_codex_runner(user: user)
           codex_runner.update_columns(time_restrictions: block_config(1, 6))
           queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
 
@@ -2778,7 +2792,7 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "parks the run even when the pinned runner is the only eligible runner" do
-          project = create(:project)
+          project = create_project_with_managed_claude
           user = project.created_by
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
@@ -2803,12 +2817,12 @@ RSpec.describe ProcessRunQueueJob do
         it "caches the park decision so TimeWindowPark is bounded by reroute context count" do
           stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 8)
 
-          project = create(:project)
+          project = create_project_with_managed_claude
           user = project.created_by
           user.settings.update!(max_concurrent_runs: 10)
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
-          codex_runner = create(:runner, user: user, runner_key: "codex")
+          codex_runner = create_managed_codex_runner(user: user)
           codex_runner.update_columns(time_restrictions: block_config(1, 4))
 
           3.times { |i| create(:agent_run, :queued, project: project, runner: claude_runner, created_at: (10 - i).minutes.ago) }
@@ -2830,12 +2844,12 @@ RSpec.describe ProcessRunQueueJob do
       it "caches reroute resolution so BindRunner is called once per blocked runner context" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         user.settings.update!(max_concurrent_runs: 10)
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
-        codex_runner = create(:runner, user: user, runner_key: "codex")
+        codex_runner = create_managed_codex_runner(user: user)
 
         3.times { |i| create(:agent_run, :queued, project: project, runner: claude_runner, created_at: (10 - i).minutes.ago) }
 
@@ -2851,7 +2865,7 @@ RSpec.describe ProcessRunQueueJob do
       it "snapshots ZDR before applying a cached reroute" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         user.settings.update!(max_concurrent_runs: 10)
         original_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
@@ -2874,13 +2888,13 @@ RSpec.describe ProcessRunQueueJob do
       it "does not reuse a cached reroute across projects with different resolver context" do
         owner = create(:user, :owner)
         account = owner.account
-        first_project = create(:project, account: account, created_by: owner,
+        first_project = create_project_with_managed_claude(account: account, created_by: owner,
           model_preferences: { "preferred_agent_type" => "codex" })
-        second_project = create(:project, account: account, created_by: owner,
+        second_project = create_project_with_managed_claude(account: account, created_by: owner,
           model_preferences: { "preferred_agent_type" => "cursor" })
         claude_runner = owner.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: owner, runner_name: claude_runner.state_key)
-        codex_runner = create(:runner, user: owner, runner_key: "codex")
+        codex_runner = create_managed_codex_runner(user: owner)
         cursor_runner = create(:runner, user: owner, runner_key: "cursor")
         codex_run = create(:agent_run, :queued, project: first_project, runner: claude_runner, created_at: 2.minutes.ago)
         cursor_run = create(:agent_run, :queued, project: second_project, runner: claude_runner, created_at: 1.minute.ago)
@@ -2895,11 +2909,11 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "logs runner switch in audit trail when rerouting" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
-        create(:runner, user: user, runner_key: "codex")
+        create_managed_codex_runner(user: user)
         queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
@@ -2916,11 +2930,11 @@ RSpec.describe ProcessRunQueueJob do
       it "skips reroute audit logging when a routing key cannot be resolved" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
-        create(:runner, user: user, runner_key: "codex")
+        create_managed_codex_runner(user: user)
         first_run = create(:agent_run, :queued, project: project, runner: claude_runner, created_at: 2.minutes.ago)
         second_run = create(:agent_run, :queued, project: project, runner: claude_runner, created_at: 1.minute.ago)
         job = described_class.new
@@ -2941,7 +2955,7 @@ RSpec.describe ProcessRunQueueJob do
     # eligible runner is time-window-blocked are parked until a window opens.
     context "when all runners are time-window-blocked for an auto-pick run" do
       it "parks an unbound run until the earliest window opens" do
-        project = create(:project)
+        project = create_project_with_managed_claude
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         claude_runner.update_columns(time_restrictions: {
