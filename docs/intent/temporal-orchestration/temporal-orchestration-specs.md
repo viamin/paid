@@ -449,7 +449,9 @@
   SHALL NOT fail the handoff. Activity
   failure SHALL remain unavailable coverage, and cancellation and
   authentication failures SHALL propagate. Recorded unpaged histories SHALL
-  retain their existing command sequence.
+  retain their existing command sequence and 300-second PR-scan activity
+  deadline; new histories SHALL use the 3,300-second deadline required for
+  serial review-feedback classification.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
   `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
   `spec/temporal/workflow_replay_fixtures_spec.rb`.

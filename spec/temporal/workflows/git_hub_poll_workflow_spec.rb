@@ -308,6 +308,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       allow(Temporalio::Workflow).to receive_messages(logger: logger, patched: true)
       allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-handoff-progress-v1").and_return(false)
       allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-pages-v1").and_return(false)
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-timeout-v1").and_return(true)
     end
 
     def activity_error_with_cause(cause)
@@ -327,15 +328,26 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       end
     end
 
-    it "runs ScanPaidPrsActivity, executes decisions, and returns the scan result" do
+    # @spec TDD-PR-008 TEMPORAL-ORCHESTRATION-025
+    it "uses the expanded scan deadline for new histories" do
       allow(workflow).to receive(:handle_pr_scan_results)
 
       result = workflow.send(:maybe_scan_paid_prs, 1)
 
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
       expect(workflow).to have_received(:handle_pr_scan_results).with({ automation_results: [] }, 1)
       expect(result).to eq({ automation_results: [] })
+    end
+
+    # @spec TDD-PR-008 TEMPORAL-ORCHESTRATION-025
+    it "preserves the original scan command deadline for pre-patch histories" do
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-timeout-v1").and_return(false)
+
+      workflow.send(:maybe_scan_paid_prs, 1)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
     end
 
     # @spec TEMPORAL-ORCHESTRATION-025
@@ -550,7 +562,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       workflow.send(:maybe_run_non_critical_activities, 1)
 
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
     end
 
     it "runs the rate limit check before the non-critical activities" do
@@ -566,7 +578,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       expect(workflow).to have_received(:run_activity)
         .with(Activities::CheckRateLimitActivity, { project_id: 1 }, timeout: 10)
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
     end
   end
 
@@ -1135,7 +1147,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           { issues: [], project_id: project_id, project_missing: true }
         )
       allow(workflow).to receive(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: project_id }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: project_id }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
         .and_return(trigger_result)
       allow(workflow).to receive(:run_activity)
         .with(Activities::QueueAgentRunActivity, anything, timeout: anything)
