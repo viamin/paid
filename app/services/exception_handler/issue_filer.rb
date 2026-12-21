@@ -171,7 +171,7 @@ module ExceptionHandler
     # do not comment on a stale pointer; an authorized transfer must first
     # reconcile the incident to its destination project and new pointer.
     def destination_matches? # @spec EXCEPTION-NOTIFY-006
-      return true if @incident.filing_project_id.blank? && !github_issue_recorded?
+      return true unless github_issue_recorded?
       return true if @incident.filing_project_id == @project.id
 
       Rails.logger.warn(

@@ -85,21 +85,6 @@ class ExceptionIncident < ApplicationRecord
     reload
   end
 
-  # An external transfer is reconciled only to a project owned by this tenant.
-  # This keeps a source project's old issue number from becoming a valid
-  # pointer in a different repository.
-  # @spec EXCEPTION-NOTIFY-006
-  def reconcile_filing_destination!(project:, github_issue_url:, github_issue_number:)
-    raise ArgumentError, "filing project is outside the incident account" unless project.account_id == account_id
-
-    update!(
-      filing_project: project,
-      github_issue_url: github_issue_url,
-      github_issue_number: github_issue_number,
-      action_taken: "issue_filed"
-    )
-  end
-
   private
 
   def sanitize_sql(args)

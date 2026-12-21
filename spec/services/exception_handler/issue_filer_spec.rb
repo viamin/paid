@@ -51,6 +51,24 @@ RSpec.describe ExceptionHandler::IssueFiler do
       expect(incident.action_taken).to eq("issue_filed")
     end
 
+    # @spec EXCEPTION-NOTIFY-006
+    it "creates an issue at the current destination when no issue pointer exists" do
+      destination = create(:project, account: account)
+      incident.update!(filing_project: project)
+      allow(destination).to receive(:github_token).and_return(github_token)
+      allow(client).to receive(:create_issue).and_return(gh_issue)
+
+      described_class.call(incident: incident, project: destination)
+
+      expect(client).to have_received(:create_issue).with(
+        destination.full_name,
+        title: kind_of(String),
+        body: kind_of(String),
+        labels: kind_of(Array)
+      )
+      expect(incident.reload).to have_attributes(filing_project: destination, github_issue_number: 12)
+    end
+
     it "retries issue creation when a previous attempt claimed but did not complete" do
       incident.update_columns(
         action_taken: "filing",
@@ -153,10 +171,11 @@ RSpec.describe ExceptionHandler::IssueFiler do
     end
 
     def reconcile_transferred_pointer(destination, transferred_url)
-      incident.reconcile_filing_destination!(
-        project: destination,
+      incident.update!(
+        filing_project: destination,
         github_issue_url: transferred_url,
-        github_issue_number: 6003
+        github_issue_number: 6003,
+        action_taken: "issue_filed"
       )
     end
 

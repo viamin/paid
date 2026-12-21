@@ -14,23 +14,34 @@ class AddPlatformDefectRoutingToExceptionIncidents < ActiveRecord::Migration[8.1
         null: true,
         comment: "Tenant-authorized repository for Paid control-plane defect filing."
       add_reference :exception_incidents, :filing_project,
-        foreign_key: { to_table: :projects },
+        foreign_key: { to_table: :projects, on_delete: :nullify },
         null: true,
         comment: "Repository owning remediation; affected project remains project_id."
     end
 
     Account.reset_column_information
     ExceptionIncident.reset_column_information
-    ExceptionIncident.where.not(project_id: nil).update_all("filing_project_id = project_id")
-    reconcile_authorized_paid_transfers!
+    with_tenant_bypass do
+      ExceptionIncident.where.not(project_id: nil).update_all("filing_project_id = project_id")
+      reconcile_authorized_paid_transfers!
+    end
   end
 
   def down
-    remove_reference :exception_incidents, :filing_project, foreign_key: true
-    remove_reference :accounts, :platform_defect_project, foreign_key: true
+    safety_assured do
+      remove_reference :exception_incidents, :filing_project, foreign_key: { to_table: :projects }
+      remove_reference :accounts, :platform_defect_project, foreign_key: { to_table: :projects }
+    end
   end
 
   private
+
+  def with_tenant_bypass(&)
+    ActiveRecord::Base.transaction do
+      safety_assured { execute("SET LOCAL paid.bypass_tenant_rls = 'true'") }
+      yield
+    end
+  end
 
   def reconcile_authorized_paid_transfers!
     ExceptionIncident.includes(:project).find_each do |incident|
