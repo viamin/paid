@@ -1337,14 +1337,9 @@ module Activities
     end
 
     def historical_label_applied_at(project, issue, label)
-      label_applied_at(project, issue, label, cache_scope: :history_window) do
-        Automation::LabelPolicy.label_events_for(project, issue)
-      end
-    end
-
-    def label_applied_at(project, issue, label, cache_scope:)
-      cached_label_evidence(project, issue, [ project.id, issue.github_number, label, cache_scope ]) do
-        Array(yield).select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
+      cached_label_evidence(project, issue, [ project.id, issue.github_number, label, :history_window ]) do
+        Array(Automation::LabelPolicy.label_events_for(project, issue))
+          .select { |event| event.event == "labeled" && Automation::LabelPolicy.event_label_name(event) == label }
           .filter_map(&:created_at)
           .max
       end
