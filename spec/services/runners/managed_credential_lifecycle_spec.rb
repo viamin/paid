@@ -430,7 +430,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
-    it "accepts a rotation for a canonical credential with no account identity" do
+    it "rejects a rotation for a canonical credential with no account identity" do
       identity_less = JSON.parse(valid_codex_auth)
       identity_less["tokens"].delete("account_id")
       credential.update!(token: JSON.generate(identity_less))
@@ -442,8 +442,9 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       result = described_class.harvest(credential: credential, runner_key: "codex",
         backend: backend, container: container)
 
-      expect(result).to be_performed
-      expect(JSON.parse(credential.reload.token).dig("tokens", "access_token")).to eq("eyJrotated-access-token")
+      expect(result).not_to be_performed
+      expect(result.reason).to eq("rotated_credential_identity_mismatch")
+      expect(credential.reload.token).to eq(JSON.generate(identity_less))
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
