@@ -1141,6 +1141,24 @@ class GithubClient
                     body
                     path
                     line
+  # @spec TDD-PR-009
+  def recent_repository_label_events(repo, label)
+    handle_errors do
+      path = "#{Octokit::Repository.path(repo)}/issues/events"
+      matching = []
+      (1..2).each do |page|
+        events = client.get(path, per_page: 100, page:)
+        matching.concat(events.select do |event|
+          event[:issue]&.number && event[:label]&.name == label &&
+            %w[labeled unlabeled].include?(event.event) && event.created_at
+        end)
+        break unless client.last_response&.rels&.key?(:next)
+      end
+      matching.group_by { |event| event.issue.number }
+        .transform_values { |events| events.max_by { |event| [ event.created_at, event.id.to_i ] } }
+    end
+  end
+
                     author { login }
                     createdAt
                     originalCommit { oid }
