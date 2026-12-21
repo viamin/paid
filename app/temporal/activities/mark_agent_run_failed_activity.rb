@@ -180,7 +180,7 @@ module Activities
         (agent_run.provider_unavailable? || agent_run.unexpected_issue_analysis_application_error?)
     end
 
-    # @spec ISSUE-ENHANCEMENT-021
+    # @spec AUTO-MERGE-021
     def record_pr_repair_failure(run)
       return unless run.existing_pr? && run.create_pr_goal? && run.status == "failed"
 
@@ -191,6 +191,7 @@ module Activities
       run.update!(external_metadata: run.external_metadata.merge(key => code)) if code
     end
 
+    # @spec ISSUE-ENHANCEMENT-021
     def record_technical_enhancement_stop!(agent_run)
       classification = IssueEnhancements::TechnicalStopRecovery.classification(agent_run.error_message)
       return unless classification && agent_run.automatic? && agent_run.enhance_issue_goal? && agent_run.issue
