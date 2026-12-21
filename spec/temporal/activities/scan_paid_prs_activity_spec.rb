@@ -13514,13 +13514,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       stub_current_non_strict_tdd_review(review_body:, **options)
     end
 
-    def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead")
+    def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
+      checks: [ { name: "rspec", conclusion: "failure" } ])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
       source_issue = create(:issue, project: project)
       pull_request.update!(parent_issue: source_issue)
       stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40,
-        checks: [ { name: "rspec", conclusion: "failure" } ], reviews: [
+        checks:, reviews: [
           { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 },
           { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED", body: "Add weekend weekday and quarter-tag examples.", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
         ], review_threads: [])
@@ -13530,6 +13531,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .and_return(changed_paths.map { |filename| { filename: } })
       allow(github_client).to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
         .and_return(OpenStruct.new(status: comparison_status))
+      return unless capability_stop
+
       PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
         key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.", owner_issue_id: source_issue.id,
         release_condition: "Verify a purpose-bound test-contract review on this PR head.")
@@ -14359,6 +14362,18 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
       expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
       expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
+    end
+
+    it "requires a purpose-bound review when no capability stop needs reconciliation" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(capability_stop: false, checks: [ { name: "rspec", conclusion: "success" } ])
+      enable_paid_agent_review!
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
     end
 
     it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011

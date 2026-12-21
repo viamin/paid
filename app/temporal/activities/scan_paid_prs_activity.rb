@@ -1122,15 +1122,18 @@ module Activities
       approved_contract = owner_approved_tdd_test_contract(project, client, pr_data, all_reviews)
       if approved_contract
         findings = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
-        reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
-        sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
-          head_sha: pr_head_sha(pr_data))
-        return tdd_followup_trigger(issue,
-          type: "tdd_tests_approved",
-          details: "Trusted owner approved the unchanged test contract; later coverage findings remain visible.",
-          owner_approved_test_contract: true,
-          contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths),
-          review_findings: findings)
+        if reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
+          sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
+            head_sha: pr_head_sha(pr_data))
+          return tdd_followup_trigger(issue,
+            type: "tdd_tests_approved",
+            details: "Trusted owner approved the unchanged test contract; later coverage findings remain visible.",
+            owner_approved_test_contract: true,
+            contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths),
+            review_findings: findings)
+        end
+
+        return draft_trigger_payload(issue, tdd_contract_review_pending(project, issue))
       end
 
       if tdd_review_rejected?(status_triggers)
@@ -1150,10 +1153,12 @@ module Activities
 
       return if tdd_review_goal_retry_limit_reached?(project, issue)
 
-      pending_review = check_paid_agent_review_status(project, issue).map do |trigger|
-        trigger.merge(tdd_review_purpose: "test_contract")
-      end
+      pending_review = tdd_contract_review_pending(project, issue)
       draft_trigger_payload(issue, pending_review) if pending_review.any?
+    end
+
+    def tdd_contract_review_pending(project, issue)
+      check_paid_agent_review_status(project, issue).map { |trigger| trigger.merge(tdd_review_purpose: "test_contract") }
     end
 
     # @spec TDD-PR-010
@@ -1217,11 +1222,11 @@ module Activities
 
     def reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
       head_sha = pr_head_sha(pr_data)
-      return unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+      return false unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
 
       entry = PullRequests::TechnicalMergeBlockers.entries(issue)
         .find { |item| item["key"] == "tdd_review_capability" }
-      return unless entry
+      return false unless entry
 
       review_ids = Array(findings&.fetch("reviews", [])).map { |review| review.fetch("review_id") }
       evidence = "Trusted owner test-contract approval #{approved_contract.fetch(:review_id)} at " \
@@ -1229,10 +1234,11 @@ module Activities
         "on current PR head; later coverage review findings #{review_ids.join(', ')} remain visible."
       PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
         key: entry.fetch("key"), version: entry.fetch("version"), head_sha:, evidence:)
+      true
     rescue ArgumentError => error
       logger.warn(message: "tdd_review.owner_approved_contract_stop_unchanged", project_id: project.id,
         issue_id: issue.id, error_class: error.class.name)
-      nil
+      false
     end
 
     def current_tdd_test_review_verdicts(project, issue, reviews, pr_data: nil)
