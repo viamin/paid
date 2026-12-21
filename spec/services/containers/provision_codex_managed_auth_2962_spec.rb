@@ -44,7 +44,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     )
   end
 
-  def build_service(backend: local_backend, credential: nil, container: self.container)
+  def build_service(backend: local_backend, credential: nil, container: self.container, agent_run: self.agent_run)
     svc = described_class.new(agent_run: agent_run, project: project, backend: backend)
     allow(svc).to receive_messages(
       container: container,
@@ -739,6 +739,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "rejects the run instead of switching to proxy auth when the pre-run refresh fails" do
       near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "codex"))
       refresh_failed_service = build_service(backend: remote_backend, credential: near_expiry)
       allow(refresh_failed_service).to receive(:seed_codex_config!)
       allow(refresh_failed_service).to receive(:seed_codex_managed_config!)
@@ -780,6 +781,27 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "falls through to proxy auth when a project-only warm pool cannot materialize Codex" do
+      near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
+      refresh_failed_service = build_service(
+        backend: remote_backend,
+        credential: near_expiry,
+        agent_run: nil
+      )
+      allow(refresh_failed_service).to receive(:seed_codex_config!)
+      allow(refresh_failed_service).to receive(:seed_codex_notify_hook!)
+      allow(refresh_failed_service).to receive(:write_container_file)
+      stub_codex_harness_exchange({ "error" => "invalid_grant", "error_description" => "refresh token rejected" })
+
+      expect { refresh_failed_service.send(:seed_codex_credentials!) }.not_to raise_error
+
+      expect(refresh_failed_service).to have_received(:seed_codex_config!)
+      expect(refresh_failed_service).not_to have_received(:write_container_file)
+      attempt = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "materialization").last
+      expect(attempt).to have_attributes(auth_source: "api_key_proxy", result: "materialized")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "still materializes a near-expiry credential whose pre-run refresh succeeds" do
       near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
       refreshed_service = build_service(backend: remote_backend, credential: near_expiry)
@@ -805,6 +827,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "rejects the run when provenance cannot bind the materialized generation" do
       conflicting = create_codex_credential(token: valid_codex_auth)
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "codex"))
       RunnerAuthMaterialization.create!(
         account: account, project: project, agent_run: agent_run,
         runner_credential: conflicting, runner_key: "codex", auth_source: "managed",
@@ -814,7 +837,6 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       provenance_service = build_service(backend: remote_backend, credential: credential)
       allow(provenance_service).to receive(:write_container_file)
       allow(provenance_service).to receive(:seed_codex_managed_config!)
-      allow(provenance_service).to receive(:seed_codex_notify_hook!)
       allow(provenance_service).to receive(:refresh_codex_managed_credential!).and_return(nil)
 
       expect { provenance_service.send(:seed_codex_credentials!) }

@@ -4267,7 +4267,7 @@ module Containers
     # Runs without a persisted runner retain the legacy behavior because they
     # have not selected a concrete runner at provisioning time.
     def codex_managed_credential_selected?
-      agent_run&.runner.nil? || agent_run.runner.runner_key == "codex"
+      agent_run&.runner&.runner_key == "codex"
     end
 
     def codex_managed_materialization_failure_reason
