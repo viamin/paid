@@ -23,6 +23,7 @@ module PullRequests
       return result(:not_applicable) unless pull_request && existing_implementation_pr?
       return result(:active_owner) if active_owner?
 
+      before = nil
       before = refs
       return result(:comparison_unavailable) unless valid_refs?(before)
 

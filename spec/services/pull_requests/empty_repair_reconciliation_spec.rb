@@ -47,6 +47,14 @@ RSpec.describe PullRequests::EmptyRepairReconciliation do
     expect(described_class.call(pull_request:, agent_run:, client:).outcome).to eq(:comparison_unavailable)
   end
 
+  it "records unavailable evidence when the initial named-ref read fails" do # @spec FOCUSED-RUN-008
+    allow(client).to receive(:pull_request_ref_oids).and_raise(GithubClient::Error, "GitHub unavailable")
+
+    expect(described_class.call(pull_request:, agent_run:, client:)).to have_attributes(
+      outcome: :comparison_unavailable, base_sha: nil, head_sha: nil
+    )
+  end
+
   it "rejects comparison evidence when the detailed read observes moved refs" do # @spec FOCUSED-RUN-008
     allow(client).to receive(:detailed_pull_request_files).and_raise(GithubClient::ComparisonMovedError)
 

@@ -102,7 +102,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
       expect(source.reload.paid_state).not_to eq("completed")
       expect(github_client).to have_received(:update_pull_request).with(
         project.full_name, pr_data.number,
-        body: a_string_including("## Delivery closeout", "Repair withdrawn", "Tracks ##{source.github_number}")
+        **{ body: a_string_including("## Delivery closeout", "Repair withdrawn", "Tracks ##{source.github_number}") }
       )
     end
 
@@ -121,7 +121,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
 
       expect(github_client).to have_received(:update_pull_request).with(
         project.full_name, pr_data.number,
-        body: a_string_including("## Delivery closeout", "Already represented", "Closes ##{source.github_number}")
+        **{ body: a_string_including("## Delivery closeout", "Already represented", "Closes ##{source.github_number}") }
       )
     end
 
