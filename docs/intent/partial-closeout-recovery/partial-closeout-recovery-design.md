@@ -252,8 +252,10 @@ Project settings and the authorized settings tool expose independent nullable
 positive-integer limits. Blank uses five; explicit lower limits support expensive
 operations. Claim admission, retry scheduling and status projections read current
 persisted limits, preserving all prior claim counts, including legacy consumption.
-Raising a limit permits another eligible request without resetting history or
-queueing work by itself. Lowering a limit does not revoke an active claim. These
+The periodic reconciliation sweep schedules unscheduled, unclaimed recoveries
+when a higher limit or a cleared admission denial makes them eligible again.
+It uses the existing recovery job and leaves consumed claims intact. Lowering
+a limit does not revoke an active claim. These
 limits are separate from acceptance-audit attempts and hard cost budgets.
 Cost-budget denial is recorded as `automatic_recovery_cost_budget_exhausted` or
 `operator_recovery_cost_budget_exhausted`, distinct from claim-count exhaustion.
