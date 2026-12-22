@@ -292,11 +292,14 @@ bounded outcome, reason, observed head and exact thread versions on the run;
 provider messages and response bodies are excluded. Pending, inconclusive,
 invalid and unavailable assessments leave review threads open.
 
-The scanner defers identical thread-only coding feedback after such a no-change
-run while the head and captured thread versions are unchanged. This is technical
-reconciliation work, visible in run logs and metadata, with release by an
-explicit normal retry, a new head, or changed feedback. It consumes no additional
-coding rounds and does not create a human-only hold or merge authorization.
+The scanner offers one focused checkout-based recovery after an inconclusive
+assessment with no supported resolution. Normal queue admission records the
+recovery against the PR head and exact trusted thread versions. Prompt
+preparation rechecks that scope before coding. Verification can supplement
+the diff with a bounded source excerpt at the same commit. Further
+thread-only work for that scope waits for an explicit retry, a new head, or
+changed feedback. Pending and unavailable assessments retain their existing
+stop. Recovery spends normal allowances and creates no merge authorization.
 Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.

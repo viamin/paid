@@ -1066,14 +1066,16 @@ RSpec.describe "Inbox" do
 
     def record_closeout_assessment(issue, criteria:)
       run = create(:agent_run, :completed, project:, issue:)
+      intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
       inventory = criteria.map do |criterion|
         { "id" => PartialCloseouts::Assessment.inventory_id(issue:,
-          intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: criterion.fetch("criterion")),
+          intent_revision:, criterion: criterion.fetch("criterion")),
           "criterion" => criterion.fetch("criterion") }
       end
       assessment = PartialCloseouts::Assessment.snapshot(run, {
         "classification" => "complete",
         "criterion_inventory" => inventory,
+        "criterion_inventory_source_revision" => intent_revision,
         "criteria" => criteria,
         "gaps" => [],
         "next_action" => { "kind" => "close_on_github", "explanation" => "Close the accepted issue." }
@@ -1124,27 +1126,57 @@ RSpec.describe "Inbox" do
       expect(response.body).not_to include("Completion rationale", resolve_closeout_project_agent_runs_path(project))
     end
 
-    # @spec PARTIAL-CLOSEOUT-056
-    it "shows why automatic audit retries stopped and keeps the operator's fresh-audit action" do
+    def render_exhausted_audit_pane(actor: user, last_attempt_queued: false)
+      project.update!(acceptance_audit_max_attempts: 3, created_by: actor)
       exhausted_issue = create(:issue, project: project, github_number: 516, paid_state: "in_progress")
       create(:issue, :pull_request, project: project, github_number: 517, github_state: "closed",
         pr_review_phase: "merged", parent_issue: exhausted_issue, created_at: 2.days.ago)
-      3.times do
-        request = Issues::RequestAcceptanceAudit.call(issue: exhausted_issue, actor: user)
+      3.times do |index|
+        request = Issues::RequestAcceptanceAudit.call(issue: exhausted_issue, actor: actor)
+        next if last_attempt_queued && index == 2
+
         request.agent_run.update!(status: "failed", completed_at: 2.hours.ago,
           error_message: "Partial closeout assessment transport failed. Retry after runner recovery.")
       end
-
+      sign_out user
+      sign_in actor
       get inbox_entry_path(
         entry_id(Inbox::Queue::PARTIAL_CLOSEOUT_KIND, exhausted_issue),
-        project_id: project.id,
-        kind: Inbox::Queue::PARTIAL_CLOSEOUT_KIND
+        project_id: project.id, kind: Inbox::Queue::PARTIAL_CLOSEOUT_KIND
       )
+      exhausted_issue
+    end
+
+    # @spec PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-CONFIG-004
+    it "explains exhausted audit allowance without offering an unusable audit request to members" do
+      member_user = create(:user, :member, account: account)
+      expect(ProjectPolicy.new(member_user, project)).not_to be_update
+      render_exhausted_audit_pane(actor: member_user)
 
       expect(response).to have_http_status(:ok)
-      expect(response.body).to include("Automatic acceptance-audit retries for this evidence generation stopped")
       expect(response.body).to include("3 of 3 attempts", "retry exhausted")
-      expect(response.body).to include("Run acceptance audit")
+      expect(response.body).to include("A project administrator can review the audit attempt limit")
+      expect(response.body).not_to include("Run acceptance audit", "Review audit attempt limit</a>")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-002 PARTIAL-CLOSEOUT-CONFIG-004
+    it "links administrators to the setting when audit allowance is exhausted" do
+      owner_user = create(:user, :owner, account: account)
+      render_exhausted_audit_pane(actor: owner_user)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Review audit attempt limit")
+      expect(response.body).to include(edit_project_path(project, anchor: "acceptance-audit-attempts"))
+      expect(response.body).not_to include("Run acceptance audit")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-CONFIG-003
+    it "does not request human limit changes while the last allocated audit is still queued" do
+      exhausted_issue = render_exhausted_audit_pane(last_attempt_queued: true)
+
+      expect(response).to have_http_status(:see_other)
+      expect(Inbox::Queue.find_entry(user: user, entry_id: entry_id(Inbox::Queue::PARTIAL_CLOSEOUT_KIND, exhausted_issue))).to be_nil
+      expect(exhausted_issue.agent_runs.where(status: "queued").count).to eq(1)
     end
 
     it "hides the GitHub closure action when acceptance criteria remain unmet" do

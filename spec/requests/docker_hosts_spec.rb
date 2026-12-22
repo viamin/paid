@@ -11,6 +11,16 @@ RSpec.describe "DockerHosts", type: :request do
     sign_in user
   end
 
+  # @spec CONTAINER-RUNTIME-027
+  it "allows an owner to edit the host memory default" do
+    host = create(:docker_host, account: account)
+
+    patch docker_host_path(host), params: { docker_host: { default_agent_memory_gib: "3" } }
+
+    expect(response).to redirect_to(docker_host_path(host))
+    expect(host.reload.default_agent_memory_bytes).to eq(3.gigabytes)
+  end
+
   # @spec CONTAINER-RUNTIME-057
   it "labels every editable setup input including server certificate controls" do
     host = create(:docker_host, account: account)

@@ -13,7 +13,7 @@ module AppleVerification
     SUPPORTED_VERSION = 1
     PLATFORMS = AppleVerificationWorkers::PLATFORMS
     SUPPORTED_BOOTSTRAP_SYSTEMS = %w[spm].freeze
-    UNSUPPORTED_BOOTSTRAP_SYSTEMS = %w[cocoapods carthage bazel tuist].freeze
+    UNSUPPORTED_BOOTSTRAP_SYSTEMS = %w[cocoapods carthage bazel tuist xcodegen].freeze
     FLOW_OPERATIONS = %w[
       launch_app wait_for_process wait_for_window wait_for_accessibility_id
       tap type select rotate resize wait capture

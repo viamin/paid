@@ -104,7 +104,7 @@ module PartialCloseouts
     def retry_signals(agent_run, attempt)
       {
         attempt: attempt,
-        max_attempts: policy.maximum_attempts,
+        max_attempts: policy.maximum_attempts(agent_run),
         source_revision: policy.logical_source_revision(agent_run)
       }
     end

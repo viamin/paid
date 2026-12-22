@@ -138,9 +138,57 @@ jobs:
           bundler-cache: true
 
       - name: Install PostgreSQL client
+        # @spec TOOLCHAIN-PIN-028
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql-client-16
+          if command -v psql >/dev/null && psql --version | grep -Eq '^psql \(PostgreSQL\) 16\.'; then
+            psql --version
+            exit 0
+          fi
+
+          keyring=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          key_download="$(mktemp)"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          key_ready=false
+          for attempt in 1 2 3; do
+            if curl -fsSL --connect-timeout 10 --max-time 20 \
+              https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$key_download" \
+              && gpg --batch --with-colons --show-keys "$key_download" | awk -F: '$1 == "fpr" { valid = ($10 == "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"); exit } END { exit(valid ? 0 : 1) }'; then
+              sudo mv "$key_download" "$keyring"
+              key_ready=true
+              break
+            fi
+            echo "::warning::PGDG signing key download failed (attempt $attempt/3); retrying"
+            rm -f "$key_download"
+            sleep "$((attempt * 5))"
+          done
+          rm -f "$key_download"
+          . /etc/os-release
+          printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: %s\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" "$keyring" | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -print0 | xargs -0 --no-run-if-empty grep -lZ 'packages.microsoft.com' | sudo xargs -0 --no-run-if-empty rm -f
+          apt_with_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if sudo timeout 5m apt-get \
+                -o Acquire::http::Timeout=30 \
+                -o Acquire::https::Timeout=30 \
+                -o Acquire::Retries=3 "$@"; then
+                return 0
+              fi
+              echo "::warning::apt-get $* timed out or failed (attempt $attempt/3); retrying"
+              sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+          if [ "$key_ready" != true ]; then
+            echo "::warning::PGDG signing key unavailable; installing postgresql-client-16 from the runner image archive"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+          fi
+          if ! apt_with_retry update; then
+            echo "::warning::apt-get update failed; retrying without the PGDG repository"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+            apt_with_retry update
+          fi
+          apt_with_retry install -y postgresql-client-16
           psql --version
 
       # @spec POSTGRESQL-PERSISTENCE-002
@@ -235,9 +283,57 @@ jobs:
           bundler-cache: true
 
       - name: Install PostgreSQL client
+        # @spec TOOLCHAIN-PIN-028
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql-client-16
+          if command -v psql >/dev/null && psql --version | grep -Eq '^psql \(PostgreSQL\) 16\.'; then
+            psql --version
+            exit 0
+          fi
+
+          keyring=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          key_download="$(mktemp)"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          key_ready=false
+          for attempt in 1 2 3; do
+            if curl -fsSL --connect-timeout 10 --max-time 20 \
+              https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$key_download" \
+              && gpg --batch --with-colons --show-keys "$key_download" | awk -F: '$1 == "fpr" { valid = ($10 == "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"); exit } END { exit(valid ? 0 : 1) }'; then
+              sudo mv "$key_download" "$keyring"
+              key_ready=true
+              break
+            fi
+            echo "::warning::PGDG signing key download failed (attempt $attempt/3); retrying"
+            rm -f "$key_download"
+            sleep "$((attempt * 5))"
+          done
+          rm -f "$key_download"
+          . /etc/os-release
+          printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: %s\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" "$keyring" | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -print0 | xargs -0 --no-run-if-empty grep -lZ 'packages.microsoft.com' | sudo xargs -0 --no-run-if-empty rm -f
+          apt_with_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if sudo timeout 5m apt-get \
+                -o Acquire::http::Timeout=30 \
+                -o Acquire::https::Timeout=30 \
+                -o Acquire::Retries=3 "$@"; then
+                return 0
+              fi
+              echo "::warning::apt-get $* timed out or failed (attempt $attempt/3); retrying"
+              sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+          if [ "$key_ready" != true ]; then
+            echo "::warning::PGDG signing key unavailable; installing postgresql-client-16 from the runner image archive"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+          fi
+          if ! apt_with_retry update; then
+            echo "::warning::apt-get update failed; retrying without the PGDG repository"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+            apt_with_retry update
+          fi
+          apt_with_retry install -y postgresql-client-16
           psql --version
 
       # @spec POSTGRESQL-PERSISTENCE-002

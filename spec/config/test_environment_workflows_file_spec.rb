@@ -68,7 +68,7 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
   def prepare_workspace_cache_steps_for(path)
     workflow = workflow_config(path)
 
-    workflow.fetch("jobs").filter_map do |_name, job|
+    workflow.fetch("jobs").filter_map do |name, job|
       next unless job["env"].is_a?(Hash) && job.dig("env", "RAILS_ENV") == "test"
 
       steps = Array(job["steps"])
@@ -78,6 +78,7 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
       next if prepare_index.nil? || ruby_index.nil? || node_index.nil?
 
       {
+        name:,
         step: steps.fetch(prepare_index),
         env: job.fetch("env"),
         prepare_index:,
@@ -97,12 +98,32 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
     }
   end
 
-  def expected_cache_preparation(env)
+  def expected_cache_preparation(env, ast_grep_cache: false)
     commands = [ 'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"' ]
     unless env.key?("TMPDIR")
       commands.unshift('export TMPDIR="$RUNNER_TEMP/paid-build-tmp"', 'echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"')
     end
-    commands
+    return commands unless ast_grep_cache
+
+    [
+      'export TMPDIR="$RUNNER_TEMP/paid-build-tmp"',
+      'export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"',
+      '{',
+      'echo "TMPDIR=$TMPDIR"',
+      'echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"',
+      '} >> "$GITHUB_ENV"',
+      'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"'
+    ]
+  end
+
+  def expect_cache_preparation!(item, path)
+    env = item.fetch(:env)
+    expect(env.fetch("TMPDIR")).to eq("${{ github.workspace }}/.tmp-build") if env.key?("TMPDIR")
+
+    ast_grep_cache = path == ".github/workflows/ci.yml" && [ "test-shards", "shard-recovery" ].include?(item.fetch(:name))
+    expect(item.fetch(:step).fetch("run").lines.map(&:strip)).to eq(
+      expected_cache_preparation(env, ast_grep_cache:)
+    )
   end
 
   def libpq_environment_blocks_for(path)
@@ -207,9 +228,7 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
 
       expect(prepare_steps).not_to be_empty, "expected #{path} test jobs to prepare workspace cache directories"
       prepare_steps.each do |item|
-        env = item.fetch(:env)
-        expect(env.fetch("TMPDIR")).to eq("${{ github.workspace }}/.tmp-build") if env.key?("TMPDIR")
-        expect(item.fetch(:step).fetch("run").lines.map(&:strip)).to eq(expected_cache_preparation(env))
+        expect_cache_preparation!(item, path)
       end
       expect(prepare_steps).to all(satisfy do |item|
         item.fetch(:prepare_index) < item.fetch(:ruby_index) &&

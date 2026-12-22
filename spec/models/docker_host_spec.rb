@@ -3,6 +3,24 @@
 require "rails_helper"
 
 RSpec.describe DockerHost, type: :model do
+  # @spec CONTAINER-RUNTIME-027
+  it "converts a host memory default into whole MiB without reducing the request" do
+    { "3.5" => 3584.megabytes, "3.0001" => 3073.megabytes }.each do |value, bytes|
+      host = build(:docker_host, default_agent_memory_gib: value)
+      expect(host).to be_valid
+      expect(host.default_agent_memory_bytes).to eq(bytes)
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-027
+  it "rejects invalid host memory defaults" do
+    [ "invalid", 0, -1, 100_000 ].each do |value|
+      host = build(:docker_host, default_agent_memory_gib: value)
+      expect(host).not_to be_valid
+      expect(host.errors[:default_agent_memory_gib]).to be_present
+    end
+  end
+
   it "is valid with the factory defaults" do
     expect(build(:docker_host)).to be_valid
   end

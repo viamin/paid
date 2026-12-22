@@ -606,6 +606,7 @@ module Inbox
         next unless project
         next if project_filter_excludes?(project)
 
+        recovery_guidance = source_closure_recovery_guidance(notification, project:)
         escalation = FacetConfidence::CloseoutEvaluation::InboxEscalation.for(notification)
         escalation = nil unless escalation&.source_issue
 
@@ -617,8 +618,8 @@ module Inbox
           record: notification,
           waiting_since: notification.created_at,
           questions: [],
-          tasks: remediation_steps_for(notification),
-          summary_text: escalation&.explanation || notification.metadata["recommended_action"].presence || notification.description,
+          tasks: recovery_guidance ? [ recovery_guidance ] : remediation_steps_for(notification),
+          summary_text: recovery_guidance || escalation&.explanation || notification.metadata["recommended_action"].presence || notification.description,
           title_text: escalation&.title || notification.title,
           action_url: notification.action_url
         )
@@ -1092,6 +1093,17 @@ module Inbox
       ActiveRecord::Associations::Preloader.new(records: agent_runs, associations: :issue).call
       ActiveRecord::Associations::Preloader.new(records: runners, associations: :user).call
       AgentRun.preload_source_pull_requests(agent_runs)
+    end
+
+    # Use this request's batch-loaded project, not stale notification metadata
+    # or an extra settings query for every recovery alert.
+    # @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-072
+    def source_closure_recovery_guidance(notification, project:)
+      return unless notification.source == PartialCloseouts::SourceClosureRecoveryInbox::SOURCE &&
+        notification.subject.is_a?(AgentRun)
+
+      PartialCloseouts::SourceClosureRecoveryStatus.for(agent_run: notification.subject,
+        project_snapshot: project).guidance
     end
 
     def remediation_steps_for(notification)

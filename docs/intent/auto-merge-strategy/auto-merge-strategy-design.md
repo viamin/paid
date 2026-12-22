@@ -61,6 +61,14 @@ technical acceptance/integration stops instead of `paid-hold-review`. Existing
 labels are never automatically reclassified from prose. Converting a verified
 technical hold requires enforcing its internal replacement before label removal.
 
+### Follow-up admission accounting
+
+Ready-phase follow-up accounting requires an admitted coding run or an activity
+retry that can identify its own prior admission, including a run that already
+finished. An admission refusal or cross-goal collision preserves the
+follow-up allowance and actionable labels. Recording an admitted run remains
+idempotent across workflow replay.
+
 ### Technical acceptance follow-up
 
 An otherwise idle ready PR with valid explicit technical blockers is eligible for
@@ -233,7 +241,7 @@ record the missing capability and restoration action without renewing the origin
 job identity, deadline, consumed attempts or follow-up allowance.
 Execution rechecks
 current authority before external work and immutable publication, and fences the
-admitted provider range. Each execution retains its 45-second ceiling; retries
+admitted provider range. Each execution retains its 90-second ceiling; retries
 are separately reserved deliveries. A
 delivery that ended with `ActiveJob::UnknownJobClassError` before the request
 started may receive one replacement delivery through the existing transactional
@@ -407,10 +415,12 @@ and head refs, then rechecks both before publication. Normalized PR metadata
 cannot establish those identities. Missing refs or a moved range retain the
 scope stop within the existing deadline.
 
-Artifact-only scope recovery shares its existing 45-second perform ceiling across
+Artifact-only scope recovery shares its 90-second perform ceiling across
 provider reads, comparisons, isolated semantic work and immutable publication.
 Comparison and setup time cannot grant a fresh inference budget. The assessor
-reserves publication time within that ceiling and uses a dedicated abort that
+gives container teardown its own deadline before the publication reserve.
+Automatic attempts use the time remaining in their execution window when it is
+shorter than the job ceiling. The assessor uses a dedicated abort that
 ordinary adapter error handlers cannot turn into a retry. Expiration yields
 unavailable evidence only while bounded publication remains possible; otherwise
 the existing finite job retry path retains the unresolved scope stop. Structured
@@ -439,3 +449,19 @@ Run-ID deduplication, transient classification, cooldowns, authorization and
 existing budgets remain in force. A retry does not grant approval or make checks
 green. The evidence verifier continues to require matching run, head, base,
 candidate, plan and attempt identities.
+
+## Rerun observation and repeated repair
+
+Paid requests a rerun only for a GitHub Actions check whose failed workflow
+and attempt are in provider inventory for the current head. It records each
+requested attempt and its own observation deadline. Prior red jobs from those runs are suppressed while the
+attempt is unconfirmed within the observation window or explicitly pending.
+A new red attempt can trigger repair. A successful attempt supersedes red jobs
+for repair routing. Other failures and new heads remain independent.
+
+Automatic coding follow-up pauses after two consecutive matching validation
+or infrastructure failures for the same PR head and focus. The park names the
+failure and release condition. A new revision, a successful manual attempt,
+or an explicit operational reset reopens the work. The scanner still evaluates
+merge, review and independently focused work. The park does not reset or
+invalidate existing artifact-only recovery.

@@ -6,7 +6,7 @@ require "pathname"
 
 class RequiredWorkflowCheckoutRecovery < Pathname; end
 
-RSpec.describe RequiredWorkflowCheckoutRecovery, :no_db do # @spec TEST-SUITE-063
+RSpec.describe RequiredWorkflowCheckoutRecovery, :no_db do # @spec TEST-SUITE-064
   let(:pinned_checkout) { "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" }
   let(:required_jobs) do
     {

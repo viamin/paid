@@ -5,6 +5,7 @@ class PartialCloseoutProjectionReconciliationSweepJob < ApplicationJob
 
 queue_as :within_5_minutes
   RECOVERY_INBOX_BATCH_LIMIT = 500
+  AUTO_RESUMPTION_LIMIT = 5
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -20,6 +21,7 @@ queue_as :within_5_minutes
     @recovery_runs_reconciled = 0
     @recovery_inbox_remaining = RECOVERY_INBOX_BATCH_LIMIT
     TenantContext.with_system_access do
+      @recovery_runs_resumed = resume_source_closure_recovery
       Project.includes(account: :tenant_setting).find_in_batches do |projects|
         reconcile_source_closure_recovery_inbox(projects)
         reconcile(projects.select { |project| projection_enabled?(project) })
@@ -29,6 +31,20 @@ queue_as :within_5_minutes
   end
 
   private
+
+  # @spec PARTIAL-CLOSEOUT-061
+  def resume_source_closure_recovery
+    resumed = 0
+    candidates = PartialCloseouts::SourceClosureRecovery.automatic_resumption_candidates.includes(project: :account)
+    candidates.find_each(batch_size: 25) do |run|
+      scheduled = TenantContext.with(run.project.account) do
+        PartialCloseouts::SourceClosureRecovery.resume_automatic!(agent_run: run)
+      end
+      resumed += 1 if scheduled
+      break if resumed >= AUTO_RESUMPTION_LIMIT
+    end
+    resumed
+  end
 
   def projection_enabled?(project)
     FeatureFlags.enabled?(:partial_closeout_lane_read_model, project:)
@@ -89,6 +105,7 @@ queue_as :within_5_minutes
       projects_checked: @projects_checked,
       projects_enqueued: @projects_enqueued,
       recovery_runs_reconciled: @recovery_runs_reconciled,
+      recovery_runs_resumed: @recovery_runs_resumed,
       duration_ms:
     )
   end
