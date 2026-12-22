@@ -20,11 +20,11 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     } })
   end
 
-  def mapping
+  def mapping(retry_policy: {})
     StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
       criterion_key: "Live evidence", stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
-      environment_class: Rails.env.to_s, freshness_seconds: 60
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy:
     })
   end
 
@@ -53,10 +53,19 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
-  it "continues the admission generation after a live mapping is re-approved" do
-    first_mapping = mapping
+  it "continues the identity generation while resetting mapping-scoped failure allowance after re-approval" do
+    retry_policy = { "max_attempts" => 1, "max_renewals" => 0,
+                     "retryable_outcomes" => [ "unavailable" ] }
+    first_mapping = mapping(retry_policy:)
     first = described_class.call(project:, target_revision:).runs.sole
-    replacement = mapping
+    first.update!(status: "failed", completed_at: Time.current,
+      verification_result: { "closeout_verification" => { "outcome" => "unavailable" } })
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "Live evidence", "state" => "unmet" } ], "gaps" => []
+    } })
+    replacement = mapping(retry_policy:)
 
     admitted = described_class.call(project:, target_revision:).runs.sole
 
