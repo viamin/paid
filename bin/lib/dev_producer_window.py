@@ -208,19 +208,32 @@ class ProducerWindow:
                      'baseline': baseline, 'owned': intended,
                      'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
             # The journal precedes the pause so a crash can never leave an
-            # unrestorable pause; a failed probe rolls its transaction back.
+            # unrestorable pause. The watcher precedes it too: a Rails process
+            # can commit its transaction yet fail before returning a receipt.
             write_json(self.journal, state)
             try:
-                paused = self.pause(intended)
-            except BaseException:
+                state['watcher'] = self.spawn_watcher(state['window_id'])
+                write_json(self.journal, state)
+            except Exception:
                 self.journal.unlink(missing_ok=True)
+                raise
+            try:
+                paused = self.pause(intended)
+            except Exception:
+                self.restore_after_pause_failure(state)
                 raise
             if paused != intended:
                 state['owned'] = paused
                 write_json(self.journal, state)
-            state['watcher'] = self.spawn_watcher(state['window_id'])
-            write_json(self.journal, state)
             return self.summary(state)
+
+    def restore_after_pause_failure(self, state):
+        try:
+            self.restore(state)
+        except (WindowError, OSError, ValueError, subprocess.SubprocessError):
+            # The already-running watcher retains the journal and retries at
+            # the fixed deadline when an uncertain pause cannot be restored.
+            pass
 
     def release(self):
         with Handoff.lock(self.lock_path):
@@ -249,8 +262,13 @@ class ProducerWindow:
                     return 0
                 remaining = state['deadline'] - time.time()
                 if remaining <= 0:
-                    self.restore(state)
-                    return 0
+                    try:
+                        self.restore(state)
+                    except (WindowError, OSError, ValueError, subprocess.SubprocessError):
+                        pass
+                    else:
+                        return 0
+                    remaining = self.watch_interval
             time.sleep(min(self.watch_interval, max(remaining, 0.05)))
 
     def restore(self, state):

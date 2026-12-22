@@ -74,6 +74,12 @@ elif 'producer_paused' in script:
             disabled.append(key)
         paused.append(key)
     settings_path.write_text(json.dumps({'enabled': enabled, 'disabled': disabled}))
+    if (root / 'tmp/rails-fail-after-pause').exists():
+        print('simulated rails failure after pause', file=sys.stderr)
+        sys.exit(1)
+    if (root / 'tmp/rails-malformed-pause-receipt').exists():
+        print('producer_paused:not-json')
+        sys.exit(0)
     print('producer_paused:' + json.dumps(paused))
 elif 'producer_restored' in script:
     restored = []
@@ -331,13 +337,26 @@ class ProducerWindowCases(unittest.TestCase):
         self.assertEqual(self.settings(), DEFAULT_SETTINGS)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
-    def test_a_failed_pause_removes_the_journal_without_an_unrestorable_pause(self):
-        (self.root / 'tmp/rails-fail-pause').write_text('')
+    def test_a_pause_failure_after_mutation_restores_the_owned_baseline(self):
+        (self.root / 'tmp/rails-fail-after-pause').write_text('')
         with self.assertRaisesRegex(WindowError, 'operation failed'):
             self.window.open(120)
-        self.assertFalse(self.window.journal.exists())
-        self.assertEqual(self.settings(), DEFAULT_SETTINGS)
-        self.assertEqual(len([call for call in self.calls() if 'producer_paused' in call['script']]), 1)
+        state = json.loads(self.window.journal.read_text())
+        self.assertEqual(state['phase'], 'restored')
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
+        self.assertEqual(sorted(self.settings()['enabled']),
+                         ['bar', 'foo', 'scheduled_metric', 'unrelated_enabled'])
+        self.kill_watcher()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_a_malformed_pause_receipt_after_mutation_restores_the_owned_baseline(self):
+        (self.root / 'tmp/rails-malformed-pause-receipt').write_text('')
+        with self.assertRaises(json.JSONDecodeError):
+            self.window.open(120)
+        state = json.loads(self.window.journal.read_text())
+        self.assertEqual(state['phase'], 'restored')
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
+        self.kill_watcher()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_deadline_bounds_are_validated_before_any_probe(self):
@@ -397,7 +416,8 @@ class ProducerWindowCases(unittest.TestCase):
     def test_cli_reports_status_and_deferred_failures_as_json(self):
         argv = ['producer-window', '--workspace', str(self.root), '--mode', 'open',
                 '--deadline', '120']
-        with patch('sys.argv', argv), redirect_stdout(io.StringIO()) as stdout, \
+        with patch.dict(os.environ, {'RAILS_ENV': 'development'}), patch('sys.argv', argv), \
+                redirect_stdout(io.StringIO()) as stdout, \
                 redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(main(), 0, stderr.getvalue())
         self.assertEqual(json.loads(stdout.getvalue())['phase'], 'active')
