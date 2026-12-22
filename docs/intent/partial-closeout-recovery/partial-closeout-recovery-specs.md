@@ -540,6 +540,14 @@
   queue delay and retries; expiry SHALL return through the ordinary parked
   recovery and cleanup path without replacing the original record or renewing
   exhausted capacity.
+  The periodic reconciliation sweep SHALL schedule a bounded batch of
+  unscheduled, unclaimed recoveries for recoverable assessment failures when
+  the current limit permits another claim and automatic admission is open.
+  It SHALL reconsider prior automatic allowance and admission denials,
+  preserve terminal stops and consumed claims, and persist the retry marker
+  with the enqueue. A resumed job SHALL claim only the retry marker it was
+  queued for and release that marker if it fails before claiming. The existing
+  recovery job SHALL retain its ownership and locked admission checks.
   *Code:* `app/services/partial_closeouts/source_closure_recovery.rb`,
   `app/services/partial_closeouts/source_closure_recovery_admission.rb`,
   `app/jobs/source_closure_recovery_job.rb`,
@@ -564,8 +572,8 @@
   settings and authorized agent tools. Claim admission, scheduling and remaining
   allowance projections SHALL use current persisted values. Raising a limit
   SHALL preserve consumed claims; lowering it SHALL not revoke an active claim.
-  Changing a limit SHALL not itself dispatch work or bypass trust, pause,
-  ownership or cost-budget guards. Status SHALL preserve branch/head mismatch
+  Changing a limit SHALL leave dispatch to the periodic sweep and SHALL not
+  bypass trust, pause, ownership or cost-budget guards. Status SHALL preserve branch/head mismatch
   guidance after a limit increase and SHALL report a concurrent admission denial
   without raising or authorizing recovery from stale displayed allowance.
   Cost-budget denial SHALL remain distinguishable from claim-count exhaustion.
