@@ -183,6 +183,32 @@ RSpec.describe ExceptionHandler::Handle do
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
 
+      # @spec EXCEPTION-NOTIFY-007
+      it "records unresolved routing when destination authority is unavailable" do
+        allow(platform_project).to receive(:client).and_raise(
+          Github::AppInstallation::Error,
+          "GitHub App installation token request failed"
+        )
+        expect(ExceptionHandler::IssueFiler).not_to receive(:call)
+        allow(Rails.logger).to receive(:warn)
+
+        result = described_class.call(
+          exception: error,
+          account: account,
+          context: { subsystem: :knowledge, project_id: affected_project.id, platform_defect_route: "knowledge_collection" }
+        )
+
+        expect(result).to be_success
+        expect(result.incident).to have_attributes(project: affected_project, filing_project: nil, action_taken: "notified")
+        expect(Rails.logger).to have_received(:warn).with(
+          hash_including(
+            message: "exception_handler.platform_defect_route_unresolved",
+            configured_project_id: platform_project.id,
+            resolution_error: "Github::AppInstallation::Error"
+          )
+        )
+      end
+
       # @spec EXCEPTION-NOTIFY-006
       it "preserves the affected project while recording repeat occurrences" do
         allow(ExceptionHandler::IssueFiler).to receive(:call)

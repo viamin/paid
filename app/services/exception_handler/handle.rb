@@ -40,7 +40,6 @@ module ExceptionHandler
       @context = context
       @subsystem = context.fetch(:subsystem, "general").to_s
       @project = resolve_project
-      @filing_project = resolve_filing_project
     end
 
     def call # @spec EXCEPTION-NOTIFY-006 EXCEPTION-NOTIFY-007
@@ -48,6 +47,8 @@ module ExceptionHandler
       incident = nil
 
       return account_cap_result if account_over_cap?
+
+      @filing_project = resolve_filing_project
 
       fingerprint = Fingerprinter.call(exception: @exception, subsystem: @subsystem)
       existing = ExceptionIncident.find_by(account: @account, fingerprint: fingerprint)

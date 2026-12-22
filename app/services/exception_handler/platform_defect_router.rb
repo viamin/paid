@@ -29,6 +29,15 @@ module ExceptionHandler
         configured_project_id: project&.id
       )
       nil
+    rescue Github::AppInstallation::Error => e
+      Rails.logger.warn(
+        message: "exception_handler.platform_defect_route_unresolved",
+        account_id: @account.id,
+        route: @route,
+        configured_project_id: project&.id,
+        resolution_error: e.class.name
+      )
+      nil
     end
   end
 end
