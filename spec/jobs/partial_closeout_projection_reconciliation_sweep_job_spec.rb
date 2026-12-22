@@ -26,8 +26,10 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
 
       expect { 2.times { described_class.perform_now } }
         .to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, expected_retry_at: kind_of(String)).once
+      retry_marker = enqueued_jobs.find { |job| job[:job] == SourceClosureRecoveryJob }.fetch(:args).second.fetch(:expected_retry_at)
       expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
         "recovery_attempt" => 3, "next_retry_at" => be_present)
+      expect(retry_marker).to eq(run.reconciliation.dig("source_closure_recovery", "next_retry_at"))
       expect(notification.reload.resolved_at).to be_present
     end
 
