@@ -1071,6 +1071,9 @@ module Activities
     end
 
     def tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews:)
+      conflicts = check_merge_conflicts(project, issue, pr_data)
+      return conflicts if conflicts.any?
+
       threads = fetch_unresolved_threads(client, project, issue)
       human_feedback = human_review_thread_triggers(project, threads)
       return human_feedback if human_feedback.any?
@@ -1121,6 +1124,9 @@ module Activities
       if approved_contract
         findings = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
         if reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
+          independent = tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews: all_reviews)
+          return draft_trigger_payload(issue, independent) if independent.any?
+
           sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
             head_sha: pr_head_sha(pr_data))
           return tdd_followup_trigger(issue,
@@ -1134,6 +1140,9 @@ module Activities
         review, run = completed_tdd_test_contract_review(project, issue, reviews)
         if review
           reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+          independent = tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews: all_reviews)
+          return draft_trigger_payload(issue, independent) if independent.any?
+
           sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
             head_sha: pr_head_sha(pr_data))
           issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?

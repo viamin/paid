@@ -13516,7 +13516,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
       contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/omnifocus-date-tags.md" ],
-      checks: [ { name: "rspec", conclusion: "failure" } ])
+      checks: [ { name: "rspec", conclusion: "success" } ])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
       source_issue = create(:issue, project: project)
@@ -14363,6 +14363,20 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
       expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
       expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
+    end
+
+    it "retains a CI failure instead of starting implementation for an owner-approved contract" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(
+        changed_paths: [ "app/models/omnifocus/task.rb" ],
+        checks: [ { name: "rspec", conclusion: "failure" } ]
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      triggers = automation_scan_results(result).first.fetch(:triggers)
+      expect(triggers).to contain_exactly(hash_including(type: "ci_failure", details: [ "rspec" ]))
+      expect(triggers).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
     end
 
     it "requires a purpose-bound review when no capability stop needs reconciliation" do # @spec TDD-PR-011
