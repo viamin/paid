@@ -30,6 +30,45 @@ matches the implementation rather than the older worktree-first design text.
 
 ## Runtime Contract
 
+### API-runner default placement
+
+Account Docker-host placement settings store an optional API-runner host in
+`TenantSetting.api_runner_docker_host_identifier`. Owners and administrators can select an
+enabled host belonging to the account. Dispatch reads this preference from the
+database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
+deployment default and does not depend on a supervisor environment reload.
+Subscription runners and unbound
+internal work retain the shared registry default. Explicit and stored preferred
+host choices take precedence. Invalid host identifiers fail configuration rather
+than silently selecting another backend.
+Issue analysis uses the standalone text executor's shared default backend.
+Coding-run API defaults do not constrain its runner; remote hardware cannot
+supply spare capacity for an executor that runs locally. Enhancement remains a
+containerized coding run and uses ordinary default and fallback placement.
+
+When this setting is enabled, queue dispatch resolves an unbound coding runner
+before selecting a host and evaluating host-scoped admission. Every goal
+resolves its runner in that step, so an unbound enhancement is placed on the
+API default when its resolved runner is API-key authenticated. Execution
+controls still precede runner binding. Where fallback is allowed, preflight
+rerouting re-enters placement with the newly resolved runner; provider names do
+not determine authentication type.
+Existing running ownership is unchanged, and compatibility, capacity, fallback,
+rate, spend and quota checks remain authoritative.
+
+Unclaimed API-default coding work without an explicit runner restriction retains
+automatic runner fallback. Host selection is recomputed for each candidate
+runner and disables host fallback for the API default without persisting a
+strict runner restriction. Only successful dispatch claims snapshot the admitted
+API runner as selected-only and its host as a stored
+preference with fallback disabled. This keeps subscription auth out of remote
+provisioning after admission. Other runs retain their existing fallback policy.
+The observed API placement decision is carried through admission; subsequent
+configuration changes apply to later dispatches. A known existing container
+stays on its recorded host without fallback even if the API default is removed.
+Lightweight goals are exempt from that snapshot and keep automatic runner and
+host fallback.
+
 ### Hardware concurrency and policy quotas
 
 [RDR-083](../../rdrs/RDR-083-host-scoped-hardware-concurrency.md) separates
@@ -50,16 +89,54 @@ counts. Fairness ordering continues using cross-host workload counts.
 Resolve a target host before evaluating hardware admission. Queue dispatch uses
 its selected candidate; existing advisory and Temporal checks use explicit or
 preferred selection when supplied and the configured default otherwise. Absence
-of placement never disables hardware checks. Remote physical observations must
+of placement never disables hardware checks: resolve the host before looking up
+its configured concurrency ceiling. Remote physical observations must
 come from the selected backend; local capacity is not evidence of remote space.
+At fresh child creation, validate the admitted host against the actual resolved
+runner using the existing `Containers::ResolveHostForRun` subscription-auth
+eligibility, including task-level runner overrides. Reject an incompatible host
+before inserting a claimed run; do not silently substitute an unadmitted host.
+Creation retries reuse existing ownership without reinterpreting a later input
+as permission to move its resource. API-only planning does not inherit an unused
+CLI runner's credential restriction. The current registered flag snapshot does
+not enable the legacy feature-orchestration branch; enabling that containerized
+branch later requires runner-aware placement at its own admission boundary.
+
+Fresh workflow children retain the admitted host as planned metadata at creation,
+with resource ownership unset; retrying creation preserves an existing run.
+Before a fresh execution-runner provision, retain an explicit admitted host as
+planned-host metadata. The runner resolves its backend from that reservation;
+the ownership column remains unset until a real resource is created or claimed.
+Persisting the plan must retain unrelated metadata and current workspace affinity.
+
+Queue capacity policy is evaluated and cached per candidate backend, lazily for
+automatic concurrency. Memory exhaustion and sampling-budget failures deny only
+that backend, including during manual fallback. Automatic-mode downgrades also
+apply only to the measured backend and retain that backend's sampled memory
+ceiling; a policy lookup failure uses manual limits.
 
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.
 Global policy denials may still exclude their full owner, account, or deployment
 scope. Preserve atomic admission/reservation under the existing scheduler lock.
 Settings and queue explanations identify per-host hardware limits separately
-from policy quotas. CONTAINER-RUNTIME-059 through CONTAINER-RUNTIME-061 own
-these claims; they remain implementation gaps until regression verification.
+from policy quotas. CONTAINER-RUNTIME-073 through CONTAINER-RUNTIME-075 own
+these claims; broader scheduler and operating verification remains required.
+
+### Bounded Docker requests
+
+Local and remote Docker calls with a remaining budget use it for Excon's total
+request timeout and connect, read and write limits, with retries disabled.
+Excon otherwise retains separate 60-second phase defaults, which can reject a
+longer admitted request before its total deadline. Scoped options preserve TLS
+and connection settings; temporary container connections are restored even when
+the request fails. Calls without a budget retain their original options. The
+caller still owns its monotonic operation deadline; transport configuration
+does not renew an execution allowance or a spent preparation attempt.
+Explicit stop grace, including zero, reaches Docker's daemon-side `t` query
+through the pinned SDK's string-keyed timeout option. Stop grace remains
+separate from the remaining HTTP budget; an omitted grace preserves the
+daemon default.
 
 ### Isolation and workspace provisioning
 
@@ -84,6 +161,15 @@ an unavailable or failed restricted remote firewall prevents execution even when
 the control plane runs in development. Explicit subscription and direct-outbound
 network intents retain their existing behavior.
 
+CodeGraph is an optional setup integration. Its automatic installer uses each
+detected agent's bounded writable config path. For Claude, the image pin must
+honor `CLAUDE_CONFIG_DIR` so global MCP configuration is written in the private
+Claude tmpfs rather than to a sibling file under the read-only home directory.
+The bounded image smoke test runs the production automatic install command under
+the runtime isolation contract and inspects the generated Claude MCP entry.
+Failure remains a warning from `Containers::TokenOptimization`; it does not
+block ordinary coding or other tool integrations.
+
 `Containers::Provision` owns the normal agent-run container lifecycle. It:
 
 - validates backend compatibility before provisioning,
@@ -92,6 +178,18 @@ network intents retain their existing behavior.
   `worktree_path` is blank so the repo clone happens inside the container,
 - seeds runner credentials and applies network restrictions after start, and
 - records the backend-owned `container_host` only from the created container.
+
+New ordinary containers default Bundler dependencies and Cargo registry/cache state to
+the workspace's Git-excluded `.bundle/` directory, on the existing per-run
+disk-backed storage. Native dependency builds must not compete with transient
+files for the bounded `/tmp` tmpfs. Prepared review images retain their verified
+Bundler path. This changes new container environments without requiring an image
+rebuild; existing containers retain their original paths.
+Execution preserves the dependency paths configured on an ordinary container,
+including after reconnection or pool acquisition. Maintenance and layered
+verification audits instead keep writable dependency state under `/tmp/.bundle/`
+because Paid seals their entire checkout read-only before execution. This
+exception retains the bounded temporary-storage limit for those report-only runs.
 
 For Codex exec commands, the container boundary closes stdin to prevent the
 CLI from waiting for input. The wrapper forwards the planned command as
@@ -163,6 +261,19 @@ resource.
 that rule: before a real container records ownership, per-host admission and
 workspace-volume cleanup both route by the planned host metadata instead of
 charging blank rows to the local backend.
+
+Remote volume deletion explicitly uses the owning backend connection; a Docker
+volume handle alone does not select the deletion daemon. A missing volume on
+another daemon is not evidence of cleanup. Workspace janitors preserve queued,
+running, paused, rate-limited and recovery-waiting owners, plus unexpired
+diagnostic retention. Recorded host ownership takes precedence over planned
+placement; unknown ownership remains protected for unfinished work. Before
+deleting a terminal run's volume, the janitor locks and rereads its owner and
+holds that lock through deletion so a concurrent resume cannot lose its
+workspace. The per-run janitor applies the same lifecycle guard. Cleanup uses
+the existing workspace strategy to distinguish the persisted `/workspace`
+container mount from host bind mounts. Mounted volumes retain Docker's in-use
+protection.
 
 Cancellation first asks Temporal to stop the workflow and then tears down its
 execution environment. Because teardown clears persisted execution references
@@ -283,6 +394,43 @@ again. Operators can explicitly
 restart an unexpired retained container on its recorded backend for debugging;
 normal cleanup still removes it when retention expires. Retention does not
 automatically restart any workload.
+
+Failed `create_pr` executions reserve their named Docker workspace before timeout or
+preparation-failure cleanup can remove it (#5287). Container teardown still stops
+execution and removes the container; the reservation protects the workspace only,
+using the existing diagnostic deadline and disk-pressure policy. Ordinary failed,
+timeout, retried and auth-expired cleanup also reserves started coding work.
+Reservation is bound to the recorded container, execution start and owning host.
+Repeated cleanup does not extend the deadline for that execution. A later
+authorized execution is a distinct reservation bound to its own start and
+container. Pre-agent failures, successful runs
+and cancellations do not create this reservation. An expired reservation is
+eligible for normal cleanup rather than automatically renewed.
+
+The run records the workspace identity, owning host, execution start, reason and
+inspection-pending disposition. Retention does not prove that a commit or useful
+changes exist. Recovery must inspect actual Git contents in isolation before
+publication or continuation; no status, attempt allowance or acceptance changes.
+Blind replacement and destructive fallback re-cloning remain held while this
+execution has an active workspace reservation. Pre-agent fallback remains available.
+Normal cleanup, runner cleanup and the no-container fallback respect the same
+reservation. Janitors retain their existing deadline and ownership checks. A
+workspace-only
+reservation must not suppress retries to stop or remove a failed container.
+Janitors that first discover a terminal run's existing workspace establish the
+same reservation before deletion, including when its container reference is
+already gone. For recorded terminal failures the period starts at completion,
+so a late sweep does not revive historical retention. Actual volume identity
+and recorded backend ownership remain
+required; a missing volume does not create a reservation. Pool cleanup holds
+the owner lock through its deletion decision. Explicit full diagnostic retention
+protects the full container before stopping it and confirms promotion only after
+a confirmed stop and a fresh claim-bound ownership check. Failed stops restore
+only their own reservation and mode, without losing the pending-work guard or
+extending its deadline.
+Retained or superseded pool cleanup does not clear resource handles or mark the
+resource pending deletion. Automatic cleanup defers for current running/claimed
+owners or full diagnostic retention, and reports that deferral truthfully.
 
 On the local backend, `docker start <container_id>` explicitly restarts a
 retained container for diagnostics; it does not extend its retention expiry.
@@ -457,6 +605,46 @@ current orchestration phase keys while still labeling older persisted
   `Containers::Provision` itself is not modified. `ExecutionRunners.resolve`
   currently always returns `LocalDockerRunner`, since every existing backend
   (local Docker, remote Docker, Swarm) is a Docker transport.
+
+### Host-specific default agent memory
+
+Each account's Docker host owns an optional default agent memory request,
+editable alongside its capacity settings. The initial configured defaults are
+3 GiB for `hetzner-trial` and `digitalocean-trial`, and 4 GiB for `local`.
+Host identifiers are account-scoped; resolving one account's default must not
+read another account's configuration. Hosts without a configured default retain
+the existing user memory setting and provisioner fallback.
+
+Resource resolution applies explicit workload values and named presets before
+the host default. An explicit larger workload request remains larger and must
+pass ordinary capacity admission. Partial workload requests inherit only their
+missing dimensions. CPU, disk, service-container limits, and learned workload
+profiles retain their existing contracts.
+
+Capacity admission resolves the candidate request separately for each eligible
+host. Once a host wins admission, the queue records the complete resolved
+resource tuple with the planned host and whether it came from an explicit
+workload request before starting the workflow. Retries and reservation
+accounting consume that recorded tuple. In auto memory mode, a tuple that only
+records host/user defaults retains the learned workload-profile memory limit;
+an explicit workload request remains fixed. Editing host defaults affects
+future admissions; it does not resize running containers or change an admitted
+run's requirements. Provisioning timestamps and spend accounting still begin
+only after Temporal accepts the workflow start.
+
+Explicit resource memory reaches both the provider-neutral `ExecutionResources`
+and Docker's hard memory limit. The auto-mode learned-memory exception preserves
+the existing OOM-growth loop for default-derived requests. Host concurrency
+limits remain independent ceilings: increasing a remote ceiling to two does not
+override memory admission, OS headroom, shared service consumption, or explicit
+resource requirements.
+
+Acceptance covers differing host defaults, tenant isolation, partial and explicit
+requests, named presets, unchanged admitted requests after a settings edit, and
+agreement between explicit admission, reservations, `RunSpec`, and container
+limits.
+Operating acceptance records each configured host default and verifies actual
+container limits before claiming two-run capacity on either remote host.
 
 ### Persisted handle and recovery (historical execution-runner workstream)
 
@@ -920,7 +1108,7 @@ restarts.
   (`cleanup_attempts`, `next_cleanup_at`, `last_cleanup_error*`) so later
   reconciliation can retry with backoff even after the run record has cleared
   its direct container references.
-- `ExecutionResourceReconciliationJob` groups ledger rows by runner/provider and
+- The legacy `ExecutionResources::Reconcile` service groups ledger rows by runner/provider and
   asks the runner for a tagged resource listing when supported. That lets Paid
   compare “what the ledger says exists” against “what the provider still
   reports”, mark provider-missing rows cleaned (only when the owning agent run
@@ -939,6 +1127,20 @@ restarts.
   `AgentRunResourceJanitorJob` still provide immediate cleanup during the
   migration, while the ledger reconciliation loop becomes the durable source of
   truth for retries and orphan adoption.
+- The scheduled job runs both ledger generations. Its legacy pass sends due
+  Docker environment records with finished, nonretained owners through
+  `AgentRunResourceJanitorJob`. Under the owner's lock it reloads the resource
+  and rechecks state, provider, retry deadline, host and any current container
+  identity. Targeted janitor retries lock and revalidate the ledger record and use its recorded
+  container identity when the run's direct reference has already been cleared.
+  Cleanup failures retain durable backoff, including non-Docker errors.
+- Each pass attempts at most 25 legacy cleanups; skipped records do not consume
+  that limit. Owners already locked by another operation are skipped without
+  waiting. A modern discovery failure does not suppress legacy retries, and
+  is still reported as a job failure. Job deadline exceptions stop either pass.
+  Missing owners, ambiguous host provenance, other providers and standalone
+  workspace records remain outside this Docker environment retry path. The
+  newer provisioning-intent reconciler retains periodic discovery ownership.
 
 ### Agent-image install failure diagnostics
 
@@ -965,6 +1167,25 @@ advertise AVX2. That keeps the Oh My Pi install path compatible with older
 The agent-image workflow allows 90 minutes for a cold rebuild. Contract-owned
 CLI upgrades invalidate the installation layers together, and the workflow
 must retain enough time to rebuild them and run both smoke suites.
+
+### Native dependency readiness for coding images
+
+An ordinary coding image is not ready merely because the base operating-system
+compiler packages are present. When the frozen application dependencies select
+the source-pinned Temporal SDK, the image installs the exact Rust, Cargo and
+protoc recipe from `bin/install-temporal-build-tools`, together with its
+libclang and unzip inputs. The recipe owns the compatibility pin; the agent
+image must not substitute a distribution Cargo or arbitrary latest release.
+
+The image's smoke suite runs as the nonroot `agent` user against the checked-in
+Gemfile and lockfile, uses a writable temporary Bundler/Cargo cache, and
+requires the installed `temporalio` gem. This binds the result to the source
+revision and dependency identity in the checkout. The image workflow then
+records the tested immutable image digest in its normal metadata envelope.
+Until an image has that receipt, it is not a readiness success. A mutable
+development tag supplies no exact image provenance and must remain reported as
+such; recovery is to build and publish/select a compatible digest, not to
+rerun unchanged coding work or renew its allowance.
 
 ### Warden security-scanning CLI
 
@@ -1007,6 +1228,13 @@ successful build, cleanup, fresh native/boot checks and exact publication.
 One authorized current-head pilot review completes the rollout evidence before
 broader use. The operating project owns its real build record; private diagnostic
 records from another project/database are not imported as operating successes.
+
+Run the native bridge and worker lifecycle/boot checks from a fresh nonroot
+checkout inside the admitted build container before committing its image. Keep
+these commands in the dependency phase under its original execution permit,
+deadline, output bounds and cleanup. A failed check prevents commit. This
+supplies the native build evidence without an off-cycle acceptance container;
+the selected review still verifies its actual checkout, image and dependencies.
 
 ### Identity and lifecycle
 
@@ -1097,7 +1325,10 @@ cleanup delete that races with another deletion is idempotent only after an
 independent container lookup proves absence. The receipt retains sanitized
 primary monitor and secondary cleanup failures separately; it preserves the
 original execution receipt and consumed attempt without retrying or renewing
-the build budget.
+the build budget. A capacity deferral before a container creation request has
+no allocation to prove absent and finishes with verified cleanup; once
+creation is requested, a missing container handle is an unresolved cleanup
+outcome until ownership-bound daemon evidence resolves it.
 
 Scoped Docker calls, including image commit, use their remaining budget for both
 the read timeout and monotonic request deadline. A shorter inherited read timeout
@@ -1109,6 +1340,9 @@ explicitly reconcile that immutable artifact using its digest. This requires all
 native phases to have completed successfully, fresh proof that the owned container
 is absent, matching build/owner labels, base image and architecture, and an image
 created after the recorded response failure but within the original attempt budget.
+Phase receipts must retain a SHA-256 output digest and an integer byte count within
+the phase output budget. The committed layer chain must extend the admitted base,
+and its entrypoint must remain unchanged.
 Retain the original failed status, receipt and completion time in the recovery
 record and audit the confirming actor. Reconciliation creates no container and
 does not renew the consumed attempt. Only this verified completed artifact may
@@ -1208,6 +1442,120 @@ concurrent/exhausted preparation. A cleanup failure leaves the attempt failed
 and prevents selection even if an image was partially produced. Historical
 reviews and canonical acceptance attempt histories remain intact.
 
+## Dev/test Compose identity isolation (#5941)
+
+The devcontainer (`.devcontainer/compose.yaml`) is Paid's only operating
+environment: an explicit Compose project name `paid` and, because its
+`rails-app` service declares no `image:`, an implicit build-image tag
+`paid-rails-app:latest`. The root `docker-compose.yml` is a separate dev/test
+stack that builds the same `.devcontainer/Dockerfile` for its own `web` and
+`worker` services, documented in `CONTRIBUTING.md`/`README.md` as an
+alternative to the devcontainer. It declares no Compose project name of its
+own, so Docker Compose falls back to the checkout directory's basename —
+which the documented clone command (`git clone ... && cd paid`) makes `paid`
+by default. Nothing before this fix stopped a dev/test invocation of that
+stack from resolving to the operating project name, letting a build, tag,
+recreate, or cleanup action land on the devcontainer's project, containers,
+or volumes instead of its own.
+
+`.devcontainer/ensure-networks-and-qdrant.sh` already runs
+`docker compose -f docker-compose.yml up -d qdrant` without a project-name
+override, and intentionally shares the `paid` project so its Compose labels
+match the devcontainer's. That script reads network labels off the already-
+created `paid_internal` network rather than asserting a literal project name,
+so it stays correct regardless of what project name a separate invocation of
+`docker-compose.yml` resolves to. It is the normal devcontainer startup path
+and is unchanged by this fix.
+
+**This PR (implemented).** `bin/dev-compose` wraps
+`docker compose -f docker-compose.yml` for the dev/test stack. It resolves
+the Compose project name from, in order, the last explicit
+`-p`, attached `-pNAME`, or `--project-name` option in Docker Compose's
+global-option prefix (matching Docker Compose),
+the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+`--env-file` values or the project `.env`), or a deterministic checkout-scoped default formed from
+the checkout root's SHA-256 digest. Before
+building the `docker compose` invocation, it rejects a resolved name matching
+the operating devcontainer's project (`paid`) or implicit build image
+(`paid-rails-app`), exiting non-zero without ever invoking `docker`. An
+accepted explicit name is forwarded as-is (no duplicate `--project-name`
+flag); an accepted default or environment-sourced name is passed through
+`--project-name` so the dev/test stack's containers, build-image tags, and
+named volumes (e.g. `postgres-data`) are scoped under a project distinct from
+the devcontainer's and other worktrees, while repeated calls from one checkout
+retain the same stack. `docker-compose.yml` itself is left unchanged so
+`ensure-networks-and-qdrant.sh`'s shared-labels behavior keeps working.
+
+### Decisions and alternatives
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Guard script resolves and rejects before invoking `docker` | Add a `name:` key to `docker-compose.yml` | A static YAML default can still be overridden by an ambient `COMPOSE_PROJECT_NAME`/`.env`/`-p`; it also changes the project name `ensure-networks-and-qdrant.sh` relies on for the shared `paid` project |
+| One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
+| Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
+
+## Automatic prepared review admission
+
+The default-off `automatic_prepared_review_dependencies` project flag authorizes
+normal automatic PR reviews to select registered prepared images. It is separate
+from explicit pilot selection and build authorization. The initial scope remains
+the public viamin/paid repository in the development local Docker environment.
+Enabling it does not build,
+publish or register an image or change either pilot flag. Existing explicit
+selections, manual reviews and already-provisioned environments retain their paths.
+
+Before provisioning, read the current PR head through uncached refs and collect its
+bounded dependency hashes without executing repository code. Cache only immutable,
+project-scoped input hashes. Match the complete manifest key against a successful,
+cleaned-up registered build on the admitted local host, including the base image,
+recipe, project/account, Ruby version/ABI, platform and architecture. Snapshot the
+exact selected identity once; existing revocation, host, image-content and fresh
+nonroot checkout checks remain mandatory. A head race that changes dependencies
+fails the existing checkout verifier. Selection I/O has a finite 60-second bound.
+
+Prepared images are an optional optimization. A missing, incompatible,
+unregistered or unavailable image, or a bounded selection lookup failure, records
+`fallback` with a sanitized reason. The run then uses the ordinary isolated
+review container and its bounded dependency setup. Disabling
+`automatic_prepared_review_dependencies` skips image lookups; it does not disable
+reviews and is never reversed by recovery. Explicit selections and prepared-image
+verification remain strict trust boundaries.
+Unused automatic selections are discarded when the fast path is disabled, before
+any container is created. Explicit selections and live containers remain intact.
+
+Historical pre-execution environment failures no longer block normal review
+admission. A historical limited review can receive one ordinary fallback attempt
+per current PR head, within existing review budgets. The run records fallback
+selection before provider execution; its receipt and checked-out revision prevent
+repeated scans from requesting the same limited fallback again. Head identity
+uses `expected_remote_head_sha`, then `pre_run_head_sha`, then the admission
+receipt head before checkout. `base_commit_sha` is a merge-base and cannot
+establish this identity; actual checkout supersedes an earlier admission head. Existing queue
+locking and active-run checks deduplicate wakeups. Unposted provider failures
+retain bounded retries. A changed head or newly compatible unattempted image can
+permit a later review; neither image selection nor static review supplies missing
+validation or clean-review credit. Static findings retain their repair path.
+
+### Independent preparation
+
+Prewarming and explicit preparation retain the existing scheduler-owned admission
+path and deduplicate requests for a project, host and dependency fingerprint.
+Image building, capacity deferral and separate authorized registration never gate
+reviewer execution. Successful unregistered builds remain visible pending work.
+Consumed, cancelled or expired builds never silently gain another attempt.
+
+Preparation and read-only selection share manifest construction and compatible
+image lookup. Provisioning and checkout still revalidate selected identities to
+catch source drift, revocation and local image changes. A periodic prewarm uses a
+verified current default-branch revision; unknown identity fails visibly rather
+than falling back to an old build revision. Prewarming does not delay development
+updates or claim operating readiness.
+
+Historical automatic reviews with a versioned `compatible_image_unavailable`
+unavailable receipt do not count as executed reviews in in-memory or database
+budgets. Actual fallback reviews and their execution failures retain normal
+accounting, even when no prepared image was available. History remains intact.
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1246,6 +1594,8 @@ reviews and canonical acceptance attempt histories remain intact.
 - `spec/services/containers/backend_scheduler_spec.rb`
 - `spec/requests/agent_runs_spec.rb`
 - `spec/jobs/process_run_queue_job_spec.rb`
+- `bin/dev-compose`
+- `spec/lib/dev_compose_spec.rb`
 
 Stopped host-scoped service runtimes retain their `runtime_host` for administrative
 cleanup and reconciliation even when their active container ownership is cleared.
@@ -1272,3 +1622,66 @@ Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping
 database logging outside the stop path. A stop completion interrupted by teardown
 remains unobserved.
+
+## Central execution admission
+
+The [execution-admission design](../execution-admission/execution-admission-design.md)
+and Final [RDR-084](../../rdrs/RDR-084-central-execution-admission.md) govern extending
+shared scheduling to every Paid-owned execution producer, with protected
+interactive capacity and fenced provisioning. These unchecked delivery claims
+are not a replacement for the current admission or cleanup contracts and do
+not authorize off-cycle resources or a runtime rollout.
+
+## Fallback commit lockfile validation
+
+Before committing leftover agent changes, Git operations validate staged Bundler
+lockfile checksum metadata with the installed Bundler parser in the existing
+agent container. Git path lists cross normal execution sanitation as encoded
+NUL-delimited data, then decode before validation. Logs retain their existing
+NUL sanitation; path boundaries must not depend on raw NUL output surviving it.
+Treat option-like lockfile paths as literal validator arguments.
+Use native APIs shared by installed Bundler 2 and 4, and resolve
+PATH sources against the lockfile's own Gemfile or gems.rb directory. A malformed
+lock is invalid metadata; missing parser/tooling or manifest context is unavailable
+validation, not evidence that the lock is invalid. Validation covers every recorded platform, including entries
+unused on the current host. Empty RubyGems checksums and malformed metadata
+refuse the fallback commit; unavailable validation preserves staged work and
+reports a bounded failure naming the affected staged paths and a Bundler repair
+and retry route, without exposing lockfile contents or raw transport output.
+Paid-owned verification must preserve the dependency lockfile state it received.
+Only resolved runnable before-commit checks need that inspection. Empty,
+performance-only and after-commit-only configurations retain the evaluator's
+no-container path; inspection does not add a reconnect or failure before a check.
+A check that changes a lockfile blocks publication and retains that work for
+repair, even if the resulting metadata parses. Agent dependency edits already
+present before verification remain eligible for the staged validation.
+Lockfile failures use the existing `PostRunBookkeepingFailed` outcome and bounded
+container retention; they do not turn the responsible run into a success.
+Inspection preserves bounded reconnect retries and forwards cancellation rather
+than treating it as unavailable verification. An inspection reconnect failure
+retains the existing operational-failure classification for PR escalation.
+Legacy lockfiles without checksums and non-RubyGems sources
+retain Bundler's rules. Validation does not resolve dependencies, change pins,
+restore a prior lockfile, grant another attempt, or substitute for CI and review.
+
+## Fallback commit merge imports
+
+The fallback commit's existing per-focus file limit counts agent changes rather
+than unchanged content imported from a verified base branch. For an actual merge
+with one incoming parent, Git operations may exclude staged nondeleted paths
+whose indexed content and mode match that parent. The parent must be the current
+named base of the run's source PR, or the current default branch for a run
+without a source PR, verified through the project's GitHub client. An older
+parent requires provider evidence that it is an ancestor of that verified tip;
+a container's local remote-tracking ref is insufficient.
+
+Missing, malformed, ambiguous or unavailable merge evidence retains the ordinary
+file count. Agent edits and conflict resolutions that differ from the verified
+parent still count. Every staged path remains subject to the artifact and
+lockfile guards, including paths excluded only from counting. Rejection retains
+the merge and staged work; it does not increase limits, renew attempts or grant
+publication authority.
+After provider verification, refresh the staged path list before counting and
+validation so changes staged during that I/O receive the same guards.
+Recheck the incoming parent after provider I/O; a changed or unavailable parent
+retains the ordinary count.

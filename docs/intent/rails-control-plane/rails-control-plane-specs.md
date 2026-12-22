@@ -95,7 +95,8 @@
   scheduler threads SHALL remain healthy. If the worker loses process-record
   visibility, its heartbeat becomes stale, or runnable work waits beyond the
   configured progress window while a thread in that work's eligible scheduler
-  pool is available, the worker
+  pool is available, or the pool reports occupied threads without an active
+  GoodJob execution owned by the process, the worker
   SHALL withdraw readiness and request the existing graceful GoodJob shutdown
   with the same forced-exit deadline as signal shutdown. A blocked shutdown
   SHALL not prevent the watchdog from exiting the process, and a subsequent
@@ -107,7 +108,8 @@
   and retained ownership. Progress in an unrelated pool SHALL not reset a
   stalled pool's window, and idle or occupied intervals SHALL not consume the
   next continuously waiting window. A GoodJob dispatch timestamp SHALL reset
-  the eligible pool's progress window before that execution completes.
+  the eligible pool's progress window before that execution completes. An
+  active owned execution SHALL keep a legitimately occupied pool healthy.
   *Tests:* `spec/lib/paid/good_job_worker_spec.rb`,
   `spec/lib/paid/good_job_worker_shutdown_spec.rb`,
   `spec/lib/paid/good_job_worker/health_snapshot_spec.rb`,
@@ -300,6 +302,8 @@ failures when no tmux socket responds.
   per assessed repair with explicit member identities and evidence. Recovery
   SHALL adopt marked open or closed work even when observation rows already
   exist, preserve established ownership, and never duplicate an ambiguous write.
+  Adopting closed work SHALL NOT itself reopen it: recurrence may reopen only
+  a persisted scanner-owned closure, preserving manual or external closure.
   Embedded query text SHALL be literal-filtered and contain no credentials.
   *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
@@ -332,6 +336,40 @@ failures when no tmux socket responds.
   `spec/services/development/pg_hero_overview/issue_filer_spec.rb`.
   *Design:* `rails-control-plane-design.md`, Development PgHero Overview
   finding issues.
+
+- [x] **RAILS-CONTROL-PLANE-043** — When a collected PgHero slow-query warning
+  becomes absent, the scanner SHALL keep its managed repair open until it records
+  two fresh below-threshold samples for the same query hash, each meeting the
+  configured call minimum and separated by at least the 45-minute slow-query
+  confirmation window, which sits below the hourly scan cadence so cron drift
+  between consecutive runs cannot drop a confirmation. A retained reread,
+  low call count, no traffic, history expiry, missing query shape, telemetry or
+  counter reset, unavailable category, or incomplete collection SHALL NOT count
+  as recovery evidence. The scanner SHALL require the same confirmation-window
+  spacing and call-count-advancing evidence before reopening a scanner-recorded
+  managed slow-query repair, and SHALL retain manually or externally closed work
+  unchanged. A
+  query-shape replacement SHALL require explicit representative-execution or
+  acceptance evidence: a repair plan SHALL record its declared acceptance
+  requirement, a pending requirement SHALL keep the managed owner open with the
+  outstanding requirement visible in its issue body, and acceptance SHALL be
+  recorded only through the explicit manual entry point, never inferred from
+  issue state. The scanner SHALL close a shared repair only when all members meet
+  their resolution evidence and recorded explicit acceptance requirements; its
+  closure write SHALL refresh generated member status and evidence while
+  preserving authored text and ownership markers. If that remote close succeeds
+  but its local checkpoint fails, a retry SHALL recover scanner-closure ownership
+  from the repair-bound marker written with the close, without claiming external
+  closures that lack that marker. It SHALL recover before branching on current
+  activity, including immediate recurrence, and SHALL retain the first fresh
+  recurrence sample through the existing two-confirmation gate without letting
+  publication-only retries manufacture confirmations.
+  A failed local reopen checkpoint SHALL NOT authorize reopening a subsequently
+  closed issue whose remote body no longer carries the matching closure marker.
+  *Tests:* `spec/services/development/pg_hero_overview/issue_filer_spec.rb`,
+  `spec/services/development/pg_hero_overview/plan_repairs_spec.rb`,
+  `spec/lib/tasks/development_pghero_rake_spec.rb`.
+  *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
 
 - [x] **RAILS-CONTROL-PLANE-007** — When multiple hosts run the GoodJob cron
   scheduler, the system SHALL prevent duplicate scheduled jobs by stamping
@@ -513,3 +551,105 @@ failures when no tmux socket responds.
   *Code:* `Development::PgHeroOverview::Collect`,
   `Development::PgHeroOverview::PlanRepairs`.
   *Design:* `rails-control-plane-design.md`, Repair assessment and ownership.
+
+- [x] **RAILS-CONTROL-PLANE-044** — Queued agent dispatch SHALL retain native
+  priority ahead of ordinary priority-0 jobs in its latency pool.
+  Deferred human-feedback collection SHALL use the hourly pool,
+  including delayed sweep children. Routing SHALL NOT bypass dispatcher
+  admission, singleton, locking or bounded-loop controls.
+  Persisted-job corrections SHALL be limited to unperformed, unlocked work and
+  preserve identity, arguments, attempts and schedule; changing class defaults
+  alone SHALL NOT be claimed as adoption of already queued work.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`,
+  `spec/jobs/delayed_human_feedback_collection_job_spec.rb`,
+  `spec/jobs/process_run_queue_job_priority_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `HumanFeedbackCollectionJob`.
+
+- [x] **RAILS-CONTROL-PLANE-045** — Every concrete application job, including
+  namespaced and inherited jobs, SHALL have a reviewed assignment to the
+  five-second, thirty-second, five-minute, hourly or isolated shadow-evaluation
+  pool. Chat turns, confirmations, requested chat provisioning and live
+  broadcasts SHALL use the five-second pool; dispatch and cancellation SHALL
+  use the thirty-second pool; resource-profile calculation and historical
+  feedback SHALL use the hourly pool.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`.
+  *Code:* `ApplicationJob`, application job queue declarations.
+
+- [x] **RAILS-CONTROL-PLANE-046** — GoodJob SHALL default to seven execution
+  threads across isolated latency pools allocated 1/2/2/1/1 in increasing target
+  order, with shadow evaluation last. Legacy allocation names SHALL normalize
+  before budget reconciliation; a multi-thread legacy default pool SHALL donate
+  one slot to interactive work unless interactive capacity is explicitly set.
+  Every pool SHALL retain one protected slot;
+  slower pools SHALL relinquish surplus threads first. An allocation that
+  cannot fit its configured ceiling SHALL fail explicitly. Validated queue
+  names SHALL permit numeric latency targets.
+  *Tests:* `spec/services/worker_settings/good_job_queues_spec.rb`,
+  `spec/config/good_job_configuration_spec.rb`.
+  *Code:* `WorkerSettings::GoodJobQueues`, `Paid::GoodJobConfig`, `TenantSetting`.
+
+- [x] **RAILS-CONTROL-PLANE-047** — Legacy queued-delivery migration SHALL take
+  GoodJob's native execution advisory lock and a row lock, recheck that each
+  delivery is unperformed, unfinished and unclaimed, and update only its queue
+  name and serialized queue field according to the loaded application job class.
+  It SHALL preserve identity, arguments, attempts and schedule, leave unknown
+  classes and explicit custom queues intact, and be idempotent.
+  *Tests:* `spec/services/worker_settings/migrate_job_queues_spec.rb`.
+  *Code:* `WorkerSettings::MigrateJobQueues`.
+
+- [x] **RAILS-CONTROL-PLANE-048** — GoodJob queue health SHALL report each
+  latency target and the oldest due, unclaimed delivery's scheduled-to-start
+  wait, excluding future and active deliveries. A target breach SHALL degrade
+  queue health regardless of depth; serialization and notifications SHALL retain
+  the latency evidence. Temporal and agent-run depth reporting SHALL retain
+  their existing semantics.
+  *Tests:* `spec/services/scaling/queue_monitor_spec.rb`,
+  `spec/services/scaling/queue_alert_spec.rb`.
+  *Code:* `Scaling::QueueMonitor`, `Scaling::QueueAlert`.
+
+- [x] **RAILS-CONTROL-PLANE-049** — An application job starting in a known
+  latency pool SHALL log its queue, job identity, nonnegative scheduled-to-start
+  delay and target without job arguments or credentials.
+  *Tests:* `spec/jobs/application_job_latency_spec.rb`.
+  *Code:* `ApplicationJob`.
+
+- [x] **RAILS-CONTROL-PLANE-050** — Native GoodJob filters SHALL consume legacy
+  queue names alongside their mapped latency queues without adding pools or
+  execution threads. The five-second interactive pool SHALL remain isolated
+  from legacy background queues. Older producers SHALL remain compatible
+  during adoption; their queued deliveries SHALL NOT require an SDK restart.
+  *Tests:* `spec/services/worker_settings/good_job_queues_spec.rb`,
+  `spec/config/good_job_configuration_spec.rb`.
+  *Code:* `WorkerSettings::GoodJobQueues`, `Paid::GoodJobConfig`.
+
+- [x] **RAILS-CONTROL-PLANE-051** — Worker configuration lookup without a tenant
+  context SHALL read the shared bootstrap account under explicit system access
+  and restore the caller's RLS state. A caller with tenant context SHALL retain
+  that account's settings. Stored settings SHALL override inherited environment
+  values during worker startup.
+  *Tests:* `spec/models/tenant_setting_spec.rb`.
+  *Code:* `TenantSetting.read_worker_setting_from_db`.
+
+- [x] **RAILS-CONTROL-PLANE-052** — Background chat workspace provisioning and
+  its retry enqueue SHALL use the five-minute start pool. Context-intake
+  follow-up-question generation and onboarding credential validation SHALL use
+  the thirty-second start pool. These jobs SHALL NOT occupy the interactive pool;
+  chat turns, tool confirmations, chat resumption and live broadcasts SHALL
+  retain the five-second start target without changing execution timeouts or
+  the total worker-thread budget.
+  *Tests:* `spec/config/application_job_queue_priority_spec.rb`,
+  `spec/jobs/chat_sessions/provision_container_job_spec.rb`.
+  *Code:* `ChatSessions::ProvisionContainerJob`,
+  `ChatSessions::ReenqueuePendingProvisionJob`,
+  `Knowledge::ContextIntake::GenerateFollowUpQuestionsJob`,
+  `Onboarding::ValidateChatApiKeyJob`.
+
+- [ ] **RAILS-CONTROL-PLANE-053** — When a dispatcher wakeup collides with an
+  existing scheduler pass, it SHALL finish without admission work or a
+  concurrency-error retry. Native enqueue coalescing SHALL retain at most one
+  pending wakeup without moving its schedule. The existing PostgreSQL advisory
+  mutex SHALL prevent simultaneous admission work; bounded loops, priority,
+  authority, quotas and resource checks SHALL remain enforced.
+  *Tests:* `spec/jobs/process_run_queue_job_coalescing_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`, `spec/system/worker_pool_load_spec.rb`.
+  *Code:* `ProcessRunQueueJob`.

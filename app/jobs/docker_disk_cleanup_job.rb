@@ -3,7 +3,7 @@
 class DockerDiskCleanupJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   self.perform_timeout = 20.minutes.to_i
 

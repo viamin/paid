@@ -31,6 +31,18 @@ RSpec.describe "RunnerCredentials" do
       expect(response.body).to include(new_runner_runner_credential_path(runner))
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "does not list managed runner login credentials as setup tokens" do
+      managed_credential = create(:runner_credential, runner: runner, account: account, created_by: owner_user,
+        metadata: { "source" => "browser_completed_login" })
+
+      get runner_runner_credentials_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("No runner credentials yet")
+      expect(response.body).not_to include(runner_runner_credential_path(runner, managed_credential))
+    end
+
     context "when an admin manages another user's runner" do
       before { sign_in admin_user }
 
@@ -119,6 +131,18 @@ RSpec.describe "RunnerCredentials" do
       expect(flash[:alert]).to include("already has an active credential")
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "renders the setup-token form when only a managed runner login exists" do
+      create(:runner_credential, runner: runner, account: account, created_by: owner_user,
+        metadata: { "source" => "browser_completed_login" })
+
+      get new_runner_runner_credential_path(runner)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Add Runner Credential")
+      expect(response.body).to include("Setup Token")
+    end
+
     context "when user is a member" do
       before { sign_in member_user }
 
@@ -172,6 +196,22 @@ RSpec.describe "RunnerCredentials" do
 
       expect(response).to redirect_to(runner_runner_credential_path(runner, credential))
       expect(flash[:alert]).to include("already has an active credential")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-017
+    it "creates a setup token when only a managed runner login exists" do
+      managed_credential = create(:runner_credential, runner: runner, account: account, created_by: owner_user,
+        metadata: { "source" => "browser_completed_login" })
+
+      expect {
+        post runner_runner_credentials_path(runner), params: {
+          runner_credential: { token: "manual-setup-token", long_lived: true }
+        }
+      }.to change(RunnerCredential, :count).by(1)
+
+      expect(response).to redirect_to(runner_runner_credentials_path(runner))
+      setup_token = account.runner_credentials.where.not(id: managed_credential).sole
+      expect(setup_token.metadata["source"]).to be_nil
     end
 
     it "requires a token" do

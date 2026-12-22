@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class HandleExceptionJob < ApplicationJob
-  queue_as :default
+queue_as :within_5_minutes
   discard_on ActiveRecord::RecordNotFound
   retry_on ExceptionHandler::IssueFiler::RetryableFilingInProgress,
     wait: 2.seconds,

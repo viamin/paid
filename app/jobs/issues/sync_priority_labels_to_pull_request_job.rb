@@ -12,7 +12,7 @@ module Issues
   class SyncPriorityLabelsToPullRequestJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :maintenance
+queue_as :within_5_minutes
 
     # polynomially_longer across 8 attempts spans roughly 80 minutes of
     # transient GitHub unavailability. retry_on intercepts the error before
@@ -21,7 +21,7 @@ module Issues
     retry_on GithubClient::Error, wait: :polynomially_longer, attempts: 8 do |job, error|
       Rails.logger.error(
         message: "github_sync.priority_labels_reconcile_retry_exhausted",
-        issue_id: job.arguments.first,
+        target: job.arguments.first,
         error_class: error.class.name,
         error: error.message
       )
@@ -40,11 +40,15 @@ module Issues
     )
 
     def notification_project_id
-      TenantContext.with_system_access { Issue.where(id: arguments.first).pick(:project_id) }
+      TenantContext.with_system_access { target_issue&.project_id }
     end
 
-    def perform(issue_id) # @spec PRIORITY-LABEL-SYNC-005
-      Issues::SyncPriorityLabelsToPullRequest.call!(issue: Issue.find(issue_id))
+    def perform(issue_id: nil, pull_request_id: nil) # @spec PRIORITY-LABEL-SYNC-005
+      if pull_request_id
+        Issues::SyncPriorityLabelsToPullRequest.call_for_pull_request!(pull_request: Issue.find(pull_request_id))
+      else
+        Issues::SyncPriorityLabelsToPullRequest.call!(issue: Issue.find(issue_id))
+      end
     end
 
     private
@@ -53,7 +57,12 @@ module Issues
     # the tenant wrapper and terminal retry notification run this lookup under
     # system access through ApplicationJob.
     def tenant_account
-      Issue.includes(project: :account).find_by(id: arguments.first)&.project&.account
+      target_issue&.project&.account
+    end
+
+    def target_issue
+      target = arguments.first.symbolize_keys
+      Issue.includes(project: :account).find_by(id: target[:issue_id] || target[:pull_request_id])
     end
   end
 end

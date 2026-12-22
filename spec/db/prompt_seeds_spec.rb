@@ -204,8 +204,8 @@ RSpec.describe Prompt, type: :model do
       expect(template).to include("run `bundle check`")
       expect(template).to include("timeout 120s env BUNDLE_FROZEN=true bundle install --jobs 4 --retry 0")
       expect(template).to include("Do not make a second dependency-preparation attempt")
-      expect(template).to include("Before running Ruby/Rails commands")
-      expect(template).to include("External CI receipts and source acceptance")
+      expect(template).to include("Before any Ruby/Rails command")
+      expect(template).to include("Case B is permitted with verified CI evidence and no local tests")
     end
 
     it "FALLBACK_REVIEW_GOAL_PROMPT bounds locked dependency preparation before Ruby validation" do
@@ -216,9 +216,9 @@ RSpec.describe Prompt, type: :model do
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
         .to include("Do not make a second dependency-preparation attempt")
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
-        .to include("Before running Ruby/Rails commands")
+        .to include("Before any Ruby/Rails command")
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
-        .to include("External CI receipts and source acceptance")
+        .to include("Case B is permitted with verified CI evidence and no local tests")
     end
 
     # Regression for #839: review JSON posted with inline `-d '...'` breaks

@@ -67,6 +67,30 @@ RSpec.describe Containers::HostRegistry, :no_db do
     expect(registry.host_limit_for("aws-runner-1")).to eq(8)
   end
 
+  # @spec CONTAINER-RUNTIME-089
+  describe "API_RUNNER_CONTAINER_HOST" do
+    it "loads the configured host as the API default while keeping the shared default" do
+      env["API_RUNNER_CONTAINER_HOST"] = "elguapo"
+      registry = described_class.load(env: env)
+
+      expect(registry.api_key_default_host).to eq("elguapo")
+      expect(registry.default_host).to eq("local")
+      expect(registry.host_limit_for("elguapo")).to eq(4)
+    end
+
+    it "exposes no API default when not configured" do
+      registry = described_class.load(env: env)
+
+      expect(registry.api_key_default_host).to be_nil
+    end
+
+    it "rejects an unknown API host rather than silently falling back" do
+      env["API_RUNNER_CONTAINER_HOST"] = "missing"
+
+      expect { described_class.load(env: env) }.to raise_error(ArgumentError, /API_RUNNER_CONTAINER_HOST/)
+    end
+  end
+
   it "uses the configured identifier for local hosts" do
     env["CONTAINER_BACKENDS_CONFIG"] = <<~YAML
       default_host: qnap

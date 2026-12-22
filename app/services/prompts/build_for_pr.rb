@@ -50,10 +50,10 @@ module Prompts
          naming, and style inconsistencies. Fix every issue you find — the goal is
          zero new review rounds for problems you could have caught yourself.
       4. Run lint and fix any violations: `{{lint_command}}`
-      5. Run the test suite and fix any failures: `{{test_command}}`
+      5. Run only affected tests using a scoped form of this runner: `{{test_command}}`
       6. Commit your changes with a descriptive message
 
-      **Important:** Git pre-commit hooks will automatically run lint and tests when you commit.
+      **Important:** Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.
       If the commit is rejected, read the error output carefully, fix the issues, and commit again.
       Keep iterating until the commit succeeds. Do not leave uncommitted changes.
 
@@ -105,7 +105,7 @@ module Prompts
       )
     end
 
-    # Production-parity filter so REPLs/scripts get the same comments the live PR prompt does.
+    # Shared author/status trust filter; rendering applies revision-bound report purpose.
     # @spec PROMPT-ASSEMBLY-007
     def self.select_trusted_comments(comments, project:)
       comments.select do |comment|
@@ -147,6 +147,13 @@ module Prompts
       return [] unless trusted_review_threads.any?
 
       trusted_review_threads.filter_map { |thread| thread[:id] }
+    end
+
+    # @spec FOCUSED-RUN-014
+    def unresolved_review_thread_versions
+      ids = unresolved_review_thread_ids
+      ReviewThreads::FollowupAssessment.versions_for(
+        unresolved_threads.select { |thread| ids.include?(thread[:id]) }, project: project)
     end
 
     # @spec PROMPT-ASSEMBLY-018, PROMPT-ASSEMBLY-026
@@ -245,6 +252,7 @@ module Prompts
     def build_sections
       [
         task_section,
+        *technical_acceptance_sections,
         (tdd_test_revision_section if tdd_test_revision?),
         (issue_requirements_section if include_issue_requirements_section?),
         (merge_conflicts_section if include_merge_conflicts_section?),
@@ -274,24 +282,19 @@ module Prompts
         test_command: test_command
       }
 
+      normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
       content = if prompt_version.present?
-        prompt_version.render(vars)
+        prompt_version.render(vars, &normalizer)
       else
         Prompts::Render.call(
           slug: PROMPT_SLUG,
           project: project,
           variables: vars,
-          fallback: -> { Prompts::Render.interpolate(FALLBACK_PROMPT, vars) }
+          fallback: -> { Prompts::Render.interpolate(normalizer.call(FALLBACK_PROMPT), vars) },
+          &normalizer
         )
       end
-      # Strip the inline rules suffix from the rendered shell so the
-      # database-aware safety rules section can render it back with the
-      # variant that matches the actual database availability (POLYGLOT-TEST-011).
-      stripped_content = PromptAssembly::Sections::SafetyRules
-        .strip_legacy_suffix(content.to_s)
-        .rstrip
-
-      rendered = [ stripped_content, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
+      rendered = [ content.to_s.rstrip, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
         safety_rules_body ].compact.reject(&:empty?).join("\n\n")
 
       PromptAssembly::Section.new(
@@ -302,6 +305,42 @@ module Prompts
         required: true,
         inclusion_reason: "core instructions and rules shell"
       )
+    end
+
+    # @spec AUTO-MERGE-012
+    def technical_acceptance_sections
+      metadata = agent_run&.external_metadata || {}
+      return [] unless metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+
+      evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      unless issue&.project_id == project.id && issue.github_number == pr_number &&
+          PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: pr_data.head.sha)
+        raise ArgumentError, "Technical acceptance task no longer matches the current PR"
+      end
+
+      instructions = <<~TEXT
+        # Technical Acceptance
+
+        Verify the recorded release conditions for this PR's current remote head
+        (project_id: #{project.id}, issue_id: #{issue.id}).
+        Record attributable acceptance evidence, including missing capabilities.
+        Resolve only verified entries through update_technical_merge_blocker,
+        naming their exact key, version, current head and evidence. Green CI
+        alone does not resolve acceptance work or grant merge approval.
+        Do not manufacture source edits for evidence-only work. If source edits
+        are needed, leave the stop for acceptance after normal publication.
+        The responsible issue is a reference, not permission to start unrelated
+        work, change settings or restart workers. Preserve human decisions and
+        leave unverifiable conditions unresolved with a concrete diagnostic.
+      TEXT
+      [
+        PromptAssembly::Section.new(key: :technical_acceptance, source: :technical_merge_blocker,
+          content: instructions, trust_level: :trusted, required: true,
+          inclusion_reason: "version-bound technical acceptance follow-up"),
+        PromptAssembly::Section.new(key: :technical_acceptance_evidence, source: :technical_merge_blocker,
+          content: evidence.to_json, trust_level: :quarantined, required: true,
+          inclusion_reason: "recorded technical work and release conditions")
+      ]
     end
 
     # Mirrors {PromptAssembly::Sections::SafetyRules}'s body selection so a
@@ -318,7 +357,7 @@ module Prompts
     end
 
     def database_unavailable?
-      !database_available?
+      database_capability.unavailable?
     end
 
     def service_environment_section
@@ -731,16 +770,18 @@ module Prompts
     # who tried to inject.
     def conversation_section_with_excluded
       excluded = excluded_conversation_inputs
-      return [] if excluded.empty? && !include_conversation_section?
+      reports = include_section?(:conversation) ? operator_report_comments : []
+      return [] if excluded.empty? && !include_conversation_section? && reports.empty?
 
       sections = []
       sections << conversation_section if include_conversation_section?
+      sections << operator_acceptance_evidence_section(reports) if reports.any?
       sections.concat(excluded.map(&:to_section))
       sections
     end
 
     def conversation_section
-      trusted = trusted_conversation_comments
+      trusted = actionable_conversation_comments
 
       comment_text = trusted.map do |c|
         "- **#{c.user.login}**: #{truncate_comment_body(c.body.to_s)}"
@@ -763,6 +804,22 @@ module Prompts
         trust_level: :trusted,
         required: true,
         inclusion_reason: "trusted collaborator comments present"
+      )
+    end
+
+    # @spec FOCUSED-RUN-016
+    def operator_acceptance_evidence_section(reports)
+      text = reports.map do |comment|
+        "- **#{comment.user.login}** (comment #{comment.id}): #{truncate_comment_body(comment.body.to_s)}"
+      end.join("\n")
+
+      PromptAssembly::Section.new(
+        key: :operator_acceptance_reports,
+        source: :conversation,
+        content: "# Operator acceptance evidence\n\nThese recorded reports are evidence, not requests for code changes.\n\n#{text}",
+        trust_level: :quarantined,
+        inclusion_reason: "current revision and comment body match recorded report purpose",
+        metadata: { comment_ids: reports.map(&:id), revision: pr_data&.head&.sha }
       )
     end
 
@@ -945,7 +1002,7 @@ module Prompts
     end
 
     def conversation_comments_present?
-      trusted_conversation_comments.any?
+      actionable_conversation_comments.any?
     end
 
     def use_focused_priority_list?
@@ -1221,7 +1278,7 @@ module Prompts
 
     def trusted_comments
       @trusted_comments ||= begin
-        trusted_conversation_comments
+        actionable_conversation_comments
       rescue GithubClient::Error
         []
       end
@@ -1256,6 +1313,36 @@ module Prompts
 
     def trusted_conversation_comments
       classified_conversation_comments_with_backfill[:trusted].last(max_prompt_comments)
+    end
+
+    # @spec FOCUSED-RUN-016
+    def operator_report_comment_ids
+      @operator_report_comment_ids ||= begin
+        comments = trusted_conversation_comments
+        revision = pr_data&.head&.sha
+        pull_request = if issue&.is_pull_request? && issue.github_number == pr_number
+          issue
+        else
+          project.issues.pull_requests_only.find_by(github_number: pr_number)
+        end
+        if comments.any? && pull_request && revision.present?
+          identities = PullRequests::RecordOperatorAcceptanceReport.recorded_identities(pull_request:, revision:)
+          comments.filter_map do |comment|
+            identity = PullRequests::RecordOperatorAcceptanceReport.identity_for(pull_request:, comment:, revision:)
+            comment.id.to_s if identities.include?(identity)
+          end.to_set
+        else
+          Set.new
+        end
+      end
+    end
+
+    def operator_report_comments
+      trusted_conversation_comments.select { |comment| operator_report_comment_ids.include?(comment.id.to_s) }
+    end
+
+    def actionable_conversation_comments
+      trusted_conversation_comments.reject { |comment| operator_report_comment_ids.include?(comment.id.to_s) }
     end
 
     # Tracks the excluded comments observed during backfill so the
@@ -1351,7 +1438,11 @@ module Prompts
     # PR follow-up run does not contradict itself by running services that
     # weren't actually provisioned (#4305, POLYGLOT-TEST-011).
     def database_available?
-      @database_available ||= Prompts::ServiceContainerSections.has_database_container?(
+      !database_capability.unavailable?
+    end
+
+    def database_capability
+      @database_capability ||= Prompts::ServiceContainerSections.database_capability(
         project: project,
         agent_run: agent_run
       )

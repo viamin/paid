@@ -59,6 +59,17 @@ Finally, coherence checking is operational and intentionally soft-blocking:
 failed reports are persisted on the run and surfaced in the PR body rather
 than silently discarded.
 
+Coherence discovery belongs to the current checkout. Code annotations, intent
+definitions and drift candidates share the existing filesystem traversal, which
+omits nested checkouts identified by a `.git` file or directory. Annotation
+discovery retains its generated-directory exclusions; intent definitions and
+drift discovery retain their existing scopes. The current root's own Git
+metadata does not exclude its source.
+Eligible tracked, untracked and ignored local source remains visible; other
+revisions cannot satisfy or introduce references in the current report. Binary
+files and source symlinks remain outside annotation discovery. Standalone use
+does not require a Git repository or change the report's soft-blocking status.
+
 External-agent entry points now expose the same contract explicitly instead of
 assuming callers will infer it from run metadata:
 
@@ -91,3 +102,41 @@ not a closeout blocker.
   `@spec` linkage still matures incrementally as runs touch each area.
 - **Not a hard gate that blocks PR creation on coherence drift.** The current
   product contract is a surfaced soft-block.
+
+## Proposed planning approval policy
+
+[RDR-085](../../rdrs/RDR-085-consolidated-lid-planning-approval.md) proposes
+an independent project approval setting. This section is proposed intent,
+tracked by [#6158](https://github.com/viamin/paid/issues/6158); shipped behavior
+above is unchanged until acceptance, Final handoff and implementation.
+
+Coverage remains `full`, `scoped` or disabled. UI labels distinguish LID coverage
+(Entire repository / Selected paths) from Planning approvals (At each stage /
+Consolidated final approval). Missing approval configuration preserves stage
+approvals. Do not reinterpret or migrate existing coverage values.
+
+Prompt assembly and the shared external-agent contract expose the same effective
+policy and its repository-instruction precedence. Consolidated planning can draft
+linked artifacts, edge audits, proposed decisions and verification strategy.
+Blocking unknowns still require clarification. Preserve authored/inferred source
+provenance separately from proposed/approved decision status.
+
+The final approval package binds artifact revision and scope to its decision
+summary and links. Reuse existing intent-approval and conformance capabilities;
+server-side authority and revision checks must enforce the boundary. Prompt text
+alone is insufficient. Rejection returns to planning; stale or duplicate responses
+cannot resume implementation. Material intent changes require a newly reviewed
+revision while preserving prior history. Semantic classification belongs to
+`agent_harness`; deterministic code owns identity, authority and state validation.
+
+Before Final, specify lifecycle ownership, artifact identity, revision binding,
+materiality/unknown handling, policy changes during a run, concurrent responses,
+retry behavior and the supported repository-policy overlay. Reconcile RDR-066/067
+and phase/delegation owners instead of building parallel approval machinery.
+Keep vendored LID procedure intact. A conflicting mandatory repository stop remains
+binding unless an authorized supported policy explicitly reconciles it.
+
+Plan approval does not expand execution authority or alter test-first, coherence,
+merge, budget or release controls. Implementation follows approved intent through
+failing-first tests and code after its ordinary admission checks. Existing
+coherence reporting remains soft-blocking under LID-RUNS-003.

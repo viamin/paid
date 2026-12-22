@@ -1,7 +1,79 @@
 #!/usr/bin/env ruby
-require "rubygems"
-require "bundler/setup"
+# frozen_string_literal: true
 
-ARGV.unshift("--ensure-latest")
+# @spec REPO-DEPENDENCY-AUDIT-010
+#
+# Runs Brakeman and reports the outcome through the audit failure contract
+# shared by every audit component. See
+# docs/intent/repo-dependency-audit/repo-dependency-audit-design.md.
+#
+#   0  the analysis completed and found nothing
+#   1  the analysis completed and found warnings or analysis errors
+#   2  the analysis did not complete
+#   3  a deterministic configuration or policy error
+#   4  an unclassified failure
+#
+# Brakeman's own exit statuses carry the classification: 3 warnings found,
+# 7 analysis errors, 4 no application, 5 not the latest version, 6 missing
+# checks, 8 empty ignore note, 9 obsolete ignore entries.
 
-load Gem.bin_path("brakeman", "brakeman")
+require "English"
+
+module Security
+  module BrakemanCheck
+    PASS = 0
+    FINDINGS = 1
+    INCOMPLETE = 2
+    CONFIGURATION = 3
+    UNKNOWN = 4
+
+    FINDINGS_STATUSES = [ 3, 7 ].freeze
+    CONFIGURATION_STATUSES = [ 4, 5, 6, 8, 9 ].freeze
+
+    module_function
+
+    def run
+      require "bundler/setup"
+
+      binary = ENV["BRAKEMAN_BIN"] || Gem.bin_path("brakeman", "brakeman")
+      unless File.executable?(binary)
+        warn "Brakeman is not available at #{binary}."
+        return CONFIGURATION
+      end
+
+      ARGV.unshift("--ensure-latest")
+      system(binary, *ARGV)
+      classify($CHILD_STATUS)
+    rescue SystemCallError => e
+      warn "Brakeman could not be started: #{e.message}"
+      CONFIGURATION
+    rescue StandardError => e
+      warn "Brakeman failed: #{e.class}: #{e.message}"
+      UNKNOWN
+    end
+
+    def classify(child_status)
+      exit_status = child_status&.exitstatus
+      if exit_status.nil?
+        warn "Brakeman was terminated by signal #{child_status&.termsig}."
+        return UNKNOWN
+      end
+
+      case exit_status
+      when PASS
+        PASS
+      when *FINDINGS_STATUSES
+        warn "Brakeman reported findings."
+        FINDINGS
+      when *CONFIGURATION_STATUSES
+        warn "Brakeman reported a configuration error."
+        CONFIGURATION
+      else
+        warn "Brakeman failed with an unclassified status (#{exit_status})."
+        UNKNOWN
+      end
+    end
+  end
+end
+
+exit Security::BrakemanCheck.run

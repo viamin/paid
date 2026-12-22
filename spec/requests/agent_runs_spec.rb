@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe "AgentRuns" do
   # @spec TEST-SUITE-017
@@ -9,6 +10,77 @@ RSpec.describe "AgentRuns" do
   before do
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+  end
+
+  describe "POST /projects/:project_id/agent_runs/validate_local_snapshot" do
+    let(:github_client) { instance_double(GithubClient) }
+
+    before do
+      sign_in user
+      allow(GithubClient).to receive(:new).and_return(github_client)
+      allow(github_client).to receive(:commit).and_return(OpenStruct.new(sha: "a" * 40))
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "queues an authorized local snapshot validation" do
+      issue = create(:issue, project: project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+      patch = "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id,
+          requirement_id: requirement.id,
+          parent_revision: "a" * 40,
+          patch: patch,
+          patch_sha256: Digest::SHA256.hexdigest(patch),
+          criterion: "Private repair QA"
+        }
+      }.to change(AgentRun, :count).by(1)
+
+      run = AgentRun.last
+      expect(run).to have_attributes(project: project, issue: issue, status: "queued",
+        goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true)
+      expect(response).to redirect_to(project_agent_run_path(project, run))
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "rejects a parent revision that does not resolve in the project's repository" do
+      issue = create(:issue, project: project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+      patch = "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
+      allow(github_client).to receive(:commit).and_raise(GithubClient::NotFoundError)
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id,
+          requirement_id: requirement.id,
+          parent_revision: "b" * 40,
+          patch: patch,
+          patch_sha256: Digest::SHA256.hexdigest(patch),
+          criterion: "Private repair QA"
+        }
+      }.not_to change(AgentRun, :count)
+
+      expect(response).to redirect_to(dashboard_path)
+      expect(flash[:alert]).to eq("The parent revision is not available in this project's repository.")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "rejects an issue outside the requested project" do
+      other_project = create(:project, account: account, created_by: user)
+      issue = create(:issue, project: other_project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id, requirement_id: requirement.id
+        }
+      }.not_to change(AgentRun, :count)
+
+      expect(response).to redirect_to(dashboard_path)
+      expect(flash[:alert]).to eq("Select an issue and enabled validation recipe.")
+    end
   end
 
   describe "GET /agent_runs" do
@@ -26,6 +98,29 @@ RSpec.describe "AgentRuns" do
         get agent_runs_path
         expect(response).to have_http_status(:ok)
         expect(response.body).to include("Agent Runs")
+      end
+
+      # @spec FOCUSED-RUN-017 AGENT-RUNS-INDEX-003
+      it "shows review reconciliation for no-output runs without loading their full metadata" do
+        run = create(:agent_run, project: project, status: "no_output", error_message: "no_changes",
+          goal: "create_pr", source_pull_request_number: 42,
+          external_metadata: {
+            "unrelated_payload" => "large diagnostic data",
+            "review_thread_assessment" => {
+              "status" => "authorized", "head_sha" => "head", "resolution" => {
+                "head_sha" => "head", "resolved_thread_ids" => [ "thread_1" ], "failed_count" => 0
+              }
+            }
+          })
+
+        listed_run = AgentRun.excluding_list_payload.find(run.id)
+        expect(listed_run).not_to have_attribute(:external_metadata)
+
+        get agent_runs_path
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include("No Output", "1 review thread resolved")
+        expect(response.body).not_to include("large diagnostic data")
       end
 
       # @spec AGENT-RUNS-INDEX-003
@@ -629,6 +724,31 @@ RSpec.describe "AgentRuns" do
         expect(flash[:notice]).to include("resumed")
       end
 
+      # @spec MANUAL-RUN-RETRY-010
+      it "re-arms manual issue recovery deferred while token recovery and the account scheduler were paused" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+        account.update!(scheduler_paused_at: 1.hour.ago)
+        recovery_project = create(:project, account:, github_token:, created_by: user,
+          scheduler_paused_at: 30.minutes.ago,
+          scheduler_pause_reason: "GitHub token '#{github_token.name}' failed validation: Bad credentials"
+        )
+        issue = create(:issue, project: recovery_project, paid_state: "failed", github_state: "open")
+        run = create(:agent_run, :failed, project: recovery_project, issue:, goal: "create_pr", trigger_type: "manual", auto_pick: false)
+
+        expect {
+          AgentRuns::ManualIssueCreatePrRetryPolicy.new.schedule(run)
+        }.not_to have_enqueued_job(RetryFailedManualIssueCreatePrJob)
+
+        expect {
+          expect(GithubTokens::AutoResumeProjects.call(github_token: github_token.reload)).to eq([ recovery_project.id ])
+        }.not_to have_enqueued_job(RetryFailedManualIssueCreatePrJob)
+        expect(OrchestrationDecision.order(:id).last.inputs.fetch("reason")).to eq("project_or_issue_paused")
+
+        expect {
+          post resume_scheduler_agent_runs_path
+        }.to have_enqueued_job(RetryFailedManualIssueCreatePrJob).with(run.id, 1)
+      end
+
       it "is a no-op when the scheduler is not paused" do
         expect {
           post resume_scheduler_agent_runs_path
@@ -843,6 +963,28 @@ RSpec.describe "AgentRuns" do
 
         expect(response.body).to include("Main agent executions")
         expect(response.body).to include(">1</dd>")
+      end
+
+      # @spec QUEUE-TIER-012
+      it "shows a recorded admission denial reason for a queued run" do
+        agent_run = create(:agent_run, :queued, project: project, queue_entered_at: 5.minutes.ago)
+        ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "scheduler",
+          agent_run: agent_run, metadata: { reason: "insufficient_docker_capacity" })
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Latest scheduler admission was denied: Insufficient docker capacity.")
+        expect(response.body).not_to include("Scheduler admission has not been observed yet.")
+      end
+
+      # @spec QUEUE-TIER-012
+      it "shows unobserved admission status for a queued run without a recorded denial" do
+        agent_run = create(:agent_run, :queued, project: project, queue_entered_at: 5.minutes.ago)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Scheduler admission has not been observed yet.")
+        expect(response.body).not_to include("Latest scheduler admission was denied")
       end
 
       # @spec LAYERED-VERIFY-015 LAYERED-VERIFY-024
@@ -2455,6 +2597,21 @@ RSpec.describe "AgentRuns" do
         expect(run).to have_attributes(goal: "bootstrap_readiness", trigger_type: "manual", status: "queued")
         expect(run.custom_prompt).to include("CI is required.")
         expect(response).to redirect_to(project_agent_run_path(project, run))
+      end
+
+      it "refuses a direct bootstrap request when repository-profile evidence is unavailable" do # @spec PROJECT-READINESS-007 PROJECT-READINESS-014
+        project.update!(readiness_gaps: [
+          { "kind" => "repository_profile_unavailable", "description" => "Repository profile detection is unavailable.", "evidence" => {} }
+        ])
+        allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
+
+        expect {
+          post bootstrap_readiness_project_agent_runs_path(project)
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(inbox_path)
+        expect(flash[:alert]).to include("Repository profile detection is unavailable")
+        expect(ProcessRunQueueJob).not_to have_received(:perform_later)
       end
 
       it "does not queue a second unfinished bootstrap attempt" do

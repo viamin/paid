@@ -16,7 +16,7 @@ module ReviewDependencyImages
       run.with_lock do
         run.update!(external_metadata: run.external_metadata.merge("review_dependency_capability" => { "status" => "available", "checked_at" => Time.current.utc.iso8601, "exit_code" => 0 }))
       end
-    rescue ArgumentError, KeyError, ActiveRecord::RecordNotFound, Containers::Provision::Error => error
+    rescue ArgumentError, KeyError, ActiveRecord::RecordNotFound, Containers::Provision::Error, Docker::Error::DockerError => error
       run.with_lock do
         run.update!(external_metadata: run.external_metadata.merge("review_dependency_capability" => { "status" => "unavailable", "checked_at" => Time.current.utc.iso8601 }))
       end

@@ -31,19 +31,69 @@ module Reviews
       def initialize(agent_run:, body:, comments:, commit_sha:)
         @agent_run = agent_run
         @body = body
-        @comments = comments
+        @comments = comments || []
         @commit_sha = commit_sha
       end
 
       def call
-        return already_posted_result if @agent_run.review_posted_at.present?
+        reject_previous_failure!
+        if @agent_run.review_posted_at.present?
+          verify_existing_review! unless @agent_run.finished? || verified_receipt?
+          return already_posted_result
+        end
+        raise Publication::ReviewArtifact::Error, :provider_evidence_unavailable if @agent_run.finished?
+
+        submission = Publication::ReviewArtifact.submission(body: @body, comments: @comments, event: "COMMENT")
+        record_and_require_delivery!(submission) unless submission.delivered?
 
         review = create_review
+        publication = Publication::VerifyDelivery.call(
+          client: bot_client, repo: repo_full_name, number: pr_number, review:,
+          submission:
+        )
+        record_and_require_delivery!(publication, forwarded_summary_length: review_payload[:body].length)
         @agent_run.update!(review_posted_at: Time.current, review_url: review.html_url)
         { review_id: review.id, review_url: review.html_url, already_posted: false }
       end
 
       private
+
+      def reject_previous_failure!
+        status = @agent_run.review_proxy_diagnostics.dig("publication", "publication_status")
+        raise Publication::ReviewArtifact::Error, status if %w[incomplete provider_evidence_unavailable].include?(status)
+      end
+
+      def verified_receipt?
+        Publication::ReviewArtifact.verified_receipt?(@agent_run.review_proxy_diagnostics["publication"])
+      end
+
+      def verify_existing_review!
+        prefix = "https://github.com/#{repo_full_name}/pull/#{pr_number}#pullrequestreview-"
+        id = @agent_run.review_url.to_s.delete_prefix(prefix)
+        review = if @agent_run.review_url.to_s.start_with?(prefix) && id.match?(/\A[1-9]\d*\z/)
+          bot_client.pull_request_reviews(repo_full_name, pr_number).find do |candidate|
+            candidate[:id].to_s == id && bot_logins.include?(candidate[:user_login].to_s.downcase)
+          end
+        end
+        publication = Publication::VerifyDelivery.call(
+          client: bot_client, repo: repo_full_name, number: pr_number, review:
+        )
+        record_and_require_delivery!(publication)
+      rescue GithubClient::Error
+        publication = Publication::ReviewArtifact.provider_result(
+          submission: Publication::ReviewArtifact.submission, review: nil, comments: nil, current_head_sha: nil
+        )
+        record_and_require_delivery!(publication)
+      end
+
+      def record_and_require_delivery!(publication, **diagnostics)
+        @agent_run.update!(review_proxy_diagnostics: {
+          "outcome" => publication.delivered? ? "succeeded" : publication.status.to_s,
+          "publication" => publication.diagnostics.merge(diagnostics).deep_stringify_keys,
+          "recorded_at" => Time.current.iso8601
+        })
+        raise Publication::ReviewArtifact::Error, publication.status unless publication.delivered?
+      end
 
       def already_posted_result
         { review_id: nil, review_url: @agent_run.review_url, already_posted: true }

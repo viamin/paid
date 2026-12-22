@@ -74,6 +74,157 @@ RSpec.describe Containers::StandaloneTextExecutor do
     -> { captured_inputs.last }
   end
 
+  # @spec LLM-ROUTING-014
+  it "distinguishes a killed child from a program that exits with numeric status 247" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      [ [ "import os,signal; os.kill(os.getpid(),signal.SIGKILL)", -9, 9 ],
+        [ "raise SystemExit(247)", 247, nil ] ].each_with_index do |(command, child_code, signal), index|
+        path = File.join(directory, "receipt-#{index}.json")
+        header = { command: [ "python3", "-c", command ], stdin_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+        stdout, _stderr, status = Open3.capture3(
+          { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+          "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\n")
+
+        expect(status.exitstatus).to eq(247)
+        expect(stdout).to be_empty
+        expect(JSON.parse(File.read(path))).to include("process_exit_code" => child_code, "termination_signal" => signal)
+      end
+    end
+  end
+
+  # @spec LLM-ROUTING-014 LLM-ROUTING-016
+  it "collects bounded failure diagnostics before cleanup without changing exit 247" do
+    receipt = { exec_exit_code: 247, process_exit_code: -9, termination_signal: 9,
+      oom_killed: true, memory_peak_bytes: 1_073_741_824, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      memory_observed_peak_file_bytes: 80_000, memory_observed_peak_shmem_bytes: 7_000,
+      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+      secret: "must not escape" }.to_json
+    stub_text_exec do |_selected, command, _options, _stream|
+      command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    result = executor.execute([ "provider", "request" ])
+
+    expect(result.exit_code).to eq(247)
+    expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: -9,
+      termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789)
+    expect(executor.diagnostics.to_json).not_to include("secret", "must not escape")
+    executor.close
+    expect(backend).to have_received(:delete_container).with(container, force: true)
+  end
+
+  # @spec LLM-ROUTING-016
+  it "records bounded cgroup component observations and input sizes without content" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33, stdin_bytes: 3,
+        preparation_bytes: 8, preparation: [ { path: "/tmp/input", content: "prepared", mode: 0o600 } ], diagnostic_path: path }.to_json
+      _stdout, _stderr, status = Open3.capture3(
+        { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+        "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\nabc")
+
+      receipt = JSON.parse(File.read(path))
+      nullable_memory_bytes = be_nil.or(be_an(Integer).and(be >= 0))
+      expect(status.exitstatus).to eq(247)
+      expect(receipt).to include("stdin_bytes" => 3, "command_bytes" => 33, "preparation_bytes" => 8)
+      expect(receipt).to include("memory_baseline_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_anon_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_file_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_shmem_bytes" => nullable_memory_bytes)
+      expect(receipt.to_json).not_to include("prepared", "abc", "raise SystemExit")
+    end
+  end
+
+  # @spec LLM-ROUTING-014
+  it "preserves the original failure when diagnostic collection times out" do
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise Docker::Error::TimeoutError, "private backend diagnostic" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+    expect(executor.diagnostics).to eq(diagnostic_status: "unavailable")
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not diagnose OOM from an ordinary exit code or an absent kernel observation" do
+    receipt = { exec_exit_code: 247, process_exit_code: 247, termination_signal: nil }.to_json
+    stub_text_exec do |_selected, command, _options, _stream|
+      command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+    executor.execute([ "provider" ])
+
+    expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: 247)
+    expect(executor.diagnostics).not_to have_key(:termination_signal)
+    expect(executor.diagnostics).not_to have_key(:oom_killed)
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not spend another diagnostic allowance after the execution deadline" do
+    now = 0.0
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise "Diagnostic read exceeded deadline" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      now = 30.0
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30, clock: ->(*) { now })
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+    expect(executor.diagnostics).to eq(diagnostic_status: "deadline_exhausted")
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "rejects oversized and malformed diagnostic receipts without masking failure" do
+    [ "not json", "x" * 4097, { exec_exit_code: 247, process_exit_code: -8 }.to_json ].each do |receipt|
+      stub_text_exec do |_selected, command, _options, _stream|
+        command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+      end
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+      expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+      expect(executor.diagnostics).to eq(diagnostic_status: "unavailable")
+      executor.close
+    end
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not let diagnostic logging replace the original exit code" do
+    stub_text_exec { [ [], [], 247 ] }
+    allow(Rails.logger).to receive(:info).and_raise(IOError, "log unavailable")
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "propagates cancellation during diagnostic collection" do
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise AgentHarness::CancelledError, "cancelled" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect { executor.execute([ "provider" ]) }.to raise_error(AgentHarness::CancelledError)
+    expect(backend).to have_received(:delete_container).with(container, force: true)
+  end
+
   # @spec LLM-ROUTING-003 LLM-ROUTING-005
   it "uses a proxy identity to materialize subscription credentials inside the container" do
     payload = captured_payload
@@ -206,6 +357,21 @@ RSpec.describe Containers::StandaloneTextExecutor do
       hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(7.0)))
     expect(swarm_backend).to have_received(:stop_container).with(container, deadline: 7.0, timeout: 0)
     expect(swarm_backend).to have_received(:delete_container).with(container, deadline: 7.0, force: true)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "uses the cleanup reserve after the candidate deadline expires" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+      cleanup_deadline: 114.0, clock: ->(_) { now })
+    executor.execute([ "codex", "exec", "hello" ])
+    now = 106.0
+    allow(backend).to receive(:stop_container) { now = 108.0 }
+
+    executor.close
+
+    expect(backend).to have_received(:stop_container).with(container, timeout: 0, deadline: 8.0)
+    expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 6.0)
   end
 
   # @spec LLM-ROUTING-013

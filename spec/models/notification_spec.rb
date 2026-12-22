@@ -269,6 +269,46 @@ RSpec.describe Notification do
         .eligible_for_dequeue?(project, parent.id, excluding_run_id: continuation_run.id)).to be(true)
     end
 
+    it "rejects unaudited owner release markers" do # @spec PARTIAL-CLOSEOUT-072
+      notification = create(:notification, :error, account: account, subject: parent,
+        source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true)
+
+      expect {
+        notification.update!(resolved_at: Time.current,
+          metadata: { "released_by" => "owner_requirement_withdrawn" })
+      }.to raise_error(ActiveRecord::RecordInvalid)
+    end
+
+    it "releases a withdrawn owner requirement without claiming acceptance" do # @spec PARTIAL-CLOSEOUT-072 FACET-CONFIDENCE-025
+      project.effective_owner.add_role(:owner, project.account)
+      notification = create(:notification, :error, account: account, subject: parent,
+        source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
+        metadata: { "prerequisites" => [ { "identity" => "reference", "criterion" => "Optional human reference judgments" } ] })
+      continuation_run.update!(status: "cancelled")
+
+      expect {
+        PartialCloseouts::WithdrawRequirement.call(notification:, actor: project.effective_owner,
+          prerequisite_identity: "reference", reason: "Human feedback is optional",
+          expected_intent_revision: PartialCloseouts::Assessment.intent_revision_for(parent))
+      }.to change { AgentRun.where(project: project, issue: parent, status: "queued").count }.from(0).to(1)
+
+      queued_run = AgentRun.where(project: project, issue: parent, status: "queued").sole
+      expect(Automation::Strategies::AutoPick::DefaultCandidateSource
+        .eligible_for_dequeue?(project, parent.id, excluding_run_id: queued_run.id)).to be(true)
+      expect(parent.reload.github_state).to eq("open")
+      expect(notification.reload.metadata.fetch("withdrawn_prerequisites").sole.fetch("criterion"))
+        .to eq("Optional human reference judgments")
+    end
+
+    it "keeps a withdrawal-marked prerequisite held until resolution" do # @spec PARTIAL-CLOSEOUT-072
+      create(:notification, :error, account: account, subject: parent,
+        source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
+        metadata: { "released_by" => "owner_requirement_withdrawn" })
+
+      expect(Automation::Strategies::AutoPick::DefaultCandidateSource
+        .eligible_for_dequeue?(project, parent.id, excluding_run_id: continuation_run.id)).to be(false)
+    end
+
     it "does not double-enqueue if the issue is closed before dismissal" do # @spec NO-OUTPUT-ISSUE-007
       create(:notification, :error, account: account, subject: parent,
         source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true)

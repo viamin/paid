@@ -49,9 +49,12 @@ RSpec.describe ExceptionHandler::IssueFiler do
       expect(incident.reload.github_issue_url).to eq(issue_url)
       expect(incident.github_issue_number).to eq(12)
       expect(incident.action_taken).to eq("issue_filed")
+      expect(client).to have_received(:create_issue).with(project.full_name,
+        hash_including(body: a_string_including(ExceptionHandler::RepairTarget::HEADING,
+          ExceptionHandler::RepairTarget::PENDING)))
     end
 
-    # @spec EXCEPTION-NOTIFY-006
+    # @spec EXCEPTION-NOTIFY-007
     it "creates an issue at the current destination when no issue pointer exists" do
       destination = create(:project, account: account)
       incident.update!(filing_project: project)
@@ -124,7 +127,7 @@ RSpec.describe ExceptionHandler::IssueFiler do
       expect(client).not_to have_received(:create_issue)
     end
 
-    # @spec EXCEPTION-NOTIFY-006
+    # @spec EXCEPTION-NOTIFY-007
     it "comments on a transferred issue only after its pointer is reconciled to the destination" do
       source_project = project
       destination = create(:project, account: account)

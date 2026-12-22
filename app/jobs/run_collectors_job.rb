@@ -3,7 +3,7 @@
 class RunCollectorsJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :knowledge
+queue_as :within_5_minutes
   self.notification_subsystem = "knowledge"
 
   # Backstop against a collector run hanging indefinitely on container/git/network
@@ -47,7 +47,7 @@ class RunCollectorsJob < ApplicationJob
   # runs against an external repository. Keep that repository as incident
   # evidence while routing platform failures through the account's explicit
   # platform destination.
-  # @spec EXCEPTION-NOTIFY-005
+  # @spec EXCEPTION-NOTIFY-006
   def exception_notification_context
     { platform_defect_route: "knowledge_collection" }
   end

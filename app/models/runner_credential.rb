@@ -3,6 +3,8 @@
 class RunnerCredential < ApplicationRecord
   has_logidze
   AUTH_KINDS = %w[oauth_token api_key signing_token].freeze
+  RUNNER_LOGIN_ORIGIN = "runner_login"
+  RUNNER_LOGIN_SOURCES = %w[browser_completed_login device_code_login].freeze
 
   belongs_to :account
   belongs_to :created_by, class_name: "User", optional: true
@@ -25,6 +27,15 @@ class RunnerCredential < ApplicationRecord
   scope :revoked, -> { where.not(revoked_at: nil) }
   scope :for_runner, ->(runner_key) { where(runner_key: runner_key.to_s) }
   scope :long_lived, -> { where(long_lived: true) }
+  scope :from_runner_login, -> {
+    legacy_logins = LoginSession.where(status: "completed")
+      .where("login_sessions.account_id = runner_credentials.account_id").select(:runner_credential_id)
+    oauth = where(auth_kind: "oauth_token")
+    oauth
+      .where("metadata ->> 'origin' = ? OR metadata ->> 'source' IN (?)", RUNNER_LOGIN_ORIGIN, RUNNER_LOGIN_SOURCES)
+      .or(oauth.where("metadata ->> 'origin' IS NULL").where(id: legacy_logins))
+  }
+  scope :setup_tokens, -> { where.not(id: from_runner_login) }
 
   def active?
     revoked_at.nil? && (long_lived? || expires_at.nil? || expires_at > Time.current)

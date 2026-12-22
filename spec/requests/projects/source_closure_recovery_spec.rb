@@ -4,8 +4,8 @@ require "rails_helper"
 
 RSpec.describe "Source-closure recovery" do
   let(:user) { create(:user) }
-  let(:project) { create(:project, account: user.account, created_by: user) }
-  let(:run) { create(:agent_run, project:, status: "waiting_recovery") }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account: user.account, created_by: user) }
+  let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery") }
 
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-065
   it "loads the run, queues recovery, and records the accepted request for an authorized operator" do
@@ -37,6 +37,23 @@ RSpec.describe "Source-closure recovery" do
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "reports an exhausted operator allowance without queueing another recovery" do
+    sign_in user
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "operator_recovery_attempt" => 1,
+      "stop_reason" => "operator_recovery_budget_exhausted"
+    } })
+
+    expect {
+      post retry_source_closure_project_agent_run_path(project, run)
+    }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+
+    expect(response).to redirect_to(project_agent_run_path(project, run))
+    expect(flash[:alert]).to include("not admitted", "Operator recovery budget exhausted")
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
   # @spec PARTIAL-CLOSEOUT-065
   it "does not audit a request for a run that is no longer waiting" do
     sign_in user
@@ -47,6 +64,22 @@ RSpec.describe "Source-closure recovery" do
     expect(response).to redirect_to(project_agent_run_path(project, run))
     expect(flash[:alert]).to include("not waiting")
     expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-065
+  it "reports a state transition before shared request acceptance" do
+    sign_in user
+    allow(PartialCloseouts::RequestSourceClosureRecovery).to receive(:call).and_wrap_original do |original, **arguments|
+      AgentRun.find(arguments.fetch(:agent_run).id).update!(status: "completed")
+      original.call(**arguments)
+    end
+
+    expect {
+      post retry_source_closure_project_agent_run_path(project, run)
+    }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+
+    expect(flash[:alert]).to include("not waiting")
     expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
   end
 
@@ -75,8 +108,9 @@ RSpec.describe "Source-closure recovery" do
     get project_agent_run_path(project, run)
 
     expect(response).to have_http_status(:ok)
-    expect(response.body).to include("Waiting Recovery", "Waiting for recovery: source-closure assessment")
-    expect(response.body).to include("Assess source closure", "Timeout", "Retry source-closure assessment")
+    expect(response.body).to include("Waiting Recovery", "Scheduled: source-closure assessment")
+    expect(response.body).to include("Assess source closure", "Timeout", "Automatic recovery", "Scheduled")
+    expect(response.body).not_to include("Request source-closure assessment retry")
   end
 
   # @spec PARTIAL-CLOSEOUT-061
@@ -84,12 +118,42 @@ RSpec.describe "Source-closure recovery" do
     sign_in user
     run.update!(reconciliation: { "source_closure_recovery" => {
       "failed_step" => "assess_source_closure", "failure_category" => "timeout",
-      "stop_reason" => "automatic_recovery_budget_exhausted", "next_retry_at" => nil
+      "stop_reason" => "automatic_recovery_budget_exhausted", "automatic_recovery_attempt" => 3, "next_retry_at" => nil
     } })
 
     get project_agent_run_path(project, run)
 
     expect(response.body).to include("Automatic recovery budget exhausted")
     expect(response.body).not_to include("Next retry</dt><dd>Completed")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "shows an unscheduled branch mismatch as preserved work with an eligible operator action" do
+    sign_in user
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "failed_step" => "assess_source_closure", "failure_category" => "branch_mismatch",
+      "next_retry_at" => nil, "stop_reason" => nil
+    } })
+
+    get project_agent_run_path(project, run)
+
+    expect(response.body).to include("Branch mismatch: source-closure assessment", "Automatic recovery", "Not scheduled",
+      "Request source-closure assessment retry")
+    expect(response.body).not_to include("Completed")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "retains a denied request's disposition on the run" do
+    sign_in user
+    project.update!(paused: true)
+
+    post retry_source_closure_project_agent_run_path(project, run)
+
+    expect(flash[:alert]).to include("not admitted", "Operator recovery paused")
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "stop_reason")).to eq("operator_recovery_paused")
+
+    get project_agent_run_path(project, run)
+
+    expect(response.body).to include("Operator recovery paused")
   end
 end

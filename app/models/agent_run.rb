@@ -62,11 +62,16 @@ class AgentRun < ApplicationRecord
   # tdd_mode != "off". nil means the run is not TDD-governed (existing
   # behavior). See Tdd::WriteGuard for the enforced allowed/forbidden matrix.
   TDD_PHASES = %w[test_writing test_fixing refactor].freeze
+  TDD_TEST_REVIEW_PURPOSE = "test_contract"
   # Goals that read an issue body and reason about it without needing aggressive
   # codebase exploration. Routed to economical runners by default so they don't
   # land on heavy-exploration runners that consume 15-20x more tokens.
   # @spec RUNNER-SCHED-011
   LIGHTWEIGHT_GOALS = %w[enhance_issue analyze_issue].freeze
+  # The only lightweight goal executed through StandaloneTextExecutor. Unlike
+  # enhancement, it cannot use capacity on another container backend.
+  # @spec LLM-ROUTING-015
+  TEXT_ONLY_GOALS = %w[analyze_issue].freeze
   TRIGGER_TYPES = %w[manual automatic].freeze
   EXECUTION_ORIGINS = %w[paid_native external].freeze
   ACTIVE_STATUSES = %w[running].freeze
@@ -105,7 +110,9 @@ class AgentRun < ApplicationRecord
     "string contains null byte",
     "is closed; project resync",
     "No container provisioned",
-    "commit_uncommitted_changes failed"
+    "commit_uncommitted_changes failed",
+    # @spec CONTAINER-RUNTIME-085
+    "dependency_lockfile_inspection failed"
   ].freeze
   INFRA_FAILURE_KEYWORDS = [
     "Validation failed:",
@@ -228,6 +235,9 @@ class AgentRun < ApplicationRecord
   # chain is carried on each successor run (#4992).
   ACCEPTANCE_AUDIT_RETRY_ATTEMPT_METADATA_KEY = "acceptance_audit_retry_attempt".freeze
   ACCEPTANCE_AUDIT_RETRY_PARENT_METADATA_KEY = "acceptance_audit_retry_of_agent_run_id".freeze
+  # A system-cancelled acceptance audit may recover through current admission;
+  # an operator cancellation carries no such marker. @spec PARTIAL-CLOSEOUT-070
+  AUTHORIZATION_WITHDRAWN_METADATA_KEY = "authorization_withdrawn".freeze
   CREATE_ISSUE_OPERATION_KEY_METADATA_KEY = "create_issue_operation_key".freeze
   CLAIMED_SENTINEL = "claimed"
   SMOKE_TEST_CUSTOM_PROMPT = "smoke_test"
@@ -351,6 +361,7 @@ class AgentRun < ApplicationRecord
   after_commit :record_dispatch_circuit_breaker_outcome, on: :update, if: :real_run_just_finished?
   after_commit :close_finished_continuation_request, on: :update, if: :continuation_run_just_finished?
   after_commit :enqueue_project_readiness_evaluation, on: :update, if: :project_readiness_refresh_needed?
+  after_commit :reconcile_source_closure_recovery_inbox, on: :update, if: :source_closure_recovery_visibility_changed?
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
     if: :partial_closeout_projection_input_changed?
 
@@ -476,11 +487,16 @@ class AgentRun < ApplicationRecord
   scope :waiting, -> { queued.where(temporal_workflow_id: nil) }
   scope :claimed, -> { queued.where.not(temporal_workflow_id: nil) }
   scope :admitted_not_started, -> { running.where.not(temporal_workflow_id: nil).where(started_at: nil) }
-  # Synthetic operational runs (live-preview provisioning, technical-prerequisite
-  # validation) reuse the agent-run lifecycle to drive infrastructure but never
-  # execute an agent, so the run queue must never claim them.
+  # Only agent workflows use Temporal claims. Native work has a separate
+  # scheduler handoff, while previews remain outside queued dispatch.
   # @spec PARTIAL-CLOSEOUT-032
   scope :unclaimed, -> { waiting.excluding_synthetic }
+  # @spec PARTIAL-CLOSEOUT-067
+  scope :scheduler_unclaimed, -> {
+    waiting.where(synthetic: false).where.not(goal: [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL, CLOSEOUT_VERIFICATION_GOAL ])
+      .or(waiting.where(synthetic: true, goal: TECHNICAL_PREREQUISITE_VALIDATION_GOAL))
+      .or(waiting.where(synthetic: true, goal: CLOSEOUT_VERIFICATION_GOAL, closeout_target_revision: [ nil, "" ]))
+  }
   scope :running, -> { where(status: "running") }
   scope :completed, -> { where(status: "completed") }
   scope :no_output, -> { where(status: "no_output") }
@@ -549,12 +565,17 @@ class AgentRun < ApplicationRecord
 
   scope :excluding_list_payload, ->(extra: []) {
     excluded = LIST_PAYLOAD_EXCLUDED_COLUMNS + Array(extra)
+    review_assessment = <<~SQL.squish
+      CASE WHEN #{table_name}.status = 'no_output'
+        AND #{table_name}.error_message = 'no_changes'
+        AND #{table_name}.goal = 'create_pr'
+        AND #{table_name}.source_pull_request_number IS NOT NULL
+      THEN #{table_name}.external_metadata -> 'review_thread_assessment'
+      END AS review_thread_assessment
+    SQL
     select((column_names - excluded).map { |c| "#{table_name}.#{c}" })
+      .select(review_assessment)
   }
-
-  def update_columns(attributes)
-    super(attributes)
-  end
 
   def settings_user
     initiating_user || project&.effective_owner
@@ -1235,24 +1256,16 @@ class AgentRun < ApplicationRecord
       stats[:count] >= STALE_RUNNING_HEALTHY_MIN_SAMPLE_SIZE &&
       stats[:p95].positive?
   end
-  # Priority ordering for the run queue (9 tiers). Work category (PR
-  # continuation vs. fresh issue) is the primary discriminator, with
-  # priority label (P1 > P2 > P3 > none) secondary within each category:
-  #   0 = manual runs (user pre-emption — highest, any category)
-  #   1 = PR continuation, P1 user-defined label
-  #   2 = PR continuation, P2 user-defined label
-  #   3 = PR continuation, P3 user-defined label
-  #   4 = PR continuation, no priority label (auto-continue)
-  #   5 = fresh issue, P1 user-defined label
-  #   6 = fresh issue, P2 user-defined label
-  #   7 = fresh issue, P3 user-defined label
-  #   8 = fresh issue, no priority label (auto-pick — lowest)
+  # Priority ordering for the run queue (11 tiers):
+  #   0 = manual runs and operator-requested audits
+  #   1 = operator-requested coding
+  #   2 = dependency bottlenecks
+  #   3..6 = PR continuations (P1, P2, P3, none)
+  #   7..10 = fresh issues (P1, P2, P3, none)
   #
-  # This ordering means the highest-priority *workable* PR continuation
-  # work is always scheduled before any fresh-issue work, and fresh issues
-  # are only considered once no PR continuation work remains queued. See
-  # RDR-047 for the rationale: labeling a fresh issue P1 must not let it
-  # leapfrog a ready, unlabeled PR follow-up.
+  # Ordinary PR-continuation work precedes ordinary fresh-issue work. The
+  # bounded dependency tier is the deliberate exception for fresh coding that
+  # unblocks active PR delivery. See RDR-047 for the category-first rationale.
   #
   # Explicit operator audit requests share the manual scheduling tier while
   # preserving the run's original trigger and execution authorization.
@@ -1279,24 +1292,26 @@ class AgentRun < ApplicationRecord
   # runs because issue creation is lighter-weight and often unblocks
   # downstream PR work. Within each goal type, runs are FIFO by
   # created_at, with id as a stable tiebreaker.
-  QUEUE_PRIORITIES = { # @spec QUEUE-TIER-001
+  QUEUE_PRIORITIES = { # @spec QUEUE-TIER-001 QUEUE-TIER-011
     manual: { label: "Manual", indicator: 1 },
     operator_coding: { label: "Operator-requested coding retry", indicator: 2 },
-    pr_p1: { label: "PR · P1", indicator: 3 },
-    pr_p2: { label: "PR · P2", indicator: 4 },
-    pr_p3: { label: "PR · P3", indicator: 5 },
-    pr_continue: { label: "Auto-continue", indicator: 6 },
-    issue_p1: { label: "P1", indicator: 7 },
-    issue_p2: { label: "P2", indicator: 8 },
-    issue_p3: { label: "P3", indicator: 9 },
-    auto_pick: { label: "Auto-pick", indicator: 10 }
+    dependency_bottleneck: { label: "Dependency bottleneck", indicator: 3 },
+    pr_p1: { label: "PR · P1", indicator: 4 },
+    pr_p2: { label: "PR · P2", indicator: 5 },
+    pr_p3: { label: "PR · P3", indicator: 6 },
+    pr_continue: { label: "Auto-continue", indicator: 7 },
+    issue_p1: { label: "P1", indicator: 8 },
+    issue_p2: { label: "P2", indicator: 9 },
+    issue_p3: { label: "P3", indicator: 10 },
+    auto_pick: { label: "Auto-pick", indicator: 11 }
   }.freeze
   UNKNOWN_PRIORITY = { label: "Unknown", indicator: nil }.freeze
   QUEUE_GOAL_PRIORITY_GOALS = %w[create_issue enhance_issue analyze_issue lid_planning create_feature].freeze
 
-  def queue_priority_tier # @spec QUEUE-TIER-002 QUEUE-TIER-007 QUEUE-TIER-009
+  def queue_priority_tier # @spec QUEUE-TIER-002 QUEUE-TIER-007 QUEUE-TIER-009 QUEUE-TIER-011
     return :manual if manual? || operator_audit_priority?
     return :operator_coding if operator_coding_priority?
+    return :dependency_bottleneck if dependency_bottleneck_priority?
 
     category = existing_pr? ? "pr" : "issue"
     case label_priority_tier
@@ -1315,6 +1330,12 @@ class AgentRun < ApplicationRecord
   # @spec QUEUE-TIER-008 QUEUE-TIER-009 QUEUE-TIER-010
   def operator_coding_priority?
     operator_coding_priority_requested_at.present? && trigger_type == "automatic" && goal == "create_pr"
+  end
+
+  # @spec QUEUE-TIER-011
+  def dependency_bottleneck_priority?
+    issue_id.present? && dependency_bottleneck_priority_requested_at.present? && trigger_type == "automatic" &&
+      goal == "create_pr" && auto_pick? && source_pull_request_number.blank? && continuation_request_id.blank?
   end
 
   # Returns "P1"/"P2"/"P3" if the run's issue or source PR carries one of
@@ -1515,7 +1536,7 @@ class AgentRun < ApplicationRecord
   # trigger_type = 'automatic' is not re-checked below the first WHEN:
   # TRIGGER_TYPES only has 'manual'/'automatic', so anything that reaches
   # the second WHEN is already known to be automatic.
-  QUEUE_PRIORITY_CASE_SQL = <<~SQL.squish.freeze # @spec QUEUE-TIER-001 QUEUE-TIER-009 QUEUE-TIER-010
+  QUEUE_PRIORITY_CASE_SQL = <<~SQL.squish.freeze # @spec QUEUE-TIER-001 QUEUE-TIER-009 QUEUE-TIER-010 QUEUE-TIER-011
     CASE
       WHEN trigger_type = 'manual' OR (
         agent_runs.operator_priority_requested_at IS NOT NULL
@@ -1523,8 +1544,13 @@ class AgentRun < ApplicationRecord
       ) THEN 0
       WHEN agent_runs.operator_coding_priority_requested_at IS NOT NULL
         AND agent_runs.trigger_type = 'automatic' AND agent_runs.goal = 'create_pr' THEN 1
-      WHEN source_pull_request_number IS NOT NULL THEN (#{LABEL_RANK_CASE_SQL}) + 1
-      ELSE (#{LABEL_RANK_CASE_SQL}) + 5
+      WHEN agent_runs.issue_id IS NOT NULL
+        AND agent_runs.dependency_bottleneck_priority_requested_at IS NOT NULL
+        AND agent_runs.trigger_type = 'automatic' AND agent_runs.goal = 'create_pr'
+        AND agent_runs.auto_pick = TRUE AND agent_runs.source_pull_request_number IS NULL
+        AND agent_runs.continuation_request_id IS NULL THEN 2
+      WHEN source_pull_request_number IS NOT NULL THEN (#{LABEL_RANK_CASE_SQL}) + 2
+      ELSE (#{LABEL_RANK_CASE_SQL}) + 6
     END
   SQL
   QUEUE_PRIORITY_SQL = Arel.sql(QUEUE_PRIORITY_CASE_SQL).freeze
@@ -1638,7 +1664,7 @@ class AgentRun < ApplicationRecord
   # Filters to unclaimed queued runs (temporal_workflow_id IS NULL) so
   # claimed-but-not-yet-running runs are excluded from peek results.
   scope :unclaimed_with_priority, -> {
-    unclaimed
+    scheduler_unclaimed
       .with(
         project_active_counts: project_active_counts_cte,
         user_active_counts: user_active_counts_cte
@@ -1699,20 +1725,30 @@ class AgentRun < ApplicationRecord
       )
   }
 
+  # @spec EXECUTION-ADMISSION-002
   def self.project_active_counts_cte
-    capacity_inflight
-      .select("project_id, COUNT(*) AS project_active_count")
-      .group(:project_id)
+    Arel.sql(<<~SQL.squish)
+      SELECT project_id, COUNT(*) AS project_active_count
+      FROM (
+        #{capacity_inflight.select(:project_id).to_sql}
+        UNION ALL
+        #{ReviewDependencyBuild.active.select(:project_id).to_sql}
+      ) active_executions
+      GROUP BY project_id
+    SQL
   end
 
-  # CTE that counts in-flight runs (running + claimed queued) per effective
+  # CTE that counts in-flight executions per effective
   # user (owner). Orphaned projects (created_by_id IS NULL) are attributed to
   # the account's fallback owner using the same COALESCE chain as
   # QUEUE_LATERAL_JOIN. Paused runs are excluded so a paused run does not
-  # inflate a user's stride.
+  # inflate a user's stride. Image builds retain their requesting user.
+  # @spec EXECUTION-ADMISSION-002
   def self.user_active_counts_cte
     Arel.sql(<<~SQL.squish)
-      SELECT owner.user_id AS user_id, COUNT(*) AS user_active_count
+      SELECT user_id, COUNT(*) AS user_active_count
+      FROM (
+      SELECT owner.user_id AS user_id
       FROM agent_runs
       JOIN projects p ON p.id = agent_runs.project_id
       LEFT JOIN LATERAL (
@@ -1737,7 +1773,10 @@ class AgentRun < ApplicationRecord
       ) owner ON TRUE
       WHERE agent_runs.status = 'running'
              OR (agent_runs.status = 'queued' AND agent_runs.temporal_workflow_id IS NOT NULL)
-      GROUP BY owner.user_id
+      UNION ALL
+      #{ReviewDependencyBuild.active.select(:user_id).to_sql}
+      ) active_executions
+      GROUP BY user_id
     SQL
   end
 
@@ -1894,6 +1933,22 @@ class AgentRun < ApplicationRecord
     ]
   end
 
+  # Queue age and rejection history are deliberately separate: a queued row
+  # without a recorded scheduler pass has unobserved admission, not a denial.
+  # @spec QUEUE-TIER-012
+  def queue_admission_explanation(now: Time.current)
+    rejection = ExecutionAuditEvent.for_agent_run(self)
+      .by_event_name("execution.rejected")
+      .where(occurred_at: queue_entered_at_for_current_episode..)
+      .recent
+      .first
+    {
+      queue_age_seconds: [ now - queue_entered_at_for_current_episode, 0 ].max.to_i,
+      queue_priority: queue_priority_label,
+      admission: rejection ? { state: "denied", reason: rejection.metadata["reason"], observed_at: rejection.occurred_at } : { state: "unobserved" }
+    }
+  end
+
   def create_issue_goal?
     goal == "create_issue"
   end
@@ -1952,6 +2007,16 @@ class AgentRun < ApplicationRecord
   # @spec PARTIAL-CLOSEOUT-032
   def technical_prerequisite_validation_goal?
     goal == TECHNICAL_PREREQUISITE_VALIDATION_GOAL
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  def native_closeout_verification?
+    synthetic? && goal == CLOSEOUT_VERIFICATION_GOAL && closeout_target_revision.blank?
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  def native_queue_run?
+    synthetic? && (technical_prerequisite_validation_goal? || native_closeout_verification?)
   end
 
   # @spec AUTO-PICK-QUEUE-016
@@ -2229,7 +2294,7 @@ class AgentRun < ApplicationRecord
   # has already spent implementation effort that a blind replacement would
   # duplicate.
   def implementation_work_produced?
-    unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
+    failed_workspace_retained? || unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
   end
 
   # A reconciliation that failed after recording gaps preserves the partial
@@ -2640,7 +2705,7 @@ class AgentRun < ApplicationRecord
     end
   end
 
-  def cancel!(error: nil)
+  def cancel!(error: nil, external_metadata: nil)
     with_lock do
       reload
       if finished?
@@ -2652,6 +2717,7 @@ class AgentRun < ApplicationRecord
           duration_seconds: duration
         }
         attributes[:error_message] = error if error
+        attributes[:external_metadata] = self.external_metadata.merge(external_metadata) if external_metadata
         update!(attributes)
       end
     end
@@ -2737,6 +2803,15 @@ class AgentRun < ApplicationRecord
   # A retained container has a non-nil TTL that hasn't expired yet.
   def container_retained?
     container_retained_until.present? && container_retained_until > Time.current
+  end
+
+  # @spec CONTAINER-RUNTIME-092
+  def failed_workspace_retained?
+    container_retained? && started_at.present? && external_metadata.dig("failed_workspace_retention", "execution_started_at") == started_at&.utc&.iso8601(6)
+  end
+
+  def workspace_only_retention?
+    failed_workspace_retained? && external_metadata.dig("failed_workspace_retention", "workspace_only") == true
   end
 
   def rate_limit!(error: nil, reset_at: nil)
@@ -3024,9 +3099,25 @@ class AgentRun < ApplicationRecord
     # @spec IMMUTABLE-IMAGE-002
     return if selection.blank?
 
-    metadata = external_metadata.is_a?(Hash) ? external_metadata.dup : {}
-    metadata[RUNTIME_IMAGE_KEY] = selection
-    persist_external_metadata_update!(metadata)
+    unless persisted?
+      metadata = external_metadata.is_a?(Hash) ? external_metadata.dup : {}
+      self.external_metadata = metadata.merge(RUNTIME_IMAGE_KEY => selection)
+      return
+    end
+
+    self.class.transaction(requires_new: true) do
+      value = self.class.connection.quote({ RUNTIME_IMAGE_KEY => selection }.to_json)
+      metadata = Arel.sql(
+        "(CASE WHEN jsonb_typeof(external_metadata) = 'object' " \
+        "THEN external_metadata ELSE '{}'::jsonb END) || #{value}::jsonb"
+      )
+      relation = self.class.where(id: id, container_id: container_id)
+      next false unless relation.update_all(external_metadata: metadata) == 1
+
+      self.external_metadata = relation.pick(:external_metadata)
+      clear_attribute_changes([ :external_metadata ])
+      true
+    end
   end
 
   def persist_external_metadata_update!(metadata)
@@ -3089,8 +3180,19 @@ class AgentRun < ApplicationRecord
   # source_pull_request_number is always present for review goals.
   #
   # @return [String] The review prompt
+  # @spec TDD-PR-008
   def prompt_for_review
-    "Review pull request ##{source_pull_request_number} in #{project.full_name}."
+    return "Review pull request ##{source_pull_request_number} in #{project.full_name}." unless tdd_test_review?
+
+    <<~PROMPT
+      Review pull request ##{source_pull_request_number} in #{project.full_name} as a TDD red-phase test-contract review.
+
+      Assess whether the proposed tests and permitted intent documentation describe the requested behavior. Do not require production implementation: its absence and failing contract assertions are expected in this phase. Do not request production changes, green CI, previews, identity changes, or final-PR work. If local test capability is unavailable, report that limitation without a clean-review marker or a test-contract rejection unless you found an actual defect in the proposed tests. Post a clean review only when the test contract is adequate; otherwise request only concrete test or permitted LID-document changes.
+    PROMPT
+  end
+
+  def tdd_test_review?
+    review_goal? && external_metadata.to_h["tdd_review_purpose"] == TDD_TEST_REVIEW_PURPOSE
   end
 
   # Returns the runner that actually produced the output for this run.
@@ -3200,7 +3302,6 @@ class AgentRun < ApplicationRecord
 
     (attempt["success"] || attempt["error_type"] == "timeout") && attempt["output_chars"].to_i.positive?
   end
-  private :observable_main_agent_execution?
 
   # Logs a runner switch and increments the switch counter.
   #
@@ -3258,6 +3359,7 @@ class AgentRun < ApplicationRecord
   # @return [Containers::Provision::Result] Result with container_id on success
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
+    ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?
@@ -3335,40 +3437,51 @@ class AgentRun < ApplicationRecord
   # @param preserve_workspace_volume [Boolean] Skip removing the shared
   #   workspace volume — see Containers::Provision#cleanup for why a caller
   #   tearing down a stale container reference needs this.
+  # @param target_container_id [String, nil] Park-time container identifier to
+  #   remove without changing a possibly redispatched row.
   # @param persist [Boolean] Record cleanup lifecycle state when the run row
   #   remains available; false permits an in-memory resource handle to clean up
   #   after the row was deleted.
   # @return [void]
-  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, persist: true)
+  # @spec EXEC-DISABLE-006, CONTAINER-RUNTIME-092
+  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, target_container_id: nil, persist: true)
     # Snapshot up front: a caller operating on a stale id (e.g.
-    # ExecutionControlParkCleanupJob, which assigns a park-time snapshot
+    # ExecutionControlParkCleanupJob, which supplies a park-time snapshot
     # before calling this method) must tear down *that* container without
     # the row write below clobbering a container_id the run may have picked
     # up in the meantime via redispatch.
-    target_container_id = container_id
+    target_container_id ||= container_id
     target_runner_handle = runner_handle.presence
     rehydrate_runner_handle_for_cleanup(target_runner_handle)
     target_container_host = workspace_volume_host
+    persist_cleanup_state = persist && (container_id.blank? || container_id == target_container_id)
 
     # Safety net for a worker killed mid-provision: the workspace volume
     # may exist with no container_id to drive a normal cleanup. Run before
     # the early-return so it covers all paths (worktree-based runs are no-ops).
-    cleanup_orphaned_workspace_volume if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
+    cleanup_orphaned_workspace_volume if !preserve_workspace_volume && target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
     return if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
-    ExecutionResource.schedule_cleanup_for!(agent_run: self) if persist
+    pool_cleanup = Containers::PoolManager.cleanup_claimed_container(
+      agent_run: self,
+      force: force,
+      container_id: target_container_id
+    )
+    return false if pool_cleanup.in?(%i[retained superseded])
 
-    if Containers::PoolManager.cleanup_claimed_container(agent_run: self, force: force)
+    ExecutionResource.schedule_cleanup_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
+
+    if pool_cleanup
       @container_service = nil
       @current_handle = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
-      ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+      ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
       record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
       return
     end
 
-    if @current_handle
+    cleanup_succeeded = if @current_handle
       cleanup_via_runner(
         force: force,
         expected_container_id: target_container_id,
@@ -3376,25 +3489,28 @@ class AgentRun < ApplicationRecord
         persist:
       )
     else
-      ensure_container_service!
-      @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
+      ensure_container_service!(container_id: target_container_id)
+      cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
+      unless cleaned
+        cleanup_failed!(target_container_id, target_container_host)
+        return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+      end
+
       @container_service = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
+      true
     end
-    ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+    unless cleanup_succeeded
+      cleanup_failed!(target_container_id, target_container_host)
+      return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+    end
+
+    ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
+    true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
-    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e) if persist
-    # Container may already be gone; clear the reference anyway
-    @container_service = nil
-    @current_handle = nil
-    clear_execution_environment_reference_if_unchanged!(target_container_id, also_clear: { runner_handle: nil }) if persist
-    # The container is gone but the workspace volume may still exist.
-    # Provision#cleanup would normally handle this in its ensure block,
-    # but we never reached it, so clean up the volume directly. Skip it
-    # when preserve_workspace_volume is set (redispatch race): the volume
-    # may already be in use by a container that redispatch just claimed.
-    cleanup_orphaned_workspace_volume unless preserve_workspace_volume
+    cleanup_failed!(target_container_id, target_container_host, error: e)
+    finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
   end
 
   # Compatibility shim for legacy container-named callers.
@@ -3502,12 +3618,24 @@ class AgentRun < ApplicationRecord
   # already been re-dispatched to a different environment by the time teardown
   # finishes; an unconditional write here would silently wipe the new
   # environment's id out from under the run that is now using it.
-  def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {})
+  def clear_execution_environment_reference_if_unchanged!(expected_container_id, also_clear: {}, also_match: {}, clear_runtime_image: false)
     updates = also_clear.merge(container_id: nil, container_host: nil)
-    cleared = self.class.where(id: id, container_id: expected_container_id).update_all(updates)
-    if container_id == expected_container_id
+    if clear_runtime_image
+      updates[:external_metadata] = Arel.sql(
+        "CASE WHEN jsonb_typeof(external_metadata) = 'object' " \
+        "THEN external_metadata - 'runtime_image' ELSE external_metadata END"
+      )
+    end
+    self.class.transaction(requires_new: true) do
+      relation = self.class.where(also_match.merge(id: id, container_id: expected_container_id))
+      next false unless relation.update_all(updates) == 1
+
+      next true unless container_id == expected_container_id && also_match.all? { |key, value| public_send(key) == value }
+
+      updates[:external_metadata] = self.class.where(id: id).pick(:external_metadata) if clear_runtime_image
       assign_attributes(updates)
-      clear_attribute_changes(updates.keys) if cleared == 1
+      clear_attribute_changes(updates.keys)
+      true
     end
   end
 
@@ -3716,7 +3844,7 @@ class AgentRun < ApplicationRecord
     return reuse_or_reconcile_container(restart_provisioning_cycle: restart_provisioning_cycle, **options) if container_id.present?
 
     planned_container_host = options.delete(:container_host)
-    pool_host_scope = planned_container_host.presence || container_host.presence
+    pool_host_scope = planned_container_host.presence || workspace_volume_host
 
     # Resolved up front (not left to RunSpec.from_agent_run) so a warm-pool
     # claim honors the same owner-setting/profile timeout precedence as a
@@ -3735,6 +3863,12 @@ class AgentRun < ApplicationRecord
 
     pooled_result = acquire_pooled_container(pool_host_scope: pool_host_scope, **options)
     return pooled_result if pooled_result
+
+    if planned_container_host.present?
+      with_lock do
+        update!(external_metadata: external_metadata.merge("planned_container_host" => planned_container_host))
+      end
+    end
 
     runner = ExecutionRunners.resolve_for(self)
     resolved_policy = networking_policy || Containers::Provision.networking_policy_for(
@@ -3760,11 +3894,12 @@ class AgentRun < ApplicationRecord
   # either reuses a still-running environment or cleans up a dead/missing one
   # before provisioning fresh (RDR-054).
   # @spec CONTAINER-RUNTIME-016
-  def reuse_or_reconcile_via_runner(**options)
+  # @spec RUNNER-FALLBACK-014
+  def reuse_or_reconcile_via_runner(restart_provisioning_cycle: false, **options)
     handle = ExecutionRunners::RunnerHandle.from_record(self)
     runner = ExecutionRunners.resolve_for(self)
 
-    if handle && runner.running?(handle: handle)
+    if handle && !restart_provisioning_cycle && runner.running?(handle: handle)
       @current_handle = handle
       ExecutionResource.track_environment!(agent_run: self, handle: handle)
       Rails.logger.info(
@@ -3775,17 +3910,9 @@ class AgentRun < ApplicationRecord
       return Containers::Provision::Result.success(container_id: handle.identifier, container_host: handle.host)
     end
 
-    if handle
-      runner.cleanup(handle: handle, force: true)
-      # The stale machine's lifetime must be closed out here, before
-      # clear_runner_reference!/provision_via_runner's restamp moves
-      # provisioning_started_at forward — cleanup_container never runs for
-      # this handle, so this is the only place its usage gets recorded
-      # (EXEC-USAGE-011).
-      record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
-    end
-    clear_runner_reference!
-    provision_via_runner(**options)
+    return if handle && !reconcile_runner_handle_for_replacement!(runner, handle)
+
+    provision_via_runner(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
   # Claims a warm container from the pool for this run, if one is
@@ -3861,25 +3988,60 @@ class AgentRun < ApplicationRecord
   # different environment out from under it.
   def cleanup_via_runner(force: false, expected_container_id: nil, expected_runner_handle: nil, persist: true)
     runner = ExecutionRunners.resolve_for(self)
-    runner.cleanup(handle: @current_handle, force: force)
-  rescue ExecutionRunners::ProvisionError
-    nil
-  ensure
+    return false if runner.cleanup(handle: @current_handle, force: force) == false
+
     @current_handle = nil
     clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle) if persist
+    true
+  rescue ExecutionRunners::ProvisionError
+    false
   end
 
-  # Clears persisted container reference columns after a stale runner handle is
-  # cleaned up, so a subsequent provision starts from a clean slate. Also
-  # clears the recorded runtime image selection so a replacement container
-  # records the current catalog resolution instead of inheriting provenance
-  # from a container that no longer exists (RDR-059 / IMMUTABLE-IMAGE-002).
-  # Uses +update_columns+ to bypass validations (the run may be in an
-  # inconsistent state mid-reconciliation).
-  def clear_runner_reference!
+  def reconcile_runner_handle_for_replacement!(runner, handle)
+    target_container_id = container_id
+    target_runner_handle = runner_handle
+    ExecutionResource.schedule_cleanup_for!(agent_run: self)
+    return cleanup_failed!(handle.identifier, handle.host) if runner.cleanup(handle: handle, force: true) == false
+
+    # The stale machine's lifetime must be closed out here, before
+    # provisioning's restamp moves
+    # provisioning_started_at forward — cleanup_container never runs for
+    # this handle, so this is the only place its usage gets recorded
+    # (EXEC-USAGE-011).
+    record_execution_usage_after_cleanup!(container_id: handle.identifier, container_host: handle.host)
+    cleared = clear_execution_environment_reference_for_runner_if_unchanged!(
+      target_container_id, target_runner_handle, clear_runtime_image: true
+    )
+    @current_handle = nil if cleared
+    cleared
+  rescue ExecutionRunners::ProvisionError => e
+    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: e)
+    false
+  end
+
+  def reconcile_missing_container!
+    clear_execution_environment_reference_if_unchanged!(container_id, clear_runtime_image: true)
+  end
+
+  def cleanup_failed!(container_id, container_host, error: nil)
+    error ||= Containers::Provision::ProvisionError.new("Could not confirm cleanup of container #{container_id}")
+    ExecutionResource.record_cleanup_failure_for!(agent_run: self, error: error)
+    Rails.logger.warn(
+      message: "container_manager.cleanup_unconfirmed",
+      agent_run_id: id,
+      container_id: container_id,
+      container_host: container_host,
+      error: error.message.to_s.truncate(500)
+    )
+    false
+  end
+
+  def finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
+    @container_service = nil
     @current_handle = nil
-    update_columns(container_id: nil, container_host: nil, runner_handle: nil)
-    clear_runtime_image_selection!
+    clear_execution_environment_reference_if_unchanged!(target_container_id, also_clear: { runner_handle: nil }) if persist
+    cleanup_orphaned_workspace_volume unless preserve_workspace_volume
+    false
   end
 
   def rehydrate_runner_handle_for_cleanup(target_runner_handle)
@@ -3888,14 +4050,10 @@ class AgentRun < ApplicationRecord
     @current_handle = ExecutionRunners::RunnerHandle.from_json(target_runner_handle)
   end
 
-  def clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle)
-    updates = { container_id: nil, container_host: nil, runner_handle: nil }
-    relation = self.class.where(id: id, container_id: expected_container_id, runner_handle: expected_runner_handle)
-    relation.update_all(updates)
-
-    return unless container_id == expected_container_id && runner_handle == expected_runner_handle
-
-    assign_attributes(updates)
+  def clear_execution_environment_reference_for_runner_if_unchanged!(expected_container_id, expected_runner_handle, clear_runtime_image: false)
+    clear_execution_environment_reference_if_unchanged!(expected_container_id,
+      also_clear: { runner_handle: nil }, also_match: { runner_handle: expected_runner_handle },
+      clear_runtime_image: clear_runtime_image)
   end
 
   def set_initiating_user_from_current_user
@@ -3913,23 +4071,6 @@ class AgentRun < ApplicationRecord
   def historical_initiator_cancellation?
     persisted? && status == "cancelled" && status_in_database.in?(UNFINISHED_STATUSES) &&
       (changed_attribute_names_to_save - %w[status completed_at duration_seconds error_message updated_at]).empty?
-  end
-
-  def sync_legacy_provider_bridge_columns
-    LEGACY_PROVIDER_ATTRIBUTE_BRIDGES.each do |legacy_name, runner_name|
-      runner_value = self[runner_name]
-      legacy_value = self[legacy_name]
-
-      if will_save_change_to_attribute?(runner_name)
-        self[legacy_name] = runner_value
-      elsif will_save_change_to_attribute?(legacy_name)
-        self[runner_name] = legacy_value
-      elsif runner_value.nil? && !legacy_value.nil?
-        self[runner_name] = legacy_value
-      elsif legacy_value.nil? && !runner_value.nil?
-        self[legacy_name] = runner_value
-      end
-    end
   end
 
   # Guard: only fires when these specific columns are being changed, so unrelated
@@ -4262,15 +4403,19 @@ class AgentRun < ApplicationRecord
   # falls back to the planned admission host — to avoid probing the local
   # backend and leaking a remote volume when a worker died mid-provision.
   def cleanup_orphaned_workspace_volume
-    return if worktree_path.present? # bind-mount runs don't use named volumes
+    return if ExecutionRunners::WorkspaceStrategy.from_agent_run(self).bind_mount?
 
-    ExecutionRunners.resolve_for(self)
-      .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    with_lock do
+      return if container_retained? || container_id.present?
+
+      ExecutionRunners.resolve_for(self)
+        .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    end
   end
 
   # Ensures @container_service is available, reconnecting from persisted
   # container_id if needed (e.g., when called from a different Temporal activity).
-  def ensure_container_service!
+  def ensure_container_service!(container_id: self.container_id)
     return if @container_service
 
     raise Containers::Provision::ProvisionError, "Container not provisioned" if container_id.blank?
@@ -4282,14 +4427,15 @@ class AgentRun < ApplicationRecord
     )
   end
 
-  # Reuses an already-recorded container when it is still alive, making
+  # Reuses a healthy recorded container unless fallback requests a new cycle, making
   # provision_container safe to invoke again on a Temporal retry. A recorded
   # container that has died or been removed is reconciled away before a fresh
   # one is provisioned, so a retry never leaks a duplicate container.
+  # @spec RUNNER-FALLBACK-014
   def reuse_or_reconcile_container(restart_provisioning_cycle: false, **options)
     service = reconnect_recorded_container_for_reuse
 
-    if service&.container_running?
+    if !restart_provisioning_cycle && service&.container_running?
       @container_service = service
       ExecutionResource.track_environment!(agent_run: self)
       Rails.logger.info(
@@ -4300,7 +4446,8 @@ class AgentRun < ApplicationRecord
       return Containers::Provision::Result.success(container_id: container_id, container_host: container_host)
     end
 
-    reconcile_stale_container!(service)
+    return unless reconcile_stale_container!(service)
+
     provision_new_container(restart_provisioning_cycle: restart_provisioning_cycle, **options)
   end
 
@@ -4334,7 +4481,7 @@ class AgentRun < ApplicationRecord
     # warm-pool scoping and backend selection; the persisted container_host
     # is only updated from the actual provision/pool result below.
     planned_container_host = options.delete(:container_host)
-    pool_host_scope = planned_container_host.presence || container_host.presence
+    pool_host_scope = planned_container_host.presence || workspace_volume_host
 
     # Restamped before the pooled claim (not just the fresh-provision branch
     # below) so a reprovision that claims a warm container still starts a new
@@ -4347,13 +4494,10 @@ class AgentRun < ApplicationRecord
     pooled_result = acquire_pooled_container(pool_host_scope: pool_host_scope, **options)
     return pooled_result if pooled_result
 
-    backend_host = pool_host_scope.presence
-    backend_host ||= container_host if container_host.present?
-
     @container_service = Containers::Provision.new(
       agent_run: self,
       worktree_path: worktree_path.presence,
-      backend: Containers.backend_for(backend_host),
+      backend: Containers.backend_for(pool_host_scope),
       networking_policy: networking_policy,
       **options
     )
@@ -4380,7 +4524,17 @@ class AgentRun < ApplicationRecord
   # IMMUTABLE-IMAGE-002).
   def reconcile_stale_container!(service)
     @container_service = service
-    cleanup_container(force: true)
+    return reconcile_missing_container! unless service
+
+    target_container_id = container_id
+    target_container_host = workspace_volume_host
+    ExecutionResource.schedule_cleanup_for!(agent_run: self)
+    return cleanup_failed!(target_container_id, target_container_host) unless service.cleanup(force: true)
+
+    cleared = clear_execution_environment_reference_if_unchanged!(target_container_id, clear_runtime_image: true)
+    ExecutionResource.mark_cleaned_for!(agent_run: self) if cleared
+    record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host)
+    cleared
   rescue StandardError => e
     Rails.logger.warn(
       message: "container_manager.reconcile_stale_failed",
@@ -4388,10 +4542,9 @@ class AgentRun < ApplicationRecord
       container_id: container_id,
       error: e.message.to_s.truncate(500)
     )
+    false
   ensure
     @container_service = nil
-    update_columns(container_id: nil) if container_id.present?
-    clear_runtime_image_selection!
   end
 
   def self.host_scope_for(container_host)
@@ -4561,6 +4714,17 @@ class AgentRun < ApplicationRecord
 
   def enqueue_resource_profile_refresh
     AgentRunResourceProfileRefreshJob.perform_later(id) if resource_profile_runner_key.present?
+  end
+
+  def source_closure_recovery_visibility_changed?
+    return false unless saved_change_to_status? || saved_change_to_reconciliation?
+
+    reconciliation.to_h.key?(PartialCloseouts::SourceClosureRecovery::KEY) ||
+      reconciliation_before_last_save.to_h.key?(PartialCloseouts::SourceClosureRecovery::KEY)
+  end
+
+  def reconcile_source_closure_recovery_inbox
+    PartialCloseouts::SourceClosureRecoveryInbox.reconcile!(agent_run: self)
   end
 
   def enqueue_partial_closeout_projection
@@ -4755,6 +4919,7 @@ class AgentRun < ApplicationRecord
     (from_status == "queued") != (to_status == "queued")
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-022
   def broadcast_project_updates
     if previous_changes.key?("status") || previous_changes.key?("issue_id") || previous_changes.key?("agent_type")
       project.broadcast_agent_runs_update
@@ -4794,6 +4959,14 @@ class AgentRun < ApplicationRecord
     end
 
     project.broadcast_agent_run_detail_update(self)
+  rescue StandardError => error
+    Rails.logger.error(
+      message: "agent_run.broadcast_failed",
+      agent_run_id: id,
+      project_id: project_id,
+      error_class: error.class.name,
+      error: error.message
+    )
   end
 
   def invalidate_runner_options_cache_on_change

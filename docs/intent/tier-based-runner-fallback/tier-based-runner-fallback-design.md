@@ -109,6 +109,12 @@ environment while handling the first
 timeout; that path records the original preflight timeout and diagnostics and
 does not issue a second smoke against an invalidated container. Normal fallback
 recovery may provision fresh infrastructure only for a later eligible runner.
+An explicit `restart_provisioning_cycle: true` replaces the prior owned container
+or persisted runner handle even if its liveness probe still reports running.
+Replacement proceeds only after cleanup confirms the prior environment is gone;
+an unconfirmed cleanup retains its durable reference for later recovery. The
+prior lifetime is accounted before the new cycle starts. Ordinary Temporal
+provision retries continue reusing a healthy environment.
 That eligibility mirrors the loop's deleted/disabled/availability and
 tier-model-resolution gates, while retaining the direct-outbound exception for
 tier-resolution failures, so recovery never creates an environment that no
@@ -235,6 +241,13 @@ the normal eligible-runner policy before executing a fallback.
 Physical container inspection remains unchanged, and retry/deadline budgets
 are not renewed.
 
+## Timeout exit stop intent
+
+Every execution timeout publishes its final watchdog stop intent after watchdog
+teardown, including post-exec deadline and Docker API reclassification exits.
+Smoke retries and provider fallback consume that final state before reusing
+a container; unchanged live-container retry and execution budgets still apply.
+
 ## Preflight heartbeats
 
 The complete runner preflight runs inside the existing periodic-heartbeat
@@ -242,8 +255,8 @@ boundary, including harness provider checks, CLI smoke retries and state repair.
 The activity thread keeps the server lease alive while the worker thread
 preserves Rails execution and tenant context. Cancellation propagates through
 the same boundary. Preflight does not run main-output infinite-loop detection.
-Smoke deadlines, retry counts, overall execution budgets and workflow commands
-remain unchanged.
+Heartbeat handling preserves configured smoke deadlines, retry counts, overall
+execution budgets and workflow commands.
 
 ## Normalized preflight rate limits
 
@@ -252,3 +265,17 @@ code under a transient category. Paid maps that code to its existing cooldown
 handling, preserving retry-after evidence. Subscription usage is recorded only
 when the public result identifies it or uses the legacy subscription-limit
 category; generic rate limits do not become subscription-limit claims.
+
+## Cold CLI smoke allowance
+
+Cheap harness authentication/version checks retain their ten-second deadline.
+The container CLI smoke command uses a finite sixty-second default for every
+runner, including proxy-backed subscription runners: cold CLI startup is part
+of that wall-clock allowance. This reuses the established direct-outbound smoke
+budget instead of treating a healthy proxy runner as failed merely because CLI
+startup consumed ten seconds. Explicit runner smoke-timeout overrides remain
+authoritative, including shorter values. Timeout classification, cleanup and
+stop intent, selected-only routing, retry limits, cancellation and the overall
+execution guardrail remain unchanged; a longer smoke allowance does not renew
+an execution budget. Provider-specific command/output behavior stays in
+`agent_harness`.

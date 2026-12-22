@@ -19,12 +19,13 @@ module Inbox
       new(...).call
     end
 
-    def initialize(user:, project: nil, projects: nil, kind: nil, kinds: nil, entries: nil,
+    def initialize(user:, project: nil, projects: nil, kind: nil, kinds: nil, entries: nil, kind_project_counts: {},
       scope: Inbox::Queue::ACTIONABLE_SCOPE)
       @user = user
       @projects = Array(projects || project).compact
       @kinds = Array(kinds || kind).map(&:to_s).intersection(Inbox::Queue::KINDS)
       @entries = entries
+      @kind_project_counts = kind_project_counts
       @scope = Inbox::Queue::SCOPES.include?(scope.to_s) ? scope.to_s : Inbox::Queue::ACTIONABLE_SCOPE
     end
 
@@ -43,7 +44,11 @@ module Inbox
     end
 
     def governed_entries
-      @governed_entries ||= Inbox::Queue.call(user:, scope:)
+      return @governed_entries ||= Inbox::Queue.call(user:, scope:) if @kind_project_counts.empty?
+
+      @governed_entries ||= Inbox::Queue.call(
+        user:, kinds: Inbox::Queue::KINDS - @kind_project_counts.keys, scope:
+      )
     end
 
     # Kind => count, scoped to the active project filter (if any). Only
@@ -123,13 +128,13 @@ module Inbox
         return @matrix ||= matrix_from(@entries)
       end
 
-      @matrix ||= Rails.cache.fetch(cache_key, expires_in: CACHE_TTL) do
-        if governed?
-          matrix_from(governed_entries)
-        else
-          Inbox::Queue::KINDS.index_with { |k| count_by_project(k) }
-        end
-      end
+      return @matrix ||= uncached_matrix.merge(@kind_project_counts) if @kind_project_counts.any?
+
+      @matrix ||= Rails.cache.fetch(cache_key, expires_in: CACHE_TTL) { uncached_matrix }
+    end
+
+    def uncached_matrix
+      governed? ? matrix_from(governed_entries) : Inbox::Queue::KINDS.index_with { |k| count_by_project(k) }
     end
 
     def matrix_from(entries)

@@ -81,6 +81,10 @@ module Issues
       ((?:(?:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)?\#\d+[\s,]*)+)
     /xi
 
+    # `Blocks #N` identifies work gated by the current issue, so it cannot
+    # serve as a prerequisite declaration for the current issue.
+    REVERSE_DIRECTION_BLOCKS_PATTERN = /\bblocks?\s+(?:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)?\#[1-9]\d*/i
+
     INLINE_REMOVAL_PATTERN = /
       \b(?:
         no\s+longer\s+(?:                              # "no longer ..."
@@ -116,7 +120,6 @@ module Issues
 
     DEPENDENCY_HEADING_PATTERN = /\bdependenc(?:y|ies)\b/i
     CHILD_LISTING_HEADING_PATTERN = /\b(?:child\s+issues?|sub[- ]?issues?|sub[- ]?tasks?)\b/i
-    INLINE_EXCLUDED_HEADING_PATTERN = Regexp.union(DEPENDENCY_HEADING_PATTERN, CHILD_LISTING_HEADING_PATTERN)
     DIRECTIVE_KEYWORD_PATTERN = /\b(?:depends?\s+on|blocked?\s+by|awaits\s+deployment\s+of|remove\s+(?:deployment\s+)?dependenc(?:y|ies))\b/i
     # A comma can attribute the directive only when it immediately follows the
     # numbered subject (for example, "#4707, blocked by owner/repo#557").
@@ -140,8 +143,9 @@ module Issues
 
     attr_reader :issue, :adjacency, :comments, :body, :reconcile
 
-    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil)
+    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil, dependency_heading: nil)
       @issue = issue
+      @dependency_heading = dependency_heading
       @current_issue_number = current_issue_number || (issue.github_number if issue.respond_to?(:github_number))
       @adjacency = adjacency
       @comments = comments || []
@@ -153,8 +157,8 @@ module Issues
       new(...).call
     end
 
-    def self.extract(body:, comments: [], current_issue_number: nil)
-      new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number).extract
+    def self.extract(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number, dependency_heading:).extract
     end
 
     def extract
@@ -174,7 +178,7 @@ module Issues
     def synchronize_dependencies
       local_deps, cross_deps, provenance = resolve_dependencies
 
-      current_deps = issue.issue_dependencies.to_a
+      current_deps = issue.issue_dependencies.includes(depends_on_issue: :project).to_a
       current_local_by_id = current_deps.select(&:local?).index_by(&:depends_on_issue_id)
       current_external_by_key = current_deps.select(&:external?).index_by do |d|
         [ d.depends_on_owner.downcase, d.depends_on_repo.downcase, d.depends_on_number ]
@@ -295,12 +299,29 @@ module Issues
     # INLINE_REMOVAL_PATTERN has a single capture group, so scan yields
     # one-element arrays. Parenthesized destructuring |(refs_str)| extracts
     # the captured String directly — without it, refs_str would be an Array.
+    # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+    def dependency_heading_pattern
+      @dependency_heading_pattern ||= begin
+        configured = @dependency_heading
+        if configured.nil? && issue.respond_to?(:project)
+          project = issue.project
+          configured = ProjectConventions::IssueDependencies.heading(project:) if project
+        end
+        title = markdown_heading_text(configured.to_s)
+        title ? Regexp.union(DEPENDENCY_HEADING_PATTERN, /\A#{Regexp.escape(title)}\z/i) : DEPENDENCY_HEADING_PATTERN
+      end
+    end
+
+    def inline_excluded_heading_pattern
+      Regexp.union(dependency_heading_pattern, CHILD_LISTING_HEADING_PATTERN)
+    end
+
     def extract_removal_refs(text, local_numbers, cross_refs)
-      markdown_sections(text, heading_pattern: DEPENDENCY_HEADING_PATTERN).each do |section_body|
+      markdown_sections(text, heading_pattern: dependency_heading_pattern).each do |section_body|
         extract_inline_removal_refs(section_body, local_numbers, cross_refs, contextual_exclusions: true)
       end
 
-      inline_text = strip_markdown_sections(text, heading_pattern: INLINE_EXCLUDED_HEADING_PATTERN)
+      inline_text = strip_markdown_sections(text, heading_pattern: inline_excluded_heading_pattern)
       extract_inline_removal_refs(inline_text, local_numbers, cross_refs, contextual_exclusions: true)
     end
 
@@ -325,19 +346,19 @@ module Issues
     # describing inter-sub-issue relationships are not attributed to the
     # current issue.
     def extract_body_refs(body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-004, DEPENDENCY-DECLARATIONS-009
-      markdown_sections(body, heading_pattern: DEPENDENCY_HEADING_PATTERN).each do |section_body|
+      markdown_sections(body, heading_pattern: dependency_heading_pattern).each do |section_body|
         extract_section_refs(section_body, local_deps, cross_deps)
         extract_inline_refs(section_body, local_deps, cross_deps, contextual_exclusions: true)
       end
 
-      inline_text = strip_markdown_sections(body, heading_pattern: INLINE_EXCLUDED_HEADING_PATTERN)
+      inline_text = strip_markdown_sections(body, heading_pattern: inline_excluded_heading_pattern)
       extract_inline_refs(inline_text, local_deps, cross_deps, contextual_exclusions: true)
     end
 
     # Within a "## Dependencies" section, recognise deployment directives and
     # bare references only in Markdown list items. This keeps implementation
     # inventories in ordinary prose from becoming unintended prerequisites.
-    def extract_section_refs(section_body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-001, DEPENDENCY-DECLARATIONS-002, DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-009
+    def extract_section_refs(section_body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-001, DEPENDENCY-DECLARATIONS-002, DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-009, DEPENDENCY-DECLARATIONS-012
       scratch = without_contextual_dependency_clauses(without_markdown_code(section_body))
       scratch = scratch.gsub(NON_DEPENDENCY_PATTERN, "")
 
@@ -382,6 +403,7 @@ module Issues
 
     def flush_list_item(item, local_deps, cross_deps, skip_directive_items:)
       return unless item
+      return if skip_directive_items && item.match?(REVERSE_DIRECTION_BLOCKS_PATTERN)
 
       refs = if skip_directive_items && contains_dependency_directive?(item)
         bare_list_item_refs(item)
@@ -639,14 +661,19 @@ module Issues
         .where(github_number: referenced_numbers)
         .index_by(&:github_number)
 
-      missing_numbers = referenced_numbers.reject { |number| project_issues.key?(number) }
+      existing_by_reference = dependencies_by_reference(current_local_by_id.values)
+      source_key = [ issue.project.account_id, *issue_repository_key(issue.project) ]
+      missing_numbers = referenced_numbers.reject do |number|
+        project_issues.key?(number) || existing_by_reference.key?([ *source_key, number ])
+      end
       DependencyBackfillJob.perform_later(issue.project_id, missing_numbers) if missing_numbers.any?
 
       adj = adjacency || IssueDependency.account_adjacency(issue.project.account)
 
-      referenced_numbers.each do |number|
-        dep_issue = project_issues[number]
-        next unless dep_issue
+      referenced_numbers.flat_map do |number|
+        existing_by_reference[[ *source_key, number ]]&.map(&:depends_on_issue) || [ project_issues[number] ].compact
+      end.each do |dep_issue|
+        number = dep_issue.github_number
         next if dep_issue.id == issue.id
 
         requires_deployment = local_deps[number]
@@ -672,7 +699,7 @@ module Issues
       new_local_deps
     end
 
-    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance)
+    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance) # @spec DEPENDENCY-DECLARATIONS-013
       current_local_by_id = current_state[:local_by_id]
       current_external_by_key = current_state[:external_by_key]
       resolved_ids = Set.new
@@ -683,6 +710,7 @@ module Issues
       adj = adjacency || IssueDependency.account_adjacency(account)
 
       cross_refs = cross_deps.keys
+      existing_by_reference = dependencies_by_reference(current_local_by_id.values)
       project_lookup = build_project_lookup(account, cross_refs)
       issues_by_project = build_issue_lookup(project_lookup, cross_refs)
 
@@ -690,13 +718,21 @@ module Issues
         requires_deployment = cross_deps[[ owner, repo, number ]]
         declaration = provenance[:cross][[ owner, repo, number ]]
         project_key = [ owner.downcase, repo.downcase ]
-        project = project_lookup[project_key]
+        project = project_lookup[[ *project_key, number ]]
         # Preserve the deployment flag from a matching local ref so a plain
         # self-repo cross-ref (e.g. "Depends on owner/repo#N") cannot silently
         # downgrade a dep that a local "Awaits deployment of #N" already
         # promoted. Mirrors the stickiness contract enforced by merge_refs.
-        if project&.id == issue.project_id && local_deps[number]
+        if project_key == issue_repository_key(issue.project) && local_deps[number]
           requires_deployment = true
+        end
+
+        if (existing = existing_by_reference[[ account.id, *project_key, number ]])
+          existing.each do |dependency|
+            resolved_ids << dependency.depends_on_issue_id
+            update_dependency(dependency, requires_deployment, declaration)
+          end
+          next
         end
 
         if project
@@ -837,26 +873,44 @@ module Issues
       match_data[1] if match_data
     end
 
-    # Batch-loads projects for all unique owner/repo pairs in cross_refs
+    # Batch-loads projects for all unique issue-repository pairs in cross_refs.
     def build_project_lookup(account, cross_refs)
-      lookup = {}
-      self_key = [ issue.project.owner.downcase, issue.project.repo.downcase ]
-      lookup[self_key] = issue.project
-
-      other_pairs = cross_refs
+      pairs = cross_refs
         .map { |owner, repo, _| [ owner.downcase, repo.downcase ] }
         .uniq
-        .reject { |pair| pair == self_key }
 
-      if other_pairs.any?
-        conditions = other_pairs.map { "(LOWER(owner) = ? AND LOWER(repo) = ?)" }.join(" OR ")
-        values = other_pairs.flatten
-        account.projects.where(conditions, *values).each do |project|
-          lookup[[ project.owner.downcase, project.repo.downcase ]] = project
-        end
+      projects = projects_for_issue_repositories(account, pairs)
+      repository_lookup = projects.sort_by { |project| project.upstream_pr_target? ? 0 : 1 }.index_by do |project|
+        issue_repository_key(project)
       end
+      source_key = issue_repository_key(issue.project)
 
-      lookup
+      cross_refs.to_h do |owner, repo, number|
+        key = [ owner.downcase, repo.downcase, number ]
+        project = (issue.project if key.first(2) == source_key)
+        [ key, project || repository_lookup[key.first(2)] ]
+      end
+    end
+
+    def projects_for_issue_repositories(account, pairs)
+      return [] if pairs.empty?
+
+      conditions = pairs.map do
+        "(LOWER(owner) = ? AND LOWER(repo) = ?) OR LOWER(upstream_full_name) = ?"
+      end.join(" OR ")
+      values = pairs.flat_map { |owner, repo| [ owner, repo, "#{owner}/#{repo}" ] }
+      account.projects.where(conditions, *values)
+    end
+
+    def dependencies_by_reference(dependencies)
+      dependencies.group_by do |dependency|
+        target = dependency.depends_on_issue
+        [ target.project.account_id, *issue_repository_key(target.project), target.github_number ]
+      end
+    end
+
+    def issue_repository_key(project)
+      project.issue_target_repository.downcase.split("/", 2)
     end
 
     # Batch-loads issues for all resolved projects and referenced numbers
@@ -864,7 +918,7 @@ module Issues
       refs_by_project_id = Hash.new { |h, k| h[k] = Set.new }
 
       cross_refs.each do |owner, repo, number|
-        project = project_lookup[[ owner.downcase, repo.downcase ]]
+        project = project_lookup[[ owner.downcase, repo.downcase, number ]]
         refs_by_project_id[project.id] << number if project
       end
 

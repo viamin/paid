@@ -39,7 +39,12 @@ being `Implemented`:
   telemetry. Once flipped to `true`, all RDR-048 host-eligibility wiring
   picks it up automatically.
 - **Gemini and Copilot provider login flows and lease-through-run harvest**
-  are deferred until telemetry proves managed-auth reliability. The
+  remain follow-on work. Gemini's refresh/harvest is blocked on the
+  `agent-harness` release that adds the Google OAuth2 refresh-token exchange
+  ([viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636)):
+  the pinned release advertises no exchange for the `gemini` provider, so
+  Paid does not implement a Google OAuth2 token exchange itself. Copilot's
+  refreshability is still unverified rather than confirmed absent (#5947). The
   materializer registry entries are `remote_safe: true`, and provisioning
   handles native config writing directly. Dedicated adapter subclasses
   (`Gemini < Base`, `Copilot < Base`) will host those lifecycle methods

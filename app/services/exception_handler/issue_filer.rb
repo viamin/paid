@@ -170,7 +170,7 @@ module ExceptionHandler
     # A number has meaning only within its repository. Once a route changes,
     # do not comment on a stale pointer; an authorized transfer must first
     # reconcile the incident to its destination project and new pointer.
-    def destination_matches? # @spec EXCEPTION-NOTIFY-006
+    def destination_matches? # @spec EXCEPTION-NOTIFY-007
       return true unless github_issue_recorded?
       return true if @incident.filing_project_id == @project.id
 
@@ -216,6 +216,9 @@ module ExceptionHandler
         ```json
         #{JSON.pretty_generate(@incident.context).truncate(2000)}
         ```
+
+        ## Repair acceptance target
+        Pending trusted incident analysis.
 
         ---
         *Filed automatically by Paid exception handler.*

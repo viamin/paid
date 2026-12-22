@@ -44,12 +44,15 @@ module Projects
 
       def create_run!
         raise NotReadyError, "This project no longer needs bootstrap setup." unless project.readiness_blocked?
+        if project.active_readiness_gap_kinds.include?("repository_profile_unavailable")
+          raise NotReadyError, "Repository profile detection is unavailable. Review project settings before starting bootstrap."
+        end
         raise ActiveRunError, "A bootstrap attempt is already in progress for this project." if active_run_exists?
 
         runner_id, agent_type = AgentRuns::RunnerResolver.call(project:, goal: "bootstrap_readiness")
         raise NoRunnableRunnerError, "No runnable runner could be resolved for this project." unless runner_id && agent_type
 
-        run = AgentRun.create!(
+        AgentRun.create!(
           project:,
           initiating_user: user,
           runner_id:,
@@ -60,7 +63,6 @@ module Projects
           trigger_type: "manual",
           status: "queued"
         )
-        run
       end
 
       def active_run_exists?

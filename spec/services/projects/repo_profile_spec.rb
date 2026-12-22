@@ -39,4 +39,20 @@ RSpec.describe Projects::RepoProfile do
       )
     end
   end
+
+  describe ".relevant_change?" do # @spec PROJECT-READINESS-014
+    it "treats a scan-metadata-only refresh as unchanged" do
+      profile = { "languages" => %w[elixir], "detected_at" => "2026-11-01T00:00:00Z" }
+      refreshed = profile.merge("detected_at" => "2026-11-02T00:00:00Z")
+
+      expect(described_class.relevant_change?(profile, refreshed)).to be(false)
+    end
+
+    it "detects changes to repository-describing fields" do
+      profile = { "languages" => %w[elixir], "detected_at" => "2026-11-01T00:00:00Z" }
+      changed = profile.merge("languages" => %w[elixir ruby])
+
+      expect(described_class.relevant_change?(profile, changed)).to be(true)
+    end
+  end
 end

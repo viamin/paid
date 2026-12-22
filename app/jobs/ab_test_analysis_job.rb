@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class AbTestAnalysisJob < ApplicationJob
-  queue_as :metrics
+queue_as :within_1_hour
 
   def perform(ab_test_id)
     ab_test = AbTest.find(ab_test_id)

@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
 
@@ -131,12 +131,12 @@ jobs:
 
     services:
       postgres:
-        # Pull from Docker Hub, matching every other workflow in this repo
-        # (ci.yml, system_tests.yml, ephemeral_tests.yml, mutation.yml,
-        # pr-screenshots-publish.yml). The ECR Public mirror previously used
-        # here failed job initialization with "toomanyrequests: Data limit
+        # Screenshot capture still pulls from Docker Hub, while the required
+        # CI and system-test workflows resolve the same pin through Google's
+        # public Docker Hub cache. The ECR Public mirror previously used here
+        # failed job initialization with "toomanyrequests: Data limit
         # exceeded" once its anonymous per-IP data quota was exhausted, while
-        # sibling Docker Hub pulls on the same runners kept succeeding.
+        # Docker Hub pulls succeeded in that incident.
         image: postgres:16.15
         env:
           POSTGRES_USER: postgres
@@ -144,8 +144,10 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
 
@@ -185,13 +187,13 @@ jobs:
         run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -394,7 +396,7 @@ jobs:
         run: bin/retry-with-process-group bin/install-temporal-build-tools
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true

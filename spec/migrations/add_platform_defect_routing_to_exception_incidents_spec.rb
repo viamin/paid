@@ -6,7 +6,7 @@ require Rails.root.join("db/migrate/20261203023030_add_platform_defect_routing_t
 RSpec.describe AddPlatformDefectRoutingToExceptionIncidents, :aggregate_failures do
   let(:migration) { described_class.new }
 
-  # @spec EXCEPTION-NOTIFY-005, EXCEPTION-NOTIFY-006
+  # @spec EXCEPTION-NOTIFY-006, EXCEPTION-NOTIFY-007
   it "backfills filing projects and reconciles authorized Paid transfers under RLS" do
     records = create_records
 

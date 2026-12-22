@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe "Mobile inbox API" do
   around do |example|
@@ -40,7 +41,14 @@ RSpec.describe "Mobile inbox API" do
       observed_behavior: { "check_results" => [ result.id ], "behavior" => "two settlements were observed" },
       check_limitations: [ "No production traffic." ],
       decision: { "question" => "How should this discrepancy be handled?", "options" => [ "defer" ] })
+    finding.add_observation!(obligation:, agent_run: audit, check_result_ids: [ result.id ],
+      evidence: { observed_behavior: finding.observed_behavior })
     { audit:, result:, finding: }
+  end
+
+  def enable_layered_verification
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?).with(:layered_verification_add_on, project:).and_return(true)
   end
 
   # @spec MOBILE-API-006 MOBILE-API-010
@@ -63,6 +71,64 @@ RSpec.describe "Mobile inbox API" do
       expect(response).to have_http_status(:not_modified)
       expect(response.body).to be_empty
     end
+  end
+
+  it "routes a stalled draft to source recovery instead of merge approval" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review",
+      manual_review_reason: "Draft PR #72 stopped before review readiness: Container stopped")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 72, pr_review_phase: "draft", last_scanned_head_sha: "a" * 40)
+    run = create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+
+    get "/api/v1/inbox", params: { kind: Inbox::Queue::MERGE_APPROVAL_KIND }, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entries")).to be_empty
+
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entry").fetch("technical_recovery")).to include(
+      "pull_request_number" => 72, "head_sha" => "a" * 40,
+      "stop_reason" => "Container stopped", "agent_run_id" => run.id
+    )
+  end
+
+  it "removes source recovery from the API when its draft becomes ready" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review",
+      manual_review_reason: "Draft PR #74 stopped before review readiness: Container stopped")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 74, pr_review_phase: "draft")
+    create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+
+    pull_request.update!(pr_review_phase: "ready")
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:not_found)
+    expect(source_issue.reload.paid_state).to eq("completed")
+  end
+
+  it "keeps technical recovery visible while its replacement run is queued" do # @spec OPERATOR-INBOX-002M
+    stub_github_comments
+    source_issue = create(:issue, project:, paid_state: "manual_review")
+    pull_request = create(:issue, :pull_request, project:, parent_issue: source_issue,
+      github_number: 73, pr_review_phase: "draft")
+    failed_run = create(:agent_run, :timeout, project:, issue: source_issue,
+      pull_request_number: pull_request.github_number, goal: "create_pr", error_message: "Container stopped")
+    replacement_run = create(:agent_run, :queued, project:, issue: source_issue, goal: "create_pr")
+    failed_run.update!(status: "retried")
+
+    get "/api/v1/inbox/entries/manual_review:#{source_issue.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("entry").fetch("technical_recovery")).to include(
+      "pull_request_number" => 73, "stop_reason" => "Container stopped",
+      "agent_run_id" => replacement_run.id, "agent_run_status" => "queued"
+    )
   end
 
   # @spec INBOX-FOUNDATION-012 MOBILE-API-006
@@ -99,6 +165,62 @@ RSpec.describe "Mobile inbox API" do
     )
   end
 
+  it "projects a no-output technical prerequisite as remediation, not a clarifying question" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+    blocked_issue = create(:issue, project:, paid_state: "manual_review")
+    notification = Notifications::Publish.call(
+      account:, source: "no_output_technical_block", subject: blocked_issue, severity: :error, blocking: true,
+      nav_section: "projects", title: "No-output work is technically blocked",
+      description: "Temporal upstream fix #1234 is unreleased.",
+      metadata: { "remediation_steps" => [ "Temporal upstream fix #1234 is unreleased.",
+        "The upstream release containing #1234 is available." ] }
+    )
+
+    get "/api/v1/inbox/entries/action_required:#{notification.id}", headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("entry", "remediation_steps")).to eq([
+      "Temporal upstream fix #1234 is unreleased.", "The upstream release containing #1234 is available."
+    ])
+  end
+
+  %w[blocked delivered].each do |disposition|
+    context "with a #{disposition} no-output reassessment" do
+      before do
+        client = instance_double(GithubClient, authenticated_login: nil, recent_issue_comments: [],
+          add_comment: nil, add_labels_to_issue: nil, remove_label_from_issue: nil,
+          remove_labels_from_issue: { removed: [], failed: [] })
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
+        project.update!(label_mappings: { "needs_input" => "paid-needs-input" }, automation_on_label_enabled: false)
+        run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+        issue.update!(paused: true)
+        if disposition == "delivered"
+          Notifications::Publish.call(account:, source: "no_output_technical_block", subject: issue,
+            severity: :error, blocking: true, title: "Old prerequisite", description: "Old prerequisite")
+        end
+        assessment = { "disposition" => disposition, "rationale" => "Current evidence identifies this outcome.",
+          "next_action" => "Review the current prerequisite or acceptance evidence." }
+        if disposition == "blocked"
+          assessment["blocker"] = { "kind" => "external_prerequisite", "prerequisite" => "Wait for upstream #1234.",
+            "release_condition" => "The upstream fix is released." }
+        end
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(assessment)
+
+        Activities::HandleNoOutputIssueRunActivity.new.execute(agent_run_id: run.id, output_present: true)
+      end
+
+      it "reconciles stale no-output questions and the badge count" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+        get "/api/v1/inbox", params: { kind: "clarifying_questions", project_id: project.id }, headers: headers
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.fetch("entries")).to be_empty
+        get "/api/v1/inbox/count", headers: headers
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.fetch("count")).to eq(disposition == "blocked" ? 1 : 0)
+        expect(issue.reload.paused).to be(true)
+      end
+    end
+  end
+
   # @spec LAYERED-VERIFY-015 MOBILE-API-008 MCP-INBOX-TOOLS-002
   it "renders bounded layered-verification detail through the shared Inbox projection" do
     detail = layered_verification_finding
@@ -114,6 +236,77 @@ RSpec.describe "Mobile inbox API" do
       a_hash_including("id" => detail[:result].id, "freshness" => "matches_audit_revision")
     )
     expect(response.parsed_body.dig("entry", "supported_actions")).to eq([ "defer" ])
+  end
+
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
+  it "resolves a finding through the scoped API only with current successful evidence and removes it from the count" do
+    detail = layered_verification_finding
+    enable_layered_verification
+    source = "PAYMENTS-42 requires one settlement."
+    detail[:finding].obligation.update!(canonical_source_path: "docs/intent/payments-specs.md",
+      external_revision: Digest::SHA256.hexdigest(source))
+    acceptance_result = create(:layered_verification_check_result, obligation: detail[:finding].obligation,
+      agent_run: detail[:audit], execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "b" * 40, "external_revision" => detail[:finding].obligation.external_revision })
+    github_client = instance_double(GithubClient)
+    allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(github_client).to receive(:ref).with(project.full_name, "heads/#{project.default_branch}")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+    allow(github_client).to receive(:file_content).with(project.full_name, path: "docs/intent/payments-specs.md", ref: "b" * 40).and_return(source)
+
+    post "/api/v1/inbox/entries/layered_verification_finding:#{detail[:finding].id}/resolve_verified_layered_verification_finding",
+      params: { code_revision: "b" * 40, source_revision: detail[:finding].obligation.external_revision,
+                check_result_ids: [ acceptance_result.id ], reason: "The scoped acceptance check now passes." }.to_json,
+      headers: headers.merge("Content-Type" => "application/json")
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include("finding_id" => detail[:finding].id, "status" => "resolved")
+    expect(Inbox::Count.call(user:)).to eq(0)
+  end
+
+  # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
+  it "rejects stale code scope without resolving the finding or changing the count" do
+    detail = layered_verification_finding
+    enable_layered_verification
+    acceptance_result = create(:layered_verification_check_result, obligation: detail[:finding].obligation,
+      agent_run: detail[:audit], execution_state: "completed", obligation_coverage: "supported",
+      input_revision: { "code" => "a" * 40, "external_revision" => detail[:finding].obligation.external_revision })
+    github_client = instance_double(GithubClient)
+    allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(github_client).to receive(:ref).with(project.full_name, "heads/#{project.default_branch}")
+      .and_return(OpenStruct.new(object: OpenStruct.new(sha: "b" * 40)))
+
+    expect(Inbox::Count.call(user:)).to eq(1)
+    post "/api/v1/inbox/entries/layered_verification_finding:#{detail[:finding].id}/resolve_verified_layered_verification_finding",
+      params: { code_revision: "a" * 40, source_revision: detail[:finding].obligation.external_revision,
+                check_result_ids: [ acceptance_result.id ], reason: "The scoped acceptance check now passes." }.to_json,
+      headers: headers.merge("Content-Type" => "application/json")
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body).to match(
+      "error" => { "code" => "invalid_resolution", "message" => /code revision changed/, "details" => {} }
+    )
+    expect(detail[:finding].reload.status).to eq("open")
+    expect(Inbox::Count.call(user:)).to eq(1)
+  end
+
+  # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033 MOBILE-API-021
+  it "refuses a verified repair when layered verification is disabled" do
+    detail = layered_verification_finding
+    allow(FeatureFlags).to receive(:enabled?).and_call_original
+    allow(FeatureFlags).to receive(:enabled?)
+      .with(:layered_verification_add_on, project:).and_return(false)
+
+    post "/api/v1/inbox/entries/layered_verification_finding:#{detail[:finding].id}/resolve_verified_layered_verification_finding",
+      params: { code_revision: "b" * 40, source_revision: detail[:finding].obligation.external_revision,
+                check_result_ids: [ 123 ], reason: "The scoped acceptance check now passes." }.to_json,
+      headers: headers.merge("Content-Type" => "application/json")
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body).to match(
+      "error" => { "code" => "layered_verification_unavailable", "message" => /not enabled/, "details" => {} }
+    )
+    expect(detail[:finding].reload.status).to eq("open")
   end
 
   # @spec AUTO-PICK-QUEUE-015 MOBILE-API-006
@@ -533,6 +726,41 @@ RSpec.describe "Mobile inbox API" do
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body.dig("entry", "id")).to eq("clarifying_questions:#{issue.id}")
+    end
+  end
+
+  context "when assessment is unavailable for an explicitly held issue" do
+    let(:count_before) do
+      get "/api/v1/inbox/count", headers: headers
+      response.parsed_body.fetch("count")
+    end
+
+    before do
+      client = instance_double(GithubClient, authenticated_login: nil, recent_issue_comments: [],
+        add_comment: nil, add_labels_to_issue: nil, remove_label_from_issue: nil,
+        remove_labels_from_issue: { removed: [], failed: [] })
+      allow(GithubClient).to receive(:new).and_return(client)
+      allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
+      project.update!(label_mappings: { "needs_input" => "paid-needs-input" }, automation_on_label_enabled: false)
+      run = create(:agent_run, :running, project:, issue:, iterations: 3, cost_cents: 100)
+      issue.update!(paid_state: "manual_review", manual_review_reason: "Owner decision required",
+        needs_input_questions: [ "Keep the owner decision." ], labels: [ "paid-needs-input" ])
+      count_before
+      allow(Llm::AssessNoOutputDisposition).to receive(:call).and_raise(
+        Llm::AssessNoOutputDisposition::DispositionFailure.new("unavailable", category: "invalid_disposition")
+      )
+
+      Activities::HandleNoOutputIssueRunActivity.new.execute(agent_run_id: run.id, output_present: true)
+    end
+
+    it "keeps the held decision instead of creating a generic question or changing the badge" do # @spec NO-OUTPUT-ISSUE-012 OPERATOR-INBOX-030
+      get "/api/v1/inbox", params: { kind: "clarifying_questions", project_id: project.id }, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.fetch("entries")).to be_empty
+      get "/api/v1/inbox/count", headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.fetch("count")).to eq(count_before)
+      expect(issue.reload.manual_review_reason).to eq("Owner decision required")
     end
   end
 end

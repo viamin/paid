@@ -77,6 +77,8 @@ Rails.application.routes.draw do
   post "inbox/:entry_id/restore", to: "inbox#restore_entry", as: :inbox_entry_restore
   post "inbox/:entry_id/layered-verification-decision", to: "inbox#decide_layered_verification_finding",
     as: :inbox_layered_verification_finding_decision
+  post "inbox/:entry_id/resolve-verified-layered-verification-finding",
+    to: "inbox#resolve_verified_layered_verification_finding", as: :resolve_verified_layered_verification_finding
   get "inbox/:entry_id/supplement", to: "inbox#supplement", as: :inbox_entry_supplement
   get "inbox/:entry_id/history", to: "inbox#history", as: :inbox_entry_history
   get "inbox/:entry_id", to: "inbox#show", as: :inbox_entry
@@ -276,6 +278,8 @@ Rails.application.routes.draw do
   # Projects management
   resources :projects do
     resources :closeout_evidence, only: :create, controller: "projects/closeout_evidence"
+    # @spec PARTIAL-CLOSEOUT-072
+    resources :closeout_requirement_withdrawals, only: :create, controller: "projects/closeout_requirement_withdrawals"
     resource :apple_verification, only: [ :show, :update ], controller: "projects/apple_verifications" do
       get :compare
       get :artifact
@@ -342,6 +346,7 @@ Rails.application.routes.draw do
       post :request_acceptance_audit, on: :collection
       post :request_layered_verification_audit, on: :collection
       post :validate_technical_prerequisite, on: :collection
+      post :validate_local_snapshot, on: :collection
       post :resolve_closeout, on: :collection
       post :link_prerequisite, on: :collection
       post :cancel, on: :member
@@ -490,11 +495,15 @@ Rails.application.routes.draw do
       get "inbox/entries/:entry_id", to: "inbox#show"
       post "inbox/entries/:entry_id/chat", to: "inbox#chat"
       post "inbox/entries/:entry_id/resolve_reopen_review", to: "inbox#resolve_reopen_review"
+      post "inbox/entries/:entry_id/resolve_verified_layered_verification_finding",
+        to: "inbox#resolve_verified_layered_verification_finding"
       # RDR-077: the same personal removal surface as the web Inbox.
       post "inbox/entries/:entry_id/remove", to: "inbox#remove_entry"
       post "inbox/entries/:entry_id/restore", to: "inbox#restore_entry"
       post "feature_intents/:id/cancel", to: "feature_intents#cancel"
       post "feature_intents/:id/reopen", to: "feature_intents#reopen"
+      post "projects/:project_id/outcome_feedback", to: "outcome_feedback#create"
+      post "projects/:project_id/outcome_feedback/:id/withdraw", to: "outcome_feedback#withdraw"
       # RDR-080 surface parity: the shared delegation projection over the
       # mobile API.
       # @spec PROJECT-DELEGATION-005

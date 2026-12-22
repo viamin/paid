@@ -135,7 +135,7 @@ RSpec.describe ExceptionHandler::Handle do
         account.update!(platform_defect_project: platform_project)
       end
 
-      # @spec EXCEPTION-NOTIFY-005
+      # @spec EXCEPTION-NOTIFY-006
       it "keeps the external project as evidence and files the Paid-owned route" do
         allow(ExceptionHandler::IssueFiler).to receive(:call) do |incident:, project:|
           incident.update!(filing_project: project, action_taken: "issue_filed")
@@ -152,7 +152,7 @@ RSpec.describe ExceptionHandler::Handle do
         expect(ExceptionHandler::IssueFiler).to have_received(:call).with(incident: result.incident, project: platform_project)
       end
 
-      # @spec EXCEPTION-NOTIFY-006
+      # @spec EXCEPTION-NOTIFY-007
       it "records the occurrence without filing when no platform destination is configured" do
         account.update!(platform_defect_project: nil)
         allow(ExceptionHandler::IssueFiler).to receive(:call)
@@ -167,7 +167,7 @@ RSpec.describe ExceptionHandler::Handle do
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
 
-      # @spec EXCEPTION-NOTIFY-006
+      # @spec EXCEPTION-NOTIFY-007
       it "does not use a destination owned by another tenant" do
         unauthorized_project = create(:project)
         account.reload.update_column(:platform_defect_project_id, unauthorized_project.id)
@@ -183,7 +183,7 @@ RSpec.describe ExceptionHandler::Handle do
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
 
-      # @spec EXCEPTION-NOTIFY-005
+      # @spec EXCEPTION-NOTIFY-006
       it "preserves the affected project while recording repeat occurrences" do
         allow(ExceptionHandler::IssueFiler).to receive(:call)
         context = { subsystem: :knowledge, project_id: affected_project.id, platform_defect_route: "knowledge_collection" }

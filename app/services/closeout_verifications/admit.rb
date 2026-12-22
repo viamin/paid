@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 module CloseoutVerifications
-  # Admits immutable merge-bound verification work. It deliberately does not
-  # enqueue ProcessRunQueueJob: execution has a dedicated successor contract.
+  # Admits immutable merge-bound verification work for the main scheduler.
   # @spec STAGED-CLOSEOUT-ADOPTION-009 STAGED-CLOSEOUT-ADOPTION-010
   class Admit
     IDENTITY_INDEX = "index_agent_runs_closeout_verification_attempt_identity".freeze
@@ -13,9 +12,10 @@ module CloseoutVerifications
 
     def self.call(...) = new(...).call
 
-    def initialize(source_pr:, merge_commit_sha:)
+    def initialize(source_pr:, merge_commit_sha:, mapping_ids: nil)
       @source_pr = source_pr
       @merge_commit_sha = merge_commit_sha.to_s
+      @mapping_ids = mapping_ids
     end
 
     def call
@@ -33,7 +33,7 @@ module CloseoutVerifications
 
     private
 
-    attr_reader :merge_commit_sha, :source_pr
+    attr_reader :mapping_ids, :merge_commit_sha, :source_pr
 
     def project = source_pr.project
 
@@ -51,8 +51,11 @@ module CloseoutVerifications
       project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused?
     end
 
+    # @spec STAGED-CLOSEOUT-ADOPTION-015
     def merged_revision_mappings
-      project.staged_closeout_mappings.where(issue: source_issue).approved.where(stage: "merged_revision").order(:id)
+      mappings = project.staged_closeout_mappings.where(issue: source_issue).approved.where(stage: "merged_revision")
+      mappings = mappings.where(id: mapping_ids) unless mapping_ids.nil?
+      mappings.order(:id)
     end
 
     def eligible(mapping)
@@ -99,7 +102,7 @@ module CloseoutVerifications
     def persist_admission(mapping, generation)
       AgentRun.transaction do
         run = AgentRun.create!(run_attributes(mapping).merge(closeout_verification_generation: generation))
-        CloseoutVerificationJob.perform_later(run.id)
+        ProcessRunQueueJob.perform_later
         run
       end
     end
@@ -114,7 +117,7 @@ module CloseoutVerifications
       run = identity_scope(mapping).order(closeout_verification_generation: :desc).first
       return unless run
 
-      CloseoutVerificationJob.perform_later(run.id) if run.status == "queued"
+      ProcessRunQueueJob.perform_later if run.status == "queued"
       @existing_reason = run.status == "completed" ? "already_current_result" : "already_admitted"
       run
     end

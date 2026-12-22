@@ -43,12 +43,12 @@ RSpec.describe Paid::RspecImpact, :no_db do
       "pending_count" => 0, "errors_outside_of_examples_count" => 0, "duration" => 0.1 } }
   end
 
-  def evidence(kind)
+  def evidence(kind, count: 5)
     records = []
     results = {}
-    Paid::RspecShards.partition(root:, count: 5).each_with_index do |files, index|
+    Paid::RspecShards.partition(root:, count:).each_with_index do |files, index|
       files &= plan.fetch("spec_files") if kind == "selected"
-      records << { "format_version" => 1, "index" => index, "count" => 5, "context" => context,
+      records << { "format_version" => 1, "index" => index, "count" => count, "context" => context,
         "scope" => kind, "spec_files" => files, "plan_sha256" => digest, "pid" => 100 + index,
         "status" => files.empty? ? "empty" : "reported", "exit_status" => files.empty? ? 0 : nil,
         "executed_spec_files" => files }
@@ -63,6 +63,21 @@ RSpec.describe Paid::RspecImpact, :no_db do
   def verify(**options)
     described_class.verify_execution(root:, plan:, context:, receipts:, reports:,
       expected_scope: "selected", digest:, process_success: true, **options)
+  end
+
+  # @spec TEST-SUITE-058
+  it "verifies every selected file with one, two or five planned receipts" do
+    [ 1, 2, 5 ].each do |count|
+      records, results = evidence("selected", count:)
+      expect(verify(count:, receipts: records, reports: results)).to include("shard_count" => count, "example_count" => 1)
+    end
+  end
+
+  # @spec TEST-SUITE-058
+  it "rejects mixed-count receipts and reduced-count full-suite claims" do
+    records, results = evidence("selected", count: 1)
+    expect { verify(count: 2, receipts: records, reports: results) }.to raise_error(described_class::Unavailable)
+    expect { verify(count: 1, receipts: records, reports: results, expected_scope: "full") }.to raise_error(described_class::Unavailable)
   end
 
   # @spec TEST-SUITE-048

@@ -106,7 +106,10 @@ closure.
 
 Mapping admission validates the criterion against the current persisted
 closeout assessment, project/account scope, stage-to-phase pairing, and the
-existing permitted registry. Checkout validations resolve an enabled effective
+existing permitted registry. Historical criteria synthesized as unknown for display
+do not authorize approval or execution: the latest persisted report must
+actually assess the exact criterion key. Omission safety still retains those
+historical identities for the next complete audit. Checkout validations resolve an enabled effective
 `PreCommitRequirement`; live observations resolve only
 `TrustedMeasurements::ALLOWLIST`. The stored immutable digest is recomputed at
 admission, so a changed recipe/check makes the mapping ineligible.
@@ -217,7 +220,15 @@ may admit a fresh generation after at least one minute, subject to the same
 current target, mapping, enrollment, phase, pause and budget guards. Cancellation
 never automatically retries the same identity. Each generation has its own run
 and immutable terminal receipt; webhook replay cannot execute or renew an old
-receipt. A bounded periodic retry sweep recovers missed retry observations.
+receipt. A bounded periodic retry sweep recovers missed retry observations. It
+reconciles each observed run's mapping identity rather than re-admitting every
+mapping of its source PR once per candidate. A queued live-target identity has
+at most one unfinished delivery; a finished or lost delivery may be replaced
+without creating a generation or changing its attempt allowance.
+Waiting, claimed and performing deliveries count toward the same unfinished
+limit, including both advisory and persisted process ownership. A concurrent
+sweep cannot append a waiting delivery behind a currently performing one.
+Native queued identities continue through the shared queue wake-up and claim path.
 Closed source issues cannot admit checks, retries or automatic acceptance audits.
 An explicit source-issue pause also blocks new admissions and defers queued
 verification claims without collecting evidence or consuming the attempt. The

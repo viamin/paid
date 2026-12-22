@@ -52,6 +52,86 @@ GoodJob remains the mechanism for lightweight asynchronous work such as cron
 sweeps, notifications, cleanup, and health checks. Durable multi-step agent
 execution does not run in GoodJob; it is delegated to Temporal.
 
+### Job start latency
+
+Jobs declare the maximum intended wait until execution starts, rather than a
+business-function queue. These are service targets, not response-completion
+guarantees or authority to bypass provider, tenant or container admission.
+
+| Queue | Target | Initial threads | Work |
+| --- | --- | --- | --- |
+| `within_5_seconds` | 5 seconds | 1 | Chat turns, tool confirmations, chat resumption and live broadcasts |
+| `within_30_seconds` | 30 seconds | 2 | Dispatch, cancellation, credential validation, user-awaited intake questions, active-container measurements and time-sensitive recovery |
+| `within_5_minutes` | 5 minutes | 2 | Background workspace provisioning, acceptance scheduling and ordinary automation |
+| `within_1_hour` | 1 hour | 1 | Historical analysis, profile calculation, enrichment and retention |
+| `shadow_evaluation` | 1 hour | 1 | Isolated long-running external evaluations |
+
+Background workspace preparation uses the five-minute pool so it cannot occupy
+the single interactive thread. Intake questions use the thirty-second pool
+because the wizard may be waiting for them; credential validation shares that
+start target while inline onboarding chat remains available.
+These targets measure wait until start, not execution duration.
+
+The exhaustive inventory includes namespaced and inherited jobs. Agent dispatch
+retains priority -10 and its existing admission, singleton and bounded-loop
+controls. Enqueue-time coalescing retains at most one pending dispatcher wakeup.
+The existing PostgreSQL advisory mutex owns perform-time singleton admission;
+a colliding delivery completes without business work rather than entering
+GoodJob's polynomial concurrency retry backoff. Removing a redundant perform
+limiter does not relax the mutex, admission checks or bounded dispatch loop.
+Historical analysis and feedback collection stay outside the chat and
+dispatch pools. Shadow evaluation retains its own pool because its external
+calls can occupy a thread for long periods.
+
+GoodJob serves isolated thread pools in one external worker process. Seven is
+the default total; an explicit operator budget remains authoritative. Every pool
+retains at least one slot. Reconciliation trims slower pools first and refuses
+a budget below the protected minimum rather than silently exceeding it. Legacy
+allocation names normalize into the latency classes without dropping requested
+threads before budget reconciliation. When the legacy default pool has multiple
+slots and no explicit interactive allocation, one becomes the interactive slot.
+Queue names may contain digits.
+
+Stored worker settings override inherited environment values. Startup without
+tenant context intentionally reads the first account's shared configuration
+under scoped system access, restoring the caller's RLS state afterward. Calls
+with tenant context continue to use that account's settings.
+
+Native filters include legacy names in their mapped background pools: default
+and metrics share thirty-second capacity, maintenance and knowledge share
+five-minute capacity, and low_priority shares hourly capacity. This uses
+GoodJob's comma-separated filters within the same thread allocation, allowing
+older producers to continue during adoption. Legacy work can still occupy those
+background slots until migrated; it cannot occupy the five-second pool.
+
+Queue-monitor observations report the oldest due, unclaimed delivery's wait
+from its scheduled time, or creation time when unscheduled. Future deliveries
+and active work do not produce a waiting-latency breach. GoodJob health follows
+the latency target while retaining queue depth as context. Native job starts log
+their own scheduled-to-start delay; sampled monitor results do not establish
+continuous five-second compliance. Provider cooldown and container admission
+remain separate observations.
+
+Changing class defaults does not rewrite persisted jobs. Replace the GoodJob
+worker through its ordinary graceful shutdown contract and verify its new
+filters before migrating deliveries. An SDK restart is unnecessary for queue
+compatibility; existing agent work continues to publish into served legacy
+filters. Migration takes GoodJob's execution advisory lock and a row lock;
+it changes only legacy queue names and their serialized queue field on
+unperformed, unfinished, unclaimed deliveries. Identity, arguments, attempts,
+schedule and ownership remain intact. Unknown classes and custom queues remain
+unchanged. Legacy filters remain served even when active work cannot be migrated.
+
+These pools reserve worker slots, not physical memory or provider entitlement.
+The execution-admission segment owns protected chat memory and child allocation;
+this change does not claim that unfinished guarantee or live autoscaling.
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| Separate latency pools in one process | A Rails process per queue | Avoid duplicating the application heap in the memory-constrained dev environment |
+| Preserve a shadow-evaluation exception | Mix long external calls into ordinary automation | Bound that workload without allowing it to occupy interactive slots |
+| Refuse an impossible thread budget | Start more threads than configured | An operator ceiling must not silently become a larger memory envelope |
+
 The dedicated GoodJob worker has a separate liveness contract from its boot
 readiness marker.  Its marker remains ready only while the worker can observe a
 fresh GoodJob process heartbeat and running schedulers.  The marker records a
@@ -65,7 +145,11 @@ work look stalled, and another pool's completions cannot hide a stalled pool.
 The progress window resets when the pool has no eligible waiting work or no
 available thread. When eligible work continuously waits for an available
 thread in its pool without a bounded GoodJob dispatch or completion update, or when the GoodJob process heartbeat is stale, the
-worker withdraws readiness. In development, it requests GoodJob's graceful shutdown
+worker withdraws readiness. A pool that reports occupied threads while it has
+eligible waiting work but no active GoodJob execution owned by this process is
+also non-progressing after the same bounded window. An active owned execution
+continues to distinguish a legitimate long-running job from that stale pool
+observation. In development, it requests GoodJob's graceful shutdown
 only after degradation persists across fresh observations for thirty seconds;
 a healthy observation resets confirmation and restores readiness with its original
 boot revision before recovery.
@@ -334,9 +418,43 @@ is part of assessing the repair, not a reason to delete it to clear a warning.
 
 The publisher renders all members of a managed repair together. A finding loses
 observation continuity when absent, but can be resolved only when its category
-was collected. The repair closes only after every member is resolved. A missing
-category retains its last evidence and keeps the owner open. Reused human issues
+was collected. Slow-query observation status is not repair completion: an absent
+slow warning starts recovery evidence but does not resolve it. Automatic slow-query
+recovery requires two fresh, below-threshold samples for the same query hash, each
+with at least PgHero's configured minimum call count, separated by at least the
+slow-query confirmation window: 45 minutes, deliberately below the hourly scan
+cadence so cron execution drift between consecutive runs cannot silently drop a
+confirmation. A sample is fresh only when its call count increases from the preceding
+qualifying sample; a retained reread, low traffic, missing shape, history expiry, or
+counter reset cannot confirm recovery. A changed query shape requires recorded
+representative execution or acceptance evidence for the repair; the scanner does
+not substitute a new shape for the old identity. Sustained recurrence requires two
+fresh qualifying slow observations under the same thresholds and confirmation-window
+spacing before reopening a managed owner. The repair closes only after every member is
+resolved and any explicit repair acceptance requirement is recorded as satisfied.
+A repair assessment declares that requirement when observing the covered warnings
+cannot verify the completed repair — a query-shape change is the canonical case —
+and plan assignment records it on the repair. A pending requirement keeps the
+managed owner open with the outstanding requirement shown in its issue body;
+satisfaction is recorded explicitly through the manual acceptance entry point
+(`bin/rails development:pg_hero_repair_acceptance`), never inferred from issue
+state. A missing category retains its last evidence and keeps the owner open. Reused human issues
 and PRs remain externally managed; the scanner never rewrites or closes them.
+Manual or externally managed closure never supplies repair acceptance evidence;
+the scanner leaves it unchanged, including on recurrence, so the owner can make
+the explicit lifecycle decision. The scanner records its own managed closure and
+only that recorded closure may reopen after the sustained-recurrence evidence
+described above.
+The remote close writes a repair-bound scanner-closure marker in the same issue
+update as its closed state. If the local checkpoint fails, a retry recovers
+scanner ownership only from that matching marker, preserving externally closed
+owners without it. Recovery precedes the current activity branch, including
+immediate recurrence before an absent retry. Fresh samples from that scan still
+pass through the unchanged two-confirmation recurrence gate; publication-only
+continuations cannot supply missing samples.
+A remote reopen removes the closure marker. If its local checkpoint fails,
+stale local ownership cannot authorize reopening a later closed owner without
+that matching remote marker.
 A `pghero-repair-covers` marker declares coverage without transferring lifecycle
 ownership; scanner-origin finding or repair markers establish managed work.
 Explicitly superseded legacy issue links remain historical aliases and are not
@@ -409,6 +527,8 @@ Publication completion is logged separately and does not claim a fresh clean sca
 | One work owner per assessed repair | A repair may resolve several observations; separate persisted membership preserves each observation and prevents premature closure. | Publishing per observation creates overlapping work and repeated CI; grouping by table alone does not establish shared repair coverage. |
 | Persist scan state in the primary database | Persistence gating and recurrence need observation history that survives process restarts; the table is system infrastructure like the PgHero history tables. | Rails.cache avoids a migration but loses state on cache clears, breaking persistence gating. |
 | Trust PgHero's windowed query stats for slow-query gating | The 3-hour aggregated window with the calls threshold already absorbs counter resets and cumulative totals. | Custom delta tracking duplicates PgHero's combining logic. |
+| Require fresh evidence to close or reopen slow-query work | Window membership can change with traffic and retained history without a repair. Two call-count-advancing samples spaced by the 45-minute confirmation window distinguish a measured recovery or recurrence from an hourly boundary crossing while tolerating cron drift between hourly runs. | Treating one absent or present warning as a lifecycle transition causes flapping and cannot prove the repair's acceptance. |
+| Plan-declared repair acceptance requirements | A repair that changes query shape cannot be verified by the old warning's absence; the assessor declares the outstanding requirement and the manual entry point records evidence. | Authored issue text or issue closure never establishes acceptance; requiring it from ordinary investigation text blocked closures without adding evidence. |
 | Cap new issues per run and defer the rest | Bounds GitHub write volume per scan while the next scan retries deferred findings from persisted state. | Filing everything in one run can burst the API and the Inbox. |
 
 ## Deferred Work

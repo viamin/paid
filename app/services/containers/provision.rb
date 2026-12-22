@@ -171,7 +171,7 @@ module Containers
 
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
-      memory_bytes: 4 * 1024 * 1024 * 1024, # 4GB RAM default; overridden by UserSetting#container_memory_bytes
+      memory_bytes: 4 * 1024 * 1024 * 1024, # Fallback when no workload, host, or user memory request is configured
       cpu_quota: 200_000,                        # 2 CPUs (100_000 per CPU)
       pids_limit: 500,                           # 500 process limit
       timeout_seconds: 3600,                     # 1 hour default timeout
@@ -300,6 +300,8 @@ module Containers
       @container = nil
       @heartbeat_age_cache = {}
       @heartbeat_age_cache_mutex = Mutex.new
+      @execution_cancellation_mutex = Mutex.new
+      @execution_cancellation_path = nil
       @heartbeat_dir_host = nil
     end
 
@@ -400,13 +402,15 @@ module Containers
       Result.success(container_id: container.id, container_host: backend.container_host_for(container))
     rescue Docker::Error::DockerError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise ProvisionError, "Docker error: #{e.message}"
     rescue StandardError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     rescue SignalException => e
       # Cancellation signal (typically Interrupt from Thread#raise in the
@@ -415,8 +419,9 @@ module Containers
       # workspace volume are not orphaned, then re-raise so the worker
       # thread exits with the original signal.
       log_system("container.provision.interrupted", signal: e.class.name)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     end
 
@@ -481,10 +486,44 @@ module Containers
       sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
     PYTHON
 
-    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    CANCELLABLE_COMMAND = <<~'PYTHON'.freeze
+      import os, signal, subprocess, sys, time
+      cancel_path = sys.argv[1]
+      process = subprocess.Popen(sys.argv[2:], start_new_session=True)
+      while process.poll() is None:
+          if os.path.exists(cancel_path):
+              os.killpg(process.pid, signal.SIGTERM)
+              try:
+                  process.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  os.killpg(process.pid, signal.SIGKILL)
+              break
+          time.sleep(0.1)
+      try:
+          os.unlink(cancel_path)
+      except FileNotFoundError:
+          pass
+      returncode = process.wait()
+      sys.exit(returncode if returncode >= 0 else 128 - returncode)
+    PYTHON
+
+    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, cancellable: false, &block)
       raise ProvisionError, "Container not provisioned" unless container
 
-      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, &block) }
+      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, cancellable:, &block) }
+    end
+
+    # Requests termination of the provider process for the active cancellable
+    # exec without stopping its shared container.
+    # @spec TEMPORAL-ORCHESTRATION-034
+    def cancel_current_execution
+      cancel_path = @execution_cancellation_mutex.synchronize { @execution_cancellation_path }
+      return false unless cancel_path
+
+      _stdout, _stderr, status = backend.exec_in_container(container, [ "touch", cancel_path ], wait: 5)
+      raise ProvisionError, "Could not signal active execution cancellation" unless status == 0
+
+      true
     end
 
     # Seals a prepared checkout before a report-only runner starts. The agent
@@ -647,7 +686,7 @@ module Containers
       ].find(&:present?)
     end
 
-    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, cancellable: false, &block)
       timeout ||= options[:timeout_seconds]
       cmd_array = stdin_data.nil? ? close_stdin_for_codex_exec(command) : command
       cmd_array = cmd_array.is_a?(Array) ? cmd_array : [ "sh", "-c", cmd_array ]
@@ -658,6 +697,8 @@ module Containers
         exec_options[:stdin] = StringIO.new(stdin_data.b)
         exec_method = :exec_in_container_with_stdin
       end
+      cancellation_path = cancellable ? register_execution_cancellation : nil
+      cmd_array = cancellable_command(cmd_array, cancellation_path) if cancellation_path
       input_sizes = execution_input_sizes(cmd_array, env)
       input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
       log_system("container.execute.input_sizes", **input_sizes)
@@ -1011,9 +1052,19 @@ module Containers
           event, metadata = watchdog_ctx.log_events.pop
           log_system(event, **metadata)
         end
+        preservation_failed = false
+        if $!.is_a?(TimeoutError) && agent_run&.persisted?
+          begin
+            Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: "timeout")
+          rescue StandardError => retention_error
+            preservation_failed = true
+            Rails.logger.error(message: "container.workspace_retention_failed", agent_run_id: agent_run.id,
+              error_class: retention_error.class.name)
+          end
+        end
         # Persist turn metrics even on error paths so partial progress is recorded.
         safe_flush_streaming_metrics(streaming_event_processor)
-        if cleanup_steps&.any?
+        if cleanup_steps&.any? && !preservation_failed
           if $!
             # An exception is already propagating; attempt cleanup but swallow
             # failures so the original exception is not replaced.
@@ -1023,6 +1074,33 @@ module Containers
             cleanup_execution_preparation(cleanup_steps, env: env)
           end
         end
+        clear_execution_cancellation(cancellation_path)
+      end
+    # @spec RUNNER-FALLBACK-014
+    rescue TimeoutError => error
+      # Teardown closes the race with a watchdog selecting a late stop.
+      if watchdog_mutex
+        stop_requested = watchdog_mutex.synchronize { timeout_reason.present? }
+        error.diagnostics[:container_stop_requested] = error.diagnostics[:container_stop_requested] == true || stop_requested
+      end
+      raise
+    end
+
+    def register_execution_cancellation
+      path = "/tmp/paid-execution-#{SecureRandom.hex(16)}.cancel"
+      @execution_cancellation_mutex.synchronize { @execution_cancellation_path = path }
+      path
+    end
+
+    def cancellable_command(command, cancellation_path)
+      [ "python3", "-c", CANCELLABLE_COMMAND, cancellation_path, *command ]
+    end
+
+    def clear_execution_cancellation(path)
+      return unless path
+
+      @execution_cancellation_mutex.synchronize do
+        @execution_cancellation_path = nil if @execution_cancellation_path == path
       end
     end
 
@@ -1052,18 +1130,26 @@ module Containers
     #   reference (e.g. ExecutionControlParkCleanupJob) when the run has
     #   since been re-dispatched to a new container that reuses the same
     #   named volume.
-    # @return [void]
+    # @return [Boolean] whether the container was removed or was already absent
     def cleanup(force: false, preserve_workspace_volume: false)
+      # Reserve before container removal clears the only live workspace owner.
+      if agent_run&.persisted? && agent_run.status.in?(RetainFailedWorkspace::FAILURE_STATUSES)
+        Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: agent_run.status)
+      end
+      preserve_workspace_volume ||= agent_run&.container_retained? == true
       cleanup_heartbeat_dir!
 
       container_id = container&.id
       log_system("container.cleanup.start", container_id: container_id)
       preview_tunnel_released = false
 
+      container_removed = container.nil?
+
       if container
         begin
           stop_container(force: force)
           backend.delete_container(container, force: force, v: true)
+          container_removed = true
           preview_tunnel_released = release_preview_tunnel_reservation!
           log_system("container.cleanup.success")
           ExecutionAuditEvents::Lifecycle.record(
@@ -1098,6 +1184,7 @@ module Containers
           )
           begin
             backend.delete_container(container, force: true, v: true)
+            container_removed = true
             preview_tunnel_released = release_preview_tunnel_reservation!
             ExecutionAuditEvents::Lifecycle.record(
               event_name: "execution.resource_cleanup_succeeded",
@@ -1107,6 +1194,8 @@ module Containers
               resource_type: "container",
               resource_id: container_id
             )
+          rescue Docker::Error::NotFoundError
+            container_removed = true
           rescue Docker::Error::DockerError
             # Container may already be gone; the retry attempt itself is
             # already recorded above via execution.resource_cleanup_retried.
@@ -1116,9 +1205,13 @@ module Containers
 
       preview_tunnel_released ||= release_preview_tunnel_reservation!
       log_system("container.preview_tunnel_port_released", tunnel_port: preview_tunnel.tunnel_port) if preview_tunnel_released
-      @container = nil
-      cleanup_workspace_volume unless preserve_workspace_volume
-      cleanup_claimed_pool_entry
+      if container_removed
+        @container = nil
+        cleanup_workspace_volume(expected_container_id: container_id) unless preserve_workspace_volume
+        cleanup_claimed_pool_entry unless preserve_workspace_volume
+      end
+
+      container_removed
     end
 
     # Checks if the container is currently running.
@@ -1621,6 +1714,8 @@ module Containers
     def invalidate_container_after_preparation_cleanup_failure!
       old_container_id = container&.id
 
+      Containers::RetainFailedWorkspace.call(agent_run:, container_id: old_container_id,
+        reason: "preparation_cleanup_failed") if agent_run&.persisted?
       cleanup(force: true)
       return if old_container_id.blank?
 
@@ -1714,16 +1809,17 @@ module Containers
       Containers::ImageResolver.resolve(project, strict: true)
     end
 
-    # In manual mode the memory limit comes straight from
-    # +container_memory_bytes+. In auto mode Paid derives the limit from the
-    # learned AgentRunResourceProfile recommendation for this project's
-    # runner/goal, falling back to the user-configured ceiling when no profile
-    # has enough samples yet. The fallback ladder (specific → runner_goal →
-    # project → account → global → default) lives in
-    # AgentRunResourceProfiles::Resolve; we only clamp the resulting number
-    # to the user-configured auto band.
+    # Explicit workload requests win over host defaults and user settings.
+    # Default-derived snapshots retain learned auto-mode recommendations.
+    # @spec CONTAINER-RUNTIME-027
     def resolve_memory_limit_bytes(settings)
-      return settings.container_memory_bytes if settings.container_memory_limit_manual?
+      default_memory = Capacity::RequestedResources.for_context(
+        user: project.effective_owner, project: project,
+        external_metadata: agent_run&.external_metadata, container_host: backend.identifier
+      ).fetch(:memory_bytes)
+      request = agent_run&.external_metadata&.dig("requested_resources")
+      workload_requested = Capacity::RequestedResources.workload_requested?(request)
+      return default_memory if settings.container_memory_limit_manual? || workload_requested
 
       resolution = AgentRunResourceProfiles::Resolve.call(
         project: project,
@@ -1732,16 +1828,9 @@ module Containers
       )
 
       recommended = resolution[:recommended_memory_limit_bytes].to_i
-      # Treat "no profile found" (Resolve returns the built-in default) the
-      # same as no sample so first-run deployments honor the user's
-      # configured limit instead of silently switching to the global
-      # 4 GB estimate. Return the manual value directly — do NOT clamp it
-      # to the auto band — otherwise flipping to auto mode can quietly
-      # shrink a user's explicit container_memory_bytes (e.g. a 20 GB
-      # manual limit collapsing to the 16 GB default ceiling) before any
-      # profile has been learned. The floor/ceiling band constrains
-      # learned recommendations only.
-      return settings.container_memory_bytes if recommended <= 0 || resolution[:source] == "default"
+      # Missing learned evidence retains the resolved host/user default.
+      # The auto band must not silently shrink that configured request.
+      return default_memory if recommended <= 0 || resolution[:source] == "default"
 
       clamp_auto_memory_limit(recommended, settings)
     end
@@ -2934,12 +3023,19 @@ module Containers
       File.basename(realpath).match?(HEARTBEAT_DIR_PATTERN)
     end
 
-    def cleanup_workspace_volume
+    def cleanup_workspace_volume(expected_container_id:)
       volume_name = @workspace_volume
       volume_name ||= "paid-workspace-#{agent_run.id}" if host_worktree_path.blank? && agent_run.present? && !pooled_container?
       return unless volume_name
 
-      backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      return backend.delete_volume(backend.get_volume(volume_name, host: volume_host)) unless agent_run&.persisted?
+
+      agent_run.with_lock do
+        return if agent_run.container_retained?
+        return if agent_run.container_id.present? && agent_run.container_id != expected_container_id
+
+        backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      end
     rescue Docker::Error::NotFoundError
       # Volume already removed
     rescue => e
@@ -2954,6 +3050,7 @@ module Containers
     end
 
     def cleanup_claimed_pool_entry
+      return if agent_run&.container_retained?
       return unless pool_entry&.status == "claimed"
 
       pool_entry.destroy!
@@ -3094,14 +3191,7 @@ module Containers
       tmpfs = {}
       tmpfs[HEARTBEAT_MOUNT_POINT] = "size=#{1024 * 1024},mode=0777" unless heartbeat_dir_host
 
-      # /tmp must be `exec` because agent containers default Bundler to
-      # /tmp/bundle and the coding/review/rebase flows all run `bundle install`
-      # early in execution. Bundler builds native gem extensions in
-      # the gem path; mkmf's try_link verifies the produced binary with
-      # File.executable?, which returns false on a noexec mount — producing
-      # a misleading "compiler failed to generate an executable file" error
-      # (e.g. bigdecimal extconf) even though the toolchain is fully present.
-      # Docker's default tmpfs flags include noexec, so it must be overridden.
+      # Native build probes execute temporary binaries, so /tmp needs exec.
       # /home/agent/.cache needs exec because some providers (e.g. GitHub Copilot)
       # download native Node.js addons (pty.node) into ~/.cache/copilot/pkg/ at
       # runtime; dlopen() requires mmap(PROT_EXEC), which fails on a noexec mount.
@@ -3330,9 +3420,15 @@ module Containers
       agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
     end
 
+    def read_only_workspace?
+      agent_run&.maintenance_goal? || agent_run&.layered_verification_audit_goal?
+    end
+
+    # @spec CONTAINER-RUNTIME-088
     def environment_variables
       proxy_base = proxy_base_url
-      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : "/tmp/bundle"
+      dependency_path = read_only_workspace? ? "/tmp/.bundle" : File.join(options[:workspace_mount], ".bundle")
+      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : File.join(dependency_path, "gems")
 
       env = [
         "PAID_PROXY_URL=#{proxy_base}",
@@ -3343,6 +3439,7 @@ module Containers
         "CLAUDE_CONFIG_DIR=/home/agent/.claude",
         "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
+        "CARGO_HOME=#{File.join(dependency_path, 'cargo')}",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]
 
@@ -3497,8 +3594,13 @@ module Containers
       ServiceContainer.where(id: ids).map { |service| ServiceRuntimeNaming.runtime_name(service) }
     end
 
+    # @spec CONTAINER-RUNTIME-088
     def exec_environment(env)
       values = environment_variables.to_h { |value| value.split("=", 2) }
+      if !read_only_workspace? && container.respond_to?(:info)
+        configured = Array(container.info.dig("Config", "Env")).to_h { |value| value.split("=", 2) }
+        values.merge!(configured.slice("BUNDLE_PATH", "CARGO_HOME"))
+      end
       values.merge!(env.transform_keys(&:to_s))
       values.map { |key, value| "#{key}=#{value}" }
     end
@@ -5124,11 +5226,7 @@ module Containers
     end
 
     # Serializes concurrent keep-warm attempts on the same source credential.
-    # After the lock is acquired, yields; if the lock times out, yields anyway
-    # (the holder may have already refreshed the credential, or the exchange
-    # will fail with refresh_token_reused which is classified as auth_expired).
-    #
-    # Mirrors with_codex_auth_lock.
+    # Exchanges require exclusive ownership; contention defers the refresh.
     CLAUDE_AUTH_LOCK_TIMEOUT = 30 # seconds
 
     def with_claude_auth_lock
@@ -5151,11 +5249,9 @@ module Containers
           log_system("container.claude_auth_lock.timeout",
             lockfile: lockfile,
             lock_timeout_seconds: lock_timeout)
-          log_system("container.claude_auth_lock_timeout_proceeding_without_lock",
-            source_path: claude_credentials_source_path)
           record_claude_lease_attempt!(state: RunnerAuthAttempt::LEASE_TIMEOUT, started_at: lease_started_at,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          false
         end
       ensure
         if acquired
@@ -5235,6 +5331,7 @@ module Containers
           duration_ms: duration_ms,
           metadata: { source: "host_mount" }
         )
+        outcome
       end
     end
 
@@ -5259,12 +5356,11 @@ module Containers
       true
     rescue AgentHarness::AuthenticationError => e
       log_system("container.claude_auth_refresh_failed",
-        error: e.message,
-        source_path: source_path,
-        note: "classify as auth_expired via refresh_token_reused pattern if applicable")
+        error_class: e.class.name,
+        source_path: source_path)
       false
     rescue AgentHarness::Error, SystemCallError, JSON::ParserError => e
-      log_system("container.claude_auth_refresh_failed", error: e.message, source_path: source_path)
+      log_system("container.claude_auth_refresh_failed", error_class: e.class.name, source_path: source_path)
       false
     end
 
@@ -5543,7 +5639,7 @@ module Containers
       Rails.logger.info(
         message: "container_manager.#{message}",
         agent_run_id: agent_run&.id,
-        project_id: project.id,
+        project_id: project&.id,
         **metadata
       )
 
@@ -5568,6 +5664,8 @@ module Containers
       auth_source: nil, materialization_mode: nil, runner_credential: nil,
       refresh_state: nil, lease_state: nil, failure_reason: nil,
       duration_ms: nil, retry_count: 0, metadata: {})
+      return if agent_run.nil? && project.nil?
+
       resolved_auth_source = if auth_source.is_a?(Runners::SubscriptionAuthEligibility::AuthSource)
         auth_source
       elsif auth_source.is_a?(Symbol) || auth_source.is_a?(String)
@@ -5895,6 +5993,7 @@ module Containers
         return true
       rescue Docker::Error::DockerError => e
         emit.call("container.watchdog.stop_failed",
+          container_id: container.id,
           error: e.message,
           attempt: attempt + 1,
           max_attempts: WATCHDOG_STOP_ATTEMPTS)
@@ -5902,6 +6001,7 @@ module Containers
       end
 
       emit.call("container.watchdog.stop_exhausted",
+        container_id: container.id,
         message: "All #{WATCHDOG_STOP_ATTEMPTS} stop attempts failed")
       false
     end

@@ -39,4 +39,14 @@ RSpec.describe ReviewDependencyImages::Verify do # @spec CONTAINER-RUNTIME-068
     expect { described_class.call(run: run, container_service: service) }.to raise_error(ArgumentError, /nonroot/)
     expect(service).not_to have_received(:execute)
   end
+
+  it "records an unavailable environment when inspecting the selected container fails" do
+    allow(service).to receive(:container).and_raise(Docker::Error::NotFoundError, "container disappeared")
+
+    expect { described_class.call(run: run, container_service: service) }
+      .to raise_error(ReviewDependencyImages::Selection::UnavailableError)
+
+    expect(run.reload.external_metadata["review_dependency_capability"]).to include("status" => "unavailable")
+    expect(service).not_to have_received(:execute)
+  end
 end

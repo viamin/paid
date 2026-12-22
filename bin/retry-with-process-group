@@ -3,6 +3,9 @@
 
 set -euo pipefail
 
+# @spec TEST-SUITE-023
+mkdir -p -- "${TMPDIR:-/tmp}"
+
 attempt_limit="${DEPENDENCY_SETUP_MAX_ATTEMPTS:-5}"
 attempt_timeout="${DEPENDENCY_SETUP_TIMEOUT:-20m}"
 termination_grace="${DEPENDENCY_SETUP_TERMINATION_GRACE:-30s}"
@@ -62,7 +65,8 @@ terminate_group() {
     fi
     sleep 0.01
   done
-  killer_group_leader="$(<"$killer_ready")"
+  # Builtin reads avoid re-entering Bash command-substitution parsing from a signal trap.
+  IFS= read -r killer_group_leader < "$killer_ready" || true
   active_timer_group_leader="$killer_group_leader"
   wait "$group_leader" 2>/dev/null || true
   # A session leader can exit before its descendants. Do not let the caller
@@ -157,10 +161,10 @@ trap 'on_signal INT' INT
 
 run_attempt() {
   local timeout_marker watchdog_ready group_leader watchdog watchdog_group_leader status
-  timeout_marker="$(mktemp)"
+  timeout_marker="$(mktemp)" || return "$?"
   rm -f "$timeout_marker"
   active_timeout_marker="$timeout_marker"
-  watchdog_ready="$(mktemp)"
+  watchdog_ready="$(mktemp)" || return "$?"
   rm -f "$watchdog_ready"
   active_watchdog_ready="$watchdog_ready"
   setsid "$@" &
@@ -201,7 +205,7 @@ run_attempt() {
     fi
     sleep 0.01
   done
-  watchdog_group_leader="$(<"$watchdog_ready")"
+  IFS= read -r watchdog_group_leader < "$watchdog_ready" || true
   active_watchdog_group_leader="$watchdog_group_leader"
 
   # `wait` defers our TERM trap while the setup process is still live. Poll

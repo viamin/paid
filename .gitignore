@@ -235,3 +235,8 @@ __pycache__/
 # Compound Engineering local config
 .compound-engineering/*.local.yaml
 .env.local
+
+# Cargo dependency caches generated while compiling native gems.
+/.cargo/registry/
+/.cargo/.global-cache
+/.cargo/.package-cache*

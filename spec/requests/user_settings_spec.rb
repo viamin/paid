@@ -25,6 +25,15 @@ RSpec.describe "UserSettings" do
         expect(response.body).not_to include("Default Agent Runner")
       end
 
+      # @spec CONTAINER-RUNTIME-075
+      it "explains hardware limits per host and distinguishes cross-host policy quotas" do
+        get edit_user_settings_path
+
+        expect(response.body).to include("Max Concurrent Runs per Host", "Project Parallelism per Host")
+        expect(response.body).to include('name="user_setting[max_parallel_agents_per_project]"')
+        expect(response.body).to include("Tenant quotas and create-PR limits still apply across hosts")
+      end
+
       it "renders the signed-in theme preference as authoritative" do
         user.settings.update!(theme_preference: "dark")
 
@@ -175,6 +184,7 @@ RSpec.describe "UserSettings" do
           user_setting: {
             container_memory_gb: 8,
             max_concurrent_runs: 4,
+            max_parallel_agents_per_project: 2,
             container_timeout_seconds: 3600
           }
         }
@@ -182,6 +192,7 @@ RSpec.describe "UserSettings" do
         settings = user.reload.settings
         expect(settings.container_memory_bytes).to eq(8 * 1024 * 1024 * 1024)
         expect(settings.max_concurrent_runs).to eq(4)
+        expect(settings.max_parallel_agents_per_project).to eq(2)
         expect(settings.container_timeout_seconds).to eq(3600)
       end
 

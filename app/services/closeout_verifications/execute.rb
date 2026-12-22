@@ -18,9 +18,10 @@ module CloseoutVerifications
       new(agent_run:).record_exception!(error)
     end
 
-    def initialize(agent_run:, validation_executor: TechnicalPrerequisites::ValidateExecution)
+    def initialize(agent_run:, validation_executor: TechnicalPrerequisites::ValidateExecution, dispatch_id: nil)
       @agent_run = agent_run
       @validation_executor = validation_executor
+      @dispatch_id = dispatch_id
     end
 
     def call
@@ -42,7 +43,7 @@ module CloseoutVerifications
 
     private
 
-    attr_reader :agent_run, :validation_executor
+    attr_reader :agent_run, :validation_executor, :dispatch_id
 
     # @spec PARTIAL-CLOSEOUT-059
     def native_execution_options(requirement)
@@ -52,49 +53,24 @@ module CloseoutVerifications
 
     def claim!
       agent_run.with_lock do
-        # Claim exactly once: with_lock reloads the row under a database lock,
-        # so only a delivery that observes `queued` may start execution. A
-        # duplicate delivery against a running attempt must not relaunch the
-        # reviewed command or race the evidence write.
-        return unless agent_run.status == "queued"
+        queued = agent_run.status == "queued"
+        return unless queued || TechnicalPrerequisites::ExecutionAdmission.claimable?(agent_run:, dispatch_id:)
 
         claim = admitted_requirement
         unless claim.ready?
           record_terminal!("stale", error: claim.reason) if claim.terminal?
+          TechnicalPrerequisites::ExecutionAdmission.defer(agent_run:, dispatch_id:, reason: claim.reason) unless claim.terminal?
           return
         end
 
-        return unless native_capacity_available?
+        if queued
+          TechnicalPrerequisites::ExecutionAdmission.wake_queue(agent_run:)
+          return
+        end
 
-        now = Time.current
-        agent_run.update!(status: "running", started_at: now, provisioning_started_at: now, container_host: nil)
+        return unless TechnicalPrerequisites::ExecutionAdmission.claim(agent_run:, dispatch_id:)
         claim.requirement
       end
-    end
-
-    # @spec STAGED-CLOSEOUT-ADOPTION-019
-    def native_capacity_available?
-      connection = AgentRun.connection
-      unless connection.exec_query("SELECT pg_try_advisory_xact_lock(#{ProcessRunQueueJob::ADVISORY_LOCK_KEY})").rows.dig(0, 0)
-        return record_capacity(allowed: false, reason: "scheduler_busy")
-      end
-
-      inspection = TechnicalPrerequisites::CapabilityInspection.call(agent_run:)
-      return record_capacity(allowed: false, reason: "execution_capability_unavailable") unless inspection.runnable?
-
-      host = inspection.host
-      decision = Capacity::RunAdmission.call(user: agent_run.project.effective_owner, project: agent_run.project,
-        goal: agent_run.goal, agent_run:, selected_host: host,
-        selected_host_limit: Containers.host_registry.host_limit_for(host))
-      record_capacity(allowed: decision[:allowed], reason: decision[:reason], host:)
-    end
-
-    def record_capacity(allowed:, reason:, host: nil)
-      observation = { "host" => host, "reason" => reason, "observed_at" => Time.current.utc.iso8601 }.compact
-      metadata = agent_run.external_metadata.merge("closeout_capacity" => observation)
-      metadata["planned_container_host"] = host if allowed
-      agent_run.update!(external_metadata: metadata)
-      allowed
     end
 
     def admitted_requirement

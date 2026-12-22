@@ -69,8 +69,29 @@ module Paid
     def process_start_ticks
       # /proc stat's comm field may contain spaces or parentheses. Fields
       # after its final ')' begin with field 3; starttime is field 22.
-      stat = File.read("/proc/self/stat")
-      Integer(stat[(stat.rindex(")") + 2)..].split.fetch(19))
+      ticks = proc_stat_field(File.read("/proc/self/stat"), 19)
+      raise ArgumentError, "unknown process start identity" unless ticks&.match?(/\A\d+\z/)
+
+      Integer(ticks)
+    end
+
+    # Same namespace init for every SDK generation, new identity after restart.
+    # @spec TEMPORAL-ORCHESTRATION-031
+    def slot_pool_directory(workspace:, environment: ENV)
+      return environment.fetch("PAID_WORKER_SLOT_POOL_DIRECTORY") if environment.key?("PAID_WORKER_SLOT_POOL_DIRECTORY")
+
+      boot = File.read("/proc/sys/kernel/random/boot_id").strip
+      raise ArgumentError, "unknown kernel boot identity" unless boot.match?(/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/)
+
+      ticks = proc_stat_field(File.read("/proc/1/stat"), 19)
+      raise ArgumentError, "unknown namespace init identity" unless ticks&.match?(/\A\d+\z/)
+
+      File.join(workspace, "tmp/worker-slot-pools", "#{boot}-#{ticks}")
+    end
+
+    def proc_stat_field(stat, index)
+      closing = stat.rindex(")")
+      stat[(closing + 2)..].to_s.split[index] if closing
     end
   end
 end

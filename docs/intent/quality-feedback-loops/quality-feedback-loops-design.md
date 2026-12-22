@@ -28,6 +28,31 @@ backpressure goals through concrete mechanisms that already exist in the app:
 This segment records those current mechanisms so the brownfield LID surface
 tracks the software that actually runs today.
 
+## Local agent verification
+
+Agent runs use explicit affected-test selections. Repository-supported test
+impact analysis may select that subset locally, but an unavailable or unsafe
+selection must be reported; it must never fall back to a full suite inside an
+agent run. Full-suite execution belongs in CI. Agents record the exact commands,
+results and untested behavior; a missing capability is not a passing check.
+
+Generated container hooks retain lint, configured mutation checks, and TDD write
+guards, but do not install language-wide test commands. Agents run focused tests
+explicitly before committing, subject to existing red-phase and database gates.
+Required prompt rules apply this contract even to stored template versions and
+custom task prompts. Hook descriptions must identify checks conditionally and
+must not claim tests ran merely because a commit succeeded.
+
+Paid's RSpec bootstrap rejects ordinary full-suite commands before loading tests
+when `AGENT_RUN_ID` identifies an agent container. Example-filtered runs and
+mutation discovery defer the decision until examples are selected; a before-suite
+check rejects full-suite execution while allowing proper example subsets.
+Legacy instruction corrections transform trusted templates before interpolating
+issue bodies or other variables, preserving their original content.
+Explicit subsets remain runnable;
+ordinary development and CI outside agent runs retain full-suite execution.
+This is a repository guard, not a shell sandbox for arbitrary managed projects.
+
 ## Effective Pre-Commit Requirements
 
 `PreCommitRequirement` is the account/user/project-scoped source of truth for
@@ -57,6 +82,12 @@ run from proceeding. Mutation-test requirements route through the current
 mutation results reader so surviving mutations become structured quality
 feedback instead of opaque stdout.
 
+Review goals report findings rather than deliver code. After the reviewer
+returns, `RunAgentActivity` retains change detection and normal completion but
+skips coding pre-commit evaluation and automatic commits. Checks deliberately
+run by the reviewer are unaffected. Coding goals retain their configured
+checks, failure policies and commit processing (QUALITY-LOOPS-011).
+
 ### Warden security scan
 
 The `security_scan` check type backs a dedicated, mutation-testing-style
@@ -74,16 +105,26 @@ behavior switch the requirement to `block` explicitly.
 
 ## Container Hook Installation
 
+Reinstallation refreshes hooks identified by Paid's ownership header, so reused
+workspaces do not retain obsolete full-suite commands. Write and chmod a
+replacement beside the hook before atomically moving it into place; a failure
+keeps the previous hook intact and stops agent preparation, preventing execution
+with obsolete commands. Repository-owned hooks remain untouched.
+
 `Containers::QualityHooks` installs the git-hook commands that provide
-immediate backpressure inside the agent container. It derives the lint/test
-commands from the detected project language and resolves the mutation command
+immediate backpressure inside the agent container. It derives lint commands
+from the detected project language and resolves the mutation command
 from the effective pre-commit requirements.
 
-For DB-dependent languages such as Ruby, when no database service container is
-running the test and mutation hooks are replaced with no-ops. This avoids an
+For DB-dependent languages such as Ruby, when a configured database service
+lacks successful provisioning evidence for the run, focused database-dependent
+tests remain unavailable and mutation hooks are replaced with no-ops. This avoids an
 inescapable commit loop where hooks reject every commit for infrastructure the
-agent cannot provision mid-run. Each replacement is recorded on the run as a
-`not_executed` check with reason `database_service_unavailable`; it is never
+agent cannot provision mid-run. A run whose plan has no external database
+service keeps its focused verification commands so repository-local backends such
+as SQLite stay verifiable (POLYGLOT-TEST-014). Each replacement is recorded on
+the run as a
+`not_executed` check with reason `database_service_provisioning_unavailable`; it is never
 treated as a passing test or mutation result, and does not relax a separately
 required policy.
 
@@ -160,3 +201,11 @@ produce the same reviewer chain during the schema transition.
 - **Not Paid's own repo scan coverage.** The host pre-commit secret scan and
   CI workflow scan are intentionally documented in their sibling intent
   segments to avoid duplication.
+
+## Style-guide version statistics
+
+Quality collection aggregates scored automated metrics for all versions exposed
+to the completed run in one grouped query. It preserves the existing scoreable
+run and tenant filters, distinct run counts, metric-weighted averages and
+four-decimal rounding. An exposed version without eligible rows resets to zero
+uses and a null average; versions not exposed to the run are not updated.

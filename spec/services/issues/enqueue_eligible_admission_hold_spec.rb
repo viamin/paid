@@ -136,6 +136,28 @@ RSpec.describe Issues::EnqueueEligible do
       expect(result).to be_nil
       expect(AgentRun.where(issue: issue).count).to eq(1)
     end
+
+    # @spec EAGER-QUEUE-018 AGENT-RETRY-017
+    it "retains a parked different-goal owner instead of seeding another run" do
+      issue = create(:issue, project: project, paid_state: "failed", github_state: "open")
+      parked = create(:agent_run, :rate_limited, :automatic, project: project, issue: issue,
+        goal: "analyze_issue", auto_pick: true, rate_limited_until: 1.hour.from_now, stale_requeue_count: 1)
+
+      expect(described_class.call(issue, project: project)).to eq(parked)
+      expect(parked.reload).to have_attributes(status: "rate_limited", rate_limited_until: be_present, stale_requeue_count: 1)
+      expect(AgentRun.where(issue: issue).count).to eq(1)
+    end
+
+    # @spec EAGER-QUEUE-018 AGENT-RETRY-017
+    it "releases ordinary admission once a different-goal parked owner is terminal" do
+      issue = create(:issue, project: project, paid_state: "failed", github_state: "open")
+      parked = create(:agent_run, :rate_limited, :automatic, project: project, issue: issue,
+        goal: "analyze_issue", auto_pick: true, rate_limited_until: 1.hour.from_now)
+      parked.update!(status: "failed", rate_limited_until: nil)
+
+      expect { described_class.call(issue, project: project) }.to change(AgentRun, :count).by(1)
+      expect(AgentRun.last).to have_attributes(issue: issue, status: "queued")
+    end
   end
 
   describe "authorized operator reset boundary" do

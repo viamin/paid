@@ -85,7 +85,9 @@ dev_supervisor_overmind_status_well_formed() {
   local output="$1"
   printf '%s\n' "$output" | awk '
     BEGIN { valid = 1 }
-    NR == 1 {
+    NR == 1 && $0 ~ /^\/([^[:space:]\/]+\/)*tmux$/ { next }
+    !header {
+      header = 1
       if (NF != 3 || $1 != "PROCESS" || $2 != "PID" || $3 != "STATUS") valid = 0
       next
     }
@@ -94,7 +96,7 @@ dev_supervisor_overmind_status_well_formed() {
       rows += 1
       if (NF != 3 || $2 !~ /^[0-9]+$/ || ($3 != "running" && $3 != "dead")) valid = 0
     }
-    END { exit(valid && rows > 0 ? 0 : 1) }
+    END { exit(header && valid && rows > 0 ? 0 : 1) }
   '
 }
 

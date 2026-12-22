@@ -8,7 +8,63 @@ module ReviewDependencyImages
       raise Pundit::NotAuthorizedError unless ProjectPolicy.new(user, build.project).update?
       raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
 
+      reconcile_reservation(build: build, user: user, backend: backend, local_image_id: local_image_id)
+    end
+
+    # Internal cleanup can outlive the request actor; it cannot recover an image or execute work.
+    def self.reconcile_execution(build:, backend:)
+      raise ArgumentError, "Build backend changed" unless backend.is_a?(Containers::Backends::LocalDocker) && backend.identifier == build.container_host
+
+      reservation = build.current_execution_reservation
+      raise ArgumentError, "Scheduler-owned cleanup required" unless reservation
+
+      reservation.with_lock do
+        unless execution_cleanup_ready?(reservation: reservation, build: build)
+          raise ArgumentError, "Image execution is not ready for cleanup"
+        end
+        reconcile_reservation(build: build, user: nil, backend: backend, local_image_id: nil)
+      end
+    end
+
+    def self.execution_cleanup_ready?(reservation:, build:, now: Time.current)
+      return false unless %w[running cleanup_pending].include?(reservation.state)
+      return true if reservation.execution_deadline_at && reservation.execution_deadline_at <= now
+      return false unless reservation.state == "cleanup_pending"
+
+      known_creation = build.container_id.present? || build.receipt["container_name"].blank?
+      finished = build.status == "failed" && build.completed_at.present?
+      known_creation && (finished || reservation.defer_reason == "operator_cancelled")
+    end
+
+    def self.reconcile_reservation(build:, user:, backend:, local_image_id:)
+      reservation = build.current_execution_reservation
+      return reconcile_owned(build: build, user: user, backend: backend, local_image_id: local_image_id) unless reservation
+
+      reservation.with_lock do
+        result = reconcile_owned(build: build, user: user, backend: backend,
+          local_image_id: local_image_id, reservation: reservation)
+        if result.receipt["cleanup_verified"] == true && !reservation.terminal?
+          now = Time.current
+          state = if reservation.defer_reason == "operator_cancelled"
+            "cancelled"
+          else
+            reservation.started_at.present? || reservation.state == "cleanup_pending" ? "released" : "cancelled"
+          end
+          reservation.update!(state: state, completed_at: now, cleanup_verified_at: now)
+        end
+        result
+      end
+    end
+
+    private_class_method :reconcile_reservation
+
+    def self.reconcile_owned(build:, user:, backend:, local_image_id:, reservation: nil)
       build.with_lock do
+        if reservation && build.current_execution_reservation&.id != reservation.id
+          raise ArgumentError, "Image cleanup ownership changed"
+        end
+        raise ArgumentError, "Pending dependency requests are managed by the scheduler" if build.status == "pending_admission"
+
         return recover_artifact!(build, user, backend, local_image_id) if local_image_id
 
         deferred = build.status == "deferred"
@@ -18,7 +74,10 @@ module ReviewDependencyImages
         timeout = Integer(build.receipt.dig("limits", "timeout_seconds"), exception: false)
         timeout = ReviewDependencyBuild::TIMEOUT_SECONDS unless timeout&.positive?
         cutoff = timeout.seconds.ago
-        raise ArgumentError, "Preparation is still within its deadline" if (build.status == "queued" && queued_at > cutoff) || (build.status == "running" && build.started_at && build.started_at > cutoff)
+        cancelled = reservation&.state == "cleanup_pending" && reservation.defer_reason == "operator_cancelled"
+        known_creation = build.container_id.present? || build.receipt["container_name"].blank?
+        within_deadline = (build.status == "queued" && queued_at > cutoff) || (build.status == "running" && build.started_at && build.started_at > cutoff)
+        raise ArgumentError, "Preparation is still within its deadline" if within_deadline && !(cancelled && known_creation)
         return build if build.status == "succeeded" || (build.status == "failed" && build.receipt["cleanup_verified"] == true)
 
         identifier = build.container_id.presence || build.receipt["container_name"].presence
@@ -35,11 +94,12 @@ module ReviewDependencyImages
           end
         end
         receipt = build.receipt.merge("cleanup_verified" => true, "reconciled_at" => Time.current.utc.iso8601)
-        receipt["failure"] = "exhausted_attempt_reconciled" unless deferred
+        receipt["failure"] = cancelled ? "operator_cancelled" : "exhausted_attempt_reconciled" unless deferred
         build.update!(status: deferred ? "deferred" : "failed", completed_at: build.completed_at || Time.current, receipt: receipt)
         build
       end
     end
+    private_class_method :reconcile_owned
 
     def self.recover_artifact!(build, user, backend, image_id)
       raise ArgumentError, "Prepared dependency pilot is development-only" if Rails.env.production?
@@ -50,6 +110,7 @@ module ReviewDependencyImages
       response_failed_at = verify_attempt!(build, image_id)
       ensure_container_absent!(backend, build.container_id)
       image = backend.get_image(image_id)
+      verify_base!(backend, build, image)
       created_at = verified_artifact_time(build, image, image_id, response_failed_at)
       original = build.receipt.deep_dup
       recovery = { "original_status" => build.status, "original_receipt" => original,
@@ -81,7 +142,7 @@ module ReviewDependencyImages
         raise ArgumentError, "Original commit response failure time is outside the attempt"
       end
       phases = receipt["phases"]
-      unless phases.is_a?(Array) && phases.all? { |phase| phase.is_a?(Hash) && phase["exit_code"] == 0 && phase["output_complete"] == true } &&
+      unless phases.is_a?(Array) && phases.all? { |phase| complete_phase?(phase) } &&
           phases.map { |phase| phase["phase"] } == %w[native_tools network_isolation dependencies]
         raise ArgumentError, "Complete successful native phases required"
       end
@@ -93,6 +154,13 @@ module ReviewDependencyImages
       response_failed_at
     end
     private_class_method :verify_attempt!
+
+    def self.complete_phase?(phase)
+      phase.is_a?(Hash) && phase["exit_code"] == 0 && phase["output_complete"] == true &&
+        phase["output_sha256"].is_a?(String) && phase["output_sha256"].match?(Manifest::HEX) &&
+        phase["output_bytes"].is_a?(Integer) && phase["output_bytes"].between?(0, Build::MAX_OUTPUT_BYTES)
+    end
+    private_class_method :complete_phase?
 
     def self.recorded_commit_time(build, image_id)
       receipt = build.receipt
@@ -119,6 +187,19 @@ module ReviewDependencyImages
       # Independent daemon evidence; no deletion or execution during recovery.
     end
     private_class_method :ensure_container_absent!
+
+    def self.verify_base!(backend, build, image)
+      base = backend.get_image(build.base_image)
+      layers = image.info.dig("RootFS", "Layers")
+      base_layers = base.info.dig("RootFS", "Layers")
+      unless base.id == build.base_image && base.info["Architecture"] == build.manifest.fetch("architecture") &&
+          base_layers.is_a?(Array) && base_layers.any? && layers.is_a?(Array) &&
+          layers.size > base_layers.size && layers.first(base_layers.size) == base_layers &&
+          image.info.dig("Config", "Entrypoint") == base.info.dig("Config", "Entrypoint")
+        raise ArgumentError, "Artifact base layers or entrypoint differ"
+      end
+    end
+    private_class_method :verify_base!
 
     def self.verified_artifact_time(build, image, image_id, response_failed_at)
       info = image.info

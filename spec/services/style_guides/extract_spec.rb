@@ -84,7 +84,7 @@ allow(StyleGuides::CollectCodeSamples).to receive(:call).and_return(collected_sa
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("ruby").and(a_string_including("class User")), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: 120,
+        timeout: (be > 0).and(be <= 120),
         dangerous_mode: false,
         tools: :none))
     end

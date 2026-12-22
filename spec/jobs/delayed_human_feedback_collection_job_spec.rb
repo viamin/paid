@@ -10,13 +10,13 @@ RSpec.describe DelayedHumanFeedbackCollectionJob do
       allow(GithubClient).to receive(:new).and_return(github_client)
     end
 
-    it "enqueues feedback collection for recently completed runs" do
+    it "enqueues feedback collection for recently completed runs" do # @spec RAILS-CONTROL-PLANE-044
       recent_run = create(:agent_run, :completed)
       recent_run.update_columns(completed_at: 1.day.ago, updated_at: 1.day.ago)
 
       expect {
         described_class.new.perform
-      }.to have_enqueued_job(HumanFeedbackCollectionJob).with(recent_run.id)
+      }.to have_enqueued_job(HumanFeedbackCollectionJob).with(recent_run.id).on_queue("within_1_hour")
     end
 
     it "enqueues runs with nil completed_at but recent updated_at" do

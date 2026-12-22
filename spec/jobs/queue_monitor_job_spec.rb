@@ -106,7 +106,7 @@ RSpec.describe QueueMonitorJob do
     end
 
     it "is enqueued on the maintenance queue" do
-      expect(described_class.new.queue_name).to eq("maintenance")
+      expect(described_class.new.queue_name).to eq("within_30_seconds")
     end
   end
 end

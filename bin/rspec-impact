@@ -29,9 +29,10 @@ begin
       client = Paid::RspecImpact::Github.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GH_TOKEN"))
       Paid::RspecImpact.check(Paid::RspecImpact.current_candidate?(root:, client:, context:), "candidate_context_mismatch")
     end
-    receipts, reports = Paid::RspecImpact.load_execution_evidence(File.join(root, "tmp/rspec-shards"))
+    count = Integer(ENV.fetch("RSPEC_SHARD_COUNT", Paid::RspecImpact::SHARDS.to_s))
+    receipts, reports = Paid::RspecImpact.load_execution_evidence(File.join(root, "tmp/rspec-shards"), count:)
     result = Paid::RspecImpact.verify_execution(root:, plan:, context:, receipts:, reports:, expected_scope:, digest:,
-      process_success: ENV["RSPEC_IMPACT_PROCESS_SUCCESS"] == "true")
+      process_success: ENV["RSPEC_IMPACT_PROCESS_SUCCESS"] == "true", count:)
     Paid::RspecImpact.write_json(destination, result.merge("status" => "verified"))
     if ENV["GITHUB_OUTPUT"]
       File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
@@ -39,6 +40,20 @@ begin
         file.puts("base_sha=#{context['base_sha']}")
         file.puts("integration_sha=#{context.fetch('candidate_sha')}")
         file.puts("coverage_indices=#{JSON.generate(result.fetch('coverage_indices'))}")
+      end
+    end
+  when "metrics"
+    client = Paid::RspecImpact::Github.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GH_TOKEN"))
+    jobs = client.jobs("id" => context.fetch("run_id"), "run_attempt" => context.fetch("attempt"))
+    plan = Paid::RspecImpact.read_json(ENV.fetch("RSPEC_IMPACT_PLAN"), digest: ENV.fetch("RSPEC_IMPACT_PLAN_SHA256"))
+    result = Paid::RspecImpact.shard_metrics(jobs:, count: Integer(ENV.fetch("RSPEC_SHARD_COUNT")), context:, plan:)
+    Paid::RspecImpact.write_json(destination, result)
+    if ENV["GITHUB_STEP_SUMMARY"]
+      File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |file|
+        planned = result.fetch("scope") == "selected" ? result.fetch("selected_spec_count") : result.fetch("total_spec_count")
+        file.puts("### RSpec shard rollout\n\nPlanned #{result.fetch('scope')} execution: #{planned}/#{result.fetch('total_spec_count')} files; " \
+          "#{result.fetch('shard_count')} shards; #{result.fetch('runner_seconds').round(1)} aggregate runner seconds; " \
+          "#{result.fetch('shard_wall_seconds').round(1)} shard wall seconds.\n\nObserved timings, not proven savings.")
       end
     end
   when "export"
@@ -81,9 +96,14 @@ begin
       end
     end
   else
-    raise ArgumentError, "Use plan, export, publish, report or verify-execution"
+    raise ArgumentError, "Use plan, export, publish, report, metrics or verify-execution"
   end
 rescue StandardError => error
+  if command == "metrics"
+    Paid::RspecImpact.write_json(destination, { "status" => "unavailable", "reason" => "timings_unavailable", "context" => context })
+    warn "Shard timings unavailable; test verification remains independent."
+    exit 0
+  end
   if command == "verify-execution"
     reason = error.is_a?(Paid::RspecImpact::Unavailable) ? error.message : "execution_evidence_unavailable"
     warn "Test execution verification failed: #{reason}."
@@ -105,10 +125,21 @@ end
 if command == "plan" && ENV["GITHUB_OUTPUT"]
   plan = Paid::RspecImpact.read_json(destination)
   scope = plan["execution_scope"] == "selected" ? "selected" : "full"
+  count = Paid::RspecImpact.execution_shard_count(root:, plan:, context:, requested: ENV["PAID_TIA_PR_SHARDS"])
   File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |file|
     file.puts("impact_scope=#{scope}")
     file.puts("plan_sha256=#{Digest::SHA256.file(destination).hexdigest}")
     file.puts("collection_enabled=#{Paid::RspecImpact.collection_enabled?}")
     file.puts("impact_disabled=#{Paid::RspecImpact.disabled? ? '1' : '0'}")
+    file.puts("shard_count=#{count}")
+    file.puts("shards=#{JSON.generate((0...count).to_a)}")
+  end
+  if ENV["GITHUB_STEP_SUMMARY"]
+    File.open(ENV.fetch("GITHUB_STEP_SUMMARY"), "a") do |file|
+      requested = ENV["PAID_TIA_PR_SHARDS"].to_s
+      configuration = requested.empty? ? "default" : requested.match?(/\A[1-5]\z/) ? requested : "invalid (using five)"
+      file.puts("### RSpec execution plan\n\nScope: #{scope}; shards: #{count}; selected-PR configuration: #{configuration}.\n\n" \
+        "Set PAID_TIA_PR_SHARDS=5 to restore five shards. Values 1–5 tune selected PRs; main/full fallback stays at five.")
+    end
   end
 end

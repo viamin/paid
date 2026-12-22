@@ -17,7 +17,7 @@ module ExceptionHandler
       @route = route.to_s
     end
 
-    def call # @spec EXCEPTION-NOTIFY-005 EXCEPTION-NOTIFY-006
+    def call # @spec EXCEPTION-NOTIFY-006 EXCEPTION-NOTIFY-007
       association = ROUTES[@route]
       project = @account.public_send(association) if association
       return project if project&.account_id == @account.id && project.client

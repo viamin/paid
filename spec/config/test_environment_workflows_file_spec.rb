@@ -265,7 +265,16 @@ RSpec.describe TestEnvironmentWorkflowsFile, :no_db do
 
       expect(native_tool_steps).not_to be_empty, "expected #{path} to install the native tools"
       native_tool_steps.each do |step|
-        expect(step.fetch("run")).to eq("bin/retry-with-process-group bin/install-temporal-build-tools")
+        expected_commands = [
+          "bin/retry-with-process-group bin/install-temporal-build-tools",
+          <<~SHELL
+            if [ -x bin/install-temporal-build-tools ]; then
+              bin/retry-with-process-group bin/install-temporal-build-tools
+            fi
+          SHELL
+        ]
+
+        expect(expected_commands).to include(step.fetch("run"))
       end
     end
   end

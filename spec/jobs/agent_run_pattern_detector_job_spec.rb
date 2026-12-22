@@ -94,8 +94,8 @@ RSpec.describe AgentRunPatternDetectorJob do
 
   describe "queue and concurrency contract" do
     it "is enqueued on the maintenance queue" do
-      expect(described_class.new.queue_name).to eq("maintenance")
-      expect(AgentRunPatternDetectorContinuationJob.new.queue_name).to eq("maintenance")
+      expect(described_class.new.queue_name).to eq("within_1_hour")
+      expect(AgentRunPatternDetectorContinuationJob.new.queue_name).to eq("within_1_hour")
     end
 
     # @spec RUN-OBSTACLE-007

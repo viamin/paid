@@ -43,7 +43,7 @@ module ExceptionHandler
       @filing_project = resolve_filing_project
     end
 
-    def call # @spec EXCEPTION-NOTIFY-005 EXCEPTION-NOTIFY-006
+    def call # @spec EXCEPTION-NOTIFY-006 EXCEPTION-NOTIFY-007
       classification = nil
       incident = nil
 
@@ -189,7 +189,7 @@ module ExceptionHandler
       }.merge(@context.except(:subsystem, :project_id))
     end
 
-    # @spec EXCEPTION-NOTIFY-005 EXCEPTION-NOTIFY-006
+    # @spec EXCEPTION-NOTIFY-006 EXCEPTION-NOTIFY-007
     def resolve_filing_project
       route = @context[:platform_defect_route]
       return @project if route.blank?

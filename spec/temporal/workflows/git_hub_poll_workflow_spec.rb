@@ -83,6 +83,22 @@ RSpec.describe Workflows::GitHubPollWorkflow do
   describe "#execute_automation_decision" do
     let(:project_id) { 1 }
     let(:logger) { instance_double(Logger, warn: nil) }
+    let(:recovery_evidence) do
+      { head_sha: "abc123", review_run_id: 99, review_completed_at: "2026-12-08T10:00:00Z" }
+    end
+    let(:failure_streak_dismissal) do
+      {
+        type: "dismiss_escalation", issue_id: 7, pr_number: 42,
+        draft: false, owner_initiated: false,
+        escalation_reason: "failure_streak", recovery_evidence: recovery_evidence
+      }
+    end
+    let(:operational_dismissal) do
+      failure_streak_dismissal.except(:recovery_evidence).merge(escalation_reason: "operational_failures")
+    end
+    let(:operational_dismissal_result) do
+      { dismissed: true, issue_id: 7, pr_number: 42, phase: "ready", current_followup_count: 2 }
+    end
 
     before do
       allow(workflow).to receive(:run_activity)
@@ -100,6 +116,50 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         Activities::DispatchClaudeReviewActivity,
         { project_id:, pr_number: 42 },
         timeout: 60
+      )
+    end
+
+    # @spec PR-ESCALATION-032
+    it "releases a recovered system escalation without queuing replacement work" do
+      allow(workflow).to receive(:run_activity)
+        .with(
+          Activities::DismissEscalationActivity,
+          failure_streak_dismissal.except(:type, :pr_number),
+          timeout: 30
+        )
+        .and_return({ dismissed: true, issue_id: 7, pr_number: 42, phase: "ready" })
+
+      workflow.execute_automation_decision(project_id:, decision: failure_streak_dismissal)
+
+      expect(workflow).not_to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity, anything, timeout: anything
+      )
+      expect(workflow).not_to have_received(:run_activity).with(
+        Activities::RecordPrFollowupActivity, anything, timeout: anything
+      )
+    end
+
+    # @spec PR-ESCALATION-008
+    it "queues follow-up work after operational recovery" do
+      allow(workflow).to receive(:run_activity)
+        .with(
+          Activities::DismissEscalationActivity,
+          operational_dismissal.except(:type, :pr_number),
+          timeout: 30
+        )
+        .and_return(operational_dismissal_result)
+
+      workflow.execute_automation_decision(project_id:, decision: operational_dismissal)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity,
+        hash_including(issue_id: 7, source_pull_request_number: 42, goal: "create_pr"),
+        timeout: 30
+      )
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::RecordPrFollowupActivity,
+        hash_including(issue_id: 7, expected_followup_count: 2),
+        timeout: 30
       )
     end
 
@@ -248,6 +308,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       allow(Temporalio::Workflow).to receive_messages(logger: logger, patched: true)
       allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-handoff-progress-v1").and_return(false)
       allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-pages-v1").and_return(false)
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-timeout-v1").and_return(true)
     end
 
     def activity_error_with_cause(cause)
@@ -267,15 +328,26 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       end
     end
 
-    it "runs ScanPaidPrsActivity, executes decisions, and returns the scan result" do
+    # @spec TDD-PR-008 TEMPORAL-ORCHESTRATION-025
+    it "uses the expanded scan deadline for new histories" do
       allow(workflow).to receive(:handle_pr_scan_results)
 
       result = workflow.send(:maybe_scan_paid_prs, 1)
 
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
       expect(workflow).to have_received(:handle_pr_scan_results).with({ automation_results: [] }, 1)
       expect(result).to eq({ automation_results: [] })
+    end
+
+    # @spec TDD-PR-008 TEMPORAL-ORCHESTRATION-025
+    it "preserves the original scan command deadline for pre-patch histories" do
+      allow(Temporalio::Workflow).to receive(:patched).with("github-poll-pr-scan-timeout-v1").and_return(false)
+
+      workflow.send(:maybe_scan_paid_prs, 1)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
     end
 
     # @spec TEMPORAL-ORCHESTRATION-025
@@ -490,7 +562,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       workflow.send(:maybe_run_non_critical_activities, 1)
 
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
     end
 
     it "runs the rate limit check before the non-critical activities" do
@@ -506,7 +578,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       expect(workflow).to have_received(:run_activity)
         .with(Activities::CheckRateLimitActivity, { project_id: 1 }, timeout: 10)
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: 1 }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
     end
   end
 
@@ -779,6 +851,54 @@ RSpec.describe Workflows::GitHubPollWorkflow do
       )
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "scopes the planning capacity check to the selected host" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_host: "remote" } ] }
+
+      stub_planning_workflow_start(workflow)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::FetchPlanReviewTimeoutActivity, anything, timeout: anything)
+        .and_return({ plan_review_timeout_hours: 24 })
+
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckRunCapacityActivity,
+        { project_id: project_id, container_host: "remote" },
+        timeout: 10
+      )
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::PlanningWorkflow,
+        { project_id: project_id, issue_id: 20, plan_review_timeout_hours: 24 },
+        anything
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "checks planning capacity across the preferred host list" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
+
+      stub_planning_workflow_start(workflow)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
+        .and_return({ has_capacity: true, selected_host: "remote" })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::FetchPlanReviewTimeoutActivity, anything, timeout: anything)
+        .and_return({ plan_review_timeout_hours: 24 })
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckRunCapacityActivity,
+        { project_id: project_id, container_hosts: %w[preferred remote] },
+        timeout: 10
+      )
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::PlanningWorkflow,
+        { project_id: project_id, issue_id: 20, plan_review_timeout_hours: 24 },
+        anything
+      )
+    end
+
     it "starts FeatureOrchestrationWorkflow when feature_orchestration flag is enabled" do
       evaluation = { decisions: [ { type: "start_planning", issue_id: 20 } ] }
 
@@ -799,6 +919,53 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           id: /\Aorchestrate-#{project_id}-20-/,
           parent_close_policy: Temporalio::Workflow::ParentClosePolicy::ABANDON
         )
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "uses the selected host for feature capacity and child execution" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_host: "remote" } ] }
+
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::LoadFeatureFlagsActivity, anything, timeout: anything)
+        .and_return({ flags: { feature_orchestration: true } })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
+        .and_return({ has_capacity: true })
+      allow(Temporalio::Workflow).to receive(:now).and_return(Time.now)
+
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CheckRunCapacityActivity,
+        { project_id: project_id, container_host: "remote" },
+        timeout: 10
+      )
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::FeatureOrchestrationWorkflow,
+        { project_id: project_id, issue_id: 20, container_host: "remote" },
+        anything
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073 CONTAINER-RUNTIME-075
+    it "uses the capacity-selected fallback for feature child execution" do
+      evaluation = { decisions: [ { type: "start_planning", issue_id: 20, container_hosts: %w[preferred remote] } ] }
+
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::LoadFeatureFlagsActivity, anything, timeout: anything)
+        .and_return({ flags: { feature_orchestration: true } })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::CheckRunCapacityActivity, anything, timeout: anything)
+        .and_return({ has_capacity: true, selected_host: "remote" })
+      allow(Temporalio::Workflow).to receive(:now).and_return(Time.now)
+
+      workflow.send(:handle_automation_result, evaluation, project_id)
+
+      expect(Temporalio::Workflow).to have_received(:start_child_workflow).with(
+        Workflows::FeatureOrchestrationWorkflow,
+        { project_id: project_id, issue_id: 20, container_host: "remote" },
+        anything
       )
     end
 
@@ -980,7 +1147,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
           { issues: [], project_id: project_id, project_missing: true }
         )
       allow(workflow).to receive(:run_activity)
-        .with(Activities::ScanPaidPrsActivity, { project_id: project_id }, timeout: 300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
+        .with(Activities::ScanPaidPrsActivity, { project_id: project_id }, timeout: 3_300, heartbeat_timeout: described_class::DEFAULT_HEARTBEAT_TIMEOUT)
         .and_return(trigger_result)
       allow(workflow).to receive(:run_activity)
         .with(Activities::QueueAgentRunActivity, anything, timeout: anything)
@@ -1025,7 +1192,7 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         .and_return({ results: [ { decisions: [ { type: "noop" } ], action: "none", issue_id: 10, project_id: project_id } ] })
     end
 
-    it "queues a review run when paid_agent_review_pending is the only initial-sync PR signal" do
+    it "preserves the historical review activity payload when no TDD purpose is present" do
       execute_initial_sync(trigger_result: {
         automation_results: [
           {
@@ -1038,13 +1205,45 @@ RSpec.describe Workflows::GitHubPollWorkflow do
 
       expect(workflow).to have_received(:run_activity)
         .with(Activities::QueueAgentRunActivity,
-          hash_including(project_id: project_id, issue_id: 10,
-            source_pull_request_number: 42, goal: "review"),
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general" },
           timeout: 30)
       expect(workflow).not_to have_received(:run_activity)
         .with(Activities::QueueAgentRunActivity,
           hash_including(project_id: project_id, issue_id: 10,
             source_pull_request_number: 42, goal: "create_pr"),
+          timeout: 30)
+    end
+
+    it "includes the CI recovery claim in the review activity payload" do # @spec CONTAINER-RUNTIME-081
+      context = { "head_sha" => "a" * 40, "fingerprint" => "b" * 64 }
+      execute_initial_sync(trigger_result: {
+        automation_results: [ { decisions: [ { type: "queue_review_run", issue_id: 10,
+          source_pull_request_number: 42, focus: "general", ci_validation_context: context } ] } ]
+      })
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general", ci_validation_context: context.deep_symbolize_keys }, timeout: 30)
+    end
+
+    it "includes the TDD purpose in a test-contract review activity payload" do # @spec TDD-PR-008
+      execute_initial_sync(trigger_result: {
+        automation_results: [
+          {
+            decisions: [
+              { type: "queue_review_run", issue_id: 10, source_pull_request_number: 42,
+                focus: "general", tdd_review_purpose: "test_contract" }
+            ]
+          }
+        ]
+      })
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          { project_id: project_id, issue_id: 10, source_pull_request_number: 42,
+            goal: "review", focus: "general", tdd_review_purpose: "test_contract" },
           timeout: 30)
     end
 
@@ -1166,6 +1365,27 @@ RSpec.describe Workflows::GitHubPollWorkflow do
         .with(Activities::RecordPrFollowupActivity,
           { project_id: project_id, issue_id: 10, labels_to_remove: [], expected_followup_count: 0 },
           timeout: 30)
+    end
+  end
+
+  describe "owner dismissal of a failure-streak escalation" do
+    let(:workflow) { described_class.new }
+
+    it "retains the owner-initiated follow-up path" do # @spec PR-ESCALATION-032
+      decision = { type: "dismiss_escalation", issue_id: 7, draft: false,
+                   owner_initiated: true, escalation_reason: "failure_streak" }
+      allow(workflow).to receive(:run_activity)
+      allow(workflow).to receive(:run_activity).with(
+        Activities::DismissEscalationActivity, decision.except(:type), timeout: 30
+      ).and_return({ dismissed: true, issue_id: 7, pr_number: 42, phase: "ready", current_followup_count: 2 })
+      allow(workflow).to receive(:quality_gate_allows_run?).and_return(true)
+
+      workflow.execute_automation_decision(project_id: 1, decision:)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::QueueAgentRunActivity,
+        hash_including(issue_id: 7, source_pull_request_number: 42, goal: "create_pr"), timeout: 30
+      )
     end
   end
 end

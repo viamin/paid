@@ -327,7 +327,7 @@
 
 - [x] **EAGER-QUEUE-012** — An operator-invoked repair path SHALL exist to
   backfill a missing `parent_issue_id` link between an existing PR and its
-  originating `create_pr` run, using the same run-evidence matching as
+  originating `create_pr` run, using the same run-first evidence ranking as
   `Issues::ReconcilePullRequestSource` (idempotent; a PR history with more
   than one distinct candidate source issue SHALL be reported, not guessed
   or auto-linked). After repairing links, any queued run the repair proves

@@ -3,7 +3,7 @@
 class RecomputePartialCloseoutProjectionJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_5_minutes
 
   discard_on ActiveRecord::RecordNotFound
 

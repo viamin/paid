@@ -30,12 +30,14 @@ module PartialCloseouts
       new(issue:, assessment:, head_sha:, verification_revision:, require_citations: true).call
     end
 
-    def initialize(issue:, assessment:, head_sha: nil, verification_revision: nil, require_citations: false)
+    def initialize(issue:, assessment:, head_sha: nil, verification_revision: nil, require_citations: false,
+      recorded_scope: nil)
       @issue = issue
       @assessment = assessment.to_h.deep_stringify_keys
       @head_sha = head_sha
       @verification_revision = verification_revision
       @require_citations = require_citations
+      @recorded_scope = recorded_scope
     end
 
     def call
@@ -52,7 +54,9 @@ module PartialCloseouts
     attr_reader :issue, :assessment
 
     def closes?
-      issue.present? && Assessment.input_complete?(assessment) && current_revisions? && current_head? && current_verification? && gaps.empty? &&
+      issue.present? && Assessment.input_complete?(assessment) && Assessment.inventory_complete?(assessment) &&
+        Assessment.recorded_scope_complete?(issue:, assessment:, recorded_scope: @recorded_scope) &&
+        current_revisions? && current_head? && current_verification? && gaps.empty? &&
         criteria.present? && criteria.all? { |criterion| criterion["state"] == "satisfied" && cited?(criterion) } &&
         CloseoutVerifications::ClosureReadiness.call(issue:, criteria: criteria.pluck("criterion")).ready?
     end

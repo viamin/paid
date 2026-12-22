@@ -16,6 +16,7 @@ module PartialCloseouts
       def closeout_state
         return "audit_pending" if stale?
         return "unmet_criteria" unless PartialCloseouts::Assessment.input_complete?(assessment)
+        return "unmet_criteria" unless PartialCloseouts::Assessment.inventory_complete?(assessment)
         return "accepted_awaiting_github_closure" if criteria.present? && criteria.all? { |criterion| criterion["state"] == "satisfied" } && Array(assessment["gaps"]).empty?
 
         "unmet_criteria"
@@ -23,6 +24,11 @@ module PartialCloseouts
     end
 
     def self.call(...) = new(...).call
+
+    def self.stale?(issue:, assessment:, source_revision:)
+      assessment.blank? || assessment["source_revision"] != source_revision ||
+        assessment["intent_revision"] != intent_revision_for(issue)
+    end
 
     # @spec PARTIAL-CLOSEOUT-048
     def self.persisted_for(issues)
@@ -47,8 +53,139 @@ module PartialCloseouts
         "intent_revision" => input_revisions["intent"].presence || intent_revision_for(agent_run.issue),
         "verification_revision" => verification_revision_for(evidence_run),
         "pr_head_sha" => evidence_run.result_commit_sha,
+        "criterion_inventory" => inventory_from(payload),
         "assessed_at" => Time.current.iso8601
       )
+    end
+
+    # The assessor owns semantic scope. This structural boundary preserves the
+    # resulting identities so a later audit cannot make one disappear.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.inventory_from(assessment)
+      supplied = assessment["criterion_inventory"]
+      valid_inventory?(supplied) ? supplied : []
+    end
+
+    def self.inventory_id(issue:, intent_revision:, criterion:)
+      Digest::SHA256.hexdigest([ issue.id, intent_revision, criterion ].join("\0"))
+    end
+
+    def self.valid_inventory?(inventory)
+      inventory.is_a?(Array) && inventory.present? && inventory.all? do |entry|
+        entry.is_a?(Hash) && entry["id"].to_s.strip.present? && entry["criterion"].to_s.strip.present?
+      end && inventory.map { |entry| entry["id"] }.uniq.size == inventory.size &&
+        normalized_criteria(inventory).size == inventory.size
+    end
+
+    def self.inventory_complete?(assessment)
+      inventory = assessment["criterion_inventory"]
+      criteria = assessment["criteria"]
+      return false unless current_inventory?(assessment) && criteria.is_a?(Array)
+
+      expected = inventory.to_h { |entry| [ entry["id"], entry["criterion"] ] }
+      inventory_by_criterion = inventory.to_h { |entry| [ entry["criterion"], entry["id"] ] }
+      actual = criteria.filter_map do |criterion|
+        next unless criterion.is_a?(Hash)
+
+        id = criterion["criterion_id"].presence || inventory_by_criterion[criterion["criterion"]]
+        [ id, criterion["criterion"] ] if id.present?
+      end
+      actual.size == expected.size && actual.uniq.size == actual.size && actual.to_h == expected
+    end
+
+    def self.current_inventory_for(issue)
+      intent_revision = intent_revision_for(issue)
+      required_scope = recorded_scope_for(issue)
+      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(id: :desc).each do |run|
+        assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
+        next unless assessment["intent_revision"] == intent_revision && current_inventory?(assessment)
+        next unless (required_scope - recorded_inventory(assessment)).empty?
+
+        return assessment["criterion_inventory"]
+      end
+      []
+    end
+
+    # A self-consistent recent record cannot retire another recorded obligation.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.recorded_scope_complete?(issue:, assessment:, recorded_scope: nil)
+      return false unless current_inventory?(assessment)
+
+      ((recorded_scope || recorded_scope_for(issue)) - recorded_inventory(assessment)).empty?
+    end
+
+    # Unchanged intent retains every recorded obligation. Neither a newer
+    # record nor the extraction capacity can silently retire part of its scope.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.recorded_scope_for(issue)
+      recorded_scopes_for([ issue ]).fetch(issue.id)
+    end
+
+    # Project scope identities only, rather than loading transcript/evidence
+    # payloads. Batch consumers share this query across their issue set.
+    # @spec PARTIAL-CLOSEOUT-066 OPERATOR-INBOX-016
+    def self.recorded_scopes_for(issues)
+      scopes = issues.to_h { |issue| [ issue.id, [] ] }
+      return scopes if issues.empty?
+
+      revisions = issues.to_h { |issue| [ issue.id, intent_revision_for(issue) ] }
+      fields = [ "reconciliation->'assessment'->>'intent_revision'",
+        "reconciliation->'assessment'->'criterion_inventory'",
+        "jsonb_path_query_array(reconciliation, '$.assessment.criteria[*].criterion')" ].map { |field| Arel.sql(field) }
+      rows = AgentRun.where(issue_id: scopes.keys).where("reconciliation ? 'assessment'")
+        .group(:issue_id, *fields).order(Arel.sql("MIN(agent_runs.id)"))
+        .pluck(:issue_id, *fields)
+      rows.each do |issue_id, revision, inventory, criteria|
+        next unless revisions.fetch(issue_id) == revision
+
+        assessment = { "criterion_inventory" => inventory,
+          "criteria" => Array(criteria).map { |criterion| { "criterion" => criterion } } }
+        scopes.fetch(issue_id).concat(recorded_scope(assessment))
+      end
+      scopes.transform_values(&:uniq)
+    end
+
+    def self.recorded_scope(assessment)
+      (recorded_inventory(assessment) + recorded_criteria(assessment)).uniq
+    end
+
+    def self.recorded_inventory(assessment)
+      return [] unless valid_inventory?(assessment["criterion_inventory"])
+
+      normalized_criteria(assessment["criterion_inventory"])
+    end
+
+    def self.recorded_criteria(assessment)
+      normalized_criteria(assessment["criteria"])
+    end
+
+    def self.normalized_criteria(criteria)
+      Array(criteria).filter_map { |criterion|
+        text = criterion["criterion"].to_s.strip if criterion.is_a?(Hash)
+        text if text.present?
+      }.uniq
+    end
+
+    # An inventory is authoritative only after the separate source-intent
+    # assessment bound it to this revision. A legacy criterion list can remain
+    # visible, but it is no accepted projection: it cannot seed or authorize a
+    # reduced completion assessment, and it asks the bounded audit path for a
+    # current inventory instead.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.current_inventory?(assessment)
+      valid_inventory?(assessment["criterion_inventory"]) &&
+        assessment["criterion_inventory_source_revision"] == assessment["intent_revision"]
+    end
+
+    # A recorded inventory that is not bound to this intent revision cannot be
+    # reused for it, so it asks for a bounded refresh instead. A record without
+    # any inventory keeps the existing refusal: it carries no scope to refresh
+    # from, and treating it as refreshable would let one evidence generation
+    # queue audit after audit for a record that can never gain provenance.
+    # @spec PARTIAL-CLOSEOUT-066
+    def self.provenance_mismatch?(assessment)
+      valid_inventory?(assessment["criterion_inventory"]) &&
+        assessment["criterion_inventory_source_revision"] != assessment["intent_revision"]
     end
 
     # A report-only acceptance audit has no result commit of its own. Bind its
@@ -119,13 +256,14 @@ module PartialCloseouts
 
     # @spec OPERATOR-INBOX-016
     def initialize(issue, evidence: nil, technical_evidence: nil, trusted_measurement_evidence: nil,
-      closeout_verification_evidence: nil, persisted_assessment: nil)
+      closeout_verification_evidence: nil, persisted_assessment: nil, recorded_scope: nil)
       @issue = issue
       @evidence = evidence
       @technical_evidence = technical_evidence
       @trusted_measurement_evidence = trusted_measurement_evidence
       @closeout_verification_evidence = closeout_verification_evidence
       @persisted_assessment = persisted_assessment
+      @recorded_scope = recorded_scope
     end
 
     def call
@@ -165,7 +303,14 @@ module PartialCloseouts
       # (#4208 review).
       @criteria ||= raw_criteria.filter_map do |criterion|
         present_criterion(criterion) if criterion.is_a?(Hash)
+      end + missing_scope.map do |criterion|
+        { "criterion" => criterion, "state" => "unknown",
+          "criterion_id" => self.class.inventory_id(issue:, intent_revision: self.class.intent_revision_for(issue), criterion:) }
       end
+    end
+
+    def missing_scope
+      @missing_scope ||= (@recorded_scope || self.class.recorded_scope_for(issue)) - self.class.recorded_criteria(assessment)
     end
 
     def raw_criteria
@@ -176,7 +321,18 @@ module PartialCloseouts
     end
 
     def present_criterion(criterion)
-      criterion.merge("state" => valid_state(criterion["state"]), "owner" => owner_for(criterion)).compact
+      criterion.merge("criterion_id" => inventory_id_for(criterion),
+        "state" => valid_state(criterion["state"]), "owner" => owner_for(criterion)).compact
+    end
+
+    def inventory_id_for(criterion)
+      criterion_inventory_by_name[criterion["criterion"]]
+    end
+
+    def criterion_inventory_by_name
+      @criterion_inventory_by_name ||= self.class.inventory_from(assessment).to_h do |entry|
+        [ entry["criterion"], entry["id"] ]
+      end
     end
 
     def valid_state(state)
@@ -200,7 +356,7 @@ module PartialCloseouts
     end
 
     def stale?
-      assessment.blank? || assessment["source_revision"] != current_source_revision || assessment["intent_revision"] != self.class.intent_revision_for(issue)
+      self.class.stale?(issue:, assessment:, source_revision: current_source_revision)
     end
 
     def current_source_revision
@@ -215,9 +371,8 @@ module PartialCloseouts
 
     def next_action
       return { "kind" => "fresh_audit", "explanation" => "The recorded assessment is stale; request a bounded acceptance audit before treating work as complete." } if stale?
-      unless self.class.input_complete?(assessment)
-        return { "kind" => "supply_evidence", "explanation" => "The audit input was truncated or omitted; narrow the source issue or delivery evidence before requesting another audit." }
-      end
+      return incomplete_input_action unless self.class.input_complete?(assessment)
+      return { "kind" => "fresh_audit", "explanation" => "The assessment omits recorded source obligations; request a bounded complete-scope acceptance audit." } if missing_scope.any?
 
       # Defense-in-depth: a non-Hash `next_action` value would NoMethodError
       # on `String#to_h` and crash every Inbox render that touches the
@@ -228,6 +383,42 @@ module PartialCloseouts
 
       persisted = persisted.deep_stringify_keys
       return persisted if persisted["kind"].present? && persisted["explanation"].present?
+
+      inferred_next_action
+    end
+
+    # @spec PARTIAL-CLOSEOUT-069
+    def incomplete_input_action
+      coverage = assessment["input_coverage"]
+      components = Array(coverage.is_a?(Hash) ? coverage["components"] : nil).filter_map do |component|
+        component.deep_stringify_keys if component.is_a?(Hash)
+      end
+      if coverage.is_a?(Hash) && !coverage.key?("components") && Array(coverage["reasons"]).include?("merged_pr_body_truncated")
+        components = AuditEvidence.legacy_truncated_pr_bodies_for(issue, @evidence || Issues::CloseoutEvidence.call(issue))
+      end
+      pr_bodies = components.select do |component|
+        component["kind"] == "merged_pr_body" && component["status"] == "truncated"
+      end
+      return generic_incomplete_input_action if pr_bodies.empty?
+
+      numbers = pr_bodies.filter_map { |component| component["pr_number"] }.map { |number| "##{number}" }.join(", ")
+      {
+        "kind" => "refresh_merged_pr_evidence",
+        "explanation" => "Paid must retrieve the complete merged PR description for #{numbers} within the bounded audit input before another acceptance audit.",
+        "recovery_owner" => "paid",
+        "affected_components" => pr_bodies,
+        "after_recovery" => substantive_next_action
+      }
+    end
+
+    def generic_incomplete_input_action
+      { "kind" => "supply_evidence", "explanation" => "The audit input is incomplete; provide the identified missing evidence before requesting another audit.",
+        "after_recovery" => substantive_next_action }
+    end
+
+    def substantive_next_action
+      persisted = assessment["next_action"]
+      return persisted.deep_stringify_keys if persisted.is_a?(Hash) && persisted["kind"].present? && persisted["explanation"].present?
 
       inferred_next_action
     end

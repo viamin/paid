@@ -57,6 +57,13 @@ module Paid
       output
     end
 
+    # @spec TEST-SUITE-055 TEST-SUITE-056
+    def ancestor?(root, ancestor, descendant)
+      _output, _error, status = Open3.capture3("git", "-C", root, "merge-base", "--is-ancestor", revision(ancestor), revision(descendant))
+      check([ 0, 1 ].include?(status.exitstatus), "history_unavailable")
+      status.success?
+    end
+
     def inventory(root, sha)
       git(root, "ls-tree", "-r", "--name-only", "-z", revision(sha), "--", "spec/")
         .split("\0").select { |path| RspecShards.eligible?(path) }.sort
@@ -124,11 +131,15 @@ module Paid
       def age = data.fetch("max_age_seconds")
       def workflows = data.fetch("required_workflows")
 
-      # @spec TEST-SUITE-035
-      def conservative?(paths)
-        paths.any? do |path|
-          !(RspecShards.eligible?(path) || (path.end_with?(".rb") && path.start_with?("app/", "lib/")))
-        end
+      # @spec TEST-SUITE-035 TEST-SUITE-057 TEST-SUITE-060
+      def conservative?(paths, known_inputs: [])
+        paths.any? { |path| !(RspecShards.eligible?(path) || mapped_input?(path) || known_inputs.include?(path)) }
+      end
+
+      # Inputs whose per-example execution project-call collection records.
+      def mapped_input?(path)
+        (path.end_with?(".rb") && path.start_with?("app/", "lib/", "spec/support/")) ||
+          (path.end_with?(".erb") && path.start_with?("app/"))
       end
 
       def always_run(scope)
@@ -140,6 +151,8 @@ module Paid
       def selective_acceptance?
         acceptance = data["selective_acceptance"]
         data["source_inspection_audit_complete"] == true && acceptance.is_a?(Hash) && acceptance["decision"] == "go" &&
+          acceptance["recovery_mode"] == "manual" && acceptance["evidence"].is_a?(String) &&
+          acceptance["evidence"].match?(%r{\Adocs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.md\z}) &&
           %w[shadow_revision recovery_revision].all? do |key|
             acceptance[key].is_a?(String) && acceptance[key].match?(/\A[0-9a-f]{40}\z/)
           end

@@ -12,6 +12,7 @@ RSpec.describe Containers::ProvisionForChat do
       Docker::Container,
       id: "chat-container-abc123",
       info: { "Config" => { "Env" => [] } },
+      json: {},
       start: true,
       stop: true,
       delete: true,
@@ -334,7 +335,7 @@ RSpec.describe Containers::ProvisionForChat do
       it "cleans up container and volumes on Docker error" do
         allow(mock_container).to receive(:start).and_raise(Docker::Error::DockerError, "start failed")
 
-        expect(mock_container).to receive(:stop).with(timeout: 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
 
         expect { described_class.call(chat_session: chat_session) }
@@ -345,7 +346,7 @@ RSpec.describe Containers::ProvisionForChat do
         allow(Docker::Volume).to receive(:get).and_return(mock_volume)
         allow(mock_container).to receive(:start).and_raise(Docker::Error::DockerError, "start failed")
 
-        expect(mock_container).to receive(:stop).with(timeout: 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
         expect(mock_volume).not_to receive(:remove)
 

@@ -76,3 +76,23 @@ notified and routing is logged as unresolved; it is never filed into the
 affected project as a fallback. A recorded issue number is scoped to its
 `filing_project`; routing changes therefore refuse to comment until an
 authorized transfer reconciles both the destination and issue pointer.
+
+## Incident repair targets
+
+An automatically filed incident begins with a pending repair-target marker.
+Before a coding run, the trusted issue-analysis path routes that source through
+the existing enhancement agent. The agent grounds one assessable target in the
+incident and owning repository intent, and Paid replaces the marker in the
+source issue. The source-body revision then binds ordinary acceptance auditing.
+Validate the enhancement comment and required questions before replacing the
+pending marker locally or on the provider. Rejected output must leave that
+marker intact so a retry still requires an assessable target. A missing marker in
+the fresh provider body also refuses publication without changing either body;
+the local pending marker continues to block implementation.
+
+When context cannot support a recovery claim, the target is a specific
+clarification or technical investigation with an owner and release condition.
+For legacy merged incident repairs, closeout receives the preserved incident
+as provenance and derives a bounded target during its ordinary semantic audit;
+it does not alter the original incident, manufacture recovery evidence, or
+start another coding run.

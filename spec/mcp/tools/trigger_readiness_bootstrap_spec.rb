@@ -35,6 +35,20 @@ RSpec.describe Tools::TriggerReadinessBootstrap do
       expect(ProcessRunQueueJob).to have_been_enqueued
     end
 
+    [ [ "repository_profile_unavailable" ], [ "missing_ci", "repository_profile_unavailable" ] ].each do |kinds|
+      it "rejects unavailable profile evidence alongside #{kinds.join(', ')}" do # @spec PROJECT-READINESS-007 PROJECT-READINESS-014
+        project.update!(readiness_gaps: kinds.map { |kind| { "kind" => kind, "description" => kind.humanize, "evidence" => {} } })
+        allow(ProcessRunQueueJob).to receive(:perform_later).and_call_original
+
+        expect {
+          tool.call(project_id: project.id, confirmed: true)
+        }.to raise_error(ArgumentError, /Repository profile detection is unavailable/)
+
+        expect(project.agent_runs.where(goal: "bootstrap_readiness")).to be_empty
+        expect(ProcessRunQueueJob).not_to have_received(:perform_later)
+      end
+    end
+
     it "requires explicit confirmation" do # @spec PROJECT-READINESS-007
       expect {
         tool.call(project_id: project.id)

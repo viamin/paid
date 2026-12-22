@@ -9,7 +9,7 @@ RSpec.describe OpenrouterZdr::SyncJob do
 
     described_class.perform_now
 
-    expect(described_class.new.queue_name).to eq("maintenance")
+    expect(described_class.new.queue_name).to eq("within_5_minutes")
     expect(OpenrouterZdr::Sync).to have_received(:call)
   end
 end

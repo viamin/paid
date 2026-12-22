@@ -12,15 +12,26 @@ module FeatureIntents
     RELATIONSHIP_LINE_PATTERN = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:implements|closes|fixes|resolves|tracks|depends on|blocked by|related issues?)(?:\s*:)?(?:\*\*)?\s*:?\s+(.+)$/i
     RELATIONSHIP_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+(?:\*\*)?(?:implements|closes|fixes|resolves|tracks|depends on|blocked by|related issues?)(?:\*\*)?\s*#*\s*$/i
     MARKDOWN_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+/
+    METADATA_HEADING_PATTERN = /^\s{0,3}\#{2}\s+(?:\*\*)?metadata(?:\*\*)?\s*#*\s*$/i
     OWNERSHIP_HEADING_PATTERN = /^\s{0,3}\#{1,6}\s+(?:\*\*)?(?:issue |work |implementation )?ownership(?:\*\*)?\s*$/i
     GITHUB_ISSUE_URL_PATTERN = %r{https?://github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)}i
     QUALIFIED_ISSUE_PATTERN = %r{(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)}
     BARE_ISSUE_PATTERN = %r{(?<![\w./-])#(\d+)}
     FILE_EXTENSION_PATTERN = /\.[a-z0-9]{1,4}\z/i
+    IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN = /^\s*[-*]\s+(?:\*\*)?implementation(?:\s+issue)?\s+prerequisite(?:\*\*)?\s*:?\s*/i
+    IMPLEMENTATION_TRACKED_REFERENCE_PATTERN = %r{
+      \btracked\s+(?:in|by)\s+
+      (?<reference>
+        \[[^\]]*\]\(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+\)
+        | https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+
+        | [\w.-]+/[\w.-]+\#\d+
+        | \#\d+
+      )
+    }ix
     COALESCING_WINDOW = 30.seconds
     ARTIFACT_BATCH_SIZE = 10
 
-    queue_as :maintenance
+queue_as :within_1_hour
 
     good_job_control_concurrency_with(
       enqueue_limit: 1,
@@ -342,7 +353,56 @@ module FeatureIntents
     end
 
     def explicit_references(body)
-      references_from(relationship_text(body)) + ownership_table_references(body)
+      references_from(relationship_text(body)) + ownership_table_references(body) +
+        implementation_prerequisite_references(body)
+    end
+
+    # @spec DESIGN-RECONCILIATION-005
+    def implementation_prerequisite_references(body)
+      metadata_bullet_text(body).flat_map do |text|
+        reference = text[IMPLEMENTATION_TRACKED_REFERENCE_PATTERN, :reference]
+        reference ? references_from(reference) : []
+      end.uniq
+    end
+
+    def metadata_bullet_text(body)
+      bullets = []
+      current = nil
+      in_metadata = false
+      fence = nil
+      body.to_s.each_line do |line|
+        if fence
+          closing = line[/\A[ \t]{0,3}(`{3,}|~{3,})[ \t]*\r?\n?\z/, 1]
+          fence = nil if closing && closing[0] == fence[0] && closing.length >= fence.length
+          next
+        elsif (opening = line[/\A[ \t]{0,3}(`{3,}|~{3,})/, 1])
+          fence = opening
+          current = nil
+          next
+        end
+
+        if line.match?(METADATA_HEADING_PATTERN)
+          in_metadata = true
+          current = nil
+        elsif line.match?(MARKDOWN_HEADING_PATTERN)
+          in_metadata = false
+          current = nil
+        elsif in_metadata && line.match?(IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN)
+          bullets << (current = line.sub(IMPLEMENTATION_PREREQUISITE_BULLET_PATTERN, "").strip)
+        elsif in_metadata && current && continuation_line?(line)
+          current << " " << line.strip
+        else
+          current = nil
+        end
+      end
+      bullets
+    end
+
+    def continuation_line?(line)
+      return false if line.strip.empty?
+      return false if line.match?(/^\s*[-*]\s+/)
+
+      !line.match?(MARKDOWN_HEADING_PATTERN)
     end
 
     def references_from(text, local_bare: true)

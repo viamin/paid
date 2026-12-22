@@ -6,11 +6,14 @@ RSpec.describe PartialCloseouts::SourceClosureDisposition do
   let(:issue) { create(:issue) }
 
   def assessment(criteria:, gaps: [])
+    intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
     {
       "gaps" => gaps,
       "criteria" => criteria,
+      "criterion_inventory" => criteria.map { |entry| { "id" => entry.fetch("criterion"), "criterion" => entry.fetch("criterion") } },
+      "criterion_inventory_source_revision" => intent_revision,
       "source_revision" => Issues::CloseoutEvidence.call(issue).digest,
-      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "intent_revision" => intent_revision,
       "assessed_at" => Time.current.iso8601
     }
   end
@@ -19,6 +22,32 @@ RSpec.describe PartialCloseouts::SourceClosureDisposition do
     result = described_class.call(issue: issue, assessment: assessment(criteria: [ { "criterion" => "live validation", "state" => "satisfied" } ]))
 
     expect(result.fetch("disposition")).to eq("close")
+  end
+
+  it "tracks a legacy assessment without its criterion inventory" do # @spec PARTIAL-CLOSEOUT-066
+    payload = assessment(criteria: [ { "criterion" => "live validation", "state" => "satisfied" } ])
+    payload.delete("criterion_inventory")
+
+    expect(described_class.call(issue:, assessment: payload).fetch("disposition")).to eq("track")
+  end
+
+  it "tracks a current self-consistent verdict that omits a same-intent historical obligation" do # @spec PARTIAL-CLOSEOUT-066
+    historical = assessment(criteria: [ { "criterion" => "publish the containing release", "state" => "unknown" } ])
+    create(:agent_run, :completed, project: issue.project, issue:, goal: "analyze_issue",
+      reconciliation: { "assessment" => historical })
+    payload = assessment(criteria: [ { "criterion" => "native validation", "state" => "satisfied" } ])
+
+    expect(described_class.call(issue:, assessment: payload).fetch("disposition")).to eq("track")
+  end
+
+  it "allows a complete current verdict that retains the same-intent historical obligation" do # @spec PARTIAL-CLOSEOUT-066
+    historical = assessment(criteria: [ { "criterion" => "publish the containing release", "state" => "unknown" } ])
+    create(:agent_run, :completed, project: issue.project, issue:, goal: "analyze_issue",
+      reconciliation: { "assessment" => historical })
+    payload = assessment(criteria: [ { "criterion" => "native validation", "state" => "satisfied" },
+                                   { "criterion" => "publish the containing release", "state" => "satisfied" } ])
+
+    expect(described_class.call(issue:, assessment: payload).fetch("disposition")).to eq("close")
   end
 
   it "tracks unavailable or partial evidence" do # @spec PARTIAL-CLOSEOUT-029

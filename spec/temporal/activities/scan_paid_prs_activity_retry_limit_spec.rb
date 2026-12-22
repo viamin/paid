@@ -12,6 +12,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:project) do
       instance_double(
         ProjectDouble,
+        account: nil,
+        flipper_id: "Project;123",
         owner_reviewer_login: "viamin",
         github_author_login: nil,
         pr_escalation_limits_suspended?: false,
@@ -34,6 +36,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         id: 123,
         github_number: 42,
         github_creator_login: "paid-bot",
+        labels: [],
         has_label?: true,
         local_control_state?: false,
         draft_review_count: 0,
@@ -57,6 +60,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end)
       stub_const("IssueDouble", Class.new do
         def pr_auto_continue_token_limit_effective_limit(_project_limit); end
+        def mark_pr_ready!(head_sha:, expected_phase:); end
       end)
       stub_const("PrDataDouble", Class.new do
         def [](key); end
@@ -86,6 +90,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       allow(activity).to receive(:check_rate_budget!).with(client)
       allow(activity).to receive(:fetch_pr_data)
       allow(IntentConformance::ScheduleReview).to receive(:call)
+      allow(ReviewDependencyImages::AutomaticSelection).to receive(:unavailable_at_head?).with(
+        project: project,
+        pr_number: issue.github_number,
+        head_sha: anything
+      ).and_return(false)
+      allow(issue).to receive(:mark_pr_ready!).with(head_sha: anything, expected_phase: "ready").and_return(true)
       allow(activity).to receive(:escalation_dismissed?).with(issue).and_return(false)
       allow(activity).to receive(:focus_for).and_return("review_feedback")
       allow(activity).to receive(:update_stuck_confirmation!)
@@ -475,14 +485,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     let(:activity) { described_class.new }
-    let(:project) { instance_double(RetryLimitProjectStub) }
-    let(:issue) { instance_double(RetryLimitIssueStub) }
-    let(:progress_state) { instance_double(RetryLimitProgressStateStub, last_meaningful_progress_at: progress_at) }
-    let(:progress_at) { nil }
-    let(:scope) { fake_scope(batches) }
 
     let(:run_class) do
-      Struct.new(:status, :review_posted_at, :created_at, :updated_at, :completed_at, keyword_init: true)
+      Struct.new(:goal, :trigger_type, :external_metadata, :status, :review_posted_at, :created_at, :updated_at, :completed_at, keyword_init: true)
     end
 
     let(:scope_class) do
@@ -500,8 +505,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           self
         end
 
-        def limit(value)
-          @limit_value = value
+        def limit(_value)
           self
         end
 
@@ -518,6 +522,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     def build_run(status:, at:, review_posted_at: nil)
       run_class.new(
+        goal: "review", trigger_type: "automatic", external_metadata: {},
         status: status,
         review_posted_at: review_posted_at,
         created_at: at,
@@ -754,6 +759,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:issue) do
       instance_double(
         ExecuteCacheIssueStub,
+        paused?: false,
         id: 123,
         github_number: 42,
         is_pull_request?: true,
@@ -854,10 +860,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         github_number: 42
       )
     end
-    let(:pr_data) { instance_double(AdvanceReadyPrDataStub, draft: false) }
+    let(:pr_data) do
+      instance_double(AdvanceReadyPrDataStub, draft: false, head: Struct.new(:sha).new("ready123"))
+    end
 
     it "invalidates cached PR progress after advancing the local phase to ready" do
-      allow(issue).to receive(:update!).with(pr_review_phase: "ready")
+      allow(issue).to receive(:with_lock).and_yield
+      allow(issue).to receive(:mark_pr_ready!).with(head_sha: "ready123", expected_phase: "draft").and_return(true)
       allow(activity).to receive(:invalidate_pr_progress_state).with(issue)
       allow(activity).to receive(:logger).and_return(instance_double(Logger, info: true))
 

@@ -50,6 +50,12 @@ from inline parsing. The same folding rule applies while identifying a numbered
 issue as the subject of a directive: a wrapped directive about another issue
 does not become a declaration for the current item.
 
+A list item that says `Blocks #N` (including `Block #N`) declares the reverse
+direction: the current issue gates `#N`; it is not a prerequisite of the
+current issue. Such wording is not a supported prerequisite declaration and
+does not admit a bare reference from that item. Authors must use a bare list
+item, `Depends on`, or `Blocked by` to declare a prerequisite.
+
 ## Shared Consumers
 
 `Issues::ParseDependencies` is the single extraction contract. It persists
@@ -57,6 +63,21 @@ Auto-Pick edges when an issue is synchronized and is also called directly by
 `PullRequests::DependenciesResolved` with the current PR body and ordered
 comment bodies. This prevents a stale association from bypassing an unresolved
 live declaration.
+
+When reconciliation republishes persisted dependency declarations, it retains
+their repository identity. Targets in the source Paid project render as local
+references; tracked targets in another project and unresolved external targets
+render as qualified `owner/repo#N` references. Deployment-required edges retain
+deployment-aware wording for both reference forms. The renderer compares
+complete convention lines against the live body, so an existing qualified
+declaration is not rewritten into a local same-number dependency.
+Authoritative parsing resolves those declarations through the same issue-target
+repository identity. If multiple Paid projects read the same repository, the
+qualified declaration keeps an existing tracked edge bound to its project
+across synchronization.
+Local forms use that same existing binding when they identify the source issue
+repository. Publication appends missing declarations; a matching issue number
+is not provenance that permits deleting an independent live prerequisite.
 
 For Auto-Merge, a qualified reference outside the current repository remains a
 blocking declaration unless its exact normalized owner, repository, and number
@@ -100,6 +121,7 @@ concurrent declarations cannot both use an empty-target result.
 | Decision | Chosen | Alternatives Considered | Rationale |
 | --- | --- | --- | --- |
 | Bare-reference admission | Markdown list grammar only within dependency sections | Parse all section prose; semantic keyword heuristics | List syntax is deterministic, intentional, and avoids making an implementation inventory a merge gate. |
+| Reverse-direction list wording | Reject `Blocks #N` list items as unsupported prerequisites | Reverse the edge; treat the reference as bare | `Blocks` names work gated by the current issue, so reversing it invents a prerequisite and can create a cycle. |
 | Consumer contract | One shared extractor | Separate Auto-Pick and Auto-Merge parsers | Both gates must interpret the same declaration text identically. |
 | Comma subject attribution | Recognize only an immediately preceding numbered subject followed by a comma and a supported directive | Suppress directives after any earlier issue reference | The bounded punctuation shape captures appositive related-work status without hiding an actual declaration merely because the prose mentions another issue. |
 | Cross-project Auto-Merge verification | Resolve only an exact same-account tracked project through its provider identity | Treat a local completed state, arbitrary remote access, or a sibling project as proof | Account-scoped tracking establishes the trusted source; the provider supplies the current lifecycle state and failures fail closed. |
@@ -109,3 +131,9 @@ concurrent declarations cannot both use an empty-target result.
 
 - `app/services/issues/parse_dependencies.rb`
 - `app/services/pull_requests/dependencies_resolved.rb`
+
+Dependency synchronization and merge/cycle checks pass the configured Markdown
+dependency heading through the shared extractor. Standard headings remain
+supported. Configured headings retain the same list, code, attribution and
+negative-directive exclusions; the renderer does not rewrite surrounding bytes
+when inserting missing declarations.

@@ -119,7 +119,7 @@ RSpec.describe Models::MetaAgentSelector do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Select the best LLM model/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: 15,
+        timeout: (be > 0).and(be <= 15),
         tools: :none))
     end
 

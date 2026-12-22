@@ -75,10 +75,13 @@ def process_snapshot(proc_root, deadline):
     return result
 
 
-def supervisor_processes(status, snapshot):
+def supervisor_rows(status):
     if len(status.encode()) > 65536:
         raise AdmissionError("supervisor status exceeds its observation bound")
     lines = status.splitlines()
+    # The Overmind Ruby gem prints `which tmux` before execing the native CLI.
+    if lines and re.fullmatch(r"/(?:[^\s/]+/)*tmux", lines[0]):
+        lines = lines[1:]
     if not lines or lines[0].split() != ["PROCESS", "PID", "STATUS"]:
         raise AdmissionError("unknown supervisor status format")
     rows = {}
@@ -89,6 +92,13 @@ def supervisor_processes(status, snapshot):
         if len(fields) != 3 or not fields[1].isdigit() or int(fields[1]) <= 0 or fields[2] not in ("running", "dead") or fields[0] in rows:
             raise AdmissionError("unknown supervisor process row")
         rows[fields[0]] = fields
+    if not rows:
+        raise AdmissionError("supervisor process rows are missing")
+    return rows
+
+
+def supervisor_processes(status, snapshot):
+    rows = supervisor_rows(status)
     result = {}
     for role in ("poll", "agent"):
         row = rows.get("worker_" + role)

@@ -19,6 +19,7 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       provision_services: {}, cleanup_services: nil)
   end
   let(:execution_environment) { instance_double(Containers::Provision) }
+  let(:local_snapshot_patch) { "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n" }
   let(:git_operations) do
     instance_double(Containers::GitOperations, clone_and_checkout_pinned_commit: "a" * 40, checkout_commit: nil, head_sha: "b" * 40)
   end
@@ -44,10 +45,111 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
     expect(agent_run).to have_received(:provision_execution_environment).with(container_host: "admitted")
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-011
+  it "executes closeout verification without technical prerequisite metadata" do
+    agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
+      external_metadata: { "closeout_verification" => { "criterion" => "Merged revision QA" } })
+    stub_compatible_host
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).to be_success
+    expect(git_operations).to have_received(:clone_and_checkout_pinned_commit)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-019
   it "refuses to move an admitted closeout to a different compatible host" do
     agent_run.update!(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
       external_metadata: agent_run.external_metadata.merge("closeout_capacity" => { "host" => "missing" }))
+    stub_compatible_host([ "other" ])
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).not_to be_success
+    expect(agent_run).not_to have_received(:provision_execution_environment)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  it "uses the admitted prerequisite host even when another host is preferred" do
+    agent_run.update!(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true,
+      external_metadata: agent_run.external_metadata.merge("technical_prerequisite_capacity" => { "host" => "admitted" }))
+    stub_compatible_host([ "other", "admitted" ])
+    stub_provisioning
+    stub_command_execution
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).to be_success
+    expect(agent_run).to have_received(:provision_execution_environment).with(container_host: "admitted")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "applies a digest-verified local snapshot only after the pinned checkout" do
+    patch = local_snapshot_patch
+    agent_run.update!(external_metadata: { TechnicalPrerequisites::RECIPE_KEY => {
+      "source_kind" => "local_snapshot", "patch" => patch, "patch_sha256" => Digest::SHA256.hexdigest(patch),
+      "tested_files" => [ "lib/example.rb" ]
+    } })
+    stub_compatible_host
+    stub_provisioning
+    stub_command_execution
+    allow(git_operations).to receive(:apply_unified_patch).with(patch).and_return(true)
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result).to be_success
+    expect(git_operations).to have_received(:clone_and_checkout_pinned_commit).ordered
+    expect(git_operations).to have_received(:apply_unified_patch).with(patch).ordered
+    expect(result.evidence.fetch("checkout")).to include("patch_sha256" => Digest::SHA256.hexdigest(patch))
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "records an unavailable prerequisite when the prepared image cannot be provisioned" do
+    stub_compatible_host
+    stub_provisioning
+    allow(agent_run).to receive(:provision_execution_environment)
+      .and_raise(ReviewDependencyImages::Selection::UnavailableError, "Prepared image is unavailable on selected host")
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result.status).to eq("unavailable")
+    expect(result.evidence["error"]).to eq("Prepared image is unavailable on selected host")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-072
+  it "records an unavailable prerequisite when prepared dependencies fail verification after patching" do
+    agent_run.update!(external_metadata: {
+      ReviewDependencyImages::Selection::KEY => { "local_image_id" => "sha256:prepared" },
+      TechnicalPrerequisites::RECIPE_KEY => {
+        "source_kind" => "local_snapshot", "patch" => local_snapshot_patch,
+        "patch_sha256" => Digest::SHA256.hexdigest(local_snapshot_patch), "tested_files" => [ "lib/example.rb" ]
+      }
+    })
+    stub_compatible_host
+    stub_provisioning
+    allow(agent_run).to receive(:execute_in_execution_environment)
+    allow(git_operations).to receive(:apply_unified_patch).with(local_snapshot_patch).and_return(true)
+    allow(ReviewDependencyImages::Verify).to receive(:call)
+      .and_raise(ReviewDependencyImages::Selection::UnavailableError, "Prepared checkout dependencies unavailable")
+
+    result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+    expect(result.status).to eq("unavailable")
+    expect(result.evidence["error"]).to eq("Prepared checkout dependencies unavailable")
+    expect(git_operations).to have_received(:apply_unified_patch).with(local_snapshot_patch).ordered
+    expect(ReviewDependencyImages::Verify).to have_received(:call)
+      .with(run: agent_run, container_service: execution_environment).ordered
+    expect(agent_run).not_to have_received(:execute_in_execution_environment)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  it "does not provision a prerequisite on a replacement host when the admitted host disappears" do
+    agent_run.update!(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true,
+      external_metadata: agent_run.external_metadata.merge("technical_prerequisite_capacity" => { "host" => "missing" }))
     stub_compatible_host([ "other" ])
     stub_provisioning
     stub_command_execution

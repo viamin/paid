@@ -190,7 +190,7 @@ RSpec.describe RunCollectorsJob do
       expect(described_class.new(project.id, commit_sha).notification_project_id).to eq(project.id)
     end
 
-    # @spec EXCEPTION-NOTIFY-005
+    # @spec EXCEPTION-NOTIFY-006
     it "declares the explicit control-plane route for collector failures" do
       expect(described_class.new(project.id, commit_sha).exception_notification_context)
         .to eq(platform_defect_route: "knowledge_collection")
@@ -230,7 +230,7 @@ RSpec.describe RunCollectorsJob do
         )
       end
 
-      # @spec EXCEPTION-NOTIFY-005
+      # @spec EXCEPTION-NOTIFY-006
       it "retains the external project while routing the terminal incident to the configured platform repository" do
         platform_project = create(:project, account: project.account)
         project.account.update!(platform_defect_project: platform_project)

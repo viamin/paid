@@ -50,7 +50,7 @@ RSpec.describe Account do
       expect(account).to be_valid
     end
 
-    # @spec EXCEPTION-NOTIFY-005
+    # @spec EXCEPTION-NOTIFY-006
     it "rejects a platform defect project owned by another account" do
       account = create(:account)
       unauthorized_project = create(:project)

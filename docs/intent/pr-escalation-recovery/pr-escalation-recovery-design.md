@@ -88,7 +88,22 @@ Three owner-initiated ways in, one outcome:
 1. **Remove `paid-escalated` on GitHub.** The scan's escalated branch detects
    the missing label and clears the escalation.
 2. **Convert the PR to draft on GitHub.** The scan restarts the PR into the
-   `restarted` phase.
+   `restarted` phase only after provider timeline evidence shows that a trusted
+   owner converted it to draft after the current scan cycle began and while the
+   cycle's recorded HEAD remains current. An escalated PR uses its escalation
+   start as that cycle boundary. A ready cycle records its first observed ready
+   timestamp and HEAD in `pr_ready_cycle_started_at` and
+   `pr_ready_cycle_head_sha`; unrelated scans do not move that boundary. A new HEAD
+   can begin a new ready cycle only while the provider still reports ready.
+   Existing ready rows without that observation fail closed when already draft.
+   Ready-phase conversions work in every label integration mode. Ignored-mode
+   escalations retain the local `PullRequests::Unblock` dismissal contract from
+   the label-integration-mode design. Fetch
+   provider evidence before the row lock, compare the captured cycle under the
+   lock, then remove any obsolete provider label after committing.
+   A pre-existing draft state,
+   label churn, an unavailable history, an untrusted conversion, or an event
+   from a prior cycle is not an authorization.
 3. **Unblock from the dashboard.** Applies the same clearing immediately,
    without waiting for a scan cycle, and removes `paid-escalated` on GitHub so
    the PR does not re-sync as escalated.
@@ -102,7 +117,25 @@ stopped by a review-goal retry limit does not need a `create_pr`). Clearing the
 hold returns the PR to the scan, which picks the work on the next cycle.
 
 A fourth path clears the hold without an owner: an `operational_failures`
-escalation whose failure signals have recovered dismisses itself.
+escalation whose failure signals have recovered dismisses itself and resumes
+the existing follow-up path.
+
+A `failure_streak` escalation also clears itself when a fresh scanner pass has
+resolved the live pull-request head and exact-current-head review provenance
+shows that the failure streak is no longer present. A completed `create_pr`, a
+new head alone, review prose, cached checks, agent claims, or a failed GitHub
+read cannot establish recovery. This path only removes the obsolete escalation
+hold. It does not reset counters or reset
+markers, grant a token allowance, queue replacement work, approve, or merge.
+The dismissal decision durably records that it was system-initiated and binds
+the recovery to the exact head SHA and the establishing review run's ID and
+completion time. Optional evidence fields retain the existing progress-result
+constructor contract. The scanner must successfully evaluate live feedback;
+unresolved findings or unavailable reviews/threads retain the hold. Owner
+dismissal retains its existing follow-up path.
+The transition remains idempotent: a delayed escalation decision revalidates
+the governing streak before applying, so a recovery observed after collection
+cannot be overwritten by an in-flight stale decision.
 
 For an `awaiting_approval` escalation the recovery path is the gate itself:
 the owner approving the PR routes it to auto-merge on the next scan, which
@@ -169,13 +202,15 @@ allowance. They have no baseline or allowance snapshot, so the scanner and
 quality gate conservatively evaluate their already-recorded usage against the
 current project cap. This neither resets spend nor silently authorizes more.
 
-**Operational auto-dismissal releases the hold without zeroing the counters.**
-Its justification — the owner has looked — is exactly what did not happen. An
-infrastructure blip recovering is not a reason to hand the PR a fresh budget of
-draft rounds.
+**System auto-dismissal releases the hold without zeroing the counters.** Its
+justification — the owner has looked — is exactly what did not happen. An
+infrastructure blip or recovered failure streak is not a reason to hand the PR
+a fresh budget of draft rounds.
 
 The clearing operation governs escalation only. Converting a `ready` PR to draft
-is a restart, not a recovery, and keeps its own narrower reset.
+is a restart, not a recovery, and keeps its own narrower reset. Escalated
+restarts lock the issue while applying the proven transition, so concurrent
+scans can grant that authority once only.
 
 ## Concurrency and boundaries
 

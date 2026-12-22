@@ -15,8 +15,11 @@ module GithubTokens
 
       paused_projects.find_each do |project|
         next unless GithubTokens::AutoPauseProjects.auto_pause_reason?(project.scheduler_pause_reason)
+
+        paused_since = project.scheduler_paused_at
         next unless resume_project(project)
 
+        AgentRuns::RearmManualIssueRecovery.call(projects: Project.where(id: project.id), paused_since:)
         resumed_ids << project.id
       end
 
