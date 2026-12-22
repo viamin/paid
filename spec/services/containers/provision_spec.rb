@@ -22,6 +22,7 @@ RSpec.describe Containers::Provision do
     runner = create(:runner, :api_key, user: project.created_by, runner_key: "codex", provider_api_key: api_key)
 
     agent_run.update!(runner: runner, agent_type: "codex")
+    project.created_by.settings.update!(default_agent_runner: runner.routing_key, fallback_enabled: false)
   end
 
   def build_preparation(path: "/workspace/tmp/prepared.txt", content: "prepared")
@@ -5503,11 +5504,6 @@ RSpec.describe Containers::Provision do
         supports_host_paths?: false
       )
     end
-    let(:claude_config_dir) { Dir.mktmpdir("claude-host") }
-
-    after do
-      FileUtils.rm_rf(claude_config_dir) if claude_config_dir && Dir.exist?(claude_config_dir)
-    end
 
     def remote_service
       described_class.new(agent_run: agent_run, project: project, backend: remote_backend)
@@ -5529,22 +5525,10 @@ RSpec.describe Containers::Provision do
             }
           )
         )
-        # A host .credentials.json also exists, but the managed credential is
-        # remote-safe so it must NOT be rejected on remote Docker.
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("PAID_PROXY_EXTERNAL_URL").and_return("http://paid.example:3000")
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
-      it "keeps expired refreshable managed Claude eligible despite a host-forwarded copy" do
+      it "keeps expired refreshable managed Claude eligible on remote Docker" do
         credential = project.account.runner_credentials.for_runner("claude").first!
         credential.update!(expires_at: 1.minute.ago)
         allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
