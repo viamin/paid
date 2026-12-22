@@ -49,7 +49,7 @@ gem "csv"
 gem "octokit"
 
 # Read bounded hosted CI artifacts without extracting repository files.
-gem "rubyzip", "~> 3.7", ">= 3.7.1", require: false
+gem "rubyzip", "~> 3.9", require: false
 
 gem "faraday-retry"
 gem "faraday-http-cache"
