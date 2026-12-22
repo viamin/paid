@@ -133,10 +133,11 @@
   is unusable, so a transient network failure cannot fail the job before its
   tests run.
   *Tests:* `spec/config/system_workflow_file_spec.rb`,
-  `spec/config/ci_database_workflow_file_spec.rb`.
+  `spec/config/ci_database_workflow_file_spec.rb`,
+  `spec/config/mutation_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`, `.github/workflows/ci.yml`,
   `.github/workflows/test_prof.yml`, `.github/workflows/pr-screenshots.yml`,
-  `.github/workflows/ephemeral_tests.yml`.
+  `.github/workflows/ephemeral_tests.yml`, `.github/workflows/mutation.yml`.
 
 - [x] **TOOLCHAIN-PIN-029** — When the system-test job installs the browser
   runtime libraries required by Chrome, it SHALL install GLib and GTK from the

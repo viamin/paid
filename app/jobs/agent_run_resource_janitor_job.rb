@@ -16,20 +16,25 @@ class AgentRunResourceJanitorJob < ApplicationJob
 
   VOLUME_PREFIX = "paid-workspace-"
 
-  def perform(agent_run_id)
+  def perform(agent_run_id, execution_resource_id: nil)
     agent_run = AgentRun.find_by(id: agent_run_id)
     return unless agent_run
     agent_run.with_lock do
       return unless agent_run.finished?
       return if agent_run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
-      return if agent_run.container_retained?
+      reserve_existing_workspace(agent_run) unless agent_run.container_retained?
+      return if agent_run.container_retained? && !agent_run.workspace_only_retention?
 
-      resource_snapshot = captured_resource_snapshot(agent_run)
-      tracked_resource = ExecutionResource.environments.find_by(agent_run: agent_run)
+      tracked_resource = ExecutionResource.environments.lock(execution_resource_id.present?).find_by(agent_run: agent_run)
+      if execution_resource_id
+        return unless targeted_resource_ready?(tracked_resource, execution_resource_id, agent_run)
+      end
+      fallback_resource = tracked_resource if execution_resource_id
+      resource_snapshot = captured_resource_snapshot(agent_run, fallback_resource: fallback_resource)
       resource_was_active = tracked_resource&.active?
       ExecutionResource.schedule_cleanup_for!(agent_run: agent_run)
-      container_cleaned = cleanup_container(agent_run)
-      volume_cleaned = cleanup_volume(agent_run)
+      container_cleaned = cleanup_container(agent_run, fallback_resource: fallback_resource)
+      volume_cleaned = agent_run.container_retained? ? false : cleanup_volume(agent_run)
       cleanup_succeeded = resource_was_active || container_cleaned || volume_cleaned
       # @spec EXEC-USAGE-009
       # Backfill usage even when a previous pass removed resources before its
@@ -55,9 +60,34 @@ class AgentRunResourceJanitorJob < ApplicationJob
 
   private
 
-  def captured_resource_snapshot(agent_run)
+  def targeted_resource_ready?(resource, expected_id, agent_run)
+    resource&.id == expected_id && resource.runner_type == "local_docker" && resource.cleanup_pending? &&
+      (resource.next_cleanup_at.nil? || resource.next_cleanup_at <= Time.current) &&
+      resource.host == agent_run.workspace_volume_host &&
+      (agent_run.container_id.blank? || agent_run.container_id == resource.identifier)
+  end
+
+  def reserve_existing_workspace(agent_run)
+    return unless agent_run.status.in?(Containers::RetainFailedWorkspace::FAILURE_STATUSES)
+    return unless agent_run.started_at.present? && agent_run.create_pr_goal?
+    return if ExecutionRunners::WorkspaceStrategy.from_agent_run(agent_run).bind_mount?
+
+    entries = ContainerPoolEntry.claimed.where(agent_run:, project_id: agent_run.project_id)
+    entry = if agent_run.container_id.present?
+      entries.find_by(container_id: agent_run.container_id)
+    else
+      entries.order(claimed_at: :desc, id: :desc).first
+    end
+    volume_name = entry&.workspace_volume || ExecutionRunners::LocalDockerRunner.workspace_volume_name_for(agent_run.id)
+    backend = Containers.backend_for(entry&.container_host || agent_run.workspace_volume_host)
+    Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run:, volume_name:, backend:)
+  rescue Docker::Error::NotFoundError
+    nil
+  end
+
+  def captured_resource_snapshot(agent_run, fallback_resource: nil)
     {
-      container_id: agent_run.container_id,
+      container_id: agent_run.container_id.presence || fallback_resource&.identifier,
       container_host: agent_run.workspace_volume_host
     }
   end
@@ -69,11 +99,12 @@ class AgentRunResourceJanitorJob < ApplicationJob
     )
   end
 
-  def cleanup_container(agent_run)
-    container_id = agent_run.container_id
+  def cleanup_container(agent_run, fallback_resource: nil)
+    container_id = agent_run.container_id.presence || fallback_resource&.identifier
     return false if container_id.blank?
 
-    backend = Containers.backend_for(agent_run.container_host)
+    host = agent_run.container_host.presence || fallback_resource&.host
+    backend = Containers.backend_for(host)
     begin
       container = backend.get_container(container_id)
       begin
@@ -92,8 +123,8 @@ class AgentRunResourceJanitorJob < ApplicationJob
     Rails.logger.warn(
       message: "container_manager.janitor_container_failed",
       agent_run_id: agent_run.id,
-      container_id: agent_run.container_id,
-      container_host: agent_run.container_host,
+      container_id: container_id,
+      container_host: host,
       error_class: e.class.name,
       error: e.message
     )

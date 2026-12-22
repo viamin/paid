@@ -32,6 +32,15 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
         "creates_application_role" => true,
         "retries_database_setup" => true
       },
+      "shard-recovery" => {
+        "runner_temp" => true,
+        "db_username" => "paid_runtime",
+        "db_password" => "paid_runtime",
+        "database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
+        "cable_database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
+        "creates_application_role" => true,
+        "retries_database_setup" => true
+      },
       "performance" => {
         "db_username" => "paid_runtime",
         "db_password" => "paid_runtime",

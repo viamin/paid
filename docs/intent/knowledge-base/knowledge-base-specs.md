@@ -27,10 +27,25 @@
   `spec/services/knowledge/artifact_store_spec.rb`,
   `spec/jobs/run_collectors_job_spec.rb`.
 
+- [x] **KNOWLEDGE-018** — When Rails reloads the knowledge collector
+  configuration while collection jobs may run, it SHALL publish the complete
+  collector registry atomically so a targeted registered collector is never
+  rejected because registration is only partially complete.
+  *Code:* `app/services/knowledge/collector_runner.rb`,
+  `config/initializers/knowledge_collectors.rb`.
+  *Test:* `spec/services/knowledge/collector_runner_spec.rb`.
+
 - [x] **KNOWLEDGE-016** — When the containerized knowledge collector fetches a
   pinned repository commit on the host, it SHALL allow the shallow fetch up to
   five minutes before failing as a `CloneError`, and SHALL remove the temporary
   host checkout on failure.
+  *Code:* `app/services/knowledge/containerized_runner.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+
+- [x] **KNOWLEDGE-018** — When a host-side Git command for a containerized
+  knowledge collection exits unsuccessfully, the collector SHALL raise a
+  `CloneError` that identifies the complete Git invocation, exit status, and
+  available command output, or explicitly states that no output was produced.
   *Code:* `app/services/knowledge/containerized_runner.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 

@@ -43,6 +43,21 @@ RSpec.describe Knowledge::CollectorRunner do
     described_class.reset_registry!
   end
 
+  describe ".replace_registry!" do
+    # @spec KNOWLEDGE-018
+    it "publishes a complete collector registry in one replacement" do
+      described_class.replace_registry!(
+        "language_stat" => Knowledge::Collectors::LanguageStatsCollector,
+        "test_collector" => test_collector_class
+      )
+
+      expect(described_class.registry).to eq(
+        "language_stat" => Knowledge::Collectors::LanguageStatsCollector,
+        "test_collector" => test_collector_class
+      )
+    end
+  end
+
   describe ".call" do
     it "creates a project version and runs collectors" do
       result = described_class.call(project: project, commit_sha: commit_sha)

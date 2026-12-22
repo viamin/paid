@@ -25,18 +25,23 @@ RSpec.describe Llm::Request do
     allow(standalone_executor).to receive(:close)
   end
 
-  # @spec LLM-ROUTING-014
+  # @spec LLM-ROUTING-014 LLM-ROUTING-016
   it "keeps structural executor diagnostics in the request attempt trace" do
     allow(provider).to receive(:subscription_unset_vars).and_return([])
     allow(standalone_executor).to receive(:diagnostics).and_return(
       process_exit_code: -9, termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      memory_observed_peak_file_bytes: 80_000, memory_observed_peak_shmem_bytes: 7_000,
+      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
       diagnostic_status: "available")
     allow(response).to receive(:success?).and_return(false)
 
     result = described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
 
     expect(described_class.attempt_trace_for(result).fetch(:attempts).sole).to include(
-      process_exit_code: -9, termination_signal: 9, oom_killed: true, diagnostic_status: "available")
+      process_exit_code: -9, termination_signal: 9, oom_killed: true, memory_baseline_bytes: 12_345,
+      memory_observed_peak_anon_bytes: 900_000, command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+      diagnostic_status: "available")
   end
 
   # @spec LLM-ROUTING-001 LLM-ROUTING-003 LLM-ROUTING-005
@@ -206,11 +211,11 @@ RSpec.describe Llm::Request do
 
     expect do
       described_class.call(agent_run: run, prompt: "Assess", timeout: 60, per_runner_timeout: 60,
-        fallback_runner_identifiers: [ fallback.routing_key ], clock:)
+        fallback_runner_identifiers: [ fallback.routing_key ], clock:, cleanup_deadline: 168.0)
     end.to raise_error(AgentHarness::TimeoutError)
 
     expect(Containers::StandaloneTextExecutor).to have_received(:new).with(
-      hash_including(runner: runner, deadline: 160.0)
+      hash_including(runner: runner, deadline: 160.0, cleanup_deadline: 168.0)
     )
     expect(Containers::StandaloneTextExecutor).not_to have_received(:new).with(hash_including(runner: fallback))
   end

@@ -259,11 +259,13 @@
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
 
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
-  SHALL use one finite 45-second monotonic deadline, including provider metadata,
+  SHALL use one finite 90-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
   publication. Provider work SHALL reduce the remaining semantic allocation;
-  publication SHALL retain a bounded reserve within the same deadline. Exhaustion
-  SHALL never start a fallback or publish approval, and ordinary adapter rescues
+  cleanup and publication SHALL retain separate bounded reserves within the same
+  deadline. Container teardown SHALL be able to use its reserve after the
+  semantic deadline expires. Exhaustion SHALL never start a fallback or publish
+  approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
   credentials or raw provider output. Unavailable timeout evidence SHALL retain
@@ -410,13 +412,14 @@
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
   admission and execution, with authorization checked again before evidence
   publication. Reassessment SHALL use the existing harness scope assessor,
-  fence both provider revisions, and have a 45-second ceiling. A completed
+  fence both provider revisions, and have a 90-second ceiling. A completed
   assessment allowance SHALL be consumed only by a valid approved or rejected
   decision. Before each external execution, recovery SHALL durably reserve one
   attempt from a finite default budget of three attempts within fifteen minutes
-  of admission; timeout and classified transient provider or transport failures
-  consume an attempt and actual cost, then use bounded backoff with jitter for a
-  successor delivery. Harness and provider retry classification SHALL use error type, HTTP
+  of admission. Each attempt SHALL use the lesser of the remaining execution
+  window and the job ceiling. Timeout and classified transient provider or
+  transport failures consume an attempt and actual cost, then use bounded
+  backoff with jitter for a successor delivery. Harness and provider retry classification SHALL use error type, HTTP
   status or a typed transport cause; missing resources, other non-transient API
   failures and unclassified errors SHALL be terminal. Generic explanation text
   SHALL NOT grant retry authority.
@@ -485,3 +488,27 @@
   trigger SHALL remain and no successful-request cooldown SHALL be recorded.
   *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **AUTO-MERGE-019** — When the workflow records an automatic ready-phase
+  coding follow-up, Paid SHALL require admission or a retry of the same
+  admission before consuming the follow-up allowance or removing actionable
+  labels. Refusals and cross-goal duplicates SHALL preserve both.
+  *Code:* `app/services/automation/workflow_decision_executor.rb`.
+  *Test:* `spec/services/automation/workflow_decision_executor_spec.rb`.
+
+- [x] **AUTO-MERGE-020** — When an automatic Actions rerun is requested, Paid
+  SHALL suppress stale failure triggers for the exact head and requested
+  workflow attempts while those attempts are pending or within the bounded
+  observation window. It SHALL allow new terminal failures and unrelated
+  failures to trigger repair and SHALL NOT rerun the same tracked identity
+  repeatedly on the unchanged head.
+  *Code:* `app/services/ci/retry_receipt.rb`.
+  *Test:* `spec/services/ci/retry_receipt_spec.rb`.
+
+- [x] **AUTO-MERGE-021** — When two consecutive automatic coding follow-ups for
+  the same PR revision and focus terminate with the same classified
+  validation or infrastructure failure, Paid SHALL park that focused work
+  until its revision changes, a manual attempt succeeds, or an explicit
+  operational reset supersedes the failures.
+  *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
+  *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.

@@ -28,7 +28,11 @@ module Containers
       cpu_quota: 100_000,
       pids_limit: 100
     }.freeze
-    DIAGNOSTIC_FIELDS = %i[process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
+    DIAGNOSTIC_FIELDS = %i[
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes
+      memory_baseline_bytes memory_observed_peak_anon_bytes memory_observed_peak_file_bytes
+      memory_observed_peak_shmem_bytes command_bytes preparation_bytes stdin_bytes diagnostic_status
+    ].freeze
     READ_DIAGNOSTIC = "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read(4097))".freeze
     OUTPUT_LIMIT_EXIT_CODE = 86
     MATERIALIZE_COMMAND = <<~'PYTHON'.freeze
@@ -85,8 +89,28 @@ module Containers
           except (OSError, ValueError, KeyError):
               return None
 
+      def memory_components():
+          try:
+              values = dict(line.split() for line in pathlib.Path("/sys/fs/cgroup/memory.stat").read_text().splitlines())
+              return {name: int(values[name]) if name in values else None for name in ("anon", "file", "shmem")}
+          except (OSError, ValueError):
+              return {"anon": None, "file": None, "shmem": None}
+
+      def observe_component_peaks(peaks):
+          for name, value in memory_components().items():
+              if value is not None:
+                  peaks[name] = max(peaks.get(name) or 0, value)
+
       oom_before = oom_kills()
+      memory_baseline = memory_value("memory.current")
+      component_peaks = memory_components()
       process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+      sampling_complete = threading.Event()
+      def sample_memory():
+          while not sampling_complete.wait(0.05):
+              observe_component_peaks(component_peaks)
+      sampler = threading.Thread(target=sample_memory, daemon=True)
+      sampler.start()
       def feed_stdin():
           try:
               process.stdin.write(stdin_data)
@@ -118,6 +142,9 @@ module Containers
           if exceeded:
               break
       process.wait()
+      sampling_complete.set()
+      sampler.join(0.1)
+      observe_component_peaks(component_peaks)
       if process.returncode != 0 and header.get("diagnostic_path"):
           oom_after = oom_kills()
           receipt = {
@@ -126,6 +153,13 @@ module Containers
               "termination_signal": -process.returncode if process.returncode < 0 else None,
               "memory_peak_bytes": memory_value("memory.peak"),
               "memory_limit_bytes": memory_value("memory.max"),
+              "memory_baseline_bytes": memory_baseline,
+              "memory_observed_peak_anon_bytes": component_peaks["anon"],
+              "memory_observed_peak_file_bytes": component_peaks["file"],
+              "memory_observed_peak_shmem_bytes": component_peaks["shmem"],
+              "command_bytes": header.get("command_bytes"),
+              "preparation_bytes": header.get("preparation_bytes"),
+              "stdin_bytes": header.get("stdin_bytes"),
           }
           if oom_before is not None and oom_after is not None and oom_after >= oom_before:
               receipt["oom_killed"] = oom_after > oom_before
@@ -140,15 +174,16 @@ module Containers
 
     attr_reader :diagnostics
 
-    def initialize(account:, runner:, timeout:, deadline: nil, clock: Process.method(:clock_gettime))
+    def initialize(account:, runner:, timeout:, deadline: nil, cleanup_deadline: nil, clock: Process.method(:clock_gettime))
       @account = account
       @runner = runner
       @timeout = timeout.to_i
       @deadline = deadline
+      @cleanup_deadline = cleanup_deadline || deadline
       @clock = clock
     end
 
-    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013
+    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013 LLM-ROUTING-016
       @diagnostics = nil
       @diagnostic_path = "/tmp/paid-text-diagnostic-#{SecureRandom.hex(12)}.json"
       validate_input_size!(command, env, preparation, stdin_data)
@@ -224,9 +259,12 @@ module Containers
     # Docker exec requires an upgraded connection to attach stdin reliably.
     def input_payload(command, preparation, stdin_data)
       input = stdin_data.to_s
-      header = { "command" => Array(command).map(&:to_s),
-                 "preparation" => preparation_file_writes(preparation),
-                 "stdin_bytes" => input.bytesize, "diagnostic_path" => @diagnostic_path }.to_json
+      command = Array(command).map(&:to_s)
+      preparation = preparation_file_writes(preparation)
+      header = { "command" => command, "preparation" => preparation, "stdin_bytes" => input.bytesize,
+                 "command_bytes" => command.sum(&:bytesize),
+                 "preparation_bytes" => preparation.sum { |write| write.fetch("content").to_s.bytesize },
+                 "diagnostic_path" => @diagnostic_path }.to_json
       payload = header.dup.force_encoding(Encoding::BINARY)
       payload << "\n" << input.b
       StringIO.new(payload)
@@ -496,7 +534,7 @@ module Containers
       @diagnostics = { diagnostic_status: "available", process_exit_code: code }
       @diagnostics[:termination_signal] = -code if code.negative? && receipt["termination_signal"] == -code
       @diagnostics[:oom_killed] = receipt["oom_killed"] if [ true, false ].include?(receipt["oom_killed"])
-      %i[memory_peak_bytes memory_limit_bytes].each do |field|
+      (DIAGNOSTIC_FIELDS - %i[process_exit_code termination_signal oom_killed diagnostic_status]).each do |field|
         value = receipt[field.to_s]
         @diagnostics[field] = value if value.is_a?(Integer) && (0..1_000_000_000_000).cover?(value)
       end
@@ -516,14 +554,14 @@ module Containers
     def cleanup!
       return unless @container
 
-      Containers.backend.stop_container(@container, timeout: 0, **backend_deadline)
+      Containers.backend.stop_container(@container, timeout: 0, **backend_deadline(@cleanup_deadline))
     rescue Docker::Error::DockerError
       nil
     rescue DeadlineExceeded
       defer_cleanup!
     ensure
       begin
-        Containers.backend.delete_container(@container, force: true, **backend_deadline) if @container
+        Containers.backend.delete_container(@container, force: true, **backend_deadline(@cleanup_deadline)) if @container
       rescue Docker::Error::DockerError
         nil
       rescue DeadlineExceeded
@@ -548,18 +586,18 @@ module Containers
       @deadline && @deadline <= monotonic_now
     end
 
-    def backend_deadline
-      return {} unless @deadline
+    def backend_deadline(deadline = @deadline)
+      return {} unless deadline
 
-      { deadline: remaining_deadline }
+      { deadline: remaining_deadline(deadline) }
     end
 
     def command_backend_deadline(timeout)
       @deadline ? { deadline: timeout } : {}
     end
 
-    def remaining_deadline
-      remaining = @deadline - monotonic_now
+    def remaining_deadline(deadline = @deadline)
+      remaining = deadline - monotonic_now
       raise DeadlineExceeded unless remaining.positive?
 
       remaining

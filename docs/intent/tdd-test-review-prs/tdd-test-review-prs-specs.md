@@ -96,7 +96,9 @@
   a valid proposed contract solely because production implementation is absent,
   and unavailable local test capability SHALL be reported as a limitation
   rather than a clean verdict. Trusted current rejection feedback SHALL be
-  classified through agent_harness in non-strict mode before a follow-up is queued: feedback only
+  classified through agent_harness in non-strict mode before a follow-up is
+  queued, using a 300-second Numeric request timeout within a 3,300-second
+  PR-scan activity that covers all ten serial PRs in a page: feedback only
   about missing implementation SHALL remain unverified and queue a bounded,
   purpose-bound test-contract review; only its clean verdict may approve the
   tests,
@@ -126,6 +128,9 @@
   Verdict currency SHALL retain known stale verdicts when recent history is
   missing and SHALL honor newer approvals observed in recent history.
   Queued approval work SHALL retain the approval/test-revision identity.
+  When the PR's recent event page omits the approval, the scanner SHALL
+  accept a matching label event from a bounded repository event window
+  shared across the scan, subject to newer evidence in the PR event feed.
   Failed, interrupted and unverified no-change attempts SHALL remain retryable.
   New approvals, changed tests and independent actionable feedback SHALL retain
   normal scheduling. Missing or unavailable approval history SHALL remain
@@ -145,6 +150,8 @@
   `tdd_review_capability` technical blocker and SHALL audit the review/run
   evidence. It SHALL NOT resolve that blocker for a generic clean review,
   stale head, approval label, local-capability absence, or unrelated green CI.
+  An existing or consumed test approval SHALL NOT bypass this reconciliation.
+  A dismissed review SHALL NOT release the blocker.
   A retained `tdd_review_capability` blocker SHALL not route by itself to a
   `create_pr`/`no_changes` repair; eligible recovery remains a bounded
   `test_contract` review and otherwise the owned technical wait remains visible.

@@ -290,3 +290,24 @@
   `spec/temporal/activities/resolve_review_threads_activity_spec.rb`,
   `spec/services/review_threads/followup_assessment_spec.rb`,
   `spec/mcp/tools/get_agent_run_spec.rb`.
+
+- [x] **FOCUSED-RUN-018** — When an existing-PR coding run records
+  `no_changes`, run detail, list, and authorized API projections SHALL present
+  no Git changes separately from a recorded or missing agent answer and the
+  existing review-thread verification state. A recorded answer SHALL derive
+  from output preserved by any main-agent attempt, including a timed-out
+  attempt; runs with no main-agent attempt SHALL remain unknown. The persisted
+  status label SHALL remain visible beside the no-change fact. Confirmed
+  follow-up resolution
+  receipts MAY report their observed counts; authorization alone SHALL NOT
+  imply a resolution. Missing assessment SHALL remain visible as not run, and
+  unavailable, skipped, inconclusive, and unknown assessment state SHALL remain
+  distinguishable. The projection SHALL reuse persisted runner-attempt and
+  review-thread evidence only, without parsing agent prose or changing status,
+  retry, admission, budget, hold, closure, or approval authority.
+  *Code:* `ReviewThreads::FollowupAssessment`, `ApplicationHelper`,
+  `Tools::GetAgentRun`, `Tools::ListAgentRuns`.
+  *Tests:* `spec/services/review_threads/followup_assessment_spec.rb`,
+  `spec/helpers/application_helper_agent_run_status_spec.rb`,
+  `spec/views/agent_runs/review_reconciliation_display_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`, `spec/mcp/tools/list_agent_runs_spec.rb`.
