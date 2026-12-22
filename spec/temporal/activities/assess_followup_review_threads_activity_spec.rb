@@ -284,6 +284,48 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       "thread_versions" => ReviewThreads::FollowupAssessment.versions_for([ thread ], project: project))
   end
 
+  it "posts one status note across repeated inconclusive recovery assessment" do # @spec FOCUSED-RUN-014
+    recovery = ReviewThreads::FollowupAssessment
+    scope = recovery.recovery_scope("current-head", recovery.versions_for([ thread ], project:))
+    agent_run.update!(external_metadata: {
+      recovery::RECOVERY_KEY => { "head_sha" => "current-head", "scope" => scope }
+    })
+    allow(response).to receive(:output).and_return(
+      { authorized: true, head_sha: "current-head", resolutions: [] }.to_json
+    )
+    agent_run.settings_user.settings.update!(agent_update_comment_mode: "summary")
+    comments = []
+    allow(github_client).to receive(:issue_comments).and_return(comments)
+    allow(github_client).to receive(:add_comment) { |_, _, body| comments << Struct.new(:body).new(body) }
+
+    2.times do
+      result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+      expect(result[:authorized]).to be(false)
+    end
+
+    expect(github_client).to have_received(:add_comment)
+      .with(project.full_name, 42, include("threads remain open")).once
+  end
+
+  it "verifies recovery with a bounded excerpt pinned to the assessed head" do # @spec FOCUSED-RUN-014
+    trusted_comment.merge!(path: "app/services/input.rb", line: 1)
+    recovery = ReviewThreads::FollowupAssessment
+    scope = recovery.recovery_scope("current-head", recovery.versions_for([ thread ], project:))
+    agent_run.update!(external_metadata: {
+      recovery::RECOVERY_KEY => { "head_sha" => "current-head", "scope" => scope }
+    })
+    allow(github_client).to receive(:file_content)
+      .with(project.full_name, path: "app/services/input.rb", ref: "current-head")
+      .and_return("unchanged_guard\n" + "x" * 5_000)
+
+    result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+    expect(result[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(
+      prompt: include("unchanged_guard", "TRUNCATED TO EVIDENCE BUDGET"), agent_run: agent_run, timeout: anything
+    )
+  end
+
   # @spec FOCUSED-RUN-011
   it "authorizes only captured threads with current-head rationale" do
     result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])

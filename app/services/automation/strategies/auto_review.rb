@@ -355,6 +355,10 @@ module Automation
         technical = signals.trigger("technical_merge_blocker")
         return technical[:evidence] if technical
 
+        if signals.focus == "review_feedback"
+          return signals.triggers.find { |trigger| trigger.dig(:evidence, :review_feedback_recovery) }&.dig(:evidence)
+        end
+
         return nil unless signals.focus == "performance_regression"
 
         trigger = signals.trigger("page_load_regression")

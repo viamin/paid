@@ -3430,7 +3430,22 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec FOCUSED-RUN-014
-      it "does not dispatch repeated coding or spend draft rounds on unchanged feedback" do
+      it "offers one focused recovery for inconclusive feedback" do
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42, focus: "review_feedback"))
+        decisions = result[:automation_results].flat_map { |scan| scan[:decisions] }
+        expect(decisions).to include(hash_including(type: "queue_create_pr_run", focus_evidence: hash_including(
+          review_feedback_recovery: hash_including(source_run_id: no_change_run.id, head_sha: "abc123")
+        )))
+        expect(review_pr.reload.draft_review_count).to eq(0)
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not dispatch repeated coding once recovery has been admitted" do
+        create(:agent_run, project:, issue: review_pr, source_pull_request_number: 42,
+          goal: "create_pr", focus: "review_feedback", status: "failed", completed_at: 5.minutes.ago,
+          external_metadata: { ReviewThreads::FollowupAssessment::RECOVERY_KEY =>
+            ReviewThreads::FollowupAssessment.recovery_evidence(no_change_run) })
         2.times do
           result = activity.execute(project_id: project.id)
           expect(automation_scan_results(result)).to be_empty
