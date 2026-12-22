@@ -133,6 +133,26 @@ RSpec.describe Inbox::StagedCloseoutProgress do
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "reports failed-check attempts separately from successful renewal generations" do
+    StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
+      execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
+      environment_class: Rails.env.to_s, freshness_seconds: 60,
+      retry_policy: { "max_attempts" => 2, "max_renewals" => 3, "renewal_backoff_seconds" => 60 }
+    })
+
+    3.times do
+      run = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(run.id)
+      travel 61.seconds
+    end
+
+    expect(verification.evidence.sole).to include(attempt: 0, maximum_attempts: 2)
+    expect(verification.evidence.sole).not_to have_key(:retry_reason)
+  ensure
+    travel_back
+  end
+
   it "reports an exhausted multi-run renewal allowance" do
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
