@@ -1154,7 +1154,10 @@ module Activities
             review_findings: findings)
         end
 
-        return draft_trigger_payload(issue, tdd_contract_review_pending(project, issue))
+        pending = tdd_contract_review_pending(project, issue)
+        return draft_trigger_payload(issue, pending) if pending.any?
+
+        return :not_applicable
       end
 
       if tdd_review_rejected?(status_triggers)
@@ -1209,17 +1212,17 @@ module Activities
       approval = Reviews::OwnerApproval.latest_approval(project:, reviews:)
       approved_sha = approval&.fetch(:commit_id, nil).to_s
       head_sha = pr_head_sha(pr_data).to_s
-      base_sha = pr_data&.base&.sha.to_s
+      base_sha = pr_base_sha(pr_data).to_s
       return unless [ approved_sha, head_sha, base_sha ].all? { |sha| sha.match?(/\A[0-9a-f]{40}\z/) }
 
       approved_files = client.detailed_compare_files(project.full_name, base_sha, approved_sha, max_files: 100)
       contract_paths = approved_files.filter_map { |file| file[:filename] if tdd_contract_path?(file[:filename]) }
       return unless contract_paths.any? { |path| PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path) }
       return unless contract_paths.any? { |path| tdd_intent_path?(path) }
-      return unless owner_approved_contract_reaches_head?(client, project, approved_sha, head_sha)
+      comparison = client.detailed_compare_evidence(project.full_name, approved_sha, head_sha, max_files: 100)
+      return unless comparison.fetch(:status).in?(%w[ahead identical])
 
-      changed_paths = client.detailed_compare_files(project.full_name, approved_sha, head_sha, max_files: 100)
-        .flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact
+      changed_paths = comparison.fetch(:files).flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact
       return if changed_paths.any? { |path| tdd_contract_path?(path) }
 
       { review_id: approval[:id], approved_sha:, contract_paths: contract_paths.sort }
@@ -1229,10 +1232,6 @@ module Activities
       logger.warn(message: "tdd_review.owner_approved_contract_compare_failed", project_id: project.id,
         error_class: error.class.name)
       nil
-    end
-
-    def owner_approved_contract_reaches_head?(client, project, approved_sha, head_sha)
-      client.compare(project.full_name, approved_sha, head_sha).status.in?(%w[ahead identical])
     end
 
     def tdd_contract_path?(path)

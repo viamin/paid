@@ -510,7 +510,8 @@ class GithubClient
     detailed_comparison(repo, base, head, max_files:, require_merge_base: false)[:files]
   end
 
-  # Returns the complete file list and merge base from the same provider read.
+  # Returns the complete file list, merge base, and comparison status from the
+  # same provider read.
   # @spec REVIEW-VERIFY-007
   def detailed_compare_evidence(repo, base, head, max_files: 100)
     detailed_comparison(repo, base, head, max_files:, require_merge_base: true)
@@ -532,7 +533,7 @@ class GithubClient
         raise IncompleteComparisonError, "GitHub comparison merge base is unavailable"
       end
 
-      { files: compare_files_payload(files), merge_base_sha: }
+      { files: compare_files_payload(files), merge_base_sha:, status: comparison.status.to_s }
     end
   end
   private :detailed_comparison

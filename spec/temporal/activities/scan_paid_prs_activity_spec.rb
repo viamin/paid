@@ -13515,23 +13515,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
+      coverage_review: true,
       contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/omnifocus-date-tags.md" ],
-      checks: [ { name: "rspec", conclusion: "success" } ])
+      checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
       source_issue = create(:issue, project: project)
       pull_request.update!(parent_issue: source_issue)
-      stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40,
-        checks:, reviews: [
-          { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 },
-          { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED", body: "Add weekend weekday and quarter-tag examples.", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
-        ], review_threads: [])
+      reviews = [ { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 } ]
+      if coverage_review
+        reviews << { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+                     body: "Add weekend weekday and quarter-tag examples.", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
+      end
+      stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40, checks:, reviews:, review_threads:)
       allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "c" * 40, "a" * 40, max_files: 100)
         .and_return(contract_paths.map { |filename| { filename: } })
-      allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
-        .and_return(changed_paths.map { |filename| { filename: } })
-      allow(github_client).to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
-        .and_return(OpenStruct.new(status: comparison_status))
+      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
+        .and_return(files: changed_paths.map { |filename| { filename: } }, merge_base_sha: "a" * 40,
+          status: comparison_status)
       return unless capability_stop
 
       PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
@@ -14351,6 +14352,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     it "honors an unchanged owner-approved test contract while retaining the later coverage finding" do # @spec TDD-PR-011
       blocker = stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ])
+      expect(github_client).not_to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
 
       result = activity.execute(project_id: project.id)
 
@@ -14389,6 +14391,21 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).to include("queue_review_run")
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
+    end
+
+    it "falls through to the normal draft scan when no owner-approved capability stop or review work remains" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(capability_stop: false,
+        checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [ {
+          id: "human-thread", is_resolved: false,
+          comments: [ { body: "Please cover the authorization failure.", path: "spec/foo_spec.rb", line: 5, author: "viamin" } ]
+        } ])
+      project.update!(max_draft_review_rounds: 3, allowed_github_usernames: [ "viamin" ])
+      disable_regular_paid_agent_reviews!(max_review_rounds: 0)
+
+      result = activity.execute(project_id: project.id)
+
+      expect(github_client).to have_received(:detailed_compare_evidence)
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "review_threads"))
     end
 
     it "consumes a clean purpose-bound review for an owner-approved contract without a capability stop" do # @spec TDD-PR-011

@@ -80,8 +80,8 @@ and the run-scoped file boundary checks in
   approval, contract paths, and any retained finding in the blocker audit; it
   grants neither another implementation attempt nor any CI, technical-blocker,
   hold, or merge-authority exemption.
-   Independently observed conflicts, failed CI, and trusted human feedback can
-   still route through their existing checks.
+  Independently observed conflicts, failed CI, and trusted human feedback can
+  still route through their existing checks.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the
