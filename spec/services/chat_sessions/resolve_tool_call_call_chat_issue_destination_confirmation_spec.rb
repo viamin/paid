@@ -104,6 +104,42 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
   end
 
   # @spec CHAT-TOOL-CONFIRMATION-006
+  it "rejects an auto-approved issue when the destination repository changes during dispatch" do
+    chat_session.update!(auto_approve: true)
+    allow(GithubClient).to receive(:new) do
+      destination_project.update!(repo: "renamed-during-auto-approval")
+      github_client
+    end
+
+    ChatSessions::AgentLoop.new(chat_session:, llm_client:).run
+
+    result = chat_session.messages.find_by!(role: "tool", tool_call_id: "create-crystalball-issue").tool_result
+    expect(result).to include(
+      "status" => "error",
+      "error" => "destination_changed",
+      "repository" => "viamin/renamed-during-auto-approval"
+    )
+    expect(github_client).not_to have_received(:create_issue)
+    expect(AccountActivityEvent.where(action: "issue.created")).to be_empty
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "returns an invalid result for an auto-approved destination from another account" do
+    chat_session.update!(auto_approve: true)
+    initial_response[:tool_calls].first[:arguments]["project_id"] = create(:project).id
+
+    ChatSessions::AgentLoop.new(chat_session:, llm_client:).run
+
+    result = chat_session.messages.find_by!(role: "tool", tool_call_id: "create-crystalball-issue").tool_result
+    expect(result).to include(
+      "status" => "error",
+      "error" => "invalid_arguments",
+      "message" => "create_issue requires a project_id from this account"
+    )
+    expect(github_client).not_to have_received(:create_issue)
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
   it "returns a deleted destination to the model instead of creating a destination-less confirmation" do
     expect(ChatSessions::AgentLoop.new(chat_session:, llm_client:).run).to be_nil
 

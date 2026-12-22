@@ -344,13 +344,24 @@ module ChatSessions
     def dispatch_auto_approved_tool(tool_call)
       name = tool_call[:name]
       arguments = parse_tool_arguments(tool_call)
+      invalid_destination = invalid_issue_destination_result(tool_call)
+      return invalid_destination if invalid_destination
 
-      return dispatch_tool(name: name, arguments: arguments.merge("confirmed" => true)) unless Tools::Registry.post_dispatch_confirmation?(name)
+      return dispatch_tool(name: name, arguments: confirmed_auto_approve_arguments(name, arguments)) unless Tools::Registry.post_dispatch_confirmation?(name)
 
       draft_result = dispatch_tool(name: name, arguments: arguments)
       return draft_result unless ready_for_post_dispatch_confirmation?(draft_result)
 
       resolve_tool_confirmation(name: name, decision: :approve, pending_result: draft_result)
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def confirmed_auto_approve_arguments(name, arguments)
+      confirmed = arguments.merge("confirmed" => true)
+      return confirmed unless name == "create_issue"
+
+      project = Project.where(account: chat_session.account).find_by(id: arguments["project_id"] || arguments[:project_id])
+      confirmed.merge("confirmed_repository" => project.full_name)
     end
 
     # Mirrors ResolveToolCall#error_result?: a post-dispatch tool whose
