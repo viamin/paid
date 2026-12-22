@@ -84,6 +84,36 @@ RSpec.describe Activities::PreparePrPromptActivity do
       expect(agent_run.custom_prompt).to include("#42")
     end
 
+    it "asks an admitted review recovery to verify findings in the checkout" do # @spec FOCUSED-RUN-014
+      project.update!(allowed_github_usernames: [ "reviewer" ])
+      thread = { id: "thread", is_resolved: false, comments: [ { author: "reviewer", body: "Fix the input", path: "input.rb", line: 1 } ] }
+      allow(github_client).to receive(:review_threads).and_return([ thread ])
+      recovery = ReviewThreads::FollowupAssessment
+      versions = recovery.versions_for([ thread ], project:)
+      agent_run.update!(external_metadata: { recovery::RECOVERY_KEY => {
+        "head_sha" => "abc123", "scope" => recovery.recovery_scope("abc123", versions)
+      } })
+      activity.execute(agent_run_id: agent_run.id, focus: "review_feedback")
+
+      expect(agent_run.reload.custom_prompt).to include("against the current checkout", "specific missing evidence")
+    end
+
+    it "rejects a queued recovery when the trusted feedback changes at the same head" do # @spec FOCUSED-RUN-014
+      project.update!(allowed_github_usernames: [ "reviewer" ])
+      thread = { id: "thread", is_resolved: false, comments: [ { author: "reviewer", body: "Fix the input" } ] }
+      recovery = ReviewThreads::FollowupAssessment
+      versions = recovery.versions_for([ thread ], project:)
+      agent_run.update!(external_metadata: { recovery::RECOVERY_KEY => {
+        "head_sha" => "abc123", "scope" => recovery.recovery_scope("abc123", versions)
+      } })
+      thread[:comments].first[:body] = "Fix the output instead"
+      allow(github_client).to receive(:review_threads).and_return([ thread ])
+
+      expect { activity.execute(agent_run_id: agent_run.id, focus: "review_feedback") }
+        .to raise_error(Temporalio::Error::ApplicationError, /trusted review feedback changed/)
+      expect(agent_run.reload.custom_prompt).to eq("placeholder")
+    end
+
     it "stores the resolved prompt version on the agent run" do
       activity.execute(agent_run_id: agent_run.id, rebase_succeeded: true)
 

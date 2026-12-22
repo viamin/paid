@@ -837,6 +837,15 @@ module Activities
       retry_triggers = triggers.select { |trigger| trigger[:type] == retry_type }
       return result.merge(triggers: retry_triggers) if retry_triggers.any?
 
+      evidence = ReviewThreads::FollowupAssessment.recovery_evidence(run)
+      if evidence && !ReviewThreads::FollowupAssessment.recovery_attempted?(pr_run_history_scope(project, issue), evidence)
+        return result.merge(focus: "review_feedback", triggers: triggers.map do |trigger|
+          next trigger unless thread_types.include?(trigger[:type])
+
+          trigger.merge(evidence: { ReviewThreads::FollowupAssessment::RECOVERY_KEY => evidence })
+        end)
+      end
+
       logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
         issue_id: issue.id, head_sha: head_sha, reason: state["reason"],
         release_condition: state["release_condition"])

@@ -164,6 +164,13 @@ module Prompts
       @top_level_reviews_unavailable || (human_review_threads_present? && !review_feedback_present?)
     end
 
+    def review_recovery_scope_changed?
+      return false unless agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+
+      !ReviewThreads::FollowupAssessment.recovery_current?(agent_run,
+        head_sha: pr_data.head.sha, thread_versions: unresolved_review_thread_versions)
+    end
+
     # Returns the assembled prompt text. Existing callers (PreparePrPromptActivity,
     # scripts, and tests) continue to receive a plain string.
     def build
@@ -1026,6 +1033,12 @@ module Prompts
     end
 
     def focused_priority_item
+      if focus == "review_feedback" && agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+        return "Recheck the unresolved review findings against the current checkout, including relevant tests. " \
+          "Make and validate focused fixes for supported findings. Cite file and test evidence for findings already addressed. " \
+          "If a finding remains inconclusive, report the specific missing evidence in your final summary and leave the thread open."
+      end
+
       {
         "tdd_test_revision" => "Revise the proposed tests using the rejected test-review feedback",
         "ci_fix" => "Fix the failing CI checks on this PR",

@@ -27,6 +27,8 @@ module Activities
       focus_evidence = input[:focus_evidence].is_a?(Hash) ? input[:focus_evidence].deep_stringify_keys : {}
       technical_followup_requested = focus_evidence.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
       technical_followup = focus_evidence[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      review_recovery_key = ReviewThreads::FollowupAssessment::RECOVERY_KEY
+      review_recovery = focus_evidence[review_recovery_key]
 
       activity_info = Temporalio::Activity::Context.current_or_nil&.info
       admission_key = pr_admission_key(activity_info) if automatic_authorization && source_pull_request_number.present?
@@ -129,6 +131,10 @@ module Activities
           prior = find_prior_pr_admission(project, source_pull_request_number, goal, admission_key) if admission_key && activity_info.attempt > 1
           if prior
             [ prior, true, false, false, nil ]
+          elsif focus_evidence.key?(review_recovery_key) &&
+              !(automatic_authorization && goal == "create_pr" && focus == "review_feedback" &&
+                review_recovery_available?(issue, source_pull_request_number, review_recovery))
+            return { queued: false, skipped: true, reason: "review_feedback_recovery_unavailable" }
           elsif automatic_enhancement_held?(project, issue, goal, trigger_type)
             [ nil, false, false, true, nil ]
           elsif (existing = find_existing_run(project, issue, source_pull_request_number))
@@ -171,7 +177,8 @@ module Activities
                 source_pull_request_number: source_pull_request_number,
                 tdd_approval: focus_evidence["tdd_approval"],
                 ci_validation_context: ci_validation_context
-              ).merge(pr_admission_metadata(issue, source_pull_request_number, admission_key)),
+              ).merge(pr_admission_metadata(issue, source_pull_request_number, admission_key))
+                .merge({ review_recovery_key => review_recovery }.compact),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
               expected_draft_review_count: expected_draft_review_count,
@@ -314,6 +321,17 @@ module Activities
         metadata[PullRequests::RepeatedRepairFailure::HEAD_KEY] = issue.last_scanned_head_sha
       end
       metadata
+    end
+
+    # @spec FOCUSED-RUN-014
+    def review_recovery_available?(issue, number, evidence)
+      return false unless issue&.is_pull_request? && issue.github_number == number && evidence.is_a?(Hash)
+      return false unless issue.last_scanned_head_sha.present? && evidence["head_sha"] == issue.last_scanned_head_sha
+
+      runs = AgentRun.pr_history_scope(project: issue.project, issue:, pr_number: number)
+      source = runs.find_by(id: evidence["source_run_id"], source_pull_request_number: number)
+      source && ReviewThreads::FollowupAssessment.recovery_evidence(source) == evidence &&
+        !ReviewThreads::FollowupAssessment.recovery_attempted?(runs, evidence)
     end
 
     # @spec AUTO-MERGE-012

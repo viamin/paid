@@ -70,6 +70,26 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(existing.reload.external_metadata["tdd_approval"]).to eq(original)
     end
 
+    it "claims one recovery for the same head and trusted thread versions" do # @spec FOCUSED-RUN-014
+      pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "head")
+      source = create(:agent_run, project:, issue: pr, source_pull_request_number: 42, goal: "create_pr",
+        status: "no_output", error_message: "no_changes")
+      ReviewThreads::FollowupAssessment.record!(source, status: "inconclusive", reason: "no_supported_resolution",
+        head_sha: "head", thread_versions: { "thread" => "sha256:#{"a" * 64}" })
+      recovery = ReviewThreads::FollowupAssessment
+      evidence = recovery.recovery_evidence(source)
+      input = { project_id: project.id, issue_id: pr.id, source_pull_request_number: 42,
+        goal: "create_pr", focus: "review_feedback", focus_evidence: { recovery::RECOVERY_KEY => evidence } }
+
+      result = activity.execute(input)
+      expect(result[:queued]).to be(true)
+      queued = AgentRun.find(result.fetch(:agent_run_id))
+      expect(queued.external_metadata.fetch(recovery::RECOVERY_KEY)).to eq(evidence)
+      queued.update!(status: "failed")
+
+      expect(activity.execute(input)).to include(queued: false, reason: "review_feedback_recovery_unavailable")
+    end
+
     context "with a technical acceptance snapshot" do # @spec AUTO-MERGE-012
       let(:pr_issue) { create(:issue, :pull_request, project:) }
       let(:acceptance_owner) { create(:issue, project:) }
