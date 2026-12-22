@@ -2072,6 +2072,33 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "Dependabot vulnerability-alert configuration" do
+    let(:repo) { "owner/repo" }
+    let(:path) { "#{api_base}/repos/#{repo}/vulnerability-alerts" }
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "checks whether vulnerability alerts are already enabled" do
+      stub_request(:get, path).to_return(status: 204)
+
+      expect(client.dependabot_alerts_enabled?(repo)).to be(true)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    # @spec GITHUB-SYNC-017
+    it "raises on 404 so a fallback wrapper can retry the read before callers conclude alerts are disabled" do
+      stub_request(:get, path).to_return(status: 404, body: { message: "Not Found" }.to_json)
+
+      expect { client.dependabot_alerts_enabled?(repo) }.to raise_error(GithubClient::NotFoundError)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "enables vulnerability alerts through GitHub's repository endpoint" do
+      stub_request(:put, path).to_return(status: 204)
+
+      expect(client.enable_dependabot_alerts(repo)).to be(true)
+    end
+  end
+
   describe "#review_threads" do
     let(:repo) { "owner/repo" }
 

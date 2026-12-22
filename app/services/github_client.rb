@@ -1571,6 +1571,25 @@ class GithubClient
     end
   end
 
+  # @spec DEPENDABOT-COVERAGE-002
+  # A 404 deliberately escapes (instead of returning false here) so a
+  # project client's WithFallback wrapper can retry the read with the PAT
+  # before the caller concludes the repository has alerts disabled.
+  def dependabot_alerts_enabled?(repo)
+    handle_errors do
+      client.get("#{Octokit::Repository.path(repo)}/vulnerability-alerts")
+      true
+    end
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  def enable_dependabot_alerts(repo)
+    handle_errors do
+      client.put("#{Octokit::Repository.path(repo)}/vulnerability-alerts")
+      true
+    end
+  end
+
   # Performs the smallest request that establishes whether the repository's
   # code-scanning alerts endpoint is available. Alert enrichment belongs to
   # reconciliation, not to the availability probe.
