@@ -675,11 +675,21 @@ admission stays closed until the complete intended target cohort is verified.
 The operation preserves service, queue, profile, database and shared-pool
 identities and never changes task attempts, deadlines or resource allowances.
 The coordinator does not pause project scheduling or provide a pause lease or
-restoration timer. Natural idle observations are sufficient; a busy cohort
-defers. An operator choosing to pause scheduling must separately provide a
-reviewed bounded restoration procedure, preserve pre-existing pauses and restore
-only the pauses it owns. Without that capability, wait for idle or defer; do not
-leave scheduling paused for this transition.
+restoration timer. Natural idle observations are sufficient and a busy cohort
+defers. The supported optional producer drain is the bounded GoodJob cron
+window (`bin/dev-producer-window`, DEVELOPMENT-ENVIRONMENT-UPDATE-026): it
+captures an exact per-key enabled baseline, pauses the currently enabled cron
+entries except retained critical producers through the public `CronEntry`
+API, and restores exactly the owned baseline through a detached controller no
+later than a fixed deadline recorded at open. GoodJob consults those per-key
+override arrays on every firing, independently of its queue-pause setting, so
+a paused producer stops dispatching without touching queue pauses, in-flight
+jobs, containers or worker processes; a default-disabled entry is paused only
+through its enabled-array membership. The window covers the scheduled cron
+dispatch path only: it does not close central admission, agent-run refills or
+already-executing work, so drain completion still requires the coordinator's
+idle preflight. Without this tool, wait for idle or defer; do not improvise
+unbounded pauses or leave scheduling paused for this transition.
 
 Completion requires fresh target PID/start-time identities, clean target source,
 matching executor assertions, expected service and capacity identities, a durable
@@ -700,7 +710,8 @@ signals nor silently restores a preview runtime.
 
 The operator retains the source, environment, phase outcomes and remaining
 limitations. Fixture verification covers target/source drift, busy deferral,
-controller loss, boot failure, exact target completion and preview preservation.
+controller loss, boot failure, exact target completion, preview preservation
+and the bounded producer window's pause, restoration and deferral contracts.
 Live acceptance must separately verify the actual all-role transition; fixtures
 alone do not establish operating adoption.
 
@@ -732,9 +743,10 @@ JavaScript dependencies already available. Preparation does not install them.
    configuration and reserves all four target SDK launch paths. A failed
    preparation is not permission to start workers.
 3. Preserve existing active work and wait for AgentRuns and executing GoodJobs
-   to become idle, then invoke `--mode drain`. Project scheduling pauses are an
-   optional external operation, subject to the restoration prerequisite above;
-   this command neither acquires them nor supplies an expiry.
+   to become idle, then invoke `--mode drain`. A bounded producer window
+   (`bin/dev-producer-window --mode open --deadline 1800`) may pause the
+   scheduled cron producers while waiting; the coordinator neither opens nor
+   restores that window, and the window does not replace the idle preflight.
    This uses the existing 120-second protocol. A busy or failed attempt requires
    inspection of its recorded phase; never widen the timeout or force signals.
 4. After exact old SDK absence, stop the remaining old supervisor through its
@@ -748,8 +760,9 @@ JavaScript dependencies already available. Preparation does not install them.
    finish` only after the target is ready; this verifies actual boots and source,
    loaded job identity, kernel ownership of the supervisor control socket,
    target-owned web health and unchanged service and capacity identities before
-   releasing its target SDK requests. If scheduling was separately paused,
-   restore only owned pauses through the previously verified procedure.
+   releasing its target SDK requests. If a producer window was separately
+   opened, restore only its owned pauses through `bin/dev-producer-window
+   --mode release` or its detached expiry restoration.
 
 All commands after preparation use only `--workspace` and `--mode`; supplying a
 different target is rejected. `--mode recover` inspects the same recorded target

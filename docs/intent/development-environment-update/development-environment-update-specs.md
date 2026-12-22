@@ -445,3 +445,28 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   `spec/lib/paid/dev_local_updates_spec.rb`.
 
 Tracking: [#6353](https://github.com/viamin/paid/issues/6353).
+
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-026** — When an operator needs a finite
+  GoodJob producer drain for an accepted-executor transition, the supported
+  producer window SHALL capture the exact per-key cron enabled baseline
+  through a read-only development probe, pause exactly the currently enabled
+  cron entries except an operator-retained critical set through the public
+  `CronEntry` API, and record the baseline, owned keys and a fixed restoration
+  deadline in a private owner-only journal. Pausing SHALL rely on GoodJob's
+  per-key override arrays, which are consulted on every firing independently
+  of the queue-pause setting; a default-disabled entry SHALL be paused only
+  through its enabled-array membership. A dedicated detached controller SHALL
+  restore the exact owned baseline no later than the recorded deadline, and
+  owned release SHALL restore it immediately; unrelated array members SHALL
+  remain untouched, a completed restoration SHALL be a no-op, and any later
+  invocation SHALL restore an expired unrestored window before new actions.
+  A concurrent active window, a foreign or malformed journal, a
+  non-development environment, or failed probe evidence SHALL defer before any
+  entry changes. The window SHALL NOT force-complete jobs, remove containers,
+  signal workers, pause retained entries, or extend its recorded deadline, and
+  the executor coordinator SHALL neither open nor restore it.
+  *Code:* `bin/dev-producer-window`, `bin/lib/dev_producer_window.py`.
+  *Tests:* `spec/support/dev_producer_window_cases.py`,
+  `spec/lib/paid/dev_producer_window_spec.rb`.
+
+Tracking: [#6074](https://github.com/viamin/paid/issues/6074).

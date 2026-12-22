@@ -1,0 +1,443 @@
+"""@spec DEVELOPMENT-ENVIRONMENT-UPDATE-026"""
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from dev_producer_window import (
+    BASELINE_PROBE,
+    MAX_DEADLINE_SECONDS,
+    MIN_DEADLINE_SECONDS,
+    PAUSE_PROBE,
+    RESTORE_PROBE,
+    ProducerWindow,
+    WindowError,
+    main,
+)
+from rolling_worker_handoff import HandoffError
+from worker_admission import process_start_ticks, write_json
+
+# The shim mirrors GoodJob 4.24.1's CronEntry firing checks: per-key override
+# arrays consulted on every firing, independently of any queue pause setting.
+RAILS_SHIM = r"""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+root = Path.cwd()
+(root / 'tmp').mkdir(exist_ok=True)
+script = sys.argv[2]
+arguments = sys.argv[3:]
+with (root / 'tmp/rails-calls.log').open('a') as stream:
+    stream.write(json.dumps({'script': script, 'arguments': arguments}) + '\n')
+if (root / 'tmp/rails-fail').exists():
+    print('simulated rails failure', file=sys.stderr)
+    sys.exit(1)
+if 'producer_paused' in script and (root / 'tmp/rails-fail-pause').exists():
+    print('simulated pause failure', file=sys.stderr)
+    sys.exit(1)
+entries = json.loads((root / 'tmp/cron-entries.json').read_text())
+settings_path = root / 'tmp/cron-settings.json'
+settings = json.loads(settings_path.read_text())
+enabled = list(settings['enabled'])
+disabled = list(settings['disabled'])
+
+def entry(key):
+    return next((candidate for candidate in entries if candidate['key'] == key), None)
+
+def is_enabled(candidate):
+    if candidate['enabled_by_default']:
+        return candidate['key'] not in disabled
+    return candidate['key'] in enabled
+
+if 'producer_baseline' in script:
+    baseline = [{'key': candidate['key'], 'enabled_by_default': candidate['enabled_by_default'],
+                 'enabled': is_enabled(candidate)} for candidate in entries]
+    print('producer_baseline:' + json.dumps(baseline))
+elif 'producer_paused' in script:
+    paused = []
+    for key in json.loads(arguments[0]):
+        candidate = entry(key)
+        if candidate is None or not is_enabled(candidate):
+            continue
+        if key in enabled:
+            enabled.remove(key)
+        if key not in disabled:
+            disabled.append(key)
+        paused.append(key)
+    settings_path.write_text(json.dumps({'enabled': enabled, 'disabled': disabled}))
+    print('producer_paused:' + json.dumps(paused))
+elif 'producer_restored' in script:
+    restored = []
+    absent = []
+    for key in json.loads(arguments[0]):
+        candidate = entry(key)
+        if candidate is None:
+            absent.append(key)
+            continue
+        if key not in enabled:
+            enabled.append(key)
+        if key in disabled:
+            disabled.remove(key)
+        restored.append(key)
+    settings_path.write_text(json.dumps({'enabled': enabled, 'disabled': disabled}))
+    print('producer_restored:' + json.dumps({'restored': restored, 'absent': absent}))
+else:
+    print('unknown probe', file=sys.stderr)
+    sys.exit(1)
+"""
+
+DEFAULT_ENTRIES = [
+    {'key': 'docker_orphan_cleanup', 'enabled_by_default': True},
+    {'key': 'foo', 'enabled_by_default': True},
+    {'key': 'bar', 'enabled_by_default': True},
+    {'key': 'scheduled_metric', 'enabled_by_default': False},
+    {'key': 'already_disabled', 'enabled_by_default': True},
+    {'key': 'never_enabled', 'enabled_by_default': False},
+]
+DEFAULT_SETTINGS = {'enabled': ['scheduled_metric', 'unrelated_enabled'],
+                    'disabled': ['already_disabled', 'unrelated_disabled']}
+DEFAULT_BASELINE = [
+    {'key': 'docker_orphan_cleanup', 'enabled_by_default': True, 'enabled': True},
+    {'key': 'foo', 'enabled_by_default': True, 'enabled': True},
+    {'key': 'bar', 'enabled_by_default': True, 'enabled': True},
+    {'key': 'scheduled_metric', 'enabled_by_default': False, 'enabled': True},
+    {'key': 'already_disabled', 'enabled_by_default': True, 'enabled': False},
+    {'key': 'never_enabled', 'enabled_by_default': False, 'enabled': False},
+]
+
+
+class ProducerWindowCases(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        (self.root / 'bin').mkdir()
+        (self.root / 'bin/rails').write_text(RAILS_SHIM)
+        self.root.joinpath('bin/rails').chmod(0o755)
+        self.reset_shim_state()
+        self.window = ProducerWindow(self.root)
+        self.window.environment['RAILS_ENV'] = 'development'
+        self.module = Path(sys.modules['dev_producer_window'].__file__)
+
+    def reset_shim_state(self):
+        (self.root / 'tmp').mkdir(exist_ok=True)
+        (self.root / 'tmp/cron-entries.json').write_text(json.dumps(DEFAULT_ENTRIES))
+        (self.root / 'tmp/cron-settings.json').write_text(json.dumps(DEFAULT_SETTINGS))
+        (self.root / 'tmp/rails-calls.log').write_text('')
+
+    # -- fixture helpers ---------------------------------------------------
+
+    def settings(self):
+        return json.loads((self.root / 'tmp/cron-settings.json').read_text())
+
+    def calls(self):
+        text = (self.root / 'tmp/rails-calls.log').read_text().strip()
+        return [json.loads(line) for line in text.splitlines() if line]
+
+    def entry_states(self):
+        settings = self.settings()
+        states = {}
+        for candidate in json.loads((self.root / 'tmp/cron-entries.json').read_text()):
+            key = candidate['key']
+            if candidate['enabled_by_default']:
+                states[key] = key not in settings['disabled']
+            else:
+                states[key] = key in settings['enabled']
+        return states
+
+    def recorded_window(self, *, phase='active', deadline=None, owned=('foo', 'bar'),
+                        window_id=None, opened=None):
+        window_id = window_id or uuid.uuid4().hex
+        opened = time.time() - 90 if opened is None else opened
+        deadline = opened + 1800 if deadline is None else deadline
+        state = {'protocol': 1, 'kind': 'goodjob-producer-window', 'phase': phase,
+                 'window_id': window_id, 'opened_at': opened, 'deadline': deadline,
+                 'retained': ['docker_orphan_cleanup'], 'baseline': DEFAULT_BASELINE,
+                 'owned': list(owned),
+                 'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
+        write_json(self.window.journal, state)
+        return state
+
+    def watcher_process(self, state, *, watch_interval='0.05'):
+        return subprocess.Popen(
+            [sys.executable, str(self.module), '--workspace', str(self.root), '--mode', 'watch',
+             '--window', state['window_id'], '--watch-interval', watch_interval],
+            cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    # -- cases --------------------------------------------------------------
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_open_pauses_every_enabled_producer_except_the_retained_critical_set(self):
+        result = self.window.open(120)
+        settings = self.settings()
+        self.assertEqual(result['phase'], 'active')
+        self.assertEqual(result['owned'], ['bar', 'foo', 'scheduled_metric'])
+        self.assertEqual(settings['disabled'],
+                         ['already_disabled', 'unrelated_disabled', 'bar', 'foo',
+                          'scheduled_metric'])
+        self.assertEqual(settings['enabled'], ['unrelated_enabled'])
+        self.assertEqual(self.entry_states(), {
+            'docker_orphan_cleanup': True, 'foo': False, 'bar': False,
+            'scheduled_metric': False, 'already_disabled': False, 'never_enabled': False})
+        self.kill_watcher()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_open_spawns_a_detached_watcher(self):
+        state = self.window.open(120)
+        watcher = state['watcher']
+        self.addCleanup(self.terminate, watcher['pid'])
+        self.assertNotEqual(os.getsid(watcher['pid']), os.getsid(os.getpid()))
+        self.assertTrue((Path('/proc') / str(watcher['pid'])).exists())
+        self.assertGreaterEqual(state['deadline'] - state['opened_at'], MIN_DEADLINE_SECONDS)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_restoration_restores_exactly_owned_keys_and_preserves_unrelated_members(self):
+        self.window.open(120)
+        self.kill_watcher()
+        result = self.window.release()
+        settings = self.settings()
+        self.assertEqual(result['phase'], 'restored')
+        self.assertEqual(settings['disabled'], ['already_disabled', 'unrelated_disabled'])
+        self.assertEqual(sorted(settings['enabled']),
+                         ['bar', 'foo', 'scheduled_metric', 'unrelated_enabled'])
+        self.assertEqual(self.entry_states(), {
+            'docker_orphan_cleanup': True, 'foo': True, 'bar': True,
+            'scheduled_metric': True, 'already_disabled': False, 'never_enabled': False})
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_release_after_a_completed_restoration_is_a_no_op(self):
+        self.window.open(120)
+        self.kill_watcher()
+        self.window.release()
+        calls = len(self.calls())
+        result = self.window.release()
+        self.assertEqual(result['phase'], 'restored')
+        self.assertEqual(len(self.calls()), calls)
+        self.assertEqual(self.settings()['disabled'], ['already_disabled', 'unrelated_disabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_status_restores_an_expired_window_before_reporting(self):
+        state = self.recorded_window(deadline=time.time() - 1)
+        result = self.window.status()
+        self.assertEqual(result['phase'], 'restored')
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
+        self.assertEqual(self.calls()[-1]['arguments'], [json.dumps(state['owned'])])
+        self.assertEqual(self.settings()['disabled'], ['already_disabled', 'unrelated_disabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_the_detached_controller_restores_after_the_deadline_without_the_operator(self):
+        state = self.recorded_window(deadline=time.time() - 0.5)
+        watcher = self.watcher_process(state)
+        stdout, stderr = watcher.communicate(timeout=30)
+        self.assertEqual(watcher.returncode, 0, stderr + stdout)
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
+        self.assertEqual(self.settings()['disabled'], ['already_disabled', 'unrelated_disabled'])
+        self.assertEqual(sorted(self.settings()['enabled']),
+                         ['bar', 'foo', 'scheduled_metric', 'unrelated_enabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_the_detached_controller_exits_without_action_once_restored(self):
+        state = self.recorded_window(phase='restored')
+        calls = len(self.calls())
+        watcher = self.watcher_process(state)
+        stdout, stderr = watcher.communicate(timeout=30)
+        self.assertEqual(watcher.returncode, 0, stderr + stdout)
+        self.assertEqual(len(self.calls()), calls)
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_the_watcher_binds_to_its_recorded_window_identity(self):
+        state = self.recorded_window(deadline=time.time() - 0.5)
+        watcher = self.watcher_process({**state, 'window_id': uuid.uuid4().hex})
+        stdout, stderr = watcher.communicate(timeout=30)
+        self.assertEqual(watcher.returncode, 0, stderr + stdout)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'active')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_open_recovers_and_archives_an_expired_window_before_opening_a_new_one(self):
+        state = self.recorded_window(deadline=time.time() - 1)
+        result = self.window.open(120)
+        archived = self.root / ('tmp/dev-producer-window-' + state['window_id'] + '.json')
+        self.assertEqual(json.loads(archived.read_text())['phase'], 'restored')
+        self.assertNotEqual(result['window_id'], state['window_id'])
+        self.assertEqual(result['phase'], 'active')
+        self.assertEqual(self.settings()['disabled'],
+                         ['already_disabled', 'unrelated_disabled', 'bar', 'foo',
+                          'scheduled_metric'])
+        self.kill_watcher()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_open_refuses_a_concurrent_active_window_without_new_probes(self):
+        self.recorded_window()
+        calls = len(self.calls())
+        with self.assertRaisesRegex(WindowError, 'already active'):
+            self.window.open(120)
+        self.assertEqual(len(self.calls()), calls)
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'active')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_malformed_or_foreign_journals_defer_without_touching_entries(self):
+        self.recorded_window()
+        reference = self.window.journal.read_text()
+        self.window.journal.unlink()
+        mutations = (
+            reference.replace('"protocol": 1', '"protocol": 2'),
+            reference.replace('goodjob-producer-window', 'foreign-window'),
+            reference.replace('"phase": "active"', '"phase": "unknown"'),
+            reference.replace('"deadline": ', '"deadline": "x", "unused": '),
+            reference.replace('"owned": ["foo", "bar"]', '"owned": ["foo", "bar", "foo"]'),
+        )
+        for text in mutations:
+            self.window.journal.write_text(text)
+            self.window.journal.chmod(0o600)
+            for action in (self.window.status, self.window.release):
+                with self.assertRaises((WindowError, HandoffError, ValueError, OSError)):
+                    action()
+        self.window.journal.unlink()
+        self.window.journal.symlink_to(self.root / 'tmp/cron-entries.json')
+        with self.assertRaises((WindowError, HandoffError, OSError)):
+            self.window.status()
+        self.window.journal.unlink()
+        self.recorded_window()
+        self.window.journal.chmod(0o644)
+        with self.assertRaises((WindowError, HandoffError, OSError)):
+            self.window.status()
+        self.assertEqual(self.calls(), [])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_non_development_environment_defers_before_any_probe(self):
+        self.window.environment['RAILS_ENV'] = 'production'
+        with self.assertRaisesRegex(WindowError, 'development'):
+            self.window.open(120)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.window.journal.exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_failed_probe_evidence_defers_without_a_journal(self):
+        (self.root / 'tmp/rails-fail').write_text('')
+        with self.assertRaisesRegex(WindowError, 'operation failed'):
+            self.window.open(120)
+        self.assertFalse(self.window.journal.exists())
+        self.assertEqual(self.settings(), DEFAULT_SETTINGS)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_a_failed_pause_removes_the_journal_without_an_unrestorable_pause(self):
+        (self.root / 'tmp/rails-fail-pause').write_text('')
+        with self.assertRaisesRegex(WindowError, 'operation failed'):
+            self.window.open(120)
+        self.assertFalse(self.window.journal.exists())
+        self.assertEqual(self.settings(), DEFAULT_SETTINGS)
+        self.assertEqual(len([call for call in self.calls() if 'producer_paused' in call['script']]), 1)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_deadline_bounds_are_validated_before_any_probe(self):
+        for deadline in (MIN_DEADLINE_SECONDS - 1, MAX_DEADLINE_SECONDS + 1):
+            with self.subTest(deadline=deadline):
+                with self.assertRaisesRegex(WindowError, 'deadline'):
+                    self.window.open(deadline)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.window.journal.exists())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_retained_critical_producers_cannot_be_paused(self):
+        result = self.window.open(120, retained=['never_enabled'])
+        self.assertEqual(result['retained'], ['docker_orphan_cleanup', 'never_enabled'])
+        self.assertNotIn('never_enabled', result['owned'])
+        self.assertTrue(self.entry_states()['docker_orphan_cleanup'])
+        self.kill_watcher()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_pause_only_covers_entries_still_enabled_at_pause_time(self):
+        paused = self.window.pause(['already_disabled', 'foo'])
+        self.assertEqual(paused, ['foo'])
+        settings = self.settings()
+        self.assertEqual(settings['disabled'], DEFAULT_SETTINGS['disabled'] + ['foo'])
+        restored = self.window.restore_keys(paused)
+        self.assertEqual(restored['restored'], ['foo'])
+        self.assertEqual(restored['absent'], [])
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_vanished_entries_are_reported_as_absent_at_restoration(self):
+        (self.root / 'tmp/cron-entries.json').write_text(
+            json.dumps([entry for entry in DEFAULT_ENTRIES if entry['key'] != 'bar']))
+        restored = self.window.restore_keys(['bar', 'foo'])
+        self.assertEqual(restored['restored'], ['foo'])
+        self.assertEqual(restored['absent'], ['bar'])
+        self.assertNotIn('bar', self.settings()['disabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_the_probes_are_valid_ruby_without_loading_the_application(self):
+        for name, probe in (('baseline', BASELINE_PROBE), ('pause', PAUSE_PROBE),
+                            ('restore', RESTORE_PROBE)):
+            with self.subTest(name=name):
+                result = subprocess.run(['ruby', '--disable-gems', '-c'], input=probe,
+                                        text=True, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_the_journal_is_private_and_owner_only(self):
+        self.window.open(120)
+        self.kill_watcher()
+        information = self.window.journal.stat()
+        self.assertEqual(information.st_mode & 0o777, 0o600)
+        self.assertEqual(information.st_uid, os.getuid())
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_cli_reports_status_and_deferred_failures_as_json(self):
+        argv = ['producer-window', '--workspace', str(self.root), '--mode', 'open',
+                '--deadline', '120']
+        with patch('sys.argv', argv), redirect_stdout(io.StringIO()) as stdout, \
+                redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(), 0, stderr.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())['phase'], 'active')
+        self.kill_watcher()
+        with patch('sys.argv', ['producer-window', '--workspace', str(self.root), '--mode', 'status']), \
+                redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(), 0, stderr.getvalue())
+            self.assertEqual(json.loads(stdout.getvalue())['phase'], 'active')
+        with patch('sys.argv', ['producer-window', '--workspace', str(self.root), '--mode', 'open']), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(), 1)
+            self.assertIn('already active', json.loads(stderr.getvalue())['reason'])
+        with patch('sys.argv', ['producer-window', '--workspace', str(self.root), '--mode', 'watch']), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(), 1)
+            self.assertIn('window identity', json.loads(stderr.getvalue())['reason'])
+
+    # -- helpers ------------------------------------------------------------
+
+    def kill_watcher(self):
+        state = json.loads(self.window.journal.read_text())
+        watcher = state.get('watcher')
+        if watcher:
+            self.terminate(watcher['pid'])
+
+    def terminate(self, pid):
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                text = (Path('/proc') / str(pid) / 'stat').read_text()
+                if text[text.rindex(')') + 2:].split()[0] == 'Z':
+                    return
+            except (FileNotFoundError, ProcessLookupError):
+                return
+            time.sleep(0.01)
+
+
+if __name__ == '__main__':
+    unittest.main()
