@@ -48,6 +48,7 @@ module PullRequests
         else
           prior_escalation_reason = pull_request.pr_escalation_reason
           token_limit_allowance_granted = prior_escalation_reason == Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT
+          # This path has no live draft observation, so restart for scan reconciliation.
           pull_request.clear_escalation!(draft: true)
         end
       end
