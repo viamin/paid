@@ -55,7 +55,9 @@ module CloseoutVerifications
 
     def admit(mapping)
       history = runs_for(mapping)
-      retry_state = RetryPolicy.for(mapping:, run: history.last, history:)
+      existing = history.last
+      CloseoutVerificationJob.perform_later(existing.id) if existing&.status == "queued"
+      retry_state = RetryPolicy.for(mapping:, run: existing, history:)
       unless retry_state.generation
         @existing_reason = retry_state.reason
         return

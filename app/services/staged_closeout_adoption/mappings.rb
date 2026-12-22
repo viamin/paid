@@ -47,7 +47,7 @@ module StagedCloseoutAdoption
 
       validate_required_attributes!
       unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
-        raise Error, "retry policy must use bounded reviewed allowances of one to three attempts"
+        raise Error, "retry policy must use bounded reviewed allowances between one and three attempts"
       end
       validate_criterion!
       validate_stage!
