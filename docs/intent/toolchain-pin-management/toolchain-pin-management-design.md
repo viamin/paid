@@ -88,6 +88,13 @@ its version with Bundler's checksum entry when present. An absent optional
 checksum entry is valid; it must not fail the strict-shell check before that
 case is handled. A missing required version or a mismatch remains blocking.
 
+CI's ast-grep binary cache follows the same rule (TOOLCHAIN-PIN-055): its key
+hashes `bin/install-ast-grep` and its entry validation replays the version that
+file pins, so the registry's ast-grep rewrite is the only path that can change
+what CI installs or caches. The workflow declares no ast-grep version of its
+own, and a pin update invalidates the cache rather than reusing the superseded
+binary.
+
 ## PostgreSQL Version Coupling
 
 Required CI services pull the pinned PostgreSQL and Qdrant images through Google's
