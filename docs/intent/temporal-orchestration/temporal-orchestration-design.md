@@ -444,8 +444,12 @@ deadline required for serial review-feedback classification.
 
 The poll health checker considers both persisted step progress and the latest
 server-observed activity heartbeat. A heartbeat within the existing project
-staleness window prevents a restart even when a scan has not returned. Stale or
-absent heartbeats retain existing restart behavior. Heartbeats do not extend
+staleness window prevents a restart even when a scan has not returned. A run
+that started within that window is likewise preserved: it has not yet had a
+chance to record step progress, and restarting it on the previous run's stale
+timestamp would terminate every replacement before its first heartbeat while
+the poll worker is saturated. Stale or absent heartbeats on an older run retain
+existing restart behavior. Heartbeats do not extend
 activity deadlines, retry budgets, or agent admission authority.
 
 RunAgent periodic heartbeats use the activity task token through the worker
