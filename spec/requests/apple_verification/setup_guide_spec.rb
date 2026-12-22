@@ -46,6 +46,11 @@ RSpec.describe "Apple worker operator guide contract" do
     expect(guide_body).to match(/first-release setup.*does not require an Apple ID/mi)
   end
 
+  it "requires operators to provide the reviewed deployment declaration" do
+    expect(guide_body).to include("does not ship a deployment declaration or deployable executor")
+    expect(guide_body).to include("Author and review config/apple-worker-deployment.json first")
+  end
+
   it "declares itself the only Markdown operator guide so no PDF or duplicate guide is introduced" do
     expect(guide_body).to match(/only\*?\* Markdown operator guide/i)
     expect(guide_body).to match(/no PDF or\s+independently maintained duplicate/)

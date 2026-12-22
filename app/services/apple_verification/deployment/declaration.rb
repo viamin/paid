@@ -19,15 +19,13 @@ module AppleVerification
 
       InvalidDeclarationError = Class.new(ArgumentError)
 
-      attr_reader :attributes
-
       def initialize(attributes)
         @attributes = normalize(attributes)
         validate!
       end
 
       def image_digest
-        attributes.fetch("image_digest")
+        @attributes.fetch("image_digest")
       end
 
       def readiness
@@ -47,7 +45,7 @@ module AppleVerification
       end
 
       def validate!
-        validate_fields!(attributes, FIELDS, "deployment declaration")
+        validate_fields!(@attributes, FIELDS, "deployment declaration")
         validate_version!
         validate_service_identity!
         validate_image_digest!
@@ -59,18 +57,18 @@ module AppleVerification
       end
 
       def validate_version!
-        raise InvalidDeclarationError, "deployment declaration version must be 1" unless attributes["version"] == 1
+        raise InvalidDeclarationError, "deployment declaration version must be 1" unless @attributes["version"] == 1
       end
 
       def validate_service_identity!
-        identity = attributes["service_identity"].to_s
+        identity = @attributes["service_identity"].to_s
         return if identity.match?(/\A[a-z][a-z0-9._-]{2,63}\z/)
 
         raise InvalidDeclarationError, "service identity is invalid"
       end
 
       def validate_image_digest!
-        raise InvalidDeclarationError, "image digest must be an immutable SHA-256 digest" unless attributes["image_digest"].to_s.match?(DIGEST_PATTERN)
+        raise InvalidDeclarationError, "image digest must be an immutable SHA-256 digest" unless @attributes["image_digest"].to_s.match?(DIGEST_PATTERN)
       end
 
       def validate_guest_executor!
@@ -95,7 +93,7 @@ module AppleVerification
       end
 
       def validate_storage_root!
-        root = File.expand_path(attributes["storage_root"].to_s)
+        root = File.expand_path(@attributes["storage_root"].to_s, "/")
         return if root.start_with?("#{MANAGED_STORAGE_ROOT}/")
 
         raise InvalidDeclarationError, "storage root must be under /var/lib/paid"
@@ -127,19 +125,19 @@ module AppleVerification
       end
 
       def guest_executor
-        attributes.fetch("guest_executor")
+        @attributes.fetch("guest_executor")
       end
 
       def secret_references
-        attributes.fetch("secret_references")
+        @attributes.fetch("secret_references")
       end
 
       def capacity
-        attributes.fetch("capacity")
+        @attributes.fetch("capacity")
       end
 
       def network
-        attributes.fetch("network")
+        @attributes.fetch("network")
       end
     end
   end

@@ -5,8 +5,9 @@
 
 ## Deployment status
 
-This checkout defines the reviewed deployment declaration and authenticated
-readiness contract for the macOS host service and versioned guest executor.
+This checkout defines the reviewed deployment declaration format and authenticated
+readiness contract for the macOS host service and versioned guest executor; it
+does not ship a deployment declaration or deployable executor.
 Preflight accepts a deployment only when its declaration and host readiness
 agree on the immutable image, executor, and GuestProtocol facts while the host
 is admitting work. Do not register, enable, or treat a manually booted Tart VM
@@ -62,9 +63,11 @@ from the control plane.
 # 1. Clone the repo on the macOS worker host and install dependencies.
 bin/setup --skip-server
 
-# 2. Confirm the control plane can reach the host service and that the
-#    host service can reach the egress proxy. Secret references belong in the
-#    reviewed declaration; the deployment resolves their values at runtime.
+# 2. Author and review config/apple-worker-deployment.json first; it is not
+#    shipped with this checkout. Confirm the control plane can reach the host
+#    service and that the host service can reach the egress proxy. Secret
+#    references belong in the reviewed declaration; the deployment resolves
+#    their values at runtime.
 APPLE_VERIFICATION_HOST_URL=https://macos-worker.internal/lifecycle \
 APPLE_VERIFICATION_HOST_TOKEN="<runtime secret>" \
 bin/apple-worker-setup --preflight --deployment-declaration config/apple-worker-deployment.json
@@ -348,8 +351,8 @@ Operator responsibilities are limited to:
 | Preflight reports a `gap` on `simulator_runtimes`. | The iOS Simulator runtime has not been downloaded for the current Xcode. | `xcodebuild -downloadPlatform iOS`; repeat for every runtime the worker profile declares. |
 | Preflight reports a `gap` on `guest_gui_account`. | The `paidguest` account is missing, has admin group membership, or is iCloud-linked. | Re-create the account via `sysadminctl -addUser` (no Apple ID, no admin group), re-run `--preflight`. |
 | Preflight reports a `gap` on `guest_executor_deployment`. | This checkout has no deployable guest executor. | Do not register the VM. Supply a reviewed executor deployment and immutable image facts, then re-run preflight. |
-| Preflight reports a `gap` on `host_service_authentication`. | This checkout has no deployable host-service daemon. | Do not invent a launchd command. Supply the reviewed service-manager package, its secret references, and bounded readiness evidence. |
-| Preflight reports a `gap` on `proxy_enforcement`. | No deployed host service has published `network.proxy_relay=paid-egress`. | Keep the worker disabled until the reviewed service proves proxy-only egress. |
+| Preflight reports a `gap` on `host_service_authentication`. | The host service is unavailable or rejected the configured bearer token. | Do not invent a launchd command. Verify the reviewed service-manager package, secret references, configured token, and bounded readiness evidence. |
+| Preflight reports a `gap` on `proxy_enforcement`. | The deployed service did not publish `network.proxy_relay=paid-egress`. | Keep the worker disabled until the reviewed service proves proxy-only egress. |
 | Preflight reports a `gap` on `capacity`. | Free host disk is below the operator minimum, free memory is below 25%, or more than one Apple VM is active. | Free disk (`df -g /`); verify free memory (`vm_stat \| awk '/free/ {print $3}'`); use only a deployed ownership-aware reconciler for Paid-owned terminal VMs, then re-run preflight. |
 | Smoke `host-isolation-probes` records a `gap`. | The guest executor diagnostics endpoint was not configured (the harness never shells into the guest). | Pass `--guest-diagnostics https://<guest-executor-host>/diagnostics` so the harness can record live evidence. |
 | Smoke `build-test-colormatching-ios` records a `gap`. | The executor has not been wired into the guest image yet (covered by issue #3937). | Re-run `--smoke` once the executor ships; until then the scenario records a gap, never a pass. |

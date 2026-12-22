@@ -81,7 +81,7 @@ module AppleVerification
           lines << "Preflight observed: `#{action[:detail]}`."
           lines << ""
           if action[:commands].empty?
-            lines << "No local command is available because the required deployment is not shipped."
+            lines << "No local command is available for this action; follow the expected proof below."
           else
             lines << "Commands:"
             lines << "```bash"

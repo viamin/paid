@@ -85,7 +85,7 @@ RSpec.describe AppleVerification::Setup::Report do
 
       markdown = described_class.new(preflight:, plan: undeployed_plan).render
 
-      expect(markdown).to include("No local command is available because the required deployment is not shipped.")
+      expect(markdown).to include("No local command is available for this action; follow the expected proof below.")
       expect(markdown).not_to include("```bash")
     end
   end

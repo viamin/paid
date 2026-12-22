@@ -55,6 +55,13 @@ RSpec.describe AppleVerification::Deployment::Declaration do
       .to raise_error(AppleVerification::Deployment::Declaration::InvalidDeclarationError, /storage root/)
   end
 
+  it "rejects a relative storage root regardless of the process working directory" do
+    invalid = attributes.merge("storage_root" => "apple-worker")
+
+    expect { described_class.new(invalid) }
+      .to raise_error(AppleVerification::Deployment::Declaration::InvalidDeclarationError, /storage root/)
+  end
+
   it "rejects an endpoint, protocol, or secret reference that cannot establish the declared boundary" do
     invalid = attributes.deep_merge(
       "guest_executor" => { "endpoint" => "http://guest-executor.internal", "protocol_version" => 2 },
