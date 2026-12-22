@@ -60,6 +60,15 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::FreezeLabels do
       })
   end
 
+  def collection_occurrence_notification!(subject:, identity:)
+    create(:notification, :error, account:, subject:,
+      source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
+      metadata: { "prerequisites" => [ {
+        "identity" => identity, "workflow" => FacetConfidence::CloseoutEvaluation::InboxEscalation::WORKFLOW,
+        "source_revision" => "intent-sha", "source_issue_number" => issue.github_number
+      } ] })
+  end
+
   # The reassessed closeout records the moved revision, and its re-attributing
   # run re-publishes the prerequisite occurrence at that revision
   # (PartialCloseouts::Reconcile#prerequisite_occurrence).
@@ -102,6 +111,25 @@ RSpec.describe FacetConfidence::CloseoutEvaluation::FreezeLabels do
     expect(notification.resolved_at).to be_present
     expect(notification.metadata.fetch("released_by")).to eq("facet_confidence_evaluation")
     expect(evaluation.reload.report.dig("originating_closeout", "source_revision")).to eq("intent-sha")
+  end
+
+  it "reconciles a reassigned collection occurrence without touching another child's occurrence" do # @spec FACET-CONFIDENCE-023 FACET-CONFIDENCE-024
+    collection = create(:issue, project:, parent_issue: issue, github_number: 4662)
+    other_collection = create(:issue, project:, parent_issue: issue, github_number: 4663)
+    reassigned_owner = create(:issue, project:, github_number: 4777)
+    evaluation.update!(collection_issue: collection, collection_prerequisite_identity: "collection-4662")
+    moved = collection_occurrence_notification!(subject: reassigned_owner, identity: "collection-4662")
+    other = collection_occurrence_notification!(subject: other_collection, identity: "collection-4663")
+    allow(PartialCloseouts::Assessment).to receive(:source_revision_for).with(issue).and_return("intent-sha")
+    label_all!
+
+    expect(described_class.call(evaluation:, actor: owner)).to be_success
+
+    expect(moved.reload.metadata.fetch("evidence_submissions").sole)
+      .to include("prerequisite_identity" => "collection-4662", "outcome" => "sufficient")
+    expect(moved.reload.resolved_at).to be_present
+    expect(other.reload.metadata).not_to have_key("evidence_submissions")
+    expect(other).to be_active
   end
 
   it "keeps the typed prerequisite held when its source revision changed" do # @spec FACET-CONFIDENCE-023 PARTIAL-CLOSEOUT-046

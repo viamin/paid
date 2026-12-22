@@ -10,9 +10,10 @@ module Development
     #
     # @spec RAILS-CONTROL-PLANE-025 RAILS-CONTROL-PLANE-029
     class Collect
-      Result = Data.define(:findings, :coverage, :skipped, :database_id) do
-        def initialize(findings:, coverage:, skipped: false, database_id: nil)
-          super(findings: findings, coverage: coverage, skipped: skipped, database_id: database_id)
+      Result = Data.define(:findings, :coverage, :skipped, :database_id, :recovery_samples) do
+        def initialize(findings:, coverage:, skipped: false, database_id: nil, recovery_samples: {})
+          super(findings: findings, coverage: coverage, skipped: skipped, database_id: database_id,
+            recovery_samples: recovery_samples)
         end
 
         def self.skipped_result
@@ -57,11 +58,12 @@ module Development
         collect_constraints(findings, coverage)
         collect_sequences(findings, coverage)
         indexes = collect_indexes(findings, coverage)
-        query_stats = collect_query_stats(findings, coverage)
+        query_stats, recovery_samples = collect_query_stats(findings, coverage)
         collect_suggested_indexes(findings, coverage, query_stats: query_stats, indexes: indexes)
         collect_extended(findings, coverage, indexes: indexes)
 
-        Result.new(findings: findings, coverage: coverage, skipped: false, database_id: database.id.to_s)
+        Result.new(findings: findings, coverage: coverage, skipped: false, database_id: database.id.to_s,
+          recovery_samples: recovery_samples)
       end
 
       private
@@ -211,7 +213,7 @@ module Development
             title: "PgHero query stats unavailable",
             observed: { reason: "pg_stat_statements not installed or not readable",
                         fix: "Install the extension (bin/setup provisions it) so slow-query detection works." })
-          return nil
+          return [ nil, {} ]
         end
 
         coverage[:query_stats] = :collected
@@ -219,6 +221,9 @@ module Development
         # PgHero combines current counters with retained interval samples for
         # the window, so slow_queries already judges repeated slowness rather
         # than lifetime cumulative totals (counter resets are absorbed).
+        recovery_samples = stats.to_h do |query|
+          [ "#{database.id}/slow_query/#{query.fetch(:query_hash)}", { calls: query[:calls], average_ms: query[:average_time] } ]
+        end
         database.slow_queries(query_stats: stats).each do |query|
           text = filtered_query(query[:query], limit: nil)
           add_finding(findings, type: :slow_query, key: "slow_query/#{query.fetch(:query_hash)}",
@@ -230,7 +235,7 @@ module Development
               window_hours: QUERY_STATS_WINDOW.to_i / 3600
             })
         end
-        stats
+        [ stats, recovery_samples ]
       end
 
       def collect_suggested_indexes(findings, coverage, query_stats:, indexes:)

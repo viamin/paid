@@ -9,6 +9,10 @@ RSpec.describe Tools::Registry do
   let(:pull_request) { create(:issue, :pull_request, project: project) }
   let(:agent_run) { create(:agent_run, :running, project: project, issue: issue) }
   let(:other_account) { create(:account) }
+  let(:outcome_feedback) do
+    FeatureFlags.enable!(:outcome_feedback, project:)
+    OutcomeFeedbacks::Record.call(account:, project:, author: create(:user, account:), vote: "negative", target_kind: "project")
+  end
 
   let(:scenarios) do
     [
@@ -66,6 +70,24 @@ RSpec.describe Tools::Registry do
         ui_call: ->(user) {
           project_record = Pundit.policy_scope!(user, Project).find(project.id)
           authorize_record!(user, project_record, :show?)
+        }
+      },
+      {
+        tool_name: "record_outcome_feedback", # @spec OUTCOME-FEEDBACK-009
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id, vote: "negative", target_kind: "project", confirmed: true } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :show?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "withdraw_outcome_feedback", # @spec OUTCOME-FEEDBACK-009
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { public_id: outcome_feedback.public_id, confirmed: true } },
+        ui_call: ->(user) {
+          feedback = OutcomeFeedback.for_tenant(user.account).find_by!(public_id: outcome_feedback.public_id)
+          authorize_record!(user, feedback.project, :show?, policy_class: ProjectPolicy)
         }
       },
       {
@@ -172,6 +194,21 @@ RSpec.describe Tools::Registry do
         arguments: -> {
           { project_id: project.id, issue_id: issue.id, pull_request_id: pull_request.id,
             action: "associate", confirmed: true }
+        },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "record_operator_acceptance_report",
+        denied_user: -> {
+          project
+          create(:user, :viewer, account: account)
+        },
+        arguments: -> {
+          { project_id: project.id, pull_request_id: pull_request.id, comment_id: 1,
+            environment: "devcontainer", results: "reported", confirmed: true }
         },
         ui_call: ->(user) {
           project_record = Pundit.policy_scope!(user, Project).find(project.id)
@@ -456,6 +493,15 @@ RSpec.describe Tools::Registry do
         tool_name: "approve_layered_verification_review_package",
         denied_user: -> { create(:user, :member, account: other_account) },
         arguments: -> { { project_id: project.id, review_package_id: 1, confirmed: true } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "resolve_verified_layered_verification_finding",
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id } },
         ui_call: ->(user) {
           project_record = Pundit.policy_scope!(user, Project).find(project.id)
           authorize_record!(user, project_record, :manage_issues?, policy_class: ProjectPolicy)
@@ -1155,6 +1201,7 @@ RSpec.describe Tools::Registry do
   end
 
   describe "authorization parity" do
+    # @spec LAYERED-VERIFY-033 OPERATOR-INBOX-029
     it "covers every registered tool" do
       expect(scenarios.map { |scenario| scenario[:tool_name] })
         .to match_array(described_class.all.map(&:tool_name))

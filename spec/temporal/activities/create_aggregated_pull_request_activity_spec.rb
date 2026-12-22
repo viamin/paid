@@ -26,7 +26,11 @@ RSpec.describe Activities::CreateAggregatedPullRequestActivity do
   before do
     allow(Project).to receive(:find).with(project.id).and_return(project)
     allow(project).to receive(:client).and_return(client)
-    allow(client).to receive_messages(create_pull_request: pr_response, issue: issue_response)
+    allow(client).to receive_messages(
+      create_pull_request: pr_response,
+      issue: issue_response,
+      pull_request_closing_issue_references: []
+    )
     allow(client).to receive(:add_labels_to_issue)
   end
 

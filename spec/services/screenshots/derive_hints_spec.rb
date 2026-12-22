@@ -45,7 +45,7 @@ RSpec.describe Screenshots::DeriveHints do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("dashboard — /dashboard", "app/views/dashboard/show.html.erb"), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         tools: :none))
     end
 

@@ -18,7 +18,7 @@ RSpec.describe "Temporal worker dependency boot" do # rubocop:disable RSpec/Desc
       require "bundler/setup"
       puts JSON::VERSION
     RUBY
-    env = worker_boot_environment(root)
+    env = worker_boot_environment(root).merge("LC_ALL" => "C", "LANG" => "C")
     stdout, stderr, status = Open3.capture3(env, RbConfig.ruby, "-e", source, unsetenv_others: true)
 
     expect(status.success?).to be(true), stderr

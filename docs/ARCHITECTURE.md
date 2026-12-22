@@ -488,7 +488,7 @@ unaffected.
 ### Development
 
 ```
-docker-compose up
+bin/dev-compose up
 ```
 
 Starts:

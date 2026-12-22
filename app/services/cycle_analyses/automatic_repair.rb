@@ -235,13 +235,15 @@ module CycleAnalyses
     end
 
     def remove_unique_declaration(body, target:, source_project:, current_issue_number:)
-      full_local, full_cross = Issues::ParseDependencies.extract(body:, current_issue_number:)
+      dependency_heading = ProjectConventions::IssueDependencies.heading(project: source_project)
+      full_local, full_cross = Issues::ParseDependencies.extract(body:, current_issue_number:, dependency_heading:)
       return :missing unless dependencies_declare_target?(full_local, full_cross, target:, source_project:)
 
       lines = body.lines
       carriers = lines.each_index.select do |index|
         reduced_local, reduced_cross = Issues::ParseDependencies.extract(
-          body: lines.reject.with_index { |_line, position| position == index }.join, current_issue_number:
+          body: lines.reject.with_index { |_line, position| position == index }.join, current_issue_number:,
+          dependency_heading:
         )
         removes_target?(full_local, full_cross, reduced_local, reduced_cross, target:, source_project:) &&
           line_declares_target?(lines[index], target:, source_project:, current_issue_number:)

@@ -501,7 +501,7 @@ RSpec.describe Activities::DecomposeFeatureActivity do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("Add OAuth"), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         tools: :none))
     end
 
@@ -520,7 +520,7 @@ RSpec.describe Activities::DecomposeFeatureActivity do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("Auth docs"), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         tools: :none))
     end
 

@@ -6,6 +6,10 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
   let(:workflow) { described_class.new }
   let(:thread_version) { "sha256:#{"a" * 64}" }
 
+  before do
+    allow(Temporalio::Workflow).to receive(:deprecate_patch)
+  end
+
   describe "class" do
     it "inherits from BaseWorkflow" do
       expect(described_class.superclass).to eq(Workflows::BaseWorkflow)
@@ -847,6 +851,20 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       end
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "carries selected placement into child creation and provisioning" do
+      stub_review_activities
+
+      workflow.execute(input.merge(container_host: "remote"))
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CreateAgentRunActivity, hash_including(container_host: "remote"), timeout: 30
+      )
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::ProvisionContainerActivity, hash_including(container_host: "remote"), any_args
+      )
+    end
+
     it "runs CompleteReviewGoalActivity after a successful agent run" do
       stub_review_activities
 
@@ -1141,6 +1159,72 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         Activities::HandleNoOutputIssueRunActivity,
         { agent_run_id: 42, output_present: true }, timeout: 120
       )
+    end
+  end
+
+  describe "no-output execution ownership" do
+    let(:input) { { project_id: 1, issue_id: 1, goal: "create_pr" } }
+    let(:called_activities) { [] }
+    let(:no_output_result) { { agent_run_id: 42, outcome: "execution_changed", skipped: true } }
+
+    before do
+      allow(Rails.application.config.x).to receive(:agent_timeout).and_return(3600)
+      allow(Temporalio::Workflow).to receive_messages(logger: Rails.logger, patched: true)
+      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
+        called_activities << activity_class
+        case activity_class.name
+        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42, runner_attempt_count: 1 }
+        when "Activities::RunAgentActivity" then { success: true, has_changes: false, output_present: true }
+        when "Activities::HandleNoOutputIssueRunActivity" then no_output_result
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
+        else {}
+        end
+      end
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "does not clean up resources belonging to the newer execution" do
+      expect(workflow.execute(input)).to include(success: true, agent_run_id: 42, skipped: true, outcome: "execution_changed")
+      expect(called_activities).not_to include(Activities::ResolveCleanupOwnershipActivity,
+        Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity, Activities::EnqueueJanitorActivity)
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "retains cleanup command behavior for histories without the ownership guard" do
+      allow(Temporalio::Workflow).to receive(:patched).with("no-output-execution-ownership-v1").and_return(false)
+
+      workflow.execute(input)
+
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "cleans up the original execution after its state changes to cancelled" do
+      no_output_result.replace(agent_run_id: 42, outcome: "run_state_changed", skipped: true)
+
+      expect(workflow.execute(input)).to include(skipped: true, outcome: "run_state_changed")
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+
+    context "with a legacy empty activity result" do
+      let(:no_output_result) { nil }
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "preserves the recorded cleanup behavior" do
+        workflow.execute(input)
+
+        expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+      end
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "retains ordinary cleanup for previously supported no-output results" do
+      no_output_result.replace(agent_run_id: 42, outcome: "needs_input")
+
+      workflow.execute(input)
+
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
     end
   end
 
@@ -1825,6 +1909,19 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
           timeout: 30)
     end
 
+    it "queues one refactor follow-up after a no-change test_fixing run" do # @spec TEMPORAL-ORCHESTRATION-019
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          hash_including(tdd_phase: "refactor", runner_id: 7), timeout: 30).once
+    end
+
     it "does not queue a refactor follow-up when the run returned the PR to test review" do
       stub_tdd_existing_pr_followup(
         tdd_phase: "test_fixing",
@@ -1847,10 +1944,28 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
     end
 
     it "does not queue a refactor follow-up for a no-change test_fixing run that returned to test review" do
-      stub_no_changes_followup
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
       allow(workflow).to receive(:run_activity)
         .with(Activities::MarkAgentRunCompleteActivity, any_args)
         .and_return({ agent_run_id: 42, skipped: false, cancelled: false, tdd_returned_to_test_review: true })
+
+      workflow.execute(input)
+
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity, anything, timeout: 30)
+    end
+
+    it "does not queue a refactor follow-up when a no-change test_fixing run was cancelled" do # @spec TEMPORAL-ORCHESTRATION-019
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::MarkAgentRunCompleteActivity, any_args)
+        .and_return({ agent_run_id: 42, skipped: true, cancelled: true })
 
       workflow.execute(input)
 

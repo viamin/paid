@@ -5,7 +5,7 @@
 class SourceClosureRecoveryJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_30_seconds
   good_job_control_concurrency_with perform_limit: 1,
     key: -> { "source_closure_recovery_#{arguments.first}" }
 

@@ -201,7 +201,11 @@ module Activities
       return unless pull_request
 
       pull_request.with_lock do
-        pull_request.update!(labels: (pull_request.labels + labels).uniq)
+        merged_labels = (pull_request.labels + labels).uniq
+        inherited_priority = project.priority_labels_among(labels).first
+        attributes = { labels: merged_labels }
+        attributes[:inherited_priority_label] = inherited_priority if inherited_priority
+        pull_request.update!(attributes)
       end
     end
   end

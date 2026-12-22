@@ -126,9 +126,14 @@ RSpec.describe Automation::DelegatedActionAdmission do
       recheck(goal: "review")
     end
 
-    assessment_queries = statements.grep(/agent_runs.*reconciliation.*assessment/i)
+    assessment_queries = statements.grep(/SELECT "agent_runs"\."reconciliation" FROM "agent_runs"/)
+    # Omission safety adds one compact identity projection, not another full
+    # assessment payload or a transcript-bearing AgentRun load.
+    scope_queries = statements.grep(/jsonb_path_query_array\(reconciliation/)
     expect(result).to be_permitted
     expect(assessment_queries.size).to eq(1)
+    expect(scope_queries.size).to eq(1)
+    expect(statements.grep(/SELECT "agent_runs"\.\*/)).to be_empty
   end
 
   it "returns nil for work with no bounded authorization" do # @spec PROJECT-DELEGATION-004

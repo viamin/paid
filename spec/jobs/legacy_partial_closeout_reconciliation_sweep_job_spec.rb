@@ -15,7 +15,7 @@ RSpec.describe LegacyPartialCloseoutReconciliationSweepJob do
     it "runs on maintenance with one fleet-wide scheduler invocation" do
       config = described_class.good_job_concurrency_config
 
-      expect(described_class.queue_name).to eq("maintenance")
+      expect(described_class.queue_name).to eq("within_5_minutes")
       expect(config).to include(enqueue_limit: 2, perform_limit: 1)
       expect(config).not_to have_key(:total_limit)
       expect(config[:key]).to eq("legacy_partial_closeout_reconciliation_sweep")

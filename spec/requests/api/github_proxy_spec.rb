@@ -30,6 +30,159 @@ RSpec.describe "Api::GithubProxy" do
     [ { id: 1, number: 1, title: "Existing issue" } ].to_json
   end
 
+  describe "read-only CI evidence" do # @spec REVIEW-PR-011
+    let(:agent_run) { create(:agent_run, :running, :review_goal, project:) }
+    let(:head_sha) { "a" * 40 }
+
+    [ "commits/%{sha}/check-runs", "commits/%{sha}/status", "actions/runs", "actions/runs/123", "actions/runs/123/jobs", "check-runs/456/annotations" ].each do |endpoint|
+      it "forwards authenticated #{endpoint} reads and pagination within the project repository" do
+        path = format(endpoint, sha: head_sha)
+        payload = { head_sha:, status: "completed", conclusion: "success" }
+        remote = stub_request(:get, "https://api.github.com/repos/testowner/testrepo/#{path}?per_page=100&page=2")
+          .to_return(status: 200, body: payload.to_json, headers: { "Content-Type" => "application/json" })
+
+        get "/api/proxy/github/repos/testowner/testrepo/#{path}", params: { per_page: 100, page: 2 }, headers: valid_headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to eq(payload.stringify_keys)
+        expect(remote).to have_been_requested.once
+      end
+    end
+
+    it "rejects CI reads for another repository before contacting GitHub" do
+      remote = stub_request(:get, "https://api.github.com/repos/foreign/repository/commits/#{head_sha}/check-runs")
+
+      get "/api/proxy/github/repos/foreign/repository/commits/#{head_sha}/check-runs", headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+      expect(remote).not_to have_been_requested
+    end
+
+    it "requires container authentication for CI reads" do
+      get "/api/proxy/github/repos/testowner/testrepo/commits/#{head_sha}/check-runs"
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it "preserves upstream unavailable evidence instead of returning a successful empty result" do
+      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/commits/#{head_sha}/check-runs")
+        .to_return(status: 503, body: '{"message":"Unavailable"}', headers: { "Content-Type" => "application/json" })
+
+      get "/api/proxy/github/repos/testowner/testrepo/commits/#{head_sha}/check-runs", headers: valid_headers
+
+      expect(response).to have_http_status(:service_unavailable)
+      expect(response.parsed_body).to eq("message" => "Unavailable")
+    end
+
+    [ "commits/main/check-runs", "actions/runs/123/cancel", "actions/runs/123/rerun" ].each do |endpoint|
+      it "does not grant #{endpoint} CI control or mutable-ref access" do
+        get "/api/proxy/github/repos/testowner/testrepo/#{endpoint}", headers: valid_headers
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+
+    it "does not grant workflow rerun mutations" do
+      post "/api/proxy/github/repos/testowner/testrepo/actions/runs/123/rerun", headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
+  describe "CI failure diagnostics" do # @spec REVIEW-PR-013
+    let(:agent_run) { create(:agent_run, :running, :review_goal, project:) }
+    let(:log_path) { "/api/proxy/github/repos/testowner/testrepo/actions/jobs/789/logs" }
+    let(:api_url) { "https://api.github.com/repos/testowner/testrepo/actions/jobs/789/logs" }
+    let(:signed_url) { "https://results.blob.core.windows.net/logs/789?sig=private-signature" }
+
+    before do
+      stub_request(:get, api_url).to_return(status: 302, headers: { "Location" => signed_url })
+    end
+
+    it "returns bounded log text without exposing the signed redirect or forwarding credentials" do
+      download = stub_request(:get, signed_url)
+        .with { |request| request.headers["Authorization"].nil? }
+        .to_return(status: 200, body: "::error file=ci.yml,line=761::template-injection")
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.media_type).to eq("text/plain")
+      expect(response.body).to eq("::error file=ci.yml,line=761::template-injection")
+      expect(response.headers["Location"]).to be_nil
+      expect(download).to have_been_requested.once
+    end
+
+    it "rejects oversized logs instead of returning truncated passing evidence" do
+      stub_request(:get, signed_url)
+        .to_return(status: 200, headers: { "Content-Length" => (GithubClient::MAX_ACTIONS_LOG_BYTES + 1).to_s })
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:bad_gateway)
+      expect(response.parsed_body).to eq("error" => "CI job log unavailable")
+    end
+
+    it "does not follow unapproved redirects or expose their query" do
+      stub_request(:get, api_url).to_return(status: 302, headers: { "Location" => "https://foreign.example/?secret=value" })
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:bad_gateway)
+      expect(response.body).not_to include("secret=value")
+      expect(a_request(:get, "https://foreign.example/?secret=value")).not_to have_been_requested
+    end
+
+    # @spec REVIEW-PR-013
+    it "maps upstream log rate limits to too many requests" do
+      stub_request(:get, api_url).to_return(status: 429)
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:too_many_requests)
+      expect(response.parsed_body).to eq("error" => "CI job log unavailable")
+    end
+
+    it "preserves upstream missing-log errors" do
+      stub_request(:get, api_url).to_return(status: 404)
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "requires authentication before downloading a log" do
+      get log_path
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(a_request(:get, api_url)).not_to have_been_requested
+    end
+
+    it "rejects another repository before downloading a log" do
+      get "/api/proxy/github/repos/foreign/repository/actions/jobs/789/logs", headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+      expect(a_request(:get, api_url)).not_to have_been_requested
+    end
+
+    it "retains enhancement-run read restrictions for diagnostic endpoints" do
+      agent_run.update!(goal: "enhance_issue")
+
+      get log_path, headers: valid_headers
+
+      expect(response).to have_http_status(:forbidden)
+      expect(a_request(:get, api_url)).not_to have_been_requested
+    end
+
+    [ "actions/jobs/0/logs", "actions/jobs/789/rerun", "check-runs/0/annotations" ].each do |endpoint|
+      it "rejects invalid or mutating #{endpoint} endpoints" do
+        get "/api/proxy/github/repos/testowner/testrepo/#{endpoint}", headers: valid_headers
+
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+  end
+
   context "with a report-only maintenance run" do
     let(:agent_run) do
       create(:agent_run, :running, project:, issue: nil, goal: "maintenance",
@@ -498,6 +651,7 @@ RSpec.describe "Api::GithubProxy" do
     let(:review_response_body) do
       {
         id: 999,
+        commit_id: "head-sha",
         body: "Review summary",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented"
@@ -505,6 +659,7 @@ RSpec.describe "Api::GithubProxy" do
     end
 
     before do
+      stub_finding_evidence(comments: [])
       stub_request(:post, target_url)
         .to_return(status: 200, body: review_response_body, headers: { "Content-Type" => "application/json" })
       allow(Rails.logger).to receive(:warn).and_call_original
@@ -560,11 +715,22 @@ RSpec.describe "Api::GithubProxy" do
     def clean_review_response_body
       {
         id: 999,
+        commit_id: "head-sha",
         body: "Generated no new comments. The PR looks ready as-is. <!-- paid-review-clean -->",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented",
         comments: []
       }.to_json
+    end
+
+    def stub_finding_evidence(comments:, head_sha: "head-sha", review_id: 999, next_page_url: nil)
+      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10")
+        .to_return(status: 200, body: { head: { sha: head_sha } }.to_json,
+                   headers: { "Content-Type" => "application/json" })
+      response_headers = { "Content-Type" => "application/json" }
+      response_headers["Link"] = %(<#{next_page_url}>; rel="next") if next_page_url
+      stub_request(:get, "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/#{review_id}/comments?per_page=100&page=1")
+        .to_return(status: 200, body: comments.to_json, headers: response_headers)
     end
 
     it "proxies review creation" do
@@ -580,7 +746,7 @@ RSpec.describe "Api::GithubProxy" do
         params: { body: "Looks good", event: "COMMENT" }.to_json,
         headers: valid_headers
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.path == URI(target_url).path }.body)
       expect(sent_body["body"]).to start_with("<!-- paid:code-review -->\n## Code Review\n\n")
       expect(sent_body["body"]).to end_with("Looks good")
     end
@@ -590,7 +756,7 @@ RSpec.describe "Api::GithubProxy" do
         params: { body: "<!-- paid:code-review -->\n## Code Review\n\nAlready has header", event: "COMMENT" }.to_json,
         headers: valid_headers
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.path == URI(target_url).path }.body)
       expect(sent_body["body"]).to eq("<!-- paid:code-review -->\n## Code Review\n\nAlready has header")
     end
 
@@ -606,7 +772,7 @@ RSpec.describe "Api::GithubProxy" do
           "X-Proxy-Token" => non_review_run.proxy_token
         }
 
-      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.body)
+      sent_body = JSON.parse(WebMock::RequestRegistry.instance.requested_signatures.hash.keys.reverse.find { |request| request.method == :post && request.uri.path == URI(target_url).path }.body)
       expect(sent_body["body"]).to eq("Looks good")
     end
 
@@ -627,6 +793,170 @@ RSpec.describe "Api::GithubProxy" do
 
       agent_run.reload
       expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("succeeded")
+    end
+
+    # @spec REVIEW-PR-010
+    it "rejects an empty inline finding before forwarding it" do
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "", event: "COMMENT", comments: [ { path: "app/a.rb", line: 6, body: " \n" } ] }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(WebMock).not_to have_requested(:post, target_url)
+      expect(agent_run.reload.review_proxy_diagnostics.dig("publication", "submitted_body_lengths")).to eq([ 2 ])
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not track a finding when GitHub returns an empty inline body" do
+      published_review = JSON.parse(review_response_body).merge("commit_id" => "head-sha").to_json
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published_review, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [ { id: 4696785447, pull_request_review_id: 999, body: "" } ])
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "", event: "COMMENT", commit_id: "head-sha",
+                  comments: [ { path: "app/a.rb", line: 6, side: "RIGHT", body: "Guard the path." } ] }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics).to include("outcome" => "incomplete")
+      expect(agent_run.review_proxy_diagnostics.dig("publication", "provider_body_lengths")).to eq([ 0 ])
+    end
+
+    # @spec REVIEW-PR-010
+    it "tracks a contentful current-head inline finding once across duplicate callbacks" do
+      published_review = JSON.parse(review_response_body).merge("commit_id" => "head-sha").to_json
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published_review, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [ { id: 4696785447, pull_request_review_id: 999, body: "Guard the path." } ])
+      payload = { body: "", event: "COMMENT", commit_id: "head-sha",
+                  comments: [ { path: "app/a.rb", line: 6, side: "RIGHT", body: "Guard the path." } ] }.to_json
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews", params: payload, headers: valid_headers
+      original_time = agent_run.reload.review_posted_at
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews", params: payload, headers: valid_headers
+
+      expect(agent_run.reload.review_posted_at).to be_within(1.second).of(original_time)
+      expect(agent_run.review_proxy_diagnostics.dig("publication", "provider_comment_ids")).to eq([ 4696785447 ])
+      expect(WebMock).not_to have_requested(
+        :get, "https://api.github.com/repos/testowner/testrepo/pulls/10/comments?per_page=100"
+      )
+    end
+
+    # @spec REVIEW-PR-010
+    it "tracks findings whose provider comments continue past the first page" do
+      published_review = JSON.parse(review_response_body).merge("commit_id" => "head-sha").to_json
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published_review, headers: { "Content-Type" => "application/json" })
+      comments_url = "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/999/comments"
+      first_page = (1..100).map { |i| { id: i, pull_request_review_id: 999, body: "Finding #{i}." } }
+      second_page = [ { id: 101, pull_request_review_id: 999, body: "Finding 101." } ]
+      stub_finding_evidence(comments: first_page, next_page_url: "#{comments_url}?per_page=100&page=2")
+      stub_request(:get, "#{comments_url}?per_page=100&page=2")
+        .to_return(status: 200, body: second_page.to_json, headers: { "Content-Type" => "application/json" })
+      submitted = (1..101).map { |i| { path: "app/a.rb", line: 6, side: "RIGHT", body: "Finding #{i}." } }
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "", event: "COMMENT", commit_id: "head-sha", comments: submitted }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_present
+      expect(agent_run.review_proxy_diagnostics).to include("outcome" => "succeeded")
+      expect(agent_run.review_proxy_diagnostics.dig("publication", "provider_comment_count")).to eq(101)
+      expect(WebMock).to have_requested(:get, "#{comments_url}?per_page=100&page=2")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not track a summary whose provider body became marker-only" do
+      published = JSON.parse(review_response_body).merge(
+        "commit_id" => "head-sha", "body" => "<!-- paid:code-review -->\n## Code Review\n\n"
+      )
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [])
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "A useful summary.", event: "COMMENT", commit_id: "head-sha" }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("incomplete")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not track a clean submission whose provider body lost the clean outcome" do
+      published = JSON.parse(review_response_body).merge("commit_id" => "head-sha", "body" => "")
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [])
+      stub_reviews_listing
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "Generated no new comments. <!-- paid-review-clean -->",
+                  event: "COMMENT", commit_id: "head-sha" }.to_json,
+        headers: valid_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("incomplete")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not track a summary after the pull request head moves" do
+      published = JSON.parse(review_response_body).merge("commit_id" => "old-head")
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      stub_finding_evidence(comments: [], head_sha: "new-head")
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "A useful summary.", event: "COMMENT", commit_id: "old-head" }.to_json,
+        headers: valid_headers
+
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("incomplete")
+    end
+
+    # @spec REVIEW-PR-010
+    it "does not treat the page budget as a complete provider comment listing" do
+      published = JSON.parse(review_response_body).merge("commit_id" => "head-sha")
+      stub_request(:post, target_url)
+        .to_return(status: 200, body: published.to_json, headers: { "Content-Type" => "application/json" })
+      comments_url = "https://api.github.com/repos/testowner/testrepo/pulls/10/reviews/999/comments"
+      stub_finding_evidence(comments: [ { id: 1, pull_request_review_id: 999, body: "Finding 1." } ],
+        next_page_url: "#{comments_url}?per_page=100&page=2")
+      submitted = (1..10).map { |id| { path: "app/a.rb", line: id, side: "RIGHT", body: "Finding #{id}." } }
+      (2..10).each do |page|
+        comments = [ { id: page, pull_request_review_id: 999, body: "Finding #{page}." } ]
+        stub_request(:get, "#{comments_url}?per_page=100&page=#{page}")
+          .to_return(status: 200, body: comments.to_json,
+                     headers: { "Content-Type" => "application/json",
+                                "Link" => %(<#{comments_url}?per_page=100&page=#{page + 1}>; rel="next") })
+      end
+
+      post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+        params: { body: "", event: "COMMENT", commit_id: "head-sha", comments: submitted }.to_json,
+        headers: valid_headers
+
+      expect(agent_run.reload.review_posted_at).to be_nil
+      expect(agent_run.review_proxy_diagnostics["outcome"]).to eq("provider_evidence_unavailable")
+    end
+
+    [ { body: "Summary without identity" }, [ "malformed review" ] ].each do |provider_response|
+      # @spec REVIEW-PR-010
+      it "records unavailable evidence for a provider #{provider_response.class} without review identity" do
+        stub_request(:post, target_url)
+          .to_return(status: 200, body: provider_response.to_json, headers: { "Content-Type" => "application/json" })
+
+        post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+          params: { body: "A useful summary", event: "COMMENT" }.to_json, headers: valid_headers
+
+        expect(agent_run.reload.review_posted_at).to be_nil
+        expect(agent_run.review_proxy_diagnostics.dig("publication", "publication_status"))
+          .to eq("provider_evidence_unavailable")
+      end
     end
 
     it "does not track review_posted_at when PR number does not match" do
@@ -672,7 +1002,7 @@ RSpec.describe "Api::GithubProxy" do
     end
 
     it "tracks review with a derived URL when html_url is missing from response" do
-      no_url_response = { id: 999, body: "Review summary", state: "commented" }.to_json
+      no_url_response = { id: 999, body: "Review summary", state: "commented", commit_id: "head-sha" }.to_json
       stub_request(:post, target_url)
         .to_return(status: 200, body: no_url_response, headers: { "Content-Type" => "application/json" })
 
@@ -743,6 +1073,8 @@ RSpec.describe "Api::GithubProxy" do
     end
 
     it "does not log a warning when review includes inline comments" do
+      stub_finding_evidence(comments: [ { id: 1, pull_request_review_id: 999, body: "Fix this" } ])
+
       post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
         params: {
           body: "Some issues",
@@ -759,6 +1091,7 @@ RSpec.describe "Api::GithubProxy" do
     it "logs a warning when body-only review lacks the paid clean marker" do
       no_marker_response = {
         id: 999,
+        commit_id: "head-sha",
         body: "Generated no new comments",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented"
@@ -778,6 +1111,7 @@ RSpec.describe "Api::GithubProxy" do
     it "does not log a warning for approved body-only reviews" do
       approved_response = {
         id: 999,
+        commit_id: "head-sha",
         body: "Looks good to me",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "APPROVED"
@@ -797,6 +1131,7 @@ RSpec.describe "Api::GithubProxy" do
     it "does not log a warning when review body includes the clean marker" do
       clean_review_response = {
         id: 999,
+        commit_id: "head-sha",
         body: "Generated no new comments. <!-- paid-review-clean -->",
         html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-999",
         state: "commented"
@@ -1140,6 +1475,7 @@ RSpec.describe "Api::GithubProxy" do
 
       it "does not log a warning when the submitted review includes inline comments" do
         allow(Rails.logger).to receive(:warn)
+        stub_finding_evidence(comments: [ { id: 1, pull_request_review_id: 999, body: "Guard this branch." } ])
 
         post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
           params: {
@@ -1175,6 +1511,11 @@ RSpec.describe "Api::GithubProxy" do
       end
 
       context "when the POST times out before GitHub responds (#2778)" do
+        before do
+          stub_finding_evidence(comments: [], review_id: 888)
+          stub_finding_evidence(comments: [], review_id: 777)
+        end
+
         def paid_marker_review_body
           "<!-- paid:code-review -->\n## Code Review\n\nLooks good"
         end
@@ -1182,6 +1523,7 @@ RSpec.describe "Api::GithubProxy" do
         def existing_paid_review
           {
             id: 888, state: "COMMENTED", body: paid_marker_review_body,
+            commit_id: "head-sha",
             html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-888",
             submitted_at: Time.current.iso8601, user: { login: "paid-code-reviewer[bot]" }
           }
@@ -1217,6 +1559,27 @@ RSpec.describe "Api::GithubProxy" do
           { id: 1, state: "COMMENTED", body: "Unrelated older review", submitted_at: 1.day.ago.iso8601 }
         end
 
+        [
+          [ "another author's marker", { login: "collaborator" }, true ],
+          [ "another author's matching body", { login: "collaborator" }, false ],
+          [ "a missing author", nil, true ],
+          [ "a malformed author", "paid-code-reviewer[bot]", true ]
+        ].each do |description, author, marked|
+          # @spec REVIEW-PR-010
+          it "does not recover #{description} as the review bot's publication" do
+            candidate = existing_paid_review.merge(user: author)
+            candidate[:body] = "Looks good" unless marked
+            stub_post_first_timeout
+            stub_reviews_listing([ candidate ])
+
+            post_review
+
+            expect(WebMock).to have_requested(:post, target_url).twice
+            expect(response.parsed_body).to include("id" => 999)
+            expect(agent_run.reload.review_url).to end_with("#pullrequestreview-999")
+          end
+        end
+
         it "recovers by listing PR reviews when the matching review already exists" do
           stub_post_raise(Faraday::TimeoutError.new("execution expired"))
           stub_reviews_listing([ existing_paid_review ])
@@ -1235,6 +1598,29 @@ RSpec.describe "Api::GithubProxy" do
           agent_run.reload
           expect(agent_run.review_url)
             .to eq("https://github.com/testowner/testrepo/pull/10#pullrequestreview-888")
+        end
+
+        # @spec REVIEW-PR-010
+        it "tracks recovered current-head inline findings after the review POST times out" do
+          finding_body = "Guard this branch."
+          recovered_review = existing_paid_review.merge(body: "<!-- paid:code-review -->\n## Code Review\n\n")
+          stub_post_raise(Faraday::TimeoutError.new("execution expired"))
+          stub_reviews_listing([ recovered_review ])
+          stub_finding_evidence(
+            review_id: 888,
+            comments: [ { id: 81, pull_request_review_id: 888, body: finding_body } ]
+          )
+          silence_review_logs
+
+          post "/api/proxy/github/repos/testowner/testrepo/pulls/10/reviews",
+            params: { body: "", event: "COMMENT", commit_id: "head-sha",
+                      comments: [ { path: "app/a.rb", line: 6, body: finding_body } ] }.to_json,
+            headers: valid_headers
+
+          expect(response).to have_http_status(:ok)
+          expect(agent_run.reload.review_url)
+            .to eq("https://github.com/testowner/testrepo/pull/10#pullrequestreview-888")
+          expect(agent_run.review_proxy_diagnostics).to include("outcome" => "succeeded")
         end
 
         it "retries the POST when no matching review exists in the listing" do
@@ -1307,7 +1693,7 @@ RSpec.describe "Api::GithubProxy" do
 
         it "matches by body+time-window even when the Paid marker is missing" do
           unmarker_review = {
-            id: 777, state: "COMMENTED", body: "Looks good",
+            id: 777, state: "COMMENTED", body: "Looks good", commit_id: "head-sha",
             html_url: "https://github.com/testowner/testrepo/pull/10#pullrequestreview-777",
             submitted_at: 1.minute.ago.iso8601, user: { login: "paid-code-reviewer[bot]" }
           }

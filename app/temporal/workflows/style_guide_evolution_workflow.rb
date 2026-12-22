@@ -4,7 +4,14 @@ module Workflows
   class StyleGuideEvolutionWorkflow < BaseWorkflow
     AB_TEST_TIMEOUT = 30
 
-    # @spec STYLE-GUIDE-EVOLUTION-010
+    # Resolve these when the workflow file loads during worker boot. Resolving
+    # them from `execute` can trigger Zeitwerk autoloading on the workflow
+    # thread, which Temporal rejects as nondeterministic during replay.
+    DEFAULT_SAMPLE_SIZE = StyleGuideEvolution::SampleRuns::DEFAULT_SAMPLE_SIZE
+    DEFAULT_SAMPLE_DAYS = StyleGuideEvolution::SampleRuns::DEFAULT_DAYS
+    DEFAULT_QUALITY_THRESHOLD = StyleGuideEvolution::SampleRuns::QUALITY_THRESHOLD
+
+    # @spec STYLE-GUIDE-EVOLUTION-010 TEMPORAL-ORCHESTRATION-023
     def execute(input)
       style_guide_id = input[:style_guide_id]
       project_id = input[:project_id]
@@ -14,9 +21,9 @@ module Workflows
         {
           style_guide_id: style_guide_id,
           project_id: project_id,
-          sample_size: input.fetch(:sample_size, StyleGuideEvolution::SampleRuns::DEFAULT_SAMPLE_SIZE),
-          sample_days: input.fetch(:sample_days, StyleGuideEvolution::SampleRuns::DEFAULT_DAYS),
-          threshold: input.fetch(:threshold, StyleGuideEvolution::SampleRuns::QUALITY_THRESHOLD)
+          sample_size: input.fetch(:sample_size, DEFAULT_SAMPLE_SIZE),
+          sample_days: input.fetch(:sample_days, DEFAULT_SAMPLE_DAYS),
+          threshold: input.fetch(:threshold, DEFAULT_QUALITY_THRESHOLD)
         },
         timeout: 60
       )

@@ -7,7 +7,7 @@ RSpec.describe ChatInvestigations::RunJob do
 
   # @spec QUESTION-EXPLORATION-010
   it "uses the low-priority queue with a bounded execution time" do
-    expect(described_class.queue_name).to eq("low_priority")
+    expect(described_class.queue_name).to eq("within_5_minutes")
     expect(described_class.perform_timeout).to eq(15.minutes)
   end
 

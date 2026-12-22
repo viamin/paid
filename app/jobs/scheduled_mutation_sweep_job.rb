@@ -4,7 +4,7 @@ class ScheduledMutationSweepJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
   include Containers::QualityHooks
 
-  queue_as :metrics
+queue_as :within_1_hour
 
   good_job_control_concurrency_with(total_limit: 1)
 

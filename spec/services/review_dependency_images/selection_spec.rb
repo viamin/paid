@@ -49,4 +49,122 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-06
     run = build(:agent_run, project: project)
     expect(described_class.provision_options(run, image: "existing:tag")).to eq(image: "existing:tag")
   end
+
+  it "uses an explicit prepared selection instead of a cached base image" do # @spec CONTAINER-RUNTIME-067 IMMUTABLE-IMAGE-002
+    pr = create(:issue, :pull_request, project: project)
+    run = create(:agent_run, project: project, issue: pr, goal: "review", source_pull_request_number: pr.github_number,
+      external_metadata: { described_class::KEY => described_class.for_review(project: project, image_id: image.id) })
+    run.record_runtime_image_selection!("resolved_image" => Containers::ImageResolver::BASE_IMAGE, "immutable" => false)
+    allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+      instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" }))
+
+    options = described_class.provision_options(run, {})
+
+    expect(Containers::Provision.new(agent_run: run, **options).options[:image]).to eq(image.digest_reference)
+  end
+
+  context "when an automatic fast-path selection becomes unavailable" do
+    let(:snapshot) { described_class.for_automatic_review(project: project, image_id: image.id) }
+    let(:run) do
+      create(:agent_run, project: project, goal: "review", trigger_type: "automatic",
+        source_pull_request_number: 42, external_metadata: {
+          described_class::KEY => snapshot,
+          ReviewDependencyImages::AutomaticSelection::KEY => {
+            "version" => 1, "status" => "selected", "head_sha" => "c" * 40, "agent_image_id" => image.id
+          }
+        })
+    end
+
+    before do
+      FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
+    end
+
+    it "discards a rejected prepared runtime cached before container creation" do # @spec CONTAINER-RUNTIME-081 IMMUTABLE-IMAGE-002
+      run.record_runtime_image_selection!("resolved_image" => image.digest_reference, "immutable" => false)
+      image.block!(reason: "Revoked after image resolution")
+
+      options = described_class.provision_options(run, {})
+
+      expect(Containers::Provision.new(agent_run: run, **options).options[:image]).to eq(Containers::ImageResolver::BASE_IMAGE)
+      expect(run.reload.external_metadata[ReviewDependencyImages::AutomaticSelection::KEY]).to include("status" => "fallback")
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    %i[revoked missing changed_content wrong_host].each do |failure|
+      it "uses ordinary container options without creating another run after #{failure}" do
+        run
+        options = { container_host: failure == :wrong_host ? "remote" : "local" }
+        image.block!(reason: "Revoked after selection") if failure == :revoked
+        allow(Docker::Image).to receive(:get).with(image.digest_reference).and_raise(Docker::Error::NotFoundError) if failure == :missing
+        if failure == :changed_content
+          allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+            instance_double(Docker::Image, id: "sha256:#{'e' * 64}", info: { "Architecture" => "arm64" }))
+        end
+
+        expect { expect(described_class.provision_options(run, options)).to eq(options) }.not_to change(AgentRun, :count)
+        expect(run.reload.external_metadata).not_to have_key(described_class::KEY)
+        expect(run.external_metadata.fetch(ReviewDependencyImages::AutomaticSelection::KEY)).to include(
+          "version" => 1, "status" => "fallback", "reason" => "image_validation_failed", "head_sha" => "c" * 40
+        )
+        expect(FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)).to be(true)
+        expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+    it "does not discard the selection of an existing live environment" do
+      run.update!(container_id: "existing-live-container")
+      image.block!(reason: "Revoked after provisioning")
+
+      expect { described_class.provision_options(run, {}) }.to raise_error(described_class::UnavailableError)
+      expect(run.reload.external_metadata.fetch(described_class::KEY)).to eq(snapshot)
+    end
+
+    # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+    it "preserves an explicit selection that arrives while the image lookup fails" do
+      run
+      explicit = described_class.for_review(project: project, image_id: image.id)
+      allow(Docker::Image).to receive(:get).with(image.digest_reference) do
+        run.update!(external_metadata: run.external_metadata.merge(described_class::KEY => explicit))
+        raise Docker::Error::NotFoundError
+      end
+
+      expect { described_class.provision_options(run, {}) }.to raise_error(described_class::UnavailableError)
+      expect(run.reload.external_metadata.fetch(described_class::KEY)).to eq(explicit)
+    end
+
+    it "rejects a changed selection after successful image lookup without clearing its runtime" do # @spec CONTAINER-RUNTIME-067 CONTAINER-RUNTIME-080
+      run.record_runtime_image_selection!("resolved_image" => "ordinary:cached")
+      explicit = described_class.for_review(project: project, image_id: image.id)
+      allow(Docker::Image).to receive(:get).with(image.digest_reference) do
+        run.update!(external_metadata: run.external_metadata.merge(described_class::KEY => explicit))
+        instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" })
+      end
+
+      expect { described_class.provision_options(run, {}) }.to raise_error(described_class::UnavailableError)
+      expect(run.reload.external_metadata.fetch(described_class::KEY)).to eq(explicit)
+      expect(run.runtime_image_selection).to include("resolved_image" => "ordinary:cached")
+    end
+
+    # @spec CONTAINER-RUNTIME-080
+    it "retains the rejection of an explicit conflicting image override" do
+      run
+
+      expect { described_class.provision_options(run, image: "explicit:override") }
+        .to raise_error(described_class::UnavailableError, /override/)
+      expect(run.reload.external_metadata.fetch(described_class::KEY)).to eq(snapshot)
+    end
+
+    # @spec CONTAINER-RUNTIME-081
+    it "records a bounded transport lookup failure without exposing its private error text" do
+      run
+      allow(Docker::Image).to receive(:get).with(image.digest_reference)
+        .and_raise(Docker::Error::DockerError, "private Docker transport detail")
+
+      expect(described_class.provision_options(run, {})).to eq({})
+      receipt = run.reload.external_metadata.fetch(ReviewDependencyImages::AutomaticSelection::KEY)
+      expect(receipt).to include("status" => "fallback", "reason" => "image_validation_failed")
+      expect(receipt.to_json).not_to include("private Docker transport detail")
+    end
+  end
 end

@@ -16,7 +16,7 @@ module Github
       # notice, so the row must eventually be created.
       class TransientError < StandardError; end
 
-      queue_as :default
+queue_as :within_5_minutes
 
       retry_on TransientError, wait: :polynomially_longer, attempts: 5
 

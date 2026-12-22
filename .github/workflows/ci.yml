@@ -71,7 +71,7 @@ jobs:
 
       - name: Detect specialized CI inputs
         id: specialized_changes
-        # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-002 SPECIALIZED-CI-003
+        # @spec SPECIALIZED-CI-001 SPECIALIZED-CI-002 SPECIALIZED-CI-003 SPECIALIZED-CI-005
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -91,7 +91,7 @@ jobs:
             git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
             while IFS= read -r -d '' path; do
               case "$path" in
-                config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|package.json|yarn.lock|.yarnrc*|.yarn/*|docker-compose.yml|.github/workflows/ci.yml)
+                config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|docker-compose.yml|.github/workflows/*|.github/actions/*)
                   contracts=true
                   migrations=true
                   performance=true
@@ -118,14 +118,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -135,7 +135,7 @@ jobs:
         run: bundle install --jobs 4 --retry 3
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -280,6 +280,8 @@ jobs:
       pull-requests: read
     outputs:
       impact_scope: ${{ steps.impact_plan.outputs.impact_scope }}
+      shard_count: ${{ steps.impact_plan.outputs.shard_count }}
+      shards: ${{ steps.impact_plan.outputs.shards }}
       plan_sha256: ${{ steps.impact_plan.outputs.plan_sha256 }}
       collection_enabled: ${{ steps.impact_plan.outputs.collection_enabled }}
       impact_disabled: ${{ steps.impact_plan.outputs.impact_disabled }}
@@ -295,7 +297,8 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:16.15
+        # @spec TOOLCHAIN-PIN-036
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -303,8 +306,10 @@ jobs:
           - 5432:5432
         options: >-
           --shm-size=512m
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
     env:
@@ -356,14 +361,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -375,6 +380,16 @@ jobs:
       - name: Set up database
         run: bin/rails db:create db:schema:load
 
+      - name: Check ApplicationJob queue assignments
+        # @spec TEST-SUITE-050
+        run: |
+          started_at=$(date +%s)
+          status=0
+          bin/rspec spec/config/application_job_queue_priority_spec.rb || status=$?
+          elapsed_seconds=$(( $(date +%s) - started_at ))
+          printf 'ApplicationJob queue inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: Check MCP write-tool inventory
         run: |
           started_at=$(date +%s)
@@ -382,9 +397,17 @@ jobs:
           elapsed_seconds=$(( $(date +%s) - started_at ))
           printf 'MCP write-tool inventory elapsed: %ss\n' "$elapsed_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Check execution admission producer conformance
+        # Surfaces the RDR-084 producer inventory receipt: a tracked source
+        # path that vanished, or a container-creating path no family
+        # registers, fails the build before the shard matrix runs.
+        # @spec EXECUTION-ADMISSION-010
+        run: bin/rails execution_admission:producer_conformance
+
       - name: Plan test impact
         id: impact_plan
         env:
+          PAID_TIA_PR_SHARDS: ${{ vars.PAID_TIA_PR_SHARDS }}
           RSPEC_IMPACT_FORCE_FULL: ${{ startsWith(github.event.pull_request.head.ref, 'paid/main-ci-recovery-') && 'true' || 'false' }}
           GH_TOKEN: ${{ github.token }}
           PAID_TIA_SHADOW_ENABLED: ${{ vars.PAID_TIA_SHADOW_ENABLED }}
@@ -425,7 +448,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}
     # Separate service containers and workspaces isolate each shard.
     # Hosted-runner contention and bounded dependency retries can push an
     # otherwise healthy shard beyond the normal runtime. Keep the allowance
@@ -436,7 +459,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -444,19 +467,21 @@ jobs:
           - 5432:5432
         options: >-
           --shm-size=512m
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 
     env:
       BUNDLE_FROZEN: "true"
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
-      RSPEC_SHARD_COUNT: "5"
+      RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
       RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
       RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
@@ -531,14 +556,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -551,7 +576,7 @@ jobs:
         run: bin/prepare-test-bundle
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -628,7 +653,7 @@ jobs:
           apt_with_retry() {
             local attempt
             for attempt in 1 2 3; do
-              if sudo timeout 90s apt-get \
+              if sudo timeout 5m apt-get \
                 -o Acquire::http::Timeout=30 \
                 -o Acquire::https::Timeout=30 \
                 -o Acquire::Retries=3 "$@"; then
@@ -745,7 +770,7 @@ jobs:
         run: >-
           bin/rspec-shard
           --format progress --format json
-          --out tmp/rspec-shard-${{ matrix.shard }}.json
+          --out tmp/rspec-shard-${RSPEC_SHARD_INDEX}.json
 
       - name: Export main test impact map
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -753,7 +778,7 @@ jobs:
         env:
           DEPENDENCY_SETUP_MAX_ATTEMPTS: "1"
           DEPENDENCY_SETUP_TIMEOUT: "90s"
-        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${{ matrix.shard }}.json
+        run: bin/retry-with-process-group bin/rspec-impact export tmp/rspec-impact-map-${RSPEC_SHARD_INDEX}.json
 
       # @spec TEST-SUITE-006
       - name: Run query performance benchmarks
@@ -783,7 +808,7 @@ jobs:
   # @spec TEST-SUITE-018 @spec TEST-SUITE-025
   shard-status:
     name: Classify test shard outcomes
-    needs: test-shards
+    needs: [ test-shards, mcp-write-tool-inventory ]
     if: >-
       always() && !cancelled() && needs.test-shards.result != 'success' && needs.test-shards.result != 'skipped'
     runs-on: ubuntu-latest
@@ -798,7 +823,7 @@ jobs:
         id: classify
         env:
           GH_TOKEN: ${{ github.token }}
-          SHARD_COUNT: "5"
+          SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
         run: |
           legs_json=""
           for attempt in 1 2 3 4 5; do
@@ -857,7 +882,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -865,19 +890,21 @@ jobs:
           - 5432:5432
         options: >-
           --shm-size=512m
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 
     env:
       BUNDLE_FROZEN: "true"
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
-      RSPEC_SHARD_COUNT: "5"
+      RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
       RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
       RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
@@ -951,14 +978,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -971,7 +998,7 @@ jobs:
         run: bin/prepare-test-bundle
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -1043,7 +1070,7 @@ jobs:
           apt_with_retry() {
             local attempt
             for attempt in 1 2 3; do
-              if sudo timeout 90s apt-get \
+              if sudo timeout 5m apt-get \
                 -o Acquire::http::Timeout=30 \
                 -o Acquire::https::Timeout=30 \
                 -o Acquire::Retries=3 "$@"; then
@@ -1252,12 +1279,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     needs: [ mcp-write-tool-inventory, test-shards, shard-status, shard-recovery ]
-    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' }}
+    if: ${{ always() && !cancelled() && needs.mcp-write-tool-inventory.result != 'skipped' && needs.mcp-write-tool-inventory.result != 'cancelled' }}
     runs-on: ubuntu-24.04
     env:
       BUNDLE_FROZEN: "true"
-      RSPEC_SHARD_COUNT: "5"
+      RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       BUNDLE_WITHOUT: temporal
     steps:
       - name: Require every test shard to succeed
@@ -1306,14 +1334,14 @@ jobs:
         if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1350,7 +1378,16 @@ jobs:
 
       - name: Verified test scope ${{ steps.execution.outputs.execution_scope }} base ${{ steps.execution.outputs.base_sha }} integration ${{ steps.execution.outputs.integration_sha }}
         if: success()
-        run: echo 'Verified all five execution receipts and finalized reports.'
+        run: echo 'Verified every planned execution receipt and finalized report.'
+
+      - name: Record shard rollout timings
+        if: always() && !cancelled()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RSPEC_IMPACT_PLAN: tmp/impact-plan/rspec-impact-plan.json
+          RSPEC_IMPACT_PLAN_SHA256: ${{ needs.mcp-write-tool-inventory.outputs.plan_sha256 }}
+        run: bin/rspec-impact metrics tmp/rspec-shard-metrics.json
 
       - name: Compare test impact shadow with full results
         if: always() && !cancelled() && needs.mcp-write-tool-inventory.outputs.impact_scope == 'full'
@@ -1367,12 +1404,19 @@ jobs:
           path: |
             tmp/rspec-impact-report.json
             tmp/rspec-impact-execution.json
+            tmp/rspec-shard-metrics.json
           if-no-files-found: warn
           retention-days: 7
 
       - name: Check combined coverage
         if: success() && steps.execution.outputs.execution_scope == 'full'
-        run: bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+        run: |
+          shopt -s nullglob
+          reports=(tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json)
+          if [ -f tmp/rspec-shards/coverage/.resultset.json ]; then
+            reports+=(tmp/rspec-shards/coverage/.resultset.json)
+          fi
+          bin/rspec-coverage "${reports[@]}"
 
       - name: Report selected coverage
         if: success() && steps.execution.outputs.execution_scope == 'selected'
@@ -1380,7 +1424,11 @@ jobs:
           RSPEC_COVERAGE_INDICES: ${{ steps.execution.outputs.coverage_indices }}
         run: |
           shopt -s nullglob
-          bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+          reports=(tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json)
+          if [ -f tmp/rspec-shards/coverage/.resultset.json ]; then
+            reports+=(tmp/rspec-shards/coverage/.resultset.json)
+          fi
+          bin/rspec-coverage "${reports[@]}"
 
       - name: Upload combined coverage
         if: always()
@@ -1409,15 +1457,17 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
 
@@ -1466,14 +1516,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1574,15 +1624,17 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
 
@@ -1631,14 +1683,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1735,7 +1787,7 @@ jobs:
             local attempt
             for attempt in 1 2 3; do
               if pipx run --spec 'schemathesis==4.6.0' \
-                --pip-args '--constraint .github/schemathesis-constraints.txt' \
+                --pip-args '--constraint .github/schemathesis-constraints.txt --retries 5 --timeout 60' \
                 schemathesis run \
                 --phases examples,fuzzing \
                 --mode positive \
@@ -1777,15 +1829,17 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
 
@@ -1836,14 +1890,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1880,14 +1934,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1915,19 +1969,21 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 
@@ -1987,14 +2043,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -2004,7 +2060,7 @@ jobs:
         run: bundle install --jobs 4 --retry 3
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -2149,8 +2205,8 @@ jobs:
 
   ready-validation:
     name: CI ready validation
-    needs: [lint, schemathesis, performance]
-    # @spec STAGED-CI-005
+    needs: [lint, pact-provider-verification, schemathesis, migrations, performance]
+    # @spec STAGED-CI-005 STAGED-CI-012
     if: >-
       always() && !cancelled()
       && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
@@ -2164,15 +2220,21 @@ jobs:
       - name: Require ready validation
         env:
           LINT_RESULT: ${{ needs.lint.result }}
+          PACT_RESULT: ${{ needs.pact-provider-verification.result }}
           SCHEMA_RESULT: ${{ needs.schemathesis.result }}
+          MIGRATIONS_RESULT: ${{ needs.migrations.result }}
           PERFORMANCE_RESULT: ${{ needs.performance.result }}
           CONTRACTS_CHANGED: ${{ needs.lint.outputs.contracts_changed }}
+          MIGRATIONS_CHANGED: ${{ needs.lint.outputs.migrations_changed }}
           PERFORMANCE_CHANGED: ${{ needs.lint.outputs.performance_changed }}
         run: |
           [ "$LINT_RESULT" = success ] || exit 1
-          if [ "$SCHEMA_RESULT" != success ]; then
-            [ "$SCHEMA_RESULT" = skipped ] && [ "$CONTRACTS_CHANGED" = false ] || exit 1
-          fi
-          if [ "$PERFORMANCE_RESULT" != success ]; then
-            [ "$PERFORMANCE_RESULT" = skipped ] && [ "$PERFORMANCE_CHANGED" = false ] || exit 1
-          fi
+          require_specialist() {
+            local result="$1"
+            local changed="$2"
+            [ "$result" = success ] || { [ "$result" = skipped ] && [ "$changed" = false ]; }
+          }
+          require_specialist "$PACT_RESULT" "$CONTRACTS_CHANGED" || exit 1
+          require_specialist "$SCHEMA_RESULT" "$CONTRACTS_CHANGED" || exit 1
+          require_specialist "$MIGRATIONS_RESULT" "$MIGRATIONS_CHANGED" || exit 1
+          require_specialist "$PERFORMANCE_RESULT" "$PERFORMANCE_CHANGED" || exit 1

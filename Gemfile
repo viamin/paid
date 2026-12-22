@@ -94,10 +94,11 @@ gem "aws-sdk-s3", require: false
 # correction (viamin/agent-harness#563).
 # Temporary CLI text corrections; remove after viamin/agent-harness#585
 # and viamin/agent-harness#590 release. Includes merged Claude limit
-# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex
-# stdin transport (#600) without CLI pin changes.
+# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex/OpenCode
+# stdin transport (#600/#608) without CLI pin changes.
+# OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "b1f091659b2189dcf210b770bf6f710a419acdec"
+  ref: "4cd258ce647ea110f274a03a1c7198fab4bbd30b"
 
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
@@ -170,7 +171,7 @@ group :development, :test do
 end
 
 group :test do
-  gem "crystalball", github: "viamin/crystalball", ref: "4d8a6c04b65f9a8554044a3b6cc66a6220e4dbb8", require: false
+  gem "crystalball", github: "viamin/crystalball", ref: "7699367ffe5c5be3531e2c06cd49a01fcf7614a8", require: false
   # Pact provider verification is intentionally held to the 1.x line: its
   # verifier CLI is the provider-side contract entry point until iOS pacts
   # are published to the broker.

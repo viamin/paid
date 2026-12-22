@@ -10,7 +10,7 @@ RSpec.describe AgentRuns::Verification do
   let(:agent_run) { create(:agent_run, project: project, issue: issue) }
   let(:network) { NetworkPolicy::NETWORK_NAME }
   let(:provisioner) { described_class.new(agent_run: agent_run, network: network) }
-  let(:docker_container) { instance_double(Docker::Container, id: "browser-xyz") }
+  let(:docker_container) { instance_double(Docker::Container, id: "browser-xyz", info: {}) }
   let(:browser_container_name) { "#{described_class::BROWSER_CONTAINER_NAME_PREFIX}-run#{agent_run.id}" }
 
   before do
@@ -170,7 +170,7 @@ RSpec.describe AgentRuns::Verification do
     end
 
     context "when this agent run's browser container already exists" do
-      let(:existing_container) { instance_double(Docker::Container, id: "browser-existing") }
+      let(:existing_container) { instance_double(Docker::Container, id: "browser-existing", info: {}) }
       let(:existing_container_json) do
         {
           "Config" => {
@@ -231,7 +231,7 @@ RSpec.describe AgentRuns::Verification do
     end
 
     context "when the browser container exists but is not running" do
-      let(:stopped_container) { instance_double(Docker::Container, id: "browser-stopped") }
+      let(:stopped_container) { instance_double(Docker::Container, id: "browser-stopped", info: {}) }
       let(:stopped_container_json) do
         {
           "Config" => {
@@ -378,7 +378,7 @@ RSpec.describe AgentRuns::Verification do
     end
 
     context "when a stale container with the same run-specific name is on the wrong network" do
-      let(:stale_container) { instance_double(Docker::Container, id: "browser-stale") }
+      let(:stale_container) { instance_double(Docker::Container, id: "browser-stale", info: {}) }
 
       before do
         allow(Docker::Container).to receive(:get)
@@ -409,7 +409,7 @@ RSpec.describe AgentRuns::Verification do
       it "replaces the stale container so the browser alias resolves on the current network" do
         result = provisioner.call
 
-        expect(stale_container).to have_received(:stop).with(timeout: 10)
+        expect(stale_container).to have_received(:stop).with("timeout" => 10)
         expect(stale_container).to have_received(:delete).with(force: true, v: true)
         expect(Docker::Container).to have_received(:create).with(hash_including("name" => browser_container_name))
         expect(result.container_id).to eq("browser-xyz")

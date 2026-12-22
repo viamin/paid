@@ -11,7 +11,7 @@ RSpec.describe PgHeroOverviewScanJob do
   end
 
   it "runs on the maintenance queue" do
-    expect(described_class.queue_name).to eq("maintenance")
+    expect(described_class.queue_name).to eq("within_1_hour")
   end
 
   # @spec RAILS-CONTROL-PLANE-026

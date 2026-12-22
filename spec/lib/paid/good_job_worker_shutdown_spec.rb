@@ -37,6 +37,8 @@ RSpec.describe "GoodJob worker shutdown" do # rubocop:disable RSpec/DescribeClas
       end
       shutdown_timeout = 1
       forced_exit_timeout = Float(ENV.fetch("SHUTDOWN_TEST_TIMEOUT"))
+      source_adoption = nil
+      source_adoption_metadata = nil
       health_recovery = nil
       path = #{File.join(root, "bin/jobs").inspect}
       source = File.read(path)

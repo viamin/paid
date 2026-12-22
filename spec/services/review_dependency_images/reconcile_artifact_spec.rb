@@ -14,24 +14,32 @@ RSpec.describe ReviewDependencyImages::Reconcile do
         "failure" => "preparation_failed", "error_class" => "Docker::Error::TimeoutError",
         "error_message" => "read timeout reached", "response_failed_at" => (started_at + 30.seconds).utc.iso8601(6),
         "phases" => %w[native_tools network_isolation dependencies].map do |phase|
-          { "phase" => phase, "exit_code" => 0, "output_complete" => true }
+          { "phase" => phase, "exit_code" => 0, "output_complete" => true,
+            "output_sha256" => "a" * 64, "output_bytes" => 0 }
         end
       })
   end
   let(:info) do
     { "Parent" => record.base_image, "Architecture" => record.manifest.fetch("architecture"),
       "Created" => (record.completed_at + 10.seconds).utc.iso8601(9),
+      "RootFS" => { "Layers" => [ "base-layer", "prepared-layer" ] },
       "Config" => { "User" => "agent", "WorkingDir" => "/workspace", "Cmd" => [ "/bin/bash" ],
         "Labels" => { "dev.paid.review-dependency-build" => record.id.to_s,
           "dev.paid.review-dependency-owner" => record.receipt.fetch("ownership_token") } } }
   end
   let(:image) { instance_double(Docker::Image, id: local_image_id, info: info) }
+  let(:base_info) do
+    { "Architecture" => record.manifest.fetch("architecture"),
+      "RootFS" => { "Layers" => [ "base-layer" ] }, "Config" => { "Entrypoint" => nil } }
+  end
+  let(:base_image) { instance_double(Docker::Image, id: record.base_image, info: base_info) }
   let(:backend) { Containers::Backends::LocalDocker.new }
 
   before do
     record.update!(dependency_key: ReviewDependencyImages::Manifest.new(record.manifest).key)
     FeatureFlags.enable!(:prepared_review_dependency_builds, project: record.project)
     allow(Docker::Image).to receive(:get).with(local_image_id).and_return(image)
+    allow(Docker::Image).to receive(:get).with(record.base_image).and_return(base_image)
     allow(Docker::Container).to receive(:get)
       .with(record.container_id, {}, instance_of(Docker::Connection))
       .and_raise(Docker::Error::NotFoundError.new("gone"))
@@ -201,6 +209,44 @@ RSpec.describe ReviewDependencyImages::Reconcile do
 
     expect { recover }.to raise_error(ArgumentError, /phase/i)
     expect(record.reload.status).to eq("failed")
+  end
+
+  {
+    "missing output digest" => { "output_sha256" => nil },
+    "malformed output digest" => { "output_sha256" => "not-a-digest" },
+    "missing output size" => { "output_bytes" => nil },
+    "string output size" => { "output_bytes" => "0" },
+    "negative output size" => { "output_bytes" => -1 },
+    "over-budget output" => { "output_bytes" => ReviewDependencyImages::Build::MAX_OUTPUT_BYTES + 1 }
+  }.each do |description, change|
+    # @spec CONTAINER-RUNTIME-076
+    it "retains the failed receipt for #{description}" do
+      record.receipt["phases"].last.merge!(change)
+      record.save!
+      original = record.receipt.deep_dup
+
+      expect { recover }.to raise_error(ArgumentError, /phase/i)
+      expect(record.reload.status).to eq("failed")
+      expect(record.receipt).to eq(original)
+    end
+  end
+
+  {
+    "a different base layer chain" => ->(data, _) { data["RootFS"]["Layers"] = [ "foreign-layer", "prepared-layer" ] },
+    "a missing layer chain" => ->(data, _) { data.delete("RootFS") },
+    "no prepared layer" => ->(data, _) { data["RootFS"]["Layers"] = [ "base-layer" ] },
+    "an empty base layer chain" => ->(_, base) { base["RootFS"]["Layers"] = [] },
+    "a replaced entrypoint" => ->(data, _) { data["Config"]["Entrypoint"] = [ "/unexpected" ] }
+  }.each do |description, change|
+    # @spec CONTAINER-RUNTIME-076
+    it "refuses #{description} without changing the failed build" do
+      change.call(info, base_info)
+      original = record.receipt.deep_dup
+
+      expect { recover }.to raise_error(ArgumentError, /artifact/i)
+      expect(record.reload.status).to eq("failed")
+      expect(record.receipt).to eq(original)
+    end
   end
 
   # @spec CONTAINER-RUNTIME-076

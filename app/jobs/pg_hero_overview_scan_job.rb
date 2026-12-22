@@ -12,7 +12,7 @@
 class PgHeroOverviewScanJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_1_hour
   self.perform_timeout = 300
   MAX_CONTINUATIONS = 10
   class PublicationIncomplete < StandardError; end

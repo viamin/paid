@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class DispatchCircuitBreakerOutcomeJob < ApplicationJob
-  queue_as :default
+queue_as :within_30_seconds
   discard_on ActiveRecord::RecordNotFound
 
   # Records a terminal run outcome against the account's dispatch circuit

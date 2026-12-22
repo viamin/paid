@@ -11,6 +11,14 @@ prefix: PAID
 > project grows. For deeper narrative on any topic below, see the linked
 > long-form docs under `docs/`.
 
+## Autonomous factory operation
+
+Paid can complete software-factory work without mandatory human input. Human
+feedback and reference evaluations may improve outcomes but are optional;
+their absence must not become a delivery or closeout prerequisite. Preserve
+explicit owner-imposed holds until the owner withdraws them, and preserve
+truthful evidence rather than manufacturing human validation.
+
 ## Problem
 
 Shipping software with AI coding agents is no longer bottlenecked by code
@@ -19,7 +27,7 @@ have moved elsewhere:
 
 - **Trust.** An agent that writes code is also an agent that can exfiltrate
   secrets, mutate state, and merge its own work. Running it safely means
-  isolating it, scoping its credentials, and keeping a human at the merge gate.
+  isolating it, scoping its credentials, and enforcing the configured merge policy.
 - **Repeatability.** Each agent session starts with no memory of the last one.
   Prompt, model, and workflow choices made in one session do not carry forward
   unless they are captured as data.
@@ -98,6 +106,22 @@ The ordinary review, acceptance and merge gates retain their authority. The
 owns preparation, invalidation and selection; the review-goal design owns
 truthful review outcomes when capability is unavailable.
 
+## Proposed: Coordinated upgrades
+
+A proposed opt-in upgrade capability would keep Paid itself and managed projects'
+dependencies, language runtimes, build images and configured service containers
+current through the same lifecycle. Routine and security updates would have
+independent, progressively delegated policies. Full security automation would
+cover verified runtime adoption as well as source integration, without waiving
+repository protections, tenant isolation or data recovery requirements.
+
+Source acceptance and operating adoption remain separate facts. Shared services
+require authority for their complete consumer scope, and Paid cannot infer
+operating success from a version edit or a merged PR. This proposal extends
+merge and deployment delegation only after explicit owner acceptance; current
+policies remain in force. See [RDR-087](rdrs/RDR-087-coordinated-dependency-and-service-upgrades.md)
+and the [proposed upgrade design](intent/coordinated-upgrades/coordinated-upgrades-design.md).
+
 ## Approach: Human Final Say
 
 Every code change goes through a pull request. By default a human merges each
@@ -159,6 +183,15 @@ implementation of that feature's work runs. Existing projects opt in; new
 account onboarding proposes the mode as the default project posture with a
 reviewable settings plan. The mode composes with — never replaces — the
 project's independent auto-merge and TDD test-review choices.
+
+A proposed independent LID planning-approval policy would let users review one
+complete, linked plan instead of approving each planning stage. Coverage and
+traceability would remain unchanged, and provisional decisions would not
+become implementation authority before approval of the exact plan revision.
+[RDR-085](rdrs/RDR-085-consolidated-lid-planning-approval.md) and the
+[LID-aware run design](intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#proposed-planning-approval-policy)
+record the proposal; current policy remains in force pending acceptance and
+Final handoff.
 
 Onboarding itself is planned to become chat-led: a fresh account picks a
 provider API key first, lands in a working Low-tier chat with an auditable
@@ -227,6 +260,14 @@ Current intent/evidence revisions are rechecked at every boundary, and a
 material delta routes to a focused human decision. The accepted authority,
 pilot metrics, and rollback posture are in
 [RDR-080](rdrs/RDR-080-project-delegation-after-settled-intent.md).
+
+For autonomous operation, [RDR-082](rdrs/RDR-082-optional-outcome-feedback-for-autonomous-assessments.md)
+finalizes a future post-delivery evidence policy: optional, revision-bound
+feedback can replace mandatory historical comparison only after its guarded
+implementation ships. It preserves approval-gated conformance, optional
+benchmarks, historical evidence, and ordinary authority controls. Feedback is
+not execution authority, and unexamined default-good is not human approval or
+a tuning signal.
 
 An epic umbrella remains open until its authoritative child work and explicit
 dependencies resolve, then receives a final acceptance audit against its
@@ -543,3 +584,15 @@ procedures to their owning design and operational documents; see
 - `db/schema.rb` — canonical database schema with table and column comments
 - `docs/rdrs/` — architectural decision records
 - `CLAUDE.md` (canonical; `AGENTS.md` is a symlink) — operating workflow for agents
+
+## Central execution admission
+
+[RDR-084](rdrs/RDR-084-central-execution-admission.md) records the Final decision for one admission
+boundary for Paid-owned executions, including agents, image builds,
+interactive work, acceptance environments and maintenance. Its
+[LLD](intent/execution-admission/execution-admission-design.md) separates
+control-plane safety, protected interactive capacity and background work;
+[EARS](intent/execution-admission/execution-admission-specs.md) and the
+[producer inventory](intent/execution-admission/producer-inventory.md) retain
+explicit unimplemented coverage. The Final handoff permits ordinary delivery;
+it does not establish runtime implementation or change feature authority.

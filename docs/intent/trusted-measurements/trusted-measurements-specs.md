@@ -84,7 +84,12 @@
   Concurrent process boots for a role SHALL remain independently observable;
   every fresh instance of both roles
   SHALL be complete, timestamp-coherent, refreshed by the live worker's own
-  heartbeat within the freshness window, and equal to the deployment revision
+  heartbeat within the freshness window, and equal to the expected worker revision.
+  Development MAY resolve an active local snapshot only through a private journal
+  binding the unchanged primary deployment identity to a clean immutable commit;
+  invalid metadata, primary edits and snapshot mutation SHALL remain unknown.
+  Evidence SHALL retain the primary deployment identity and expose the expected
+  worker identity. Production SHALL use its supplied deployment revision
   captured for that attempt before the result is successful, while stale
   superseded instances SHALL NOT block adoption. In development, both the persisted
   deployment identity and worker comparison SHALL retain the checkout-content

@@ -67,7 +67,7 @@ RSpec.describe EmbedChunksJob do
     end
 
     it "is enqueued to the knowledge queue" do
-      expect(described_class.new.queue_name).to eq("knowledge")
+      expect(described_class.new.queue_name).to eq("within_5_minutes")
     end
 
     it "retries on EmbeddingError" do

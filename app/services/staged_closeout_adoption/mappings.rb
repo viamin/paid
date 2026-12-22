@@ -47,7 +47,7 @@ module StagedCloseoutAdoption
 
       validate_required_attributes!
       unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
-        raise Error, "retry policy must use bounded reviewed allowances"
+        raise Error, "retry policy must permit between one and three failed-check attempts with bounded reviewed renewal allowances"
       end
       validate_criterion!
       validate_stage!
@@ -134,7 +134,7 @@ module StagedCloseoutAdoption
     def criteria
       raise Error, "closeout assessment is stale" if assessment.stale?
 
-      assessment.criteria.map { |criterion| criterion.fetch("criterion") }
+      assessed_criterion_keys
     end
 
     # A newly observed target changes delivery evidence, not approved intent.
@@ -146,7 +146,20 @@ module StagedCloseoutAdoption
         raise Error, "closeout assessment is stale"
       end
 
-      assessment.criteria.map { |criterion| criterion.fetch("criterion") }
+      assessed_criterion_keys
+    end
+
+    # Historical omissions stay visible as unknown, but cannot authorize a
+    # new mapping or execution until the actual report assesses them again.
+    # @spec STAGED-CLOSEOUT-ADOPTION-003 STAGED-CLOSEOUT-ADOPTION-004
+    def assessed_criterion_keys
+      criteria = assessment.assessment["criteria"]
+      return [] unless criteria.is_a?(Array)
+
+      criteria.filter_map do |criterion|
+        key = criterion["criterion"] if criterion.is_a?(Hash)
+        key if key.is_a?(String) && key.present?
+      end
     end
 
     def assessment

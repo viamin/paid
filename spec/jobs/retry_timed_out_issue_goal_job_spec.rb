@@ -234,5 +234,32 @@ RSpec.describe RetryTimedOutIssueGoalJob do
       expect(agent_run.reload.status).to eq("retried")
       expect(OrchestrationDecision.last.outputs["retry_attempt"]).to eq(1)
     end
+
+    # @spec AGENT-RETRY-014 AGENT-RETRY-015
+    it "retains a parked different-goal issue owner instead of admitting a replacement" do
+      agent_run = create_timed_out_issue_goal_run
+      parked = create(:agent_run, :rate_limited, project: project, issue: issue,
+        goal: "analyze_issue", rate_limited_until: 1.hour.from_now, stale_requeue_count: 1)
+
+      expect { described_class.perform_now(agent_run.id) }.not_to change(AgentRun, :count)
+
+      expect(parked.reload).to have_attributes(status: "rate_limited", rate_limited_until: be_present, stale_requeue_count: 1)
+      expect(agent_run.reload.status).to eq("timeout")
+      decision = OrchestrationDecision.last
+      expect(decision.context).to include("decision_status" => "noop")
+      expect(decision.outputs).to include("reason" => "existing_active_run")
+      expect(ProcessRunQueueJob).not_to have_been_enqueued
+    end
+
+    # @spec AGENT-RETRY-014 AGENT-RETRY-015
+    it "admits a replacement after a parked different-goal owner reaches a terminal status" do
+      agent_run = create_timed_out_issue_goal_run
+      parked = create(:agent_run, :rate_limited, project: project, issue: issue,
+        goal: "analyze_issue", rate_limited_until: 1.hour.from_now)
+      parked.update!(status: "failed", rate_limited_until: nil)
+
+      expect { described_class.perform_now(agent_run.id) }.to change(AgentRun, :count).by(1)
+      expect(AgentRun.last).to have_attributes(issue: issue, goal: "create_issue", status: "queued")
+    end
   end
 end

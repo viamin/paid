@@ -10,14 +10,14 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequestJob do
   it "re-runs the reconciliation for the issue" do
     allow(Issues::SyncPriorityLabelsToPullRequest).to receive(:call!)
 
-    described_class.perform_now(issue.id)
+    described_class.perform_now(issue_id: issue.id)
 
     expect(Issues::SyncPriorityLabelsToPullRequest).to have_received(:call!).with(issue: issue)
   end
 
   # @spec PRIORITY-LABEL-SYNC-005
   it "discards when the issue no longer exists" do
-    expect { described_class.perform_now(0) }.not_to raise_error
+    expect { described_class.perform_now(issue_id: 0) }.not_to raise_error
   end
 
   # @spec PRIORITY-LABEL-SYNC-005
@@ -25,8 +25,8 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequestJob do
     allow(Issues::SyncPriorityLabelsToPullRequest).to receive(:call!)
       .and_raise(GithubClient::ApiError.new("boom", status: 502))
 
-    expect { described_class.perform_now(issue.id) }
-      .to have_enqueued_job(described_class).with(issue.id)
+    expect { described_class.perform_now(issue_id: issue.id) }
+      .to have_enqueued_job(described_class).with(issue_id: issue.id)
   end
 
   # retry_on handles GithubClient::Error before ApplicationJob's rescue_from
@@ -40,7 +40,7 @@ RSpec.describe Issues::SyncPriorityLabelsToPullRequestJob do
     allow(Issues::SyncPriorityLabelsToPullRequest).to receive(:call!)
       .and_raise(GithubClient::ApiError.new("boom", status: 502))
 
-    job = described_class.new(issue.id)
+    job = described_class.new(issue_id: issue.id)
     job.exception_executions = { "[GithubClient::Error]" => 7 }
 
     expect { job.perform_now }.to raise_error(GithubClient::ApiError, "boom")

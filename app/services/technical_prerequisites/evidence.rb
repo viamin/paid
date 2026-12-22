@@ -3,11 +3,10 @@
 require "digest"
 
 module TechnicalPrerequisites
-  # Copies the latest bounded validation record to the originating run's
-  # reconciliation data. The synthetic run retains the full durable record;
-  # performance samples are represented here only by counts and digests so the
-  # canonical closeout-assessment input stays cheap to read and hash.
-  # @spec PARTIAL-CLOSEOUT-032
+  # Projects bounded results onto the originating run or a project-revision
+  # validation itself. The synthetic run retains full records; canonical audit
+  # inputs retain performance sample counts and digests.
+  # @spec PARTIAL-CLOSEOUT-032 PARTIAL-CLOSEOUT-067
   class Evidence
     RECONCILIATION_KEY = "technical_prerequisite_evidence"
 
@@ -40,8 +39,11 @@ module TechnicalPrerequisites
     end
 
     def record!
-      source_run&.with_lock do
-        source_run.update!(reconciliation: source_run.reconciliation.merge(
+      target = projection_run
+      return unless target
+
+      target.with_lock do
+        target.update!(reconciliation: target.reconciliation.merge(
           RECONCILIATION_KEY => reconciliation_record
         ))
       end
@@ -56,6 +58,9 @@ module TechnicalPrerequisites
         summarize_samples(projection.dig("performance_measurement", "baseline"))
         summarize_samples(projection.dig("performance_measurement", "current"))
         projection["validation_run_id"] = agent_run.id
+        if agent_run.external_metadata.dig(RECIPE_KEY, "source_kind") == "project_revision"
+          projection["source_kind"] = "project_revision"
+        end
       end
     end
 
@@ -65,6 +70,15 @@ module TechnicalPrerequisites
       samples = measurement.delete("samples")
       measurement["sample_count"] = samples.size
       measurement["samples_digest"] = Digest::SHA256.hexdigest(JSON.generate(samples))
+    end
+
+    def projection_run
+      return source_run unless agent_run.external_metadata.dig(RECIPE_KEY, "source_kind") == "project_revision"
+      return unless agent_run.synthetic? && agent_run.goal == AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL
+      return unless agent_run.external_metadata.dig(RECIPE_KEY, "source_run_id").nil?
+      return unless agent_run.issue&.project_id == agent_run.project_id
+
+      agent_run
     end
 
     def source_run

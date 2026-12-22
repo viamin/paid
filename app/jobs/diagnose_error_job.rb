@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class DiagnoseErrorJob < ApplicationJob
-  queue_as :default
+queue_as :within_5_minutes
   discard_on ActiveRecord::RecordNotFound
 
   def perform(agent_run_id)

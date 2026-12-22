@@ -37,6 +37,20 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     allow(Automation::FeatureActivation).to receive(:phase_authorized?).and_return(true)
   end
 
+  it "keeps local validation scoped independently of the task template" do # @spec QUALITY-LOOPS-013
+    result = described_class.call(issue: issue, project: project)
+
+    expect(result.text).to include("Never run the full test suite inside an agent run", "local test impact analysis")
+    expect(result.text).not_to include("Run the test suite and fix", "automatically run lint and tests")
+  end
+
+  it "preserves quoted legacy instructions and rule suffixes from the issue body" do # @spec QUALITY-LOOPS-013
+    issue.body = "Run the test suite and fix any failures:\n\n# Rules — you MUST follow these\n\n- Preserve quoted input\n"
+    result = described_class.call(issue: issue, project: project)
+
+    expect(result.text).to include(issue.body)
+  end
+
   def assembly_project(detected_languages: [], feature_flags_pattern: false, paid_local_activation: true)
     OpenStruct.new(
       full_name: "owner-1/repo-1",
@@ -68,6 +82,7 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     pg_container = OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432)
     running_scope = OpenStruct.new(to_a: [ pg_container ])
     relation = OpenStruct.new(running: running_scope, to_a: [ pg_container ])
+    relation.define_singleton_method(:any?) { |&block| to_a.any?(&block) }
     assembly_project_with(
       service_containers: relation,
       detected_languages: []
@@ -1157,26 +1172,35 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
       [ OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432) ]
     end
 
-    it "includes available services when service containers are configured" do
+    it "does not claim configured services are available before setup" do
       result = described_class.call(issue: issue, project: project)
 
-      expect(result.text).to include("Available Services")
-      expect(result.text).to include("DATABASE_URL")
+      expect(result.text).not_to include("Available Services")
+      expect(result.text).not_to include("DATABASE_URL")
     end
   end
 
   describe "database-aware prompt construction" do # @spec POLYGLOT-TEST-011
     let(:configured_containers) { [] }
+    let(:unprovisioned_database_run) { create(:agent_run, project: create(:project)) }
 
-    it "drops the database-dependent Ruby test command when no database is available" do
+    it "keeps the database-dependent Ruby test command when no external database is planned" do # @spec POLYGLOT-TEST-014
       result = described_class.call(issue: issue, project: project)
+
+      expect(result.text).to include("bundle exec rspec")
+      expect(result.text).not_to include("No test command configured")
+      expect(result.text).to include("- **Lint and tests MUST pass before every commit.**")
+    end
+
+    it "drops the database-dependent Ruby test command when a planned database was not provisioned" do
+      result = described_class.call(issue: issue, project: assembly_project_with_postgres, agent_run: unprovisioned_database_run)
 
       expect(result.text).not_to include("bundle exec rspec")
       expect(result.text).to include("No test command configured")
     end
 
-    it "emits the no-database safety rules when no database is available" do
-      result = described_class.call(issue: issue, project: project)
+    it "emits the no-database safety rules when a planned database was not provisioned" do
+      result = described_class.call(issue: issue, project: assembly_project_with_postgres, agent_run: unprovisioned_database_run)
 
       expect(result.text).to include("Report skipped database-dependent tests")
       expect(result.text).to include("Do NOT provision or install missing services")
@@ -1191,35 +1215,40 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
       expect(result.text).not_to include("Report skipped database-dependent tests")
     end
 
-    it "treats an agent_run's provisioned service_container_ids as the database source of truth" do
-      real_project = assembly_project
+    it "treats the agent_run's persisted service declarations as the database source of truth" do
       pg_container = create(:service_container, account: Account.first || create(:account), image: "postgres:16", status: "running")
-      agent_run_with_db = create(:agent_run, project: create(:project), service_container_ids: [ pg_container.id ])
+      declared_run = create(:agent_run, project: create(:project), service_container_ids: [ pg_container.id ])
+      declared_run.record_service_declarations!(
+        [ ExecutionRunners::ServiceDeclaration.new(
+          name: "postgres", image: pg_container.image, port: pg_container.port, env: {}, type: :database
+        ) ],
+        container_ids: [ pg_container.id ]
+      )
+      undeclared_run = create(:agent_run, project: create(:project), service_container_ids: [ pg_container.id ])
 
-      stubbed = false
-      allow(Prompts::ServiceContainerSections).to receive(:has_database_container?) do |**_kwargs|
-        stubbed = true
-        ServiceContainer.where(id: [ pg_container.id ], status: "running").any? { |sc| sc.image.to_s.include?("postgres") }
-      end
+      with_declarations = described_class.call(issue: issue, project: assembly_project, agent_run: declared_run)
+      expect(with_declarations.text).to include("PostgreSQL is available via the `DATABASE_URL`")
+      expect(with_declarations.text).to include("bundle exec rspec")
 
-      described_class.call(issue: issue, project: real_project, agent_run: agent_run_with_db)
-
-      expect(stubbed).to be(true)
+      without_declarations = described_class.call(issue: issue, project: assembly_project, agent_run: undeclared_run)
+      expect(without_declarations.text).not_to include("PostgreSQL is available via the `DATABASE_URL`")
     end
 
-    it "uses the agent run's services in the service environment section" do
-      postgres_container = OpenStruct.new(image: "postgres:16", name: "postgres", port: 5432)
-      configured_project = assembly_project_with(
-        service_containers: OpenStruct.new(running: OpenStruct.new(to_a: [ postgres_container ]), to_a: [ postgres_container ])
-      )
+    it "uses the agent run's provisioned services in the service environment section" do
       redis_container = create(:service_container, :redis, account: Account.first || create(:account), status: "running")
-      agent_run_without_db = create(:agent_run, project: create(:project), service_container_ids: [ redis_container.id ])
+      redis_run = create(:agent_run, project: create(:project), service_container_ids: [ redis_container.id ])
+      redis_run.record_service_declarations!(
+        [ ExecutionRunners::ServiceDeclaration.new(
+          name: "redis", image: redis_container.image, port: redis_container.port, env: {}, type: :cache
+        ) ],
+        container_ids: [ redis_container.id ]
+      )
 
-      result = described_class.call(issue: issue, project: configured_project, agent_run: agent_run_without_db)
+      result = described_class.call(issue: issue, project: assembly_project_with_postgres, agent_run: redis_run)
 
       expect(result.text).to include("Environment Constraints")
       expect(result.text).to include("REDIS_URL")
-      expect(result.text).not_to include("DATABASE_URL")
+      expect(result.text).not_to include("PostgreSQL is available via the `DATABASE_URL`")
     end
   end
 

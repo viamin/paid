@@ -481,6 +481,35 @@ module Projects
         alert: "A prerequisite validation is already in progress for this issue."
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def validate_local_snapshot
+      authorize @project, :run_agent?
+
+      issue = @project.issues.find_by(id: params[:issue_id])
+      requirement = PreCommitRequirement.resolve(project: @project, user: current_user)
+        .find { |candidate| candidate.id == params[:requirement_id].to_i }
+      unless issue && requirement
+        redirect_to safe_return_target || dashboard_path, alert: "Select an issue and enabled validation recipe."
+        return
+      end
+
+      result = TechnicalPrerequisites::StartLocalSnapshotValidation.call(
+        project: @project, issue:, actor: current_user, requirement:,
+        parent_revision: params[:parent_revision], patch: params[:patch], patch_sha256: params[:patch_sha256],
+        criterion: params[:criterion], prepared_image_id: params[:prepared_image_id]
+      )
+      if result.success?
+        redirect_to project_agent_run_path(@project, result.agent_run), notice: result.message
+      else
+        redirect_to safe_return_target || dashboard_path, alert: result.message
+      end
+    rescue ActiveRecord::RecordInvalid => e
+      redirect_to safe_return_target || dashboard_path, alert: e.message
+    rescue ActiveRecord::RecordNotUnique
+      redirect_to safe_return_target || dashboard_path,
+        alert: "A prerequisite validation is already in progress for this issue."
+    end
+
     # Records the operator's attestation that the recorded closeout evidence
     # completes the issue (evidence-gated; see Issues::ResolveCloseout).
     # @spec PARTIAL-CLOSEOUT-007
@@ -771,7 +800,7 @@ module Projects
         alert: "Another agent run is already queued or in progress for this target."
     end
 
-    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065
+    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-066
       authorize @agent_run, :retry?
       unless @agent_run.waiting_recovery?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
@@ -779,8 +808,17 @@ module Projects
       end
 
       result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: @agent_run, actor: current_user, boundary: "ui")
+      if result.not_waiting?
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
+        return
+      end
       if result.enqueue_failed?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "Source-closure recovery could not be queued. Please try again."
+        return
+      end
+      if result.not_admitted?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Source-closure recovery was not admitted: #{result.reason.to_s.humanize}."
         return
       end
       if result.queued_without_audit?

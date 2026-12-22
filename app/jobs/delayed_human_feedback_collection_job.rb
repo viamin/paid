@@ -8,7 +8,7 @@
 # the last 3 days to avoid unbounded growth while still capturing late
 # feedback (reactions rarely arrive more than 3 days post-completion).
 class DelayedHumanFeedbackCollectionJob < ApplicationJob
-  queue_as :low_priority
+queue_as :within_1_hour
 
   # Only process runs completed within this window.
   LOOKBACK_WINDOW = 3.days

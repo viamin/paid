@@ -25,3 +25,10 @@
   Agent Runs filters, it SHALL apply only if every selected status is an
   unfinished status. A mixed or finished-status selection SHALL retain all
   Ransack matches under normal ordering instead of silently excluding rows.
+- [x] **AGENT-RUNS-INDEX-006** — The dashboard active-run table, account and
+  project run tables, and run details SHALL show an Environment value using the
+  persisted container-host identifier without per-row host queries. Queued runs
+  and other unfinished runs without a host SHALL show `Not assigned`; terminal
+  runs without a host SHALL show `Unknown`. Historical identifiers SHALL remain
+  visible and SHALL be escaped. Rendering SHALL NOT change routing or expose
+  host connection details.

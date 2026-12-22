@@ -261,6 +261,7 @@ module ClaudeLoginSessions
           revoked_at: nil,
           expires_at: parsed.expires_at,
           metadata: credential.metadata.to_h.merge(
+            "origin" => RunnerCredential::RUNNER_LOGIN_ORIGIN,
             "source" => "browser_completed_login",
             "storage_format" => "claude_credentials_json",
             "access_token_expires_at" => parsed.expires_at&.iso8601,

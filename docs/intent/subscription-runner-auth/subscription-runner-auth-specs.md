@@ -242,3 +242,92 @@
   SHALL NOT include credential contents or raw command output.
   *Tests:* `spec/services/containers/provision_spec.rb`.
   *Code:* `Containers::Provision`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-017** — Provider credential-management views
+  SHALL separately list policy-scoped canonical runner OAuth connections for
+  the selected runner or LLM-provider category. Each connection SHALL identify
+  its runner/provider, secret-free state, and expiry, and offer reconnect plus
+  available management navigation. The integration/API-key empty state SHALL
+  explain that it does not mean a runner OAuth connection is absent. Revoked,
+  expired, and another account's credentials SHALL remain accurately scoped;
+  no token, refresh material, or native JSON SHALL be rendered or duplicated.
+  An existing OAuth credential linked to a completed login session in the same
+  account SHALL retain Runner Login classification after legacy refresh or
+  rotation, even when its metadata predates the stable origin field. Later
+  credential writes SHALL retain that origin independently of session retention.
+  Failed or unfinished sessions and non-OAuth keys SHALL NOT supply that origin.
+  A completed runner login SHALL redirect to this truthful default,
+  while a validated return path remains unchanged. Runner Settings SHALL also
+  use the shared runtime credential selector, including fresh-before-refreshable
+  precedence. They SHALL show the selected Runner Login connection when present,
+  otherwise the most recent managed OAuth connection and its state, and identify
+  whether that connection or a setup token is selected for runs. A selected
+  expired but recoverable connection SHALL explain that refresh is required
+  before use; rendering SHALL NOT perform a provider refresh. They SHALL direct
+  expired or revoked connections to Runner Logins, and explain that
+  host-forwarded credentials are a separate fallback used only when no eligible
+  managed credential exists and neither reads nor updates the managed record.
+  *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
+  `spec/requests/codex_login_sessions_spec.rb`,
+  `spec/requests/integration_credentials_spec.rb`,
+  `spec/requests/runners_spec.rb`, `spec/system/runner_oauth_connections_spec.rb`.
+  *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
+  `IntegrationCredentialsController`, `RunnersController`, `RunnerCredential`,
+  `integration_credentials/index`, `runners/edit`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-018** — The pinned `agent-harness` release's
+  `AgentHarness::Authentication.exchange_refresh_token_supported?` SHALL be the
+  single source of truth for whether a rotating runner key can reach
+  `:refreshable` readiness; Paid's own `ManagedCredentialLifecycle::ROTATING_RUNNER_KEYS`
+  listing a runner key SHALL NOT by itself imply the harness can exchange its
+  refresh token. The cross-flow renewal-coverage matrix (every OAuth entry
+  point, subscription or integration, and its verified renewal mechanism)
+  SHALL be kept current in `oauth-renewal-coverage-audit-2026-12-01.md` and
+  revised whenever a provider's verified harness capability changes.
+  *Tests:* `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::ManagedCredentialLifecycle`, `AgentHarness::Authentication`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-019** — Scheduled host-forwarded Claude
+  maintenance SHALL support an absent project and agent run without aborting
+  diagnostic logging. Project-bound execution SHALL retain its correlation IDs
+  and per-run logs. Projectless maintenance SHALL NOT attempt account-scoped
+  auth telemetry writes. Refresh success SHALL reflect the provider exchange
+  outcome independently of telemetry. Exchange SHALL require exclusive source
+  lease ownership; contention SHALL defer it. Provider exception contents SHALL
+  NOT appear in refresh failure logs.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — When a Gemini managed credential's
+  access token is expired, Paid SHALL renew it through the provider-owned
+  exchange and SHALL report the credential as refreshable. That capability is
+  blocked on the `agent-harness` release that adds the Google OAuth2
+  refresh-token exchange for the `gemini` provider
+  ([viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636));
+  the pinned release advertises
+  `exchange_refresh_token_supported?(:gemini) == false`, and Paid SHALL NOT
+  implement a Google OAuth2 token exchange itself. Until that release ships,
+  the Gemini adapter SHALL report refresh and harvest as unsupported, an expired
+  Gemini managed credential SHALL require reconnection rather than an exchange
+  attempt, and managed Gemini materialization SHALL stay remote-safe and
+  unchanged.
+  *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-021** — Before Paid scopes a Copilot managed
+  credential renewal flow, the system SHALL retain inspectable external
+  evidence from an authorized Copilot CLI session that identifies whether the
+  actual captured credential is a long-lived token or an expiring,
+  refreshable token under its owning organization's GitHub token-expiration
+  setting. Until that evidence and an agent-harness exchange capability are
+  available, Copilot refresh and harvest SHALL remain unsupported; parser
+  compatibility with previously stored JSON shapes SHALL NOT be treated as
+  evidence of a provider refresh-token contract.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation
+  (#5947).
+  *Tests:* `spec/services/copilot_credentials/secret_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `CopilotCredentials::Secret`,
+  `Runners::SubscriptionAuthProviders`.

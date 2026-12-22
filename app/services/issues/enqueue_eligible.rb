@@ -55,7 +55,13 @@ module Issues
         preferred_agent_type: project.model_preferences["preferred_agent_type"]
       )
 
-      run = blocking_runs(goal).find_or_create_by!(project: project, issue: issue, goal: goal) do |agent_run| # @spec EAGER-QUEUE-001
+      existing_run = blocking_runs.find_by(project: project, issue: issue)
+      if existing_run
+        log_existing(existing_run)
+        return existing_run
+      end
+
+      run = AgentRun.create!(project: project, issue: issue, goal: goal) do |agent_run| # @spec EAGER-QUEUE-001
         agent_run.agent_type = intended_agent_type
         agent_run.status = "queued"
         agent_run.trigger_type = "automatic"
@@ -74,7 +80,7 @@ module Issues
       raise unless message&.include?("idx_agent_runs_unique_active_issue")
 
       goal = seeded_goal
-      run = blocking_runs(goal).find_by(project: project, issue: issue, goal: goal)
+      run = blocking_runs.find_by(project: project, issue: issue)
       if run
         log_existing(run)
         run
@@ -112,8 +118,8 @@ module Issues
       Automation::FeatureActivation.issue_auto_enhance_enabled?(project:, issue:) ? "analyze_issue" : "create_pr"
     end
 
-    def blocking_runs(goal)
-      AgentRun.where(status: AgentRun::AUTO_PICK_BLOCKING_STATUSES, goal: goal)
+    def blocking_runs
+      AgentRun.where(status: AgentRun::DEDUP_BLOCKING_STATUSES)
     end
 
     # @spec EAGER-QUEUE-018 AGENT-RETRY-017

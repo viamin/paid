@@ -42,8 +42,23 @@ module FacetConfidence
         # digest and the closeout's currently recorded source revision. A
         # moved revision leaves this nil, so the typed entry offers Start for
         # the new generation instead of linking only the stale frozen report.
-        @evaluation = issue.facet_confidence_evaluations
-          .find_by(corpus_digest: current_corpus.content_digest, source_revision: recorded_source_revision)
+        @evaluation = issue&.facet_confidence_evaluations
+          &.find_by(corpus_digest: current_corpus.content_digest, source_revision: recorded_source_revision)
+      end
+
+      # @spec FACET-CONFIDENCE-024
+      def source_issue
+        subject = notification.subject
+        occurrences = PartialCloseouts::PrerequisiteOccurrences.for(notification).select do |occurrence|
+          occurrence.is_a?(Hash) && occurrence["kind"] != "external" && occurrence["workflow"] == WORKFLOW
+        end
+        return subject if occurrences.empty?
+
+        numbers = occurrences.map { |occurrence| Integer(occurrence["source_issue_number"].to_s, exception: false) }.uniq
+        return unless numbers.one? && numbers.first&.positive?
+
+        source = subject.project.issues.find_by(github_number: numbers.sole, is_pull_request: false)
+        source if source && [ subject.id, subject.parent_issue_id ].include?(source.id)
       end
 
       def title = "Independent evaluation needed"
@@ -89,7 +104,7 @@ module FacetConfidence
 
       attr_reader :notification
 
-      def issue = notification.subject
+      def issue = @issue ||= source_issue
       def current_corpus = @current_corpus ||= FacetConfidence::Corpus.new(path: CloseoutEvaluationPacket::MANIFEST_PATH)
 
       # The revision the closeout's recorded assessment covers — the same

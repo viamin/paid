@@ -1,0 +1,88 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "uri"
+
+# @spec REPO-SECRET-SCAN-005
+module HostStagedFileCount
+  module_function
+
+  def call(limit)
+    paths = staged_paths
+    return paths.size if paths.size <= limit
+
+    parent = merge_parent
+    return paths.size unless parent
+    return staged_paths.size unless verified_parent?(parent)
+
+    paths = staged_paths
+    return paths.size unless merge_parent == parent
+
+    changed = git("diff", "--cached", "--name-only", "-z", parent, "--").split("\0")
+    nondeleted = git("diff", "--cached", "--name-only", "--diff-filter=d", "-z").split("\0")
+    return staged_paths.size unless merge_parent == parent
+
+    (paths - (nondeleted - changed)).size
+  rescue IOError, SystemCallError, KeyError, TypeError, JSON::ParserError
+    staged_paths.size
+  end
+
+  def staged_paths
+    git("diff", "--cached", "--name-only", "-z").split("\0")
+  end
+
+  def merge_parent
+    path = git("rev-parse", "--git-path", "MERGE_HEAD").strip
+    contents = File.binread(path, 129)
+    contents[/\A([0-9a-f]{40})\n?\z/, 1]
+  rescue Errno::ENOENT, Errno::ENOTDIR
+    nil
+  end
+
+  def verified_parent?(parent)
+    repo = provider_json("repo", "view", "--json", "nameWithOwner,defaultBranchRef,url")
+    name = repo.fetch("nameWithOwner")
+    default_branch = repo.fetch("defaultBranchRef")
+    return false unless default_branch.is_a?(Hash)
+
+    branch = default_branch["name"]
+    return false unless name.is_a?(String) && name.match?(/\A[\w.-]+\/[\w.-]+\z/)
+    return false unless repo["url"] == "https://github.com/#{name}"
+    return false unless branch.is_a?(String) && !branch.empty?
+
+    endpoint = "repos/#{name}"
+    ref = "#{endpoint}/git/ref/heads/#{URI.encode_www_form_component(branch)}"
+    tip = provider_json("api", ref, "--hostname", "github.com").dig("object", "sha")
+    return false unless tip.is_a?(String) && tip.match?(/\A[0-9a-f]{40}\z/)
+    return true if tip == parent
+
+    comparison = provider_json("api", "#{endpoint}/compare/#{parent}...#{tip}", "--hostname", "github.com")
+    %w[ahead identical].include?(comparison["status"]) && comparison.dig("merge_base_commit", "sha") == parent
+  end
+
+  def provider_json(*args)
+    stdout, _, status = Open3.capture3({ "GH_REPO" => nil, "GH_PROMPT_DISABLED" => "true" },
+      "timeout", "--kill-after=1", "5", "gh", *args)
+    raise IOError, "Provider evidence unavailable" unless status.success?
+
+    result = JSON.parse(stdout)
+    raise IOError, "Malformed provider evidence" unless result.is_a?(Hash)
+
+    result
+  end
+
+  def git(*args)
+    stdout, _, status = Open3.capture3("git", *args)
+    raise IOError, "Staged Git evidence unavailable" unless status.success?
+
+    stdout
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  limit = ARGV.fetch(0, "100")
+  abort "Invalid staged-file limit" unless limit.match?(/\A[0-9]+\z/)
+  puts HostStagedFileCount.call(Integer(limit, 10))
+end

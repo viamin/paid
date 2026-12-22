@@ -171,6 +171,7 @@ RSpec.describe Paid::RspecImpact, :no_db do
       "PR_HEAD_SHA" => context.fetch("pr_head_sha"), "PR_BASE_SHA" => context.fetch("base_sha"),
       "PR_BASE_REF" => context.fetch("base_ref"), "PR_NUMBER" => context.fetch("pr_number"),
       "RSPEC_IMPACT_EXPECTED_SCOPE" => "full", "RSPEC_IMPACT_PROCESS_SUCCESS" => "true",
+      "RSPEC_SHARD_COUNT" => "5",
       "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_PLAN" => nil,
       "PAID_TIA_DISABLED" => nil, "RSPEC_IMPACT_DISABLED" => nil, "RSPEC_IMPACT_PLAN_SHA256" => nil,
       "GH_TOKEN" => nil, "GITHUB_REPOSITORY" => nil, "GITHUB_OUTPUT" => File.join(root, "tmp/outputs") }
@@ -184,14 +185,24 @@ RSpec.describe Paid::RspecImpact, :no_db do
     expect(status.success?).to be(false)
   end
 
+  # @spec TEST-SUITE-059
+  it "records unavailable telemetry without changing test verification authority" do
+    _output, _error, status = Open3.capture3({ "GH_TOKEN" => nil, "GITHUB_REPOSITORY" => nil },
+      RbConfig.ruby, File.join(root, "bin/rspec-impact"), "metrics", "tmp/metrics.json", chdir: root)
+
+    expect(status.success?).to be(true)
+    expect(JSON.parse(File.read(File.join(root, "tmp/metrics.json"))))
+      .to include("status" => "unavailable", "reason" => "timings_unavailable")
+  end
+
   context "with five shard results" do
     let(:scope) { %w[a b c d e].map { |name| "spec/#{name}_spec.rb" } }
 
-    def run_shards(selected: false)
-      5.times do |index|
+    def run_shards(selected: false, count: 5)
+      count.times do |index|
         directory = "tmp/rspec-shards/rspec-shard-#{index}/tmp"
         FileUtils.mkdir_p(File.join(root, directory))
-        run_shard(count: 5, index:, arguments: [ "--format", "json", "--out", "#{directory}/rspec-shard-#{index}.json" ],
+        run_shard(count:, index:, arguments: [ "--format", "json", "--out", "#{directory}/rspec-shard-#{index}.json" ],
           overrides: selected ? {} : { "RSPEC_IMPACT_PLAN" => nil, "PAID_TIA_SELECTIVE_ENABLED" => nil, "RSPEC_IMPACT_RECORD_EXECUTION" => "true" })
         FileUtils.cp(File.join(root, "tmp/rspec-impact-execution-#{index}.json"), File.join(root, directory))
       end
@@ -233,6 +244,21 @@ RSpec.describe Paid::RspecImpact, :no_db do
       expect(status.success?).to be(true), [ error, output ].join("\n")
       expect(JSON.parse(File.read(File.join(root, "tmp/verified.json"))))
         .to include("scope" => "full", "example_count" => 5, "full_rspec_execution_complete" => true)
+    end
+
+    # @spec TEST-SUITE-058
+    it "verifies one and two actual selected processes without expecting nonexistent shards" do
+      verification_api_fixture
+      [ 1, 2 ].each do |count|
+        run_shards(selected: true, count:)
+        output, error, status = run_verifier("RSPEC_SHARD_COUNT" => count.to_s,
+          "RSPEC_IMPACT_EXPECTED_SCOPE" => "selected", "PAID_TIA_SELECTIVE_ENABLED" => "true",
+          "RSPEC_IMPACT_PLAN" => File.join(root, "tmp/plan.json"), "RSPEC_IMPACT_PLAN_SHA256" => Digest::SHA256.file(File.join(root, "tmp/plan.json")).hexdigest,
+          "GH_TOKEN" => "fixture-token", "GITHUB_REPOSITORY" => "fixture/repo", "RUBYOPT" => "-r#{File.join(root, 'tmp/github_fixture.rb')}")
+        expect(status.success?).to be(true), [ error, output ].join("\n")
+        expect(JSON.parse(File.read(File.join(root, "tmp/verified.json"))))
+          .to include("shard_count" => count, "scope" => "selected", "example_count" => 1)
+      end
     end
   end
 end

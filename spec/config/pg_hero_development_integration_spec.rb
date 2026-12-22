@@ -72,7 +72,7 @@ RSpec.describe PgHeroDevelopmentIntegration, :no_db do
     initializer = Rails.root.join("config/initializers/good_job.rb").read
 
     dev_block = initializer.split("if Rails.env.development?").second.to_s
-    expect(dev_block).to include('pghero_overview_scan: { cron: "23 * * * *", class: "PgHeroOverviewScanJob", queue: "maintenance",')
+    expect(dev_block).to include('pghero_overview_scan: { cron: "23 * * * *", class: "PgHeroOverviewScanJob",')
     expect(dev_block).to include("description:")
     # The scan schedule appears only inside the development gate, never the shared cron table.
     expect(initializer.scan("PgHeroOverviewScanJob").length).to eq(1)

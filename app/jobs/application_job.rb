@@ -2,7 +2,11 @@
 
 require "timeout"
 
+# @spec RAILS-CONTROL-PLANE-045
 class ApplicationJob < ActiveJob::Base
+  queue_as :within_5_minutes
+  before_perform :record_queue_latency
+
   # Raised when a job exceeds its configured perform_timeout. Intentionally
   # inherits from StandardError (NOT Timeout::Error) so that existing
   # `rescue Timeout::Error` handlers in the call stacks — auth_health.rb,
@@ -73,6 +77,17 @@ class ApplicationJob < ActiveJob::Base
   end
 
   private
+
+  # @spec RAILS-CONTROL-PLANE-049
+  def record_queue_latency
+    target = WorkerSettings::GoodJobQueues::TARGETS[queue_name]
+    due_at = scheduled_at || enqueued_at
+    return unless target && due_at
+
+    latency = [ Time.current - due_at, 0 ].max.round(3)
+    Rails.logger.info(message: "jobs.queue_latency", job_id: job_id, job_class: self.class.name,
+      queue: queue_name, latency_seconds: latency, target_seconds: target, breached: latency > target)
+  end
 
   # Resolve the tenant account for the notifier. The rescue_from handler runs
   # in perform_now's rescue clause, after the with_tenant_context around_perform

@@ -44,6 +44,26 @@ RSpec.describe Capacity::RunAdmission do
     allow(Capacity::InfrastructureLimits).to receive(:current).and_return(infra_limits)
   end
 
+  # @spec CONTAINER-RUNTIME-027
+  it "uses the candidate host memory for both its capacity check and recorded request" do
+    host = create(:docker_host, account: account, default_agent_memory_gib: 3)
+    docker_snapshot[:effective_agent_budget_bytes] = 3.5.gigabytes
+    decision = described_class.preview(user: user, project: project, selected_host: host.identifier,
+      docker_snapshot: docker_snapshot)
+
+    expect(decision[:allowed]).to be(true)
+    expect(decision[:requested_memory_bytes]).to eq(3.gigabytes)
+    expect(decision[:requested_resources]).to include(memory_bytes: 3.gigabytes)
+  end
+
+  # @spec CONTAINER-RUNTIME-027
+  it "keeps the workload preset in the request returned to the dispatcher" do
+    run = create(:agent_run, project: project, external_metadata: { "requested_resources" => { "profile" => "small" } })
+    decision = described_class.preview(user: user, project: project, agent_run: run, docker_snapshot: docker_snapshot)
+
+    expect(decision[:requested_resources]).to include(profile: "small")
+  end
+
   # @spec CONTAINER-RUNTIME-064
   it "admits the explicit build request rather than the user's agent default" do
     infra_limits[:max_execution_memory_bytes_limit] = 2.gigabytes
@@ -57,6 +77,153 @@ RSpec.describe Capacity::RunAdmission do
     expect {
       described_class.call(user: user, requested_resources: { cpu_quota: -1, memory_bytes: 1, disk_bytes: 1 })
     }.to raise_error(ArgumentError, /positive/)
+  end
+
+  context "when an image request has a scheduler capacity promise" do
+    let(:build_request) { create(:review_dependency_build, project: project, user: user, status: "pending_admission") }
+    let!(:reservation) { create(:execution_reservation, review_dependency_build: build_request) }
+
+    before do
+      user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 10,
+        max_parallel_agents_per_project: 1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "does not reserve capacity for an ordinary requested record" do
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:allowed]).to be(true)
+      expect(decision[:project_active_count]).to eq(0)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "prevents an agent refill from taking the image's promised project slot" do
+      reservation.update!(state: "waiting")
+
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:allowed]).to be(false)
+      expect(decision[:reason]).to eq("project_hard_ceiling")
+      expect(decision[:project_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003
+    it "releases an unstarted promise when its finite request window expires" do
+      reservation.update!(state: "waiting")
+
+      travel_to(reservation.request_expires_at + 1.second) do
+        decision = described_class.call(user: user, project: project)
+        expect(decision[:allowed]).to be(true)
+        expect(decision[:project_active_count]).to eq(0)
+      end
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "does not count the promise again after the source build owns admission" do
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current)
+      build_request.update!(status: "queued")
+
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:project_active_count]).to eq(1)
+      expect(decision[:global_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "preserves global slots even when the later candidate belongs to another project" do
+      reservation.update!(state: "waiting")
+      allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 1)
+      other_project = create(:project, account: account, created_by: user)
+
+      decision = described_class.call(user: user, project: other_project)
+
+      expect(decision[:allowed]).to be(false)
+      expect(decision[:global_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "excludes only the matching candidate's own waiting claim" do
+      reservation.update!(state: "waiting")
+
+      decision = described_class.call(user: user, project: project, selected_host: "local",
+        execution_reservation: reservation, requested_resources: reservation.requested_resources,
+        docker_snapshot: docker_snapshot)
+
+      expect(decision[:allowed]).to be(true)
+      expect(decision[:project_active_count]).to eq(0)
+      expect(decision[:current_global_requested_memory_bytes]).to eq(0)
+    end
+
+    # @spec EXECUTION-ADMISSION-003
+    it "refuses an exclusion that does not match the candidate's declared resources" do
+      reservation.update!(state: "waiting")
+
+      expect {
+        described_class.call(user: user, project: project, selected_host: "local",
+          execution_reservation: reservation,
+          requested_resources: reservation.requested_resources.merge(memory_bytes: 1.gigabyte))
+      }.to raise_error(ArgumentError, /match/)
+    end
+
+    %w[manual auto].each do |mode|
+      # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "protects promised memory against a #{mode} agent that fits the remaining quota slots" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: mode, max_parallel_agents_per_project: 10)
+
+        decision = described_class.call(user: user, project: project,
+          docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 4.gigabytes),
+          requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 1.gigabyte })
+
+        expect(decision[:allowed]).to be(false)
+        expect(decision[:reason]).to eq("insufficient_docker_capacity")
+        expect(decision[:available_memory_bytes]).to eq(1.gigabyte)
+      end
+
+      # @spec EXECUTION-ADMISSION-003
+      it "retains another tenant's unobserved growth when protecting promises in #{mode} mode" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: mode, max_parallel_agents_per_project: 10)
+        other_project = create(:project, account: create(:account))
+        create(:agent_run, :running, project: other_project, container_host: "local",
+          external_metadata: { "requested_resources" => {
+            "cpu_quota" => 100_000, "memory_bytes" => 4.gigabytes, "disk_bytes" => 1.gigabyte
+          } })
+        allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 99)
+
+        decision = TenantContext.with(account) do
+          described_class.call(user: user, project: project,
+            docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 5.gigabytes, agent_memory_bytes: 1.gigabyte),
+            requested_resources: { cpu_quota: 100_000, memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte })
+        end
+
+        expect(decision[:allowed]).to be(false)
+        expect(decision[:reason]).to eq("insufficient_docker_capacity")
+        expect(decision[:available_memory_bytes]).to eq(0)
+      end
+    end
+
+    [ 0, 512.megabytes ].each do |observed_bytes|
+      # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "reserves the admitted small profile with #{observed_bytes} observed bytes instead of the agent default" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: "auto", max_parallel_agents_per_project: 10,
+          container_memory_bytes: 4.gigabytes)
+        create(:agent_run, :running, project: project, container_host: "local",
+          external_metadata: requested_resource_metadata(cpu_quota: 100_000,
+            memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte))
+        allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 99)
+
+        decision = described_class.call(user: user, project: project,
+          docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 5.gigabytes, agent_memory_bytes: observed_bytes),
+          requested_resources: { cpu_quota: 100_000, memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte })
+
+        expect(decision[:allowed]).to be(true)
+        expect(decision[:reserved_agent_memory_bytes]).to eq(1.gigabyte)
+        expect(decision[:available_memory_bytes]).to eq(1.gigabyte + observed_bytes)
+      end
+    end
   end
 
   def admission_for(host:, limit:)

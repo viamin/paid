@@ -27,7 +27,7 @@ class LayeredVerificationFinding < ApplicationRecord
         observations: observations + [ {
           "agent_run_id" => agent_run.id,
           "check_result_ids" => check_result_ids,
-          "recorded_at" => Time.current.iso8601
+          "recorded_at" => Time.current.iso8601(6)
         } ]
       )
     end

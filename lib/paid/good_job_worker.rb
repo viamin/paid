@@ -87,8 +87,9 @@ module Paid
           [ [ index, scheduler[:queues] || scheduler["queues"] ], scheduler ]
         end.to_h
         @progress_windows.keep_if { |key, _window| waiting.key?(key) }
-        stalled = waiting.map { |key, scheduler| progress_stalled?(key, scheduler, now) }.any?
-        result(stalled ? :stalled_queue_progress : :healthy, snapshot, now)
+        stalled = waiting.find { |key, scheduler| progress_stalled?(key, scheduler, now) }
+        reason = stalled && unowned_occupied_threads?(stalled.last) ? :stalled_unowned_queue_progress : :stalled_queue_progress
+        result(stalled ? reason : :healthy, snapshot, now)
       end
 
       def observe_missing_process(snapshot, now)
@@ -105,7 +106,14 @@ module Paid
 
       def waiting_with_available_thread?(scheduler)
         runnable_jobs = scheduler[:runnable_jobs] || scheduler["runnable_jobs"] || 0
-        runnable_jobs.positive? && available_threads(scheduler).positive?
+        runnable_jobs.positive? && (available_threads(scheduler).positive? || unowned_occupied_threads?(scheduler))
+      end
+
+      def unowned_occupied_threads?(scheduler)
+        active_threads = scheduler[:active_threads] || scheduler["active_threads"] || 0
+        active_executions = scheduler[:active_executions] || scheduler["active_executions"] || 0
+
+        active_threads.positive? && available_threads(scheduler).zero? && active_executions.zero?
       end
 
       def progress_stalled?(key, scheduler, now)

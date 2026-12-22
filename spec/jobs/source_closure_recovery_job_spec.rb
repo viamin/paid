@@ -7,7 +7,7 @@ RSpec.describe SourceClosureRecoveryJob do
   let(:client) { instance_double(Temporalio::Client) }
   let(:account) { create(:account) }
   let(:operator) { create(:user, :member, account:) }
-  let(:project) { create(:project, account:, created_by: operator, auto_pick_enabled: true) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:, created_by: operator, auto_pick_enabled: true) }
   let(:run) { create(:agent_run, project:, status: "running", branch_name: "paid/4886", result_commit_sha: "a" * 40) }
 
   before do

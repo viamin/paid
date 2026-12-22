@@ -23,8 +23,12 @@ module Activities
           signals: {
             trigger: "dismiss_escalation",
             draft: input[:draft] == true,
+            owner_initiated: input[:owner_initiated] != false,
+            escalation_reason: input[:escalation_reason],
+            recovery_evidence: input[:recovery_evidence],
+            details: input[:details],
             phase_before: issue.pr_review_phase
-          },
+          }.compact,
           result: {
             dismissed: false,
             phase: issue.pr_review_phase
@@ -52,8 +56,12 @@ module Activities
         signals: {
           trigger: "dismiss_escalation",
           draft: input[:draft] == true,
+          owner_initiated: owner_initiated,
+          escalation_reason: input[:escalation_reason],
+          recovery_evidence: input[:recovery_evidence],
+          details: input[:details],
           phase_before: "escalated"
-        },
+        }.compact,
         result: {
           dismissed: true,
           phase: issue.pr_review_phase,

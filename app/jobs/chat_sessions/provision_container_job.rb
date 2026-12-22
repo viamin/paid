@@ -19,7 +19,7 @@ module ChatSessions
   class ProvisionContainerJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :low_priority
+queue_as :within_5_minutes
 
     # Container provisioning can take 30-60s (image layer pulls, clone). Bound
     # it so a stuck provision fails loudly instead of pinning a worker thread.

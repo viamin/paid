@@ -127,7 +127,7 @@ RUN set -eu; \
 # Builds a code knowledge graph that agents query instead of grepping/reading
 # files one at a time, reducing tool calls and tokens.
 # https://github.com/colbymchenry/codegraph
-ARG CODEGRAPH_VERSION=1.5.0
+ARG CODEGRAPH_VERSION=1.6.7
 RUN npm install -g @colbymchenry/codegraph@${CODEGRAPH_VERSION} --ignore-scripts
 
 # Install overmind process manager (requires tmux, installed above)

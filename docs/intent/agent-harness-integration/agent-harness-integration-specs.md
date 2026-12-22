@@ -1,5 +1,12 @@
 # EARS Specs: AgentHarness Integration
 
+- [x] **AGENT-HARNESS-009** — When Paid requests unattended OpenCode execution
+  inside its external container sandbox, the execution plan SHALL preserve the
+  public harness permission environment; text-only requests SHALL continue to
+  deny tools even when unattended execution is requested.
+  *Tests:* `spec/services/runners/harness_execution_plan_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+
 > Testable claims for Paid's `agent_harness` integration boundary.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
 
@@ -63,3 +70,12 @@
   secrets in diagnostics.
   *Code:* `Runner#opencode_runner_runtime`.
   *Test:* `spec/models/runner_spec.rb`.
+
+- [x] **AGENT-HARNESS-008** — When Paid initializes optional token optimizations
+  for an OpenCode runner, it SHALL skip RTK plugin installation so cold plugin
+  dependencies cannot block agent startup. RTK initialization for other supported
+  runners and CodeGraph setup SHALL remain optional. When any optional setup
+  command exceeds its budget, Paid SHALL stop that command without stopping the
+  agent container, log the failure, and continue without the optimization.
+  *Code:* `Containers::TokenOptimization`.
+  *Test:* `spec/services/containers/token_optimization_spec.rb`.

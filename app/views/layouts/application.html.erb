@@ -114,6 +114,7 @@
                 </div>
               </details>
 
+              <%# @spec CONTAINER-RUNTIME-057 %>
               <%# Operations dropdown: infrastructure, integrations, and incidents %>
               <details id="operations-menu-disclosure" class="relative group" data-disclosure-group-target="disclosure">
                 <summary id="operations-menu-button"
@@ -131,7 +132,7 @@
                      aria-labelledby="operations-menu-button">
                   <%= link_to "Runners", runners_path, class: nav_menu_item_class, role: "menuitem" %>
                   <% if policy(current_account).show? %>
-                    <%= link_to "Docker hosts", docker_hosts_path, class: nav_menu_item_class, role: "menuitem" %>
+                    <%= link_to "Docker Hosts", docker_hosts_path, class: nav_menu_item_class, role: "menuitem" %>
                   <% end %>
                   <% if policy(ServiceContainer).index? %>
                     <%= link_to "Services", service_containers_path, class: nav_menu_item_class, role: "menuitem" %>
@@ -247,7 +248,7 @@
 
             <p class="<%= mobile_heading_class %>">Operations</p>
             <% if policy(current_account).show? %>
-              <%= link_to "Docker hosts", docker_hosts_path, data: { action: "mobile-menu#close" }, class: mobile_link_class %>
+              <%= link_to "Docker Hosts", docker_hosts_path, data: { action: "mobile-menu#close" }, class: mobile_link_class %>
             <% end %>
             <%= link_to "Runners", runners_path, data: { action: "mobile-menu#close" }, class: mobile_link_class %>
             <% if policy(ServiceContainer).index? %>
