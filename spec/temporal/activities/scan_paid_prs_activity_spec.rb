@@ -13487,7 +13487,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     before do
       allow(Llm::Request).to receive(:call) do |prompt:, **|
         sources = JSON.parse(prompt.split("Feedback:\n", 2).last)
-        output = JSON.generate(outcome: "contract_defect", defects: sources.map { |source|
+        coverage_only = sources.all? { |source| source.fetch("body").include?("Add weekend weekday") }
+        output = JSON.generate(outcome: coverage_only ? "coverage_only" : "contract_defect", defects: coverage_only ? [] : sources.map { |source|
           { source_key: source.fetch("source_key"), body: source.fetch("body") }
         })
         instance_double(AgentHarness::Response, success?: true, output:)
@@ -13515,7 +13516,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
-      coverage_review: true,
+      coverage_review: true, coverage_review_body: "Add weekend weekday and quarter-tag examples.",
       contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/omnifocus-date-tags.md" ],
       checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
@@ -13525,7 +13526,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       reviews = [ { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 } ]
       if coverage_review
         reviews << { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
-                     body: "Add weekend weekday and quarter-tag examples.", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
+                     body: coverage_review_body, submitted_at: 1.hour.ago, commit_id: "b" * 40 }
       end
       stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40, checks:, reviews:, review_threads:)
       allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "c" * 40, "a" * 40, max_files: 100)
@@ -14439,6 +14440,23 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains the test-contract gate for a contract defect after owner approval" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(
+        coverage_review_body: "The production-behavior assertion contradicts the approved contract."
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to contain_exactly(
+        hash_including(type: "tdd_test_changes_requested")
+      )
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(pull_request.reload.labels).to include("paid-test-changes-requested")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
     end
 

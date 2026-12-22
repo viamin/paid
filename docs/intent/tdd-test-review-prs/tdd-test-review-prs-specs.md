@@ -163,9 +163,10 @@
   complete comparisons prove that both the approved test files and LID intent
   files are unchanged at the current PR head, the scanner
   SHALL reconcile only the matching `tdd_review_capability` blocker. It SHALL
-  retain later automated coverage findings with review provenance and record
+  retain later automated coverage-only findings with review provenance and record
   the owner approval, contract identity, and reconciliation in the blocker
-  audit. Changed, missing, ambiguous, or incomplete authority or comparison
+  audit. A classified test-contract defect SHALL retain the test-contract gate.
+  Changed, missing, ambiguous, or incomplete authority or comparison
   evidence SHALL retain the applicable test-contract gate. Automated approvals
   SHALL continue to require a clean purpose-bound `test_contract` review; this
   exception SHALL NOT grant another implementation attempt, alter frozen tests,

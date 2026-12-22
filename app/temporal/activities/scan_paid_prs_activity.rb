@@ -1121,6 +1121,14 @@ module Activities
       end
 
       approved_contract = owner_approved_tdd_test_contract(project, client, pr_data, all_reviews)
+      if approved_contract && tdd_review_rejected?(status_triggers)
+        feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
+        unless tdd_coverage_only_feedback?(project, feedback)
+          return tdd_rejection_trigger(project, client, issue,
+            tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
+        end
+      end
+
       if approved_contract
         findings = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
         if reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
@@ -1492,6 +1500,15 @@ module Activities
       Array(triggers).any? do |trigger|
         %w[review_bot_comments review_bot_threads].include?(trigger[:type].to_s)
       end
+    end
+
+    # Owner approval supersedes requests for more coverage, but not a defect
+    # in the frozen tests or intent contract.
+    # @spec TDD-PR-011
+    def tdd_coverage_only_feedback?(project, feedback)
+      return false if feedback.blank?
+
+      Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)&.outcome == "coverage_only"
     end
 
     # @spec TDD-PR-007 TDD-PR-008

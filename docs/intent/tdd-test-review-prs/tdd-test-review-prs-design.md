@@ -72,9 +72,10 @@ and the run-scoped file boundary checks in
   authorize the exact red-phase test contract when the scanner can prove that
   the approved revision is an ancestor of the current head and, from complete
   immutable comparisons, that the approved tests and LID intent files are
-  unchanged. A later automated coverage finding remains
+  unchanged. A later automated coverage-only finding remains
   visible with its review provenance, but cannot by itself retain the obsolete
-  `tdd_review_capability` stop or rewrite the frozen contract. Missing,
+  `tdd_review_capability` stop or rewrite the frozen contract. A classified
+  test-contract defect continues through the normal rejection gate. Missing,
   ambiguous, incomplete, or changed comparison evidence retains the normal
   purpose-bound automated-review gate. This reconciliation records the owner
   approval, contract paths, and any retained finding in the blocker audit; it
