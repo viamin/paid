@@ -2,7 +2,6 @@
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -10,6 +9,7 @@ import time
 import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from dev_producer_window import (
@@ -22,7 +22,7 @@ from dev_producer_window import (
     WindowError,
     main,
 )
-from rolling_worker_handoff import HandoffError
+from rolling_worker_handoff import Handoff, HandoffError
 from worker_admission import process_start_ticks, write_json
 
 # The shim mirrors GoodJob 4.24.1's CronEntry firing checks: per-key override
@@ -84,15 +84,20 @@ elif 'producer_paused' in script:
 elif 'producer_restored' in script:
     restored = []
     absent = []
-    for key in json.loads(arguments[0]):
+    for record in json.loads(arguments[0]):
+        key = record['key']
         candidate = entry(key)
         if candidate is None:
             absent.append(key)
             continue
-        if key not in enabled:
-            enabled.append(key)
-        if key in disabled:
-            disabled.remove(key)
+        if record['enabled_by_default']:
+            if key in disabled:
+                disabled.remove(key)
+        else:
+            if key not in enabled:
+                enabled.append(key)
+            if key in disabled:
+                disabled.remove(key)
         restored.append(key)
     settings_path.write_text(json.dumps({'enabled': enabled, 'disabled': disabled}))
     print('producer_restored:' + json.dumps({'restored': restored, 'absent': absent}))
@@ -130,7 +135,7 @@ class ProducerWindowCases(unittest.TestCase):
         (self.root / 'bin/rails').write_text(RAILS_SHIM)
         self.root.joinpath('bin/rails').chmod(0o755)
         self.reset_shim_state()
-        self.window = ProducerWindow(self.root)
+        self.window = ProducerWindow(self.root, watch_interval=.05)
         self.window.environment['RAILS_ENV'] = 'development'
         self.module = Path(sys.modules['dev_producer_window'].__file__)
 
@@ -161,13 +166,13 @@ class ProducerWindowCases(unittest.TestCase):
         return states
 
     def recorded_window(self, *, phase='active', deadline=None, owned=('foo', 'bar'),
-                        window_id=None, opened=None):
+                        window_id=None, opened=None, baseline=None):
         window_id = window_id or uuid.uuid4().hex
         opened = time.time() - 90 if opened is None else opened
         deadline = opened + 1800 if deadline is None else deadline
         state = {'protocol': 1, 'kind': 'goodjob-producer-window', 'phase': phase,
                  'window_id': window_id, 'opened_at': opened, 'deadline': deadline,
-                 'retained': ['docker_orphan_cleanup'], 'baseline': DEFAULT_BASELINE,
+                 'retained': ['docker_orphan_cleanup'], 'baseline': baseline or DEFAULT_BASELINE,
                  'owned': list(owned),
                  'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
         write_json(self.window.journal, state)
@@ -197,13 +202,21 @@ class ProducerWindowCases(unittest.TestCase):
         self.kill_watcher()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
-    def test_open_spawns_a_detached_watcher(self):
+    def test_opened_window_watcher_retries_lock_contention_and_restores_at_the_deadline(self):
         state = self.window.open(120)
         watcher = state['watcher']
-        self.addCleanup(self.terminate, watcher['pid'])
         self.assertNotEqual(os.getsid(watcher['pid']), os.getsid(os.getpid()))
-        self.assertTrue((Path('/proc') / str(watcher['pid'])).exists())
         self.assertGreaterEqual(state['deadline'] - state['opened_at'], MIN_DEADLINE_SECONDS)
+        with Handoff.lock(self.window.lock_path):
+            active = json.loads(self.window.journal.read_text())
+            active.update(opened_at=time.time() - 61, deadline=time.time() - .01)
+            write_json(self.window.journal, active)
+        pid, status = os.waitpid(watcher['pid'], 0)
+        self.assertEqual(pid, watcher['pid'])
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
+        self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_restoration_restores_exactly_owned_keys_and_preserves_unrelated_members(self):
@@ -212,9 +225,8 @@ class ProducerWindowCases(unittest.TestCase):
         result = self.window.release()
         settings = self.settings()
         self.assertEqual(result['phase'], 'restored')
-        self.assertEqual(settings['disabled'], ['already_disabled', 'unrelated_disabled'])
-        self.assertEqual(sorted(settings['enabled']),
-                         ['bar', 'foo', 'scheduled_metric', 'unrelated_enabled'])
+        self.assertEqual(sorted(settings['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
+        self.assertEqual(settings['disabled'], DEFAULT_SETTINGS['disabled'])
         self.assertEqual(self.entry_states(), {
             'docker_orphan_cleanup': True, 'foo': True, 'bar': True,
             'scheduled_metric': True, 'already_disabled': False, 'never_enabled': False})
@@ -236,8 +248,9 @@ class ProducerWindowCases(unittest.TestCase):
         result = self.window.status()
         self.assertEqual(result['phase'], 'restored')
         self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
-        self.assertEqual(self.calls()[-1]['arguments'], [json.dumps(state['owned'])])
-        self.assertEqual(self.settings()['disabled'], ['already_disabled', 'unrelated_disabled'])
+        self.assertEqual([entry['key'] for entry in json.loads(self.calls()[-1]['arguments'][0])], state['owned'])
+        self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_the_detached_controller_restores_after_the_deadline_without_the_operator(self):
@@ -246,9 +259,7 @@ class ProducerWindowCases(unittest.TestCase):
         stdout, stderr = watcher.communicate(timeout=30)
         self.assertEqual(watcher.returncode, 0, stderr + stdout)
         self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
-        self.assertEqual(self.settings()['disabled'], ['already_disabled', 'unrelated_disabled'])
-        self.assertEqual(sorted(self.settings()['enabled']),
-                         ['bar', 'foo', 'scheduled_metric', 'unrelated_enabled'])
+        self.assertEqual(self.settings(), DEFAULT_SETTINGS)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_the_detached_controller_exits_without_action_once_restored(self):
@@ -321,6 +332,14 @@ class ProducerWindowCases(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_a_maximum_inventory_journal_is_readable(self):
+        baseline = [{'key': 'producer_' + str(index), 'enabled_by_default': True, 'enabled': True}
+                    for index in range(4096)]
+        self.recorded_window(baseline=baseline, owned=(baseline[0]['key'],))
+        self.assertGreater(self.window.journal.stat().st_size, 65536)
+        self.assertEqual(self.window.read()['baseline'], baseline)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_non_development_environment_defers_before_any_probe(self):
         self.window.environment['RAILS_ENV'] = 'production'
         with self.assertRaisesRegex(WindowError, 'development'):
@@ -343,9 +362,8 @@ class ProducerWindowCases(unittest.TestCase):
             self.window.open(120)
         state = json.loads(self.window.journal.read_text())
         self.assertEqual(state['phase'], 'restored')
+        self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
         self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
-        self.assertEqual(sorted(self.settings()['enabled']),
-                         ['bar', 'foo', 'scheduled_metric', 'unrelated_enabled'])
         self.kill_watcher()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
@@ -361,9 +379,8 @@ class ProducerWindowCases(unittest.TestCase):
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_deadline_bounds_are_validated_before_any_probe(self):
         for deadline in (MIN_DEADLINE_SECONDS - 1, MAX_DEADLINE_SECONDS + 1):
-            with self.subTest(deadline=deadline):
-                with self.assertRaisesRegex(WindowError, 'deadline'):
-                    self.window.open(deadline)
+            with self.subTest(deadline=deadline), self.assertRaisesRegex(WindowError, 'deadline'):
+                self.window.open(deadline)
         self.assertEqual(self.calls(), [])
         self.assertFalse(self.window.journal.exists())
 
@@ -381,7 +398,7 @@ class ProducerWindowCases(unittest.TestCase):
         self.assertEqual(paused, ['foo'])
         settings = self.settings()
         self.assertEqual(settings['disabled'], DEFAULT_SETTINGS['disabled'] + ['foo'])
-        restored = self.window.restore_keys(paused)
+        restored = self.window.restore_entries([DEFAULT_BASELINE[1]])
         self.assertEqual(restored['restored'], ['foo'])
         self.assertEqual(restored['absent'], [])
         self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
@@ -390,7 +407,7 @@ class ProducerWindowCases(unittest.TestCase):
     def test_vanished_entries_are_reported_as_absent_at_restoration(self):
         (self.root / 'tmp/cron-entries.json').write_text(
             json.dumps([entry for entry in DEFAULT_ENTRIES if entry['key'] != 'bar']))
-        restored = self.window.restore_keys(['bar', 'foo'])
+        restored = self.window.restore_entries([DEFAULT_BASELINE[2], DEFAULT_BASELINE[1]])
         self.assertEqual(restored['restored'], ['foo'])
         self.assertEqual(restored['absent'], ['bar'])
         self.assertNotIn('bar', self.settings()['disabled'])

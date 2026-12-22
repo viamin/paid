@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Own a bounded GoodJob cron producer window for executor transitions.
 
 The executor coordinator deliberately does not pause project scheduling.
@@ -17,12 +16,12 @@ Exit 1 is a deferred window; no entry changed.
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES
 from rolling_worker_handoff import Handoff, HandoffError, read_json
@@ -35,6 +34,7 @@ DEFAULT_DEADLINE_SECONDS = 1800
 DEFAULT_WATCH_INTERVAL_SECONDS = 5
 MAX_WATCH_INTERVAL_SECONDS = 60
 MAX_BASELINE_ENTRIES = 4096
+MAX_JOURNAL_BYTES = 3 * 1024 * 1024
 KEY_PATTERN = r'[A-Za-z0-9_-]{1,200}'
 BASELINE_MARKER = 'producer_baseline:'
 PAUSE_MARKER = 'producer_paused:'
@@ -56,8 +56,9 @@ keys = JSON.parse(ARGV.fetch(0))
 raise "Development producer window required" unless Rails.env.development?
 paused = []
 GoodJob::Setting.transaction do
+  entries = GoodJob::CronEntry.all.index_by { |entry| entry.key.to_s }
   keys.each do |key|
-    entry = GoodJob::CronEntry.all.find { |candidate| candidate.key.to_s == key }
+    entry = entries[key]
     next unless entry && entry.enabled?
     entry.disable
     paused << key
@@ -68,18 +69,30 @@ puts "producer_paused:" + JSON.generate(paused)
 
 RESTORE_PROBE = '''
 require "json"
-keys = JSON.parse(ARGV.fetch(0))
+baseline = JSON.parse(ARGV.fetch(0))
 raise "Development producer window required" unless Rails.env.development?
 restored = []
 absent = []
 GoodJob::Setting.transaction do
-  keys.each do |key|
-    entry = GoodJob::CronEntry.all.find { |candidate| candidate.key.to_s == key }
+  entries = GoodJob::CronEntry.all.index_by { |entry| entry.key.to_s }
+  baseline.each do |record|
+    key = record.fetch("key")
+    entry = entries[key]
     if entry.nil?
       absent << key
       next
     end
-    entry.enable
+    if record.fetch("enabled_by_default")
+      # disable adds this key to the disabled overrides. Remove only that
+      # transient override so a default-enabled key stays default-enabled.
+      setting = GoodJob::Setting.find_by(key: GoodJob::Setting::CRON_KEYS_DISABLED)
+      if setting&.value&.include?(key)
+        setting.value.delete(key)
+        setting.save!
+      end
+    else
+      entry.enable
+    end
     restored << key
   end
 end
@@ -113,6 +126,19 @@ def validate_baseline(entries):
     return entries
 
 
+def validate_restore_entries(entries):
+    if not isinstance(entries, list):
+        raise WindowError('malformed producer window restore request')
+    for entry in entries:
+        if (not isinstance(entry, dict) or set(entry) != {'key', 'enabled_by_default', 'enabled'} or
+                not isinstance(entry['key'], str) or not re.fullmatch(KEY_PATTERN, entry['key']) or
+                not isinstance(entry['enabled_by_default'], bool) or entry['enabled'] is not True):
+            raise WindowError('malformed producer window restore request')
+    if len({entry['key'] for entry in entries}) != len(entries):
+        raise WindowError('malformed producer window restore request')
+    return entries
+
+
 def probe_output(output, marker):
     value = next((line.removeprefix(marker) for line in output.splitlines()
                   if line.startswith(marker)), None)
@@ -141,7 +167,7 @@ class ProducerWindow:
         return result.stdout.decode().strip()
 
     def read(self):
-        state = read_json(self.journal)
+        state = read_json(self.journal, limit=MAX_JOURNAL_BYTES)
         if (state.get('protocol') != 1 or state.get('kind') != 'goodjob-producer-window' or
                 state.get('phase') not in ('active', 'restored')):
             raise WindowError('unsupported producer window journal')
@@ -156,6 +182,8 @@ class ProducerWindow:
         if set(state['retained']) & set(state['owned']):
             raise WindowError('malformed producer window keys')
         validate_baseline(state.get('baseline'))
+        if not set(state['owned']) <= {entry['key'] for entry in state['baseline']}:
+            raise WindowError('malformed producer window keys')
         return state
 
     def present(self):
@@ -170,9 +198,10 @@ class ProducerWindow:
         return validate_keys(probe_output(
             self.command(['bin/rails', 'runner', PAUSE_PROBE, json.dumps(keys)]), PAUSE_MARKER), 'pause receipt')
 
-    def restore_keys(self, keys):
-        validate_keys(keys, 'restore request')
-        value = probe_output(self.command(['bin/rails', 'runner', RESTORE_PROBE, json.dumps(keys)]),
+    def restore_entries(self, entries):
+        entries = validate_restore_entries(entries)
+        keys = [entry['key'] for entry in entries]
+        value = probe_output(self.command(['bin/rails', 'runner', RESTORE_PROBE, json.dumps(entries)]),
                              RESTORE_MARKER)
         if (not isinstance(value, dict) or set(value) != {'restored', 'absent'}):
             raise WindowError('malformed producer window restoration')
@@ -186,8 +215,8 @@ class ProducerWindow:
         if self.environment.get('RAILS_ENV', 'development') != 'development':
             raise WindowError('producer windows require the development environment')
         if not isinstance(seconds, (int, float)) or not MIN_DEADLINE_SECONDS <= seconds <= MAX_DEADLINE_SECONDS:
-            raise WindowError('producer window deadline must be between %d and %d seconds'
-                              % (MIN_DEADLINE_SECONDS, MAX_DEADLINE_SECONDS))
+            raise WindowError(f'producer window deadline must be between {MIN_DEADLINE_SECONDS} and '
+                              f'{MAX_DEADLINE_SECONDS} seconds')
         retained = sorted({*RETAINED_PRODUCERS, *validate_keys(list(retained), 'retained keys')})
         with Handoff.lock(self.lock_path):
             if self.present():
@@ -252,30 +281,35 @@ class ProducerWindow:
 
     def watch(self, window_id):
         while True:
-            with Handoff.lock(self.lock_path):
-                if not self.present():
-                    return 0
-                state = self.read()
-                if state['window_id'] != window_id:
-                    return 0
-                if state['phase'] == 'restored':
-                    return 0
-                remaining = state['deadline'] - time.time()
-                if remaining <= 0:
-                    try:
-                        self.restore(state)
-                    except (WindowError, OSError, ValueError, subprocess.SubprocessError):
-                        pass
-                    else:
+            try:
+                with Handoff.lock(self.lock_path):
+                    if not self.present():
                         return 0
-                    remaining = self.watch_interval
+                    state = self.read()
+                    if state['window_id'] != window_id:
+                        return 0
+                    if state['phase'] == 'restored':
+                        return 0
+                    remaining = state['deadline'] - time.time()
+                    if remaining <= 0:
+                        try:
+                            self.restore(state)
+                        except (WindowError, OSError, ValueError, subprocess.SubprocessError):
+                            pass
+                        else:
+                            return 0
+                        remaining = self.watch_interval
+            except BlockingIOError:
+                remaining = self.watch_interval
             time.sleep(min(self.watch_interval, max(remaining, 0.05)))
 
     def restore(self, state):
         """Restore exactly the owned baseline; a completed restoration is a no-op."""
         if state['phase'] == 'restored':
             return state
-        value = self.restore_keys(state['owned'])
+        owned = set(state['owned'])
+        baseline = [entry for entry in state['baseline'] if entry['key'] in owned]
+        value = self.restore_entries(baseline)
         state.update(phase='restored', restored=value['restored'], absent=value['absent'],
                      restored_at=time.time())
         write_json(self.journal, state)
