@@ -1059,9 +1059,7 @@ module Activities
       end
 
       if reviews && tdd_mode == "non_strict" && project.review_method_enabled?("paid_agent")
-        pending = check_paid_agent_review_status(project, issue).map do |trigger|
-          trigger.merge(tdd_review_purpose: "test_contract")
-        end
+        pending = tdd_contract_review_pending(project, issue)
         return draft_trigger_payload(issue, pending) if pending.any?
       end
 
@@ -1128,6 +1126,20 @@ module Activities
           return tdd_followup_trigger(issue,
             type: "tdd_tests_approved",
             details: "Trusted owner approved the unchanged test contract; later coverage findings remain visible.",
+            owner_approved_test_contract: true,
+            contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths),
+            review_findings: findings)
+        end
+
+        review, run = completed_tdd_test_contract_review(project, issue, reviews)
+        if review
+          reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+          sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
+            head_sha: pr_head_sha(pr_data))
+          issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
+          return tdd_followup_trigger(issue,
+            type: "tdd_tests_approved",
+            details: "Automated test review approved the owner-approved proposed tests",
             owner_approved_test_contract: true,
             contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths),
             review_findings: findings)
@@ -1202,7 +1214,11 @@ module Activities
       return if changed_paths.any? { |path| tdd_contract_path?(path) }
 
       { review_id: approval[:id], approved_sha:, contract_paths: contract_paths.sort }
-    rescue GithubClient::Error
+    rescue GithubClient::AuthenticationError
+      raise
+    rescue GithubClient::Error => error
+      logger.warn(message: "tdd_review.owner_approved_contract_compare_failed", project_id: project.id,
+        error_class: error.class.name)
       nil
     end
 

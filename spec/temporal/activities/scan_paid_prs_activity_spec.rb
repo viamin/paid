@@ -14377,6 +14377,30 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
     end
 
+    it "consumes a clean purpose-bound review for an owner-approved contract without a capability stop" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(capability_stop: false, checks: [ { name: "rspec", conclusion: "success" } ])
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        review_posted_at: 1.hour.ago,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-275",
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+      stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40,
+        checks: [ { name: "rspec", conclusion: "success" } ], reviews: [
+          { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 },
+          { id: 275, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "Tests look good. <!-- paid-review-clean -->", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
+        ], review_threads: [])
+
+      result = activity.execute(project_id: project.id)
+
+      trigger = automation_scan_results(result).first.fetch(:triggers).sole
+      expect(trigger).to include(type: "tdd_tests_approved", owner_approved_test_contract: true)
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(pull_request.reload.labels).to include("paid-tests-approved")
+    end
+
     it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011
       stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_spec.rb" ])
 
