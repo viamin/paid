@@ -134,8 +134,10 @@ The completion boundary publishes this evidence through the existing PR body:
 it replaces delivery and technical-outcome claims, normalizes the source
 association to `Closes` only when source acceptance is already represented,
 and gives the applicable next action. It re-checks ownership immediately before
-recording that outcome. Labels and merge blockers retain their existing
-authoritative lifecycles.
+recording that outcome. A withdrawn outcome records a head-bound technical
+merge blocker owned by the source issue, with completion of the missing source
+acceptance as its release condition. Labels retain their existing authoritative
+lifecycle.
 
 ## Focus-scoped quality scoring
 

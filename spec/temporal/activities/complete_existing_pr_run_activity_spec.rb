@@ -70,6 +70,18 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
   end
   let(:summary_base_sha) { agent_run.external_metadata["pre_run_head_sha"] }
 
+  def stub_empty_repair(source, disposition:)
+    allow(github_client).to receive(:pull_request_ref_oids)
+      .with(project.full_name, issue.github_number, named_base: true)
+      .and_return({ base: "a" * 40, head: "b" * 40 })
+    allow(github_client).to receive(:detailed_pull_request_files)
+      .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
+      .and_return([])
+    allow(PartialCloseouts::Assessment).to receive(:call).with(source)
+      .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
+    allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => disposition)
+  end
+
 
   describe "#execute" do
     it "marks the agent run as completed with existing PR details" do
@@ -84,15 +96,8 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
     it "publishes a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-008
       source = create(:issue, project: project)
       issue.update!(parent_issue: source)
-      allow(github_client).to receive(:pull_request_ref_oids)
-        .with(project.full_name, issue.github_number, named_base: true)
-        .and_return({ base: "a" * 40, head: "b" * 40 })
-      allow(github_client).to receive(:detailed_pull_request_files)
-        .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
-        .and_return([])
-      allow(PartialCloseouts::Assessment).to receive(:call).with(source)
-        .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
-      allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "track")
+      project.effective_owner.add_role(:owner, project.account)
+      stub_empty_repair(source, disposition: "track")
 
       activity.execute(agent_run_id: agent_run.id)
 
@@ -100,6 +105,13 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         "outcome" => "withdrawn", "base_sha" => "a" * 40, "head_sha" => "b" * 40
       )
       expect(source.reload.paid_state).not_to eq("completed")
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to contain_exactly(
+        hash_including(
+          "key" => "empty_repair_withdrawn", "head_sha" => "b" * 40,
+          "owner_issue_id" => source.id, "owner_issue_number" => source.github_number,
+          "release_condition" => "Complete and verify the source issue acceptance criteria on this PR head."
+        )
+      )
       expect(github_client).to have_received(:update_pull_request).with(
         project.full_name, pr_data.number,
         **{ body: a_string_including("## Delivery closeout", "Repair withdrawn", "Tracks ##{source.github_number}") }
@@ -109,19 +121,13 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
     it "publishes represented source acceptance after reconciling an empty repair" do # @spec FOCUSED-RUN-008
       source = create(:issue, project: project)
       issue.update!(parent_issue: source)
-      allow(github_client).to receive(:pull_request_ref_oids)
-        .with(project.full_name, issue.github_number, named_base: true)
-        .and_return({ base: "a" * 40, head: "b" * 40 })
-      allow(github_client).to receive(:detailed_pull_request_files).and_return([])
-      allow(PartialCloseouts::Assessment).to receive(:call).with(source)
-        .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
-      allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => "close")
+      stub_empty_repair(source, disposition: "close")
 
       activity.execute(agent_run_id: agent_run.id)
 
       expect(github_client).to have_received(:update_pull_request).with(
         project.full_name, pr_data.number,
-        **{ body: a_string_including("## Delivery closeout", "Already represented", "Closes ##{source.github_number}") }
+        **{ body: a_string_including("## Delivery closeout", "already represented", "Closes ##{source.github_number}") }
       )
     end
 

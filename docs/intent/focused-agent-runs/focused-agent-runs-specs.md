@@ -129,10 +129,12 @@
   Paid SHALL publish either result on the existing PR: it SHALL replace stale
   delivery and technical-outcome claims with the reconciliation outcome,
   normalize the source association to `Closes` only for `already_represented`
-  (otherwise `Tracks`), and state the next action. This publication SHALL NOT
-  change labels or merge blockers. Paid SHALL re-check for a competing active
-  owner immediately before recording either outcome and refuse reconciliation
-  if one exists.
+  (otherwise `Tracks`), and state the next action. For `withdrawn`, Paid SHALL
+  first record a technical merge blocker bound to the compared head, owned by
+  the source issue, with a release condition requiring the missing source
+  acceptance to be completed. This publication SHALL NOT change labels. Paid
+  SHALL re-check for a competing active owner immediately before recording
+  either outcome and refuse reconciliation if one exists.
   *Code:* `PullRequests::EmptyRepairReconciliation`,
   `Activities::CompleteExistingPrRunActivity`.
   *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,
