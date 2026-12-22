@@ -27,7 +27,7 @@ RSpec.describe Containers::TokenOptimization do
       }.each do |runner, extra_flags|
         it "runs rtk init with correct flags for #{runner}" do
           base = described_class::RTK_HOOKLESS_RUNNERS.include?(runner) ? [] : %w[--auto-patch --hook-only]
-          expected_command = [ "timeout", "--kill-after=1s", "28s", "rtk", "init", "-g", *base, *extra_flags ]
+          expected_command = [ "timeout", "--kill-after=1s", "20s", "rtk", "init", "-g", *base, *extra_flags ]
 
           expect(container_service).to receive(:execute)
             .with(expected_command, timeout: described_class::RTK_INIT_TIMEOUT)
@@ -38,14 +38,14 @@ RSpec.describe Containers::TokenOptimization do
 
       it "accepts symbol runner keys" do
         expect(container_service).to receive(:execute)
-          .with([ "timeout", "--kill-after=1s", "28s", "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
+          .with([ "timeout", "--kill-after=1s", "20s", "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
 
         described_class.rtk_init_for_runner(container_service: container_service, runner_key: :codex)
       end
 
       it "uses a bare init for hookless runners (no --hook-only/--auto-patch)" do
         expect(container_service).to receive(:execute)
-          .with([ "timeout", "--kill-after=1s", "28s", "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
+          .with([ "timeout", "--kill-after=1s", "20s", "rtk", "init", "-g", "--codex" ], timeout: described_class::RTK_INIT_TIMEOUT)
 
         described_class.rtk_init_for_runner(container_service: container_service, runner_key: "codex")
       end
@@ -88,10 +88,10 @@ RSpec.describe Containers::TokenOptimization do
       described_class.codegraph_setup(container_service: container_service)
 
       expect(container_service).to have_received(:execute).with(
-        [ "timeout", "--kill-after=1s", "118s", "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT
+        [ "timeout", "--kill-after=1s", "110s", "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT
       )
       expect(container_service).to have_received(:execute).with(
-        [ "timeout", "--kill-after=1s", "28s", "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        [ "timeout", "--kill-after=1s", "20s", "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
         env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
         timeout: described_class::CODEGRAPH_INSTALL_TIMEOUT
       )
@@ -101,7 +101,7 @@ RSpec.describe Containers::TokenOptimization do
   describe ".codegraph_init" do
     it "runs codegraph init in the workspace" do
       expect(container_service).to receive(:execute)
-        .with([ "timeout", "--kill-after=1s", "118s", "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT)
+        .with([ "timeout", "--kill-after=1s", "110s", "codegraph", "init" ], timeout: described_class::CODEGRAPH_INIT_TIMEOUT)
 
       described_class.codegraph_init(container_service: container_service)
     end
@@ -123,7 +123,7 @@ RSpec.describe Containers::TokenOptimization do
   describe ".codegraph_install" do
     it "configures MCP globally without modifying project files" do
       expect(container_service).to receive(:execute)
-        .with([ "timeout", "--kill-after=1s", "28s", "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
+        .with([ "timeout", "--kill-after=1s", "20s", "codegraph", "install", "--yes", "--location=global", "--no-permissions" ],
               env: { "CLAUDE_CONFIG_DIR" => "/home/agent/.claude" },
               timeout: described_class::CODEGRAPH_INSTALL_TIMEOUT)
 
@@ -146,7 +146,7 @@ RSpec.describe Containers::TokenOptimization do
 
   # @spec AGENT-HARNESS-008
   describe "optional command deadlines" do
-    def with_blocked_optional_command(ignore_term: false)
+    def with_blocked_optional_command(ignore_term: false, teardown_delay: 0)
       backend = instance_double(Containers::Backends::Base)
       container = instance_double(Docker::Container, id: "optional-tool-fixture")
       service = Containers::Provision.new(project: instance_double(Project), backend: backend)
@@ -173,7 +173,11 @@ RSpec.describe Containers::TokenOptimization do
             child_pid = waiter.pid
             stdin.close
             begin
-              Timeout.timeout(8) { [ stdout.read, stderr.read, waiter.value.exitstatus || 137 ] }
+              Timeout.timeout(20) do
+                output = [ stdout.read, stderr.read, waiter.value.exitstatus || 137 ]
+                sleep(teardown_delay) # a loaded host returning the killed exec late
+                output
+              end
             ensure
               if waiter.alive?
                 begin
@@ -200,6 +204,7 @@ RSpec.describe Containers::TokenOptimization do
       stub_const("Containers::TokenOptimization::CODEGRAPH_INIT_TIMEOUT", 3)
       stub_const("Containers::TokenOptimization::CODEGRAPH_INSTALL_TIMEOUT", 3)
       stub_const("Containers::TokenOptimization::RTK_INIT_TIMEOUT", 3)
+      stub_const("Containers::TokenOptimization::WATCHDOG_MARGIN", 2)
     end
 
     %i[codegraph_init codegraph_install rtk_init_for_runner].each do |operation|
@@ -215,8 +220,25 @@ RSpec.describe Containers::TokenOptimization do
       end
     end
 
+    it "preserves the container when a killed setup exec returns late on a loaded host" do
+      stub_const("Containers::TokenOptimization::CODEGRAPH_INIT_TIMEOUT", 13)
+      stub_const("Containers::TokenOptimization::WATCHDOG_MARGIN", 10)
+
+      with_blocked_optional_command(teardown_delay: 3) do |service, backend|
+        allow(service).to receive(:options).and_return(timeout_seconds: 13)
+        described_class.codegraph_init(container_service: service)
+
+        expect(backend).not_to have_received(:stop_container)
+      end
+    end
+
     it "kills a setup process that ignores TERM without stopping the container" do
+      # Long enough for the fixture to install its TERM trap on a loaded host.
+      stub_const("Containers::TokenOptimization::CODEGRAPH_INIT_TIMEOUT", 8)
+      stub_const("Containers::TokenOptimization::WATCHDOG_MARGIN", 4)
+
       with_blocked_optional_command(ignore_term: true) do |service, backend|
+        allow(service).to receive(:options).and_return(timeout_seconds: 8)
         described_class.codegraph_init(container_service: service)
 
         expect(backend).not_to have_received(:stop_container)
