@@ -394,7 +394,7 @@ module AgentRuns
 
       scope = owner.runners.kept_only.for_agent_runs.where(runner_key: container_executable_runner_keys).ordered
       scope = scope.where.not(id: exclude_runner_ids) if exclude_runner_ids.any?
-      scope.find { |runner| runner_runnable?(runner) }
+      scope.find { |runner| runner.effective_privacy_policy(project:, required_zdr:).eligible }
     end
 
     def ensure_default_for(owner)
