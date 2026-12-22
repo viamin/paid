@@ -20,12 +20,12 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     } })
   end
 
-  def mapping
+  def mapping(**overrides)
     StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
       criterion_key: "Live evidence", stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
       environment_class: Rails.env.to_s, freshness_seconds: 60
-    })
+    }.merge(overrides))
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-012
@@ -95,5 +95,25 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
 
     expect(original.reload).not_to be_current
     expect(renewed).to have_attributes(closeout_mapping_id: replacement.id, closeout_verification_generation: 1)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "admits the maximum combined failure and renewal generation" do
+    reviewed = mapping(retry_policy: { "max_attempts" => 3, "max_renewals" => 3 })
+    first = described_class.call(project:, target_revision:).runs.sole
+    outcomes = %w[failed observed failed observed failed observed]
+
+    outcomes.each_with_index do |outcome, generation|
+      run = generation.zero? ? first : first.dup
+      run.proxy_token = nil unless generation.zero?
+      run.assign_attributes(status: "completed", completed_at: 2.minutes.ago,
+        closeout_verification_generation: generation,
+        verification_result: { "closeout_verification" => { "outcome" => outcome } })
+      run.save!
+    end
+
+    renewed = described_class.call(project:, target_revision:).runs.sole
+
+    expect(renewed).to have_attributes(closeout_mapping_id: reviewed.id, closeout_verification_generation: 6)
   end
 end

@@ -5,6 +5,7 @@ module CloseoutVerifications
   # @spec STAGED-CLOSEOUT-ADOPTION-015 STAGED-CLOSEOUT-ADOPTION-020
   class RetryPolicy
     MAX_ATTEMPTS = 3
+    MAX_RENEWALS = 3
     BACKOFF = 1.minute
     State = Data.define(:generation, :reason, :attempts, :max_attempts, :eligible_after,
       :renewals, :max_renewals, :failure_attempts)
@@ -28,7 +29,8 @@ module CloseoutVerifications
 
       renewals = Integer(values.fetch("max_renewals").to_s, 10)
       backoff = Integer(values.fetch("renewal_backoff_seconds", BACKOFF.to_i).to_s, 10)
-      (0..MAX_ATTEMPTS).cover?(renewals) && backoff.positive?
+      (0..MAX_RENEWALS).cover?(renewals) &&
+        renewals + limit(values) <= AgentRun::MAX_CLOSEOUT_VERIFICATION_GENERATION && backoff.positive?
     rescue ArgumentError, TypeError
       false
     end
