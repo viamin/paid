@@ -173,7 +173,9 @@
 - [x] **PR-ESCALATION-014** — When an authorized user unblocks a listed pull
   request, the system SHALL apply the escalation clearing operation under a row
   lock on the pull request and remove `paid-escalated` from the pull request on
-  GitHub, and SHALL NOT enqueue an agent run. The unblock SHALL NOT release the
+  GitHub, and SHALL NOT enqueue an agent run. The unblock SHALL return the pull
+  request to the `restarted` phase, so the next scan advances it to `ready` only
+  when the provider reports it non-draft. The unblock SHALL NOT release the
   operator's per-PR auto-continue pause on a pull request that also holds it.
   *Code:* `PullRequests::Unblock`,
   `Projects::AgentRunsController#unblock_escalation`.
