@@ -301,12 +301,17 @@ module Activities
     # @spec FOCUSED-RUN-008 PARTIAL-CLOSEOUT-029 AUTO-MERGE-012
     def record_empty_repair_reconciliation(agent_run, client)
       budget = bounded_request_budget(cap: EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS)
+      return if budget < MINIMUM_REQUEST_SECONDS
+
       outcome = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
         PullRequests::EmptyRepairReconciliation.record!(
           pull_request: agent_run.issue, agent_run:, client:
         )
       end
-      return if outcome.outcome == :not_applicable
+      if outcome.outcome == :not_applicable
+        release_restored_repair_blocker(agent_run, outcome)
+        return
+      end
 
       record_withdrawn_repair_blocker(agent_run, outcome) if outcome.outcome == :withdrawn
       outcome.outcome
@@ -320,6 +325,28 @@ module Activities
         error: e.message
       )
       nil
+    end
+
+    def release_restored_repair_blocker(agent_run, outcome)
+      return unless outcome.outcome == :not_applicable && outcome.head_sha.present?
+
+      pull_request = agent_run.issue
+      blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request)
+        .find { |entry| entry["key"] == EMPTY_REPAIR_BLOCKER_KEY }
+      return unless blocker
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(
+        issue: pull_request, actor: agent_run.project.effective_owner,
+        key: blocker.fetch("key"), version: blocker.fetch("version"), head_sha: outcome.head_sha,
+        evidence: "Current named-base comparison contains repair changes on this PR head."
+      )
+    rescue ArgumentError => e
+      logger.warn(
+        message: "agent_execution.empty_repair_blocker_release_failed",
+        agent_run_id: agent_run.id,
+        error_class: e.class.name,
+        error: e.message
+      )
     end
 
     def record_withdrawn_repair_blocker(agent_run, outcome)

@@ -23,17 +23,16 @@ module PullRequests
       return result(:not_applicable) unless pull_request && existing_implementation_pr?
       return result(:active_owner) if active_owner?
 
-      before = nil
       before = refs
       return result(:comparison_unavailable) unless valid_refs?(before)
 
       files = client.detailed_pull_request_files(
         project.full_name, pull_request.github_number, base_sha: before[:base], head_sha: before[:head]
       )
-      return result(:not_applicable) unless files.empty?
 
       after = refs
       return result(:comparison_moved, before) unless before == after
+      return result(:not_applicable, before) unless files.empty?
 
       disposition = PartialCloseouts::SourceClosureDisposition.call(
         issue: source_issue, assessment: PartialCloseouts::Assessment.call(source_issue).assessment

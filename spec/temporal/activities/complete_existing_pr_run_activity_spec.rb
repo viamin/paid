@@ -131,6 +131,37 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
       )
     end
 
+    it "releases a withdrawn repair blocker after a later repair restores the diff" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      project.effective_owner.add_role(:owner, project.account)
+      PullRequests::TechnicalMergeBlockers.record!(
+        issue:, actor: project.effective_owner, key: "empty_repair_withdrawn", head_sha: "a" * 40,
+        reason: "The repair is empty while source acceptance remains unmet.", owner_issue_id: source.id,
+        release_condition: "Complete and verify the source issue acceptance criteria on this PR head."
+      )
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
+        .and_return([ { filename: "app/services/repair.rb" } ])
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to be_empty
+      expect(account.account_activity_events.last.metadata).to include("head_sha" => "b" * 40)
+    end
+
+    it "skips empty-repair reconciliation when its remaining budget is too small" do # @spec FOCUSED-RUN-008
+      allow(activity).to receive(:bounded_request_budget).and_return(0)
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(github_client).not_to have_received(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+    end
+
     it "continues post-completion work when empty-repair reconciliation fails" do # @spec FOCUSED-RUN-008
       source = create(:issue, project: project)
       issue.update!(parent_issue: source)

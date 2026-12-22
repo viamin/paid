@@ -137,7 +137,9 @@ and gives the applicable next action. It re-checks ownership immediately before
 recording that outcome. A withdrawn outcome records a head-bound technical
 merge blocker owned by the source issue, with completion of the missing source
 acceptance as its release condition. Labels retain their existing authoritative
-lifecycle.
+lifecycle. When a later fresh named-base comparison is non-empty, the
+completion boundary releases that withdrawn blocker through the observed-head
+resolution path, so continued repair on the same PR can proceed.
 
 ## Focus-scoped quality scoring
 

@@ -134,7 +134,10 @@
   the source issue, with a release condition requiring the missing source
   acceptance to be completed. This publication SHALL NOT change labels. Paid
   SHALL re-check for a competing active owner immediately before recording
-  either outcome and refuse reconciliation if one exists.
+  either outcome and refuse reconciliation if one exists. When a later fresh
+  named-base comparison is non-empty, Paid SHALL release a prior `withdrawn`
+  blocker through the observed-head resolution path so the continued repair on
+  that existing PR can proceed.
   *Code:* `PullRequests::EmptyRepairReconciliation`,
   `Activities::CompleteExistingPrRunActivity`.
   *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,
