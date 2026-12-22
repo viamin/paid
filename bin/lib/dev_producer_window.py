@@ -43,8 +43,10 @@ RESTORE_MARKER = 'producer_restored:'
 BASELINE_PROBE = '''
 require "json"
 raise "Development producer window required" unless Rails.env.development?
+enabled = GoodJob::Setting.find_by(key: GoodJob::Setting::CRON_KEYS_ENABLED)&.value || []
 entries = GoodJob::CronEntry.all.map do |entry|
-  { "key" => entry.key.to_s, "enabled_by_default" => entry.enabled_by_default?, "enabled" => entry.enabled? }
+  { "key" => entry.key.to_s, "enabled_by_default" => entry.enabled_by_default?, "enabled" => entry.enabled?,
+    "explicitly_enabled" => enabled.include?(entry.key.to_s) }
 end
 raise "Producer inventory exceeds its bound" if entries.length > 4096
 puts "producer_baseline:" + JSON.generate(entries)
@@ -82,17 +84,13 @@ GoodJob::Setting.transaction do
       absent << key
       next
     end
-    if record.fetch("enabled_by_default")
-      # disable adds this key to the disabled overrides. Remove only that
-      # transient override so a default-enabled key stays default-enabled.
-      setting = GoodJob::Setting.find_by(key: GoodJob::Setting::CRON_KEYS_DISABLED)
-      if setting&.value&.include?(key)
-        setting.value.delete(key)
-        setting.save!
-      end
-    else
-      entry.enable
-    end
+    enabled = GoodJob::Setting.find_or_create_by!(key: GoodJob::Setting::CRON_KEYS_ENABLED) { |setting| setting.value = [] }
+    disabled = GoodJob::Setting.find_or_create_by!(key: GoodJob::Setting::CRON_KEYS_DISABLED) { |setting| setting.value = [] }
+    enabled.value.delete(key)
+    enabled.value << key if record.fetch("explicitly_enabled")
+    disabled.value.delete(key)
+    enabled.save!
+    disabled.save!
     restored << key
   end
 end
@@ -116,10 +114,12 @@ def validate_baseline(entries):
     if (not isinstance(entries, list) or not entries or len(entries) > MAX_BASELINE_ENTRIES):
         raise WindowError('producer baseline is unavailable')
     for entry in entries:
-        if (not isinstance(entry, dict) or set(entry) != {'key', 'enabled_by_default', 'enabled'} or
+        if (not isinstance(entry, dict) or set(entry) != {'key', 'enabled_by_default', 'enabled', 'explicitly_enabled'} or
                 not isinstance(entry['key'], str) or not re.fullmatch(KEY_PATTERN, entry['key']) or
                 not isinstance(entry['enabled_by_default'], bool) or
-                not isinstance(entry['enabled'], bool)):
+                not isinstance(entry['enabled'], bool) or not isinstance(entry['explicitly_enabled'], bool)):
+            raise WindowError('producer baseline is unavailable')
+        if not entry['enabled_by_default'] and entry['enabled'] != entry['explicitly_enabled']:
             raise WindowError('producer baseline is unavailable')
     if len({entry['key'] for entry in entries}) != len(entries):
         raise WindowError('producer baseline is unavailable')
@@ -130,9 +130,10 @@ def validate_restore_entries(entries):
     if not isinstance(entries, list):
         raise WindowError('malformed producer window restore request')
     for entry in entries:
-        if (not isinstance(entry, dict) or set(entry) != {'key', 'enabled_by_default', 'enabled'} or
+        if (not isinstance(entry, dict) or set(entry) != {'key', 'enabled_by_default', 'enabled', 'explicitly_enabled'} or
                 not isinstance(entry['key'], str) or not re.fullmatch(KEY_PATTERN, entry['key']) or
-                not isinstance(entry['enabled_by_default'], bool) or entry['enabled'] is not True):
+                not isinstance(entry['enabled_by_default'], bool) or
+                not isinstance(entry['explicitly_enabled'], bool) or entry['enabled'] is not True):
             raise WindowError('malformed producer window restore request')
     if len({entry['key'] for entry in entries}) != len(entries):
         raise WindowError('malformed producer window restore request')
@@ -145,6 +146,19 @@ def probe_output(output, marker):
     if value is None:
         raise WindowError('producer window probe is unavailable')
     return json.loads(value)
+
+
+def process_gone(identity):
+    try:
+        return process_start_ticks(identity['pid']) != identity['start_ticks']
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
+def valid_process_identity(identity):
+    return (isinstance(identity, dict) and set(identity) == {'pid', 'start_ticks'} and
+            isinstance(identity['pid'], int) and identity['pid'] > 0 and
+            isinstance(identity['start_ticks'], int) and identity['start_ticks'] > 0)
 
 
 class ProducerWindow:
@@ -184,6 +198,10 @@ class ProducerWindow:
         validate_baseline(state.get('baseline'))
         if not set(state['owned']) <= {entry['key'] for entry in state['baseline']}:
             raise WindowError('malformed producer window keys')
+        watcher = state.get('watcher')
+        if ((state['phase'] == 'active' and watcher is None) or
+                (watcher is not None and not valid_process_identity(watcher))):
+            raise WindowError('malformed producer window watcher')
         return state
 
     def present(self):
@@ -195,8 +213,11 @@ class ProducerWindow:
 
     def pause(self, keys):
         validate_keys(keys, 'pause request')
-        return validate_keys(probe_output(
+        paused = validate_keys(probe_output(
             self.command(['bin/rails', 'runner', PAUSE_PROBE, json.dumps(keys)]), PAUSE_MARKER), 'pause receipt')
+        if not set(paused) <= set(keys):
+            raise WindowError('malformed producer window pause receipt')
+        return paused
 
     def restore_entries(self, entries):
         entries = validate_restore_entries(entries)
@@ -277,7 +298,7 @@ class ProducerWindow:
             state = self.read()
             if state['phase'] == 'active' and time.time() >= state['deadline']:
                 state = self.restore(state)
-            return self.summary(state)
+            return self.summary(state, controller_lost=state['phase'] == 'active' and process_gone(state['watcher']))
 
     def watch(self, window_id):
         while True:
@@ -331,9 +352,11 @@ class ProducerWindow:
         return {'pid': process.pid, 'start_ticks': process_start_ticks(process.pid)}
 
     @staticmethod
-    def summary(state):
+    def summary(state, *, controller_lost=False):
         value = {key: state[key] for key in ('phase', 'window_id', 'opened_at', 'retained',
                                              'owned', 'deadline')}
+        if controller_lost:
+            value['phase'] = 'controller_lost'
         value['remaining_seconds'] = (None if state['phase'] == 'restored'
                                       else max(0, state['deadline'] - time.time()))
         for key in ('restored', 'absent', 'restored_at', 'owner', 'watcher'):

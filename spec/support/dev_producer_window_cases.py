@@ -18,6 +18,7 @@ from dev_producer_window import (
     MIN_DEADLINE_SECONDS,
     PAUSE_PROBE,
     RESTORE_PROBE,
+    RETAINED_PRODUCERS,
     ProducerWindow,
     WindowError,
     main,
@@ -60,7 +61,8 @@ def is_enabled(candidate):
 
 if 'producer_baseline' in script:
     baseline = [{'key': candidate['key'], 'enabled_by_default': candidate['enabled_by_default'],
-                 'enabled': is_enabled(candidate)} for candidate in entries]
+                 'enabled': is_enabled(candidate), 'explicitly_enabled': candidate['key'] in enabled}
+                for candidate in entries]
     print('producer_baseline:' + json.dumps(baseline))
 elif 'producer_paused' in script:
     paused = []
@@ -80,6 +82,8 @@ elif 'producer_paused' in script:
     if (root / 'tmp/rails-malformed-pause-receipt').exists():
         print('producer_paused:not-json')
         sys.exit(0)
+    if (root / 'tmp/rails-foreign-pause-receipt').exists():
+        paused.append('not_in_baseline')
     print('producer_paused:' + json.dumps(paused))
 elif 'producer_restored' in script:
     restored = []
@@ -90,14 +94,12 @@ elif 'producer_restored' in script:
         if candidate is None:
             absent.append(key)
             continue
-        if record['enabled_by_default']:
-            if key in disabled:
-                disabled.remove(key)
-        else:
-            if key not in enabled:
-                enabled.append(key)
-            if key in disabled:
-                disabled.remove(key)
+        if key in enabled:
+            enabled.remove(key)
+        if record['explicitly_enabled']:
+            enabled.append(key)
+        if key in disabled:
+            disabled.remove(key)
         restored.append(key)
     settings_path.write_text(json.dumps({'enabled': enabled, 'disabled': disabled}))
     print('producer_restored:' + json.dumps({'restored': restored, 'absent': absent}))
@@ -117,12 +119,12 @@ DEFAULT_ENTRIES = [
 DEFAULT_SETTINGS = {'enabled': ['scheduled_metric', 'unrelated_enabled'],
                     'disabled': ['already_disabled', 'unrelated_disabled']}
 DEFAULT_BASELINE = [
-    {'key': 'docker_orphan_cleanup', 'enabled_by_default': True, 'enabled': True},
-    {'key': 'foo', 'enabled_by_default': True, 'enabled': True},
-    {'key': 'bar', 'enabled_by_default': True, 'enabled': True},
-    {'key': 'scheduled_metric', 'enabled_by_default': False, 'enabled': True},
-    {'key': 'already_disabled', 'enabled_by_default': True, 'enabled': False},
-    {'key': 'never_enabled', 'enabled_by_default': False, 'enabled': False},
+    {'key': 'docker_orphan_cleanup', 'enabled_by_default': True, 'enabled': True, 'explicitly_enabled': False},
+    {'key': 'foo', 'enabled_by_default': True, 'enabled': True, 'explicitly_enabled': False},
+    {'key': 'bar', 'enabled_by_default': True, 'enabled': True, 'explicitly_enabled': False},
+    {'key': 'scheduled_metric', 'enabled_by_default': False, 'enabled': True, 'explicitly_enabled': True},
+    {'key': 'already_disabled', 'enabled_by_default': True, 'enabled': False, 'explicitly_enabled': False},
+    {'key': 'never_enabled', 'enabled_by_default': False, 'enabled': False, 'explicitly_enabled': False},
 ]
 
 
@@ -174,7 +176,8 @@ class ProducerWindowCases(unittest.TestCase):
                  'window_id': window_id, 'opened_at': opened, 'deadline': deadline,
                  'retained': ['docker_orphan_cleanup'], 'baseline': baseline or DEFAULT_BASELINE,
                  'owned': list(owned),
-                 'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
+                 'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())},
+                 'watcher': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
         write_json(self.window.journal, state)
         return state
 
@@ -232,6 +235,16 @@ class ProducerWindowCases(unittest.TestCase):
             'scheduled_metric': True, 'already_disabled': False, 'never_enabled': False})
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_restoration_preserves_owned_default_enabled_membership(self):
+        settings = self.settings()
+        settings['enabled'].insert(0, 'foo')
+        (self.root / 'tmp/cron-settings.json').write_text(json.dumps(settings))
+        self.window.open(120)
+        self.kill_watcher()
+        self.window.release()
+        self.assertEqual(sorted(self.settings()['enabled']), ['foo', 'scheduled_metric', 'unrelated_enabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_release_after_a_completed_restoration_is_a_no_op(self):
         self.window.open(120)
         self.kill_watcher()
@@ -249,6 +262,17 @@ class ProducerWindowCases(unittest.TestCase):
         self.assertEqual(result['phase'], 'restored')
         self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
         self.assertEqual([entry['key'] for entry in json.loads(self.calls()[-1]['arguments'][0])], state['owned'])
+        self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_status_reports_a_lost_controller_before_the_deadline(self):
+        state = self.recorded_window()
+        state['watcher']['start_ticks'] += 1
+        write_json(self.window.journal, state)
+        result = self.window.status()
+        self.assertEqual(result['phase'], 'controller_lost')
+        self.assertEqual(result['window_id'], state['window_id'])
         self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
         self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
 
@@ -333,7 +357,8 @@ class ProducerWindowCases(unittest.TestCase):
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_a_maximum_inventory_journal_is_readable(self):
-        baseline = [{'key': 'producer_' + str(index), 'enabled_by_default': True, 'enabled': True}
+        baseline = [{'key': 'producer_' + str(index), 'enabled_by_default': True, 'enabled': True,
+                     'explicitly_enabled': False}
                     for index in range(4096)]
         self.recorded_window(baseline=baseline, owned=(baseline[0]['key'],))
         self.assertGreater(self.window.journal.stat().st_size, 65536)
@@ -377,6 +402,18 @@ class ProducerWindowCases(unittest.TestCase):
         self.kill_watcher()
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_a_foreign_pause_receipt_after_mutation_restores_the_owned_baseline(self):
+        (self.root / 'tmp/rails-foreign-pause-receipt').write_text('')
+        with self.assertRaisesRegex(WindowError, 'pause receipt'):
+            self.window.open(120)
+        state = json.loads(self.window.journal.read_text())
+        self.assertEqual(state['phase'], 'restored')
+        self.assertEqual(state['owned'], ['bar', 'foo', 'scheduled_metric'])
+        self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
+        self.kill_watcher()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_deadline_bounds_are_validated_before_any_probe(self):
         for deadline in (MIN_DEADLINE_SECONDS - 1, MAX_DEADLINE_SECONDS + 1):
             with self.subTest(deadline=deadline), self.assertRaisesRegex(WindowError, 'deadline'):
@@ -391,6 +428,13 @@ class ProducerWindowCases(unittest.TestCase):
         self.assertNotIn('never_enabled', result['owned'])
         self.assertTrue(self.entry_states()['docker_orphan_cleanup'])
         self.kill_watcher()
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_retained_producers_exist_in_the_application_cron_configuration(self):
+        initializer = (Path(__file__).resolve().parents[2] / 'config/initializers/good_job.rb').read_text()
+        for key in RETAINED_PRODUCERS:
+            with self.subTest(key=key):
+                self.assertIn(f'    {key}:', initializer)
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_pause_only_covers_entries_still_enabled_at_pause_time(self):

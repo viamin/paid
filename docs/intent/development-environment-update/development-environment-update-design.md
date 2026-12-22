@@ -678,10 +678,13 @@ The coordinator does not pause project scheduling or provide a pause lease or
 restoration timer. Natural idle observations are sufficient and a busy cohort
 defers. The supported optional producer drain is the bounded GoodJob cron
 window (`bin/dev-producer-window`, DEVELOPMENT-ENVIRONMENT-UPDATE-026): it
-captures an exact per-key enabled baseline, pauses the currently enabled cron
+captures an exact per-key enabled baseline including explicit enabled-array
+membership, pauses the currently enabled cron
 entries except retained critical producers through the public `CronEntry`
 API, and restores exactly the owned baseline through a detached controller no
-later than a fixed deadline recorded at open. GoodJob consults those per-key
+later than a fixed deadline recorded at open. Status validates the recorded
+controller process identity and reports a lost controller instead of claiming
+a bounded active window. GoodJob consults those per-key
 override arrays on every firing, independently of its queue-pause setting, so
 a paused producer stops dispatching without touching queue pauses, in-flight
 jobs, containers or worker processes; a default-disabled entry is paused only
