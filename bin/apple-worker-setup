@@ -37,6 +37,10 @@ def usage
       --smoke                 Run the automated smoke scenarios
       --all                   Preflight + plan + smoke in one pass
 
+    Options:
+      --deployment-declaration PATH
+                             Reviewed JSON declaration used by preflight
+
     Smoke options (used with --smoke or --all):
       --project ID            Paid project id used for smoke provisioning
                              (required; must resolve to an existing project)
@@ -45,8 +49,6 @@ def usage
       --profile ID            Worker profile id (default ios-standard)
       --source-digest SHA     Source digest materialized in the guest
       --guest-diagnostics URL Guest executor diagnostics endpoint
-      --deployment-declaration PATH
-                             Reviewed JSON declaration in this checkout
 
     Output:
       --report PATH           Write a Markdown report to PATH (stdout if omitted)

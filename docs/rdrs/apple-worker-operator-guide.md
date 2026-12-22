@@ -362,6 +362,12 @@ Operator responsibilities are limited to:
 
 ```json
 {
+  "admission":  "accepting",
+  "deployment": {
+    "image_digest": "sha256:…",
+    "guest_executor_version": "2026.12.0",
+    "guest_protocol_version": 1
+  },
   "cpu":        { "available_cores": 10, "model": "Apple M1 Pro" },
   "memory":     { "free_percent": 47, "pressure": "nominal" },
   "disk":       { "free_gib": 312 },

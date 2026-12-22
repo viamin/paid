@@ -21,7 +21,6 @@ RSpec.describe AppleVerification::Setup::Preflight do
 
   let(:command_responses) { default_responses }
   let(:approved_image_digest) { "sha256:#{'a' * 64}" }
-  let(:deployment_declaration) { nil }
   let(:local_tart_vm_names) { [ "paid-macos-base" ] }
   let(:vm_dir_digests) { { "paid-macos-base" => approved_image_digest.delete_prefix("sha256:") } }
 

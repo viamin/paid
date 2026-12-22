@@ -18,13 +18,14 @@ RSpec.describe "bin/apple-worker-setup" do # rubocop:disable RSpec/DescribeClass
   end
 
   describe "CLI parsing and exit codes" do
-    it "prints the usage banner and exits 0 on --help" do
+    # @spec APPLE-SETUP-009
+    it "lists the deployment declaration as a preflight option" do
       stdout, stderr, status = run_setup("--help")
       expect(status.exitstatus).to eq(0), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
       expect(stderr).to include("RAILS_BOOTED=false")
-      expect([ stdout, stderr ].join("\n")).to include("Usage:")
-      expect([ stdout, stderr ].join("\n")).to include("--preflight")
-      expect([ stdout, stderr ].join("\n")).to include("--smoke")
+      usage = [ stdout, stderr ].join("\n")
+      expect(usage).to include("Usage:", "--preflight", "--smoke")
+      expect(usage.index("--deployment-declaration")).to be < usage.index("Smoke options")
     end
 
     it "exits 2 when --smoke is used without --project or --image" do
