@@ -54,6 +54,24 @@ RSpec.describe ExceptionHandler::IssueFiler do
           ExceptionHandler::RepairTarget::PENDING)))
     end
 
+    # @spec EXCEPTION-NOTIFY-007
+    it "creates an issue at the current destination when no issue pointer exists" do
+      destination = create(:project, account: account)
+      incident.update!(filing_project: project)
+      allow(destination).to receive(:github_token).and_return(github_token)
+      allow(client).to receive(:create_issue).and_return(gh_issue)
+
+      described_class.call(incident: incident, project: destination)
+
+      expect(client).to have_received(:create_issue).with(
+        destination.full_name,
+        title: kind_of(String),
+        body: kind_of(String),
+        labels: kind_of(Array)
+      )
+      expect(incident.reload).to have_attributes(filing_project: destination, github_issue_number: 12)
+    end
+
     it "retries issue creation when a previous attempt claimed but did not complete" do
       incident.update_columns(
         action_taken: "filing",
@@ -97,6 +115,7 @@ RSpec.describe ExceptionHandler::IssueFiler do
       incident.update_columns(
         github_issue_url: "https://github.com/acme/widgets/issues/78",
         github_issue_number: nil,
+        filing_project_id: project.id,
         action_taken: "issue_filed"
       )
       allow(client).to receive(:create_issue)
@@ -106,6 +125,25 @@ RSpec.describe ExceptionHandler::IssueFiler do
 
       expect(client).to have_received(:add_comment).with(project.full_name, 78, kind_of(String))
       expect(client).not_to have_received(:create_issue)
+    end
+
+    # @spec EXCEPTION-NOTIFY-007
+    it "comments on a transferred issue only after its pointer is reconciled to the destination" do
+      source_project = project
+      destination = create(:project, account: account)
+      transferred_url = "https://github.com/#{destination.full_name}/issues/6003"
+      record_source_issue_pointer(source_project)
+      allow(destination).to receive(:github_token).and_return(github_token)
+      allow(client).to receive(:add_comment)
+
+      described_class.call(incident: incident, project: destination)
+      expect(client).not_to have_received(:add_comment)
+
+      reconcile_transferred_pointer(destination, transferred_url)
+      described_class.call(incident: incident, project: destination)
+
+      expect(client).to have_received(:add_comment).with(destination.full_name, 6003, kind_of(String))
+      expect(incident.reload).to have_attributes(filing_project: destination, github_issue_url: transferred_url)
     end
 
     it "releases the filing claim after a GitHub failure so a later retry can file" do
@@ -124,6 +162,24 @@ RSpec.describe ExceptionHandler::IssueFiler do
       ensure
         ActiveRecord::Base.connection_pool.release_connection
       end
+    end
+
+    def record_source_issue_pointer(source_project)
+      incident.update!(
+        github_issue_url: "https://github.com/#{source_project.full_name}/issues/656",
+        github_issue_number: 656,
+        filing_project: source_project,
+        action_taken: "issue_filed"
+      )
+    end
+
+    def reconcile_transferred_pointer(destination, transferred_url)
+      incident.update!(
+        filing_project: destination,
+        github_issue_url: transferred_url,
+        github_issue_number: 6003,
+        action_taken: "issue_filed"
+      )
     end
 
     def stub_slow_issue_creation

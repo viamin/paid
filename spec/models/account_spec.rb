@@ -49,6 +49,17 @@ RSpec.describe Account do
       account = build(:account, slug: "valid-slug-123")
       expect(account).to be_valid
     end
+
+    # @spec EXCEPTION-NOTIFY-006
+    it "rejects a platform defect project owned by another account" do
+      account = create(:account)
+      unauthorized_project = create(:project)
+
+      account.platform_defect_project = unauthorized_project
+
+      expect(account).not_to be_valid
+      expect(account.errors[:platform_defect_project]).to include("must belong to this account")
+    end
   end
 
   describe "slug generation" do
