@@ -1959,6 +1959,7 @@ module Containers
       %(model = "#{toml_string_escape(model_id)}")
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     def seed_codex_credentials!
       return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
 
@@ -1968,7 +1969,7 @@ module Containers
       # run: falling through to host-forwarded or API-key/proxy auth would
       # silently switch its billing and account identity after host selection
       # admitted the run on the managed credential.
-      if codex_managed_credential_active?
+      if codex_managed_runner_credential
         if materialize_managed_codex_credentials!
           seed_codex_managed_config!
           seed_codex_notify_hook!

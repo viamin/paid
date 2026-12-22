@@ -763,6 +763,28 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects the run instead of switching to proxy auth when managed auth cannot materialize" do
+      malformed_credential = create_codex_credential(token: '{"unexpected":true}')
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "codex"))
+      malformed_service = build_service(backend: remote_backend, credential: malformed_credential)
+      allow(malformed_service).to receive(:seed_codex_config!)
+      allow(malformed_service).to receive(:write_container_file)
+
+      expect { malformed_service.send(:seed_codex_credentials!) }
+        .to raise_error(Containers::Provision::ManagedCredentialRefreshFailedError, /refresh failed/)
+
+      expect(malformed_service).not_to have_received(:seed_codex_config!)
+      expect(malformed_service).not_to have_received(:write_container_file)
+      attempt = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "materialization").last
+      expect(attempt).to have_attributes(
+        auth_source: "managed",
+        result: "refresh_failed",
+        failure_reason: "materialization_unsupported",
+        runner_credential: malformed_credential
+      )
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "falls through to proxy auth when a different selected runner cannot materialize Codex" do
       near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
       agent_run.update!(runner: project.created_by.runners.find_by!(runner_key: "claude"))
