@@ -77,9 +77,11 @@
   `MarkPrReadyActivity#execute`, `ScanPaidPrsActivity#maybe_restart_draft`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb`.
 
-- [x] **PR-ESCALATION-006** — When an escalation is cleared, the system SHALL
-  set the pull request's review phase to `restarted` if the pull request is a
-  draft and to `ready` otherwise.
+- [x] **PR-ESCALATION-006** — When an escalation is cleared with a live draft
+  observation, the system SHALL set the pull request's review phase to
+  `restarted` if the pull request is a draft and to `ready` otherwise. The
+  owner-initiated unblock carries no such observation and always clears to
+  `restarted` (PR-ESCALATION-014).
   *Code:* `Issue#clear_escalation!`.
   *Test:* `spec/models/issue_spec.rb`.
 
@@ -180,7 +182,8 @@
   *Code:* `PullRequests::Unblock`,
   `Projects::AgentRunsController#unblock_escalation`.
   *Test:* `spec/services/pull_requests/unblock_spec.rb`,
-  `spec/requests/agent_runs_spec.rb`.
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **PR-ESCALATION-015** — If an unblock is requested for a pull request
   that is no longer open, then the system SHALL refuse the unblock, leave the
