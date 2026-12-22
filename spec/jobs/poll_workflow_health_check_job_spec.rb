@@ -6,8 +6,14 @@ require "temporalio/client"
 RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
   let(:temporal_client) { instance_double(Temporalio::Client) }
   let(:pending_activities) { [] }
+  let(:run_started_at) { nil }
   let(:raw_description) do
-    Temporalio::Api::WorkflowService::V1::DescribeWorkflowExecutionResponse.new(pending_activities:)
+    execution_info = Temporalio::Api::Workflow::V1::WorkflowExecutionInfo.new(
+      start_time: run_started_at && Google::Protobuf::Timestamp.from_time(run_started_at)
+    )
+    Temporalio::Api::WorkflowService::V1::DescribeWorkflowExecutionResponse.new(
+      pending_activities:, workflow_execution_info: execution_info
+    )
   end
 
   around do |example|
@@ -77,9 +83,11 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
 
     context "with stale step progress and activity heartbeats" do
       let(:heartbeat_at) { 30.seconds.ago }
+      let(:scheduled_at) { 20.minutes.ago }
       let(:pending_activities) do
         [ Temporalio::Api::Workflow::V1::PendingActivityInfo.new(
-          last_heartbeat_time: Google::Protobuf::Timestamp.from_time(heartbeat_at)
+          last_heartbeat_time: Google::Protobuf::Timestamp.from_time(heartbeat_at),
+          scheduled_time: Google::Protobuf::Timestamp.from_time(scheduled_at)
         ) ]
       end
 
@@ -108,6 +116,30 @@ RSpec.describe PollWorkflowHealthCheckJob do # @spec TEMPORAL-ORCHESTRATION-001
           described_class.perform_now
 
           expect(workflow_handle).to have_received(:terminate)
+        end
+      end
+
+      context "when the heartbeat is stale but the workflow just scheduled an activity" do
+        let(:heartbeat_at) { 10.minutes.ago }
+        let(:scheduled_at) { 1.minute.ago }
+
+        # @spec TEMPORAL-ORCHESTRATION-026
+        it "keeps a workflow that is only waiting for a worker slot" do
+          described_class.perform_now
+
+          expect(workflow_handle).not_to have_received(:terminate)
+        end
+      end
+
+      context "when the heartbeat is stale but the current run started within the window" do
+        let(:heartbeat_at) { 10.minutes.ago }
+        let(:run_started_at) { 1.minute.ago }
+
+        # @spec TEMPORAL-ORCHESTRATION-026
+        it "gives the replacement run time to record progress" do
+          described_class.perform_now
+
+          expect(workflow_handle).not_to have_received(:terminate)
         end
       end
     end
