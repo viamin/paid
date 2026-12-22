@@ -2,31 +2,30 @@
 
 require "rails_helper"
 require "json"
+require "open3"
 require "stringio"
 
 RSpec.describe GoodJob::CronEntry do
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
-  it "round-trips explicit enabled membership through the real GoodJob API" do
-    entry = described_class.all.find { |candidate| candidate.key.to_s == "docker_orphan_cleanup" }
+  it "round-trips every retained producer through the real GoodJob API" do
     original_enabled = GoodJob::Setting.find_by(key: GoodJob::Setting::CRON_KEYS_ENABLED)&.value
     original_disabled = GoodJob::Setting.find_by(key: GoodJob::Setting::CRON_KEYS_DISABLED)&.value
-    set_setting(GoodJob::Setting::CRON_KEYS_ENABLED, [ *original_enabled.to_a, entry.key.to_s ].uniq)
-    set_setting(GoodJob::Setting::CRON_KEYS_DISABLED, original_disabled.to_a - [ entry.key.to_s ])
+    retained_keys, expected_enabled, expected_disabled = prepare_retained_producers(original_enabled, original_disabled)
 
     baseline = receipt("BASELINE_PROBE")
-    pause = receipt("PAUSE_PROBE", [ entry.key.to_s ])
+    pause = receipt("PAUSE_PROBE", retained_keys)
 
-    expect(pause).to eq([ entry.key.to_s ])
-    expect(setting_value(GoodJob::Setting::CRON_KEYS_ENABLED)).not_to include(entry.key.to_s)
-    expect(setting_value(GoodJob::Setting::CRON_KEYS_DISABLED)).to include(entry.key.to_s)
-    expect(entry.enabled?).to be(false)
+    expect(pause).to match_array(retained_keys)
+    expect(setting_value(GoodJob::Setting::CRON_KEYS_ENABLED)).not_to include(*retained_keys)
+    expect(setting_value(GoodJob::Setting::CRON_KEYS_DISABLED)).to include(*retained_keys)
+    expect(described_class.all.select { |entry| retained_keys.include?(entry.key.to_s) }.map(&:enabled?)).to all(be(false))
 
-    restoration = receipt("RESTORE_PROBE", baseline.select { |record| record.fetch("key") == entry.key.to_s })
+    restoration = receipt("RESTORE_PROBE", baseline.select { |record| retained_keys.include?(record.fetch("key")) })
 
-    expect(restoration).to eq("restored" => [ entry.key.to_s ], "absent" => [])
-    expect(setting_value(GoodJob::Setting::CRON_KEYS_ENABLED)).to include(entry.key.to_s)
-    expect(setting_value(GoodJob::Setting::CRON_KEYS_DISABLED)).not_to include(entry.key.to_s)
-    expect(entry.enabled?).to be(true)
+    expect_restoration(restoration, retained_keys)
+    expect(setting_value(GoodJob::Setting::CRON_KEYS_ENABLED)).to match_array(expected_enabled)
+    expect(setting_value(GoodJob::Setting::CRON_KEYS_DISABLED)).to match_array(expected_disabled)
+    expect(described_class.all.select { |entry| retained_keys.include?(entry.key.to_s) }.map(&:enabled?)).to all(be(true))
   ensure
     restore_setting(GoodJob::Setting::CRON_KEYS_ENABLED, original_enabled)
     restore_setting(GoodJob::Setting::CRON_KEYS_DISABLED, original_disabled)
@@ -46,6 +45,31 @@ RSpec.describe GoodJob::CronEntry do
   ensure
     $stdout = original_stdout
     ARGV.replace(original_arguments)
+  end
+
+  def retained_producer_keys
+    output, status = Open3.capture2e(
+      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s },
+      "python3", "-c", "import json; from dev_producer_window import RETAINED_PRODUCERS; print(json.dumps(RETAINED_PRODUCERS))"
+    )
+    raise output unless status.success?
+
+    JSON.parse(output)
+  end
+
+  def prepare_retained_producers(original_enabled, original_disabled)
+    retained_keys = retained_producer_keys
+    expect(described_class.all.map { |entry| entry.key.to_s }).to include(*retained_keys)
+    expected_enabled = [ *original_enabled.to_a, *retained_keys ].uniq
+    expected_disabled = original_disabled.to_a - retained_keys
+    set_setting(GoodJob::Setting::CRON_KEYS_ENABLED, expected_enabled)
+    set_setting(GoodJob::Setting::CRON_KEYS_DISABLED, expected_disabled)
+    [ retained_keys, expected_enabled, expected_disabled ]
+  end
+
+  def expect_restoration(restoration, retained_keys)
+    expect(restoration.fetch("restored")).to match_array(retained_keys)
+    expect(restoration.fetch("absent")).to be_empty
   end
 
   def probe_source(probe)
