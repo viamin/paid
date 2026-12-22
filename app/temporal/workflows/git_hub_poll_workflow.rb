@@ -406,7 +406,9 @@ module Workflows
     end
 
     def handle_automation_result(result, project_id)
-      Automation::WorkflowDecisionExecutor.call(workflow: self, project_id:, result:)
+      require_followup_admission = Array(result[:decisions]).any? { |decision| decision[:type] == "record_pr_followup" } &&
+        Temporalio::Workflow.patched("github-poll-followup-admission-v1")
+      Automation::WorkflowDecisionExecutor.call(workflow: self, project_id:, result:, require_followup_admission:)
     end
 
     def queue_create_pr_run(project_id, decision)
@@ -686,7 +688,11 @@ module Workflows
         source_pull_request_number: pr_number,
         focus: pr_data[:focus] || "general",
         goal: "create_pr" }
-      run_activity(Activities::QueueAgentRunActivity, followup_queue_input, timeout: 30)
+      queue_result = run_activity(Activities::QueueAgentRunActivity, followup_queue_input, timeout: 30)
+      if Temporalio::Workflow.patched("github-poll-followup-admission-v1")
+        return unless Automation::WorkflowDecisionExecutor.admitted_followup?(queue_result)
+      end
+
       run_activity(Activities::RecordPrFollowupActivity, followup_input, timeout: 30)
     end
 

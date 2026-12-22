@@ -61,6 +61,14 @@ technical acceptance/integration stops instead of `paid-hold-review`. Existing
 labels are never automatically reclassified from prose. Converting a verified
 technical hold requires enforcing its internal replacement before label removal.
 
+### Follow-up admission accounting
+
+Ready-phase follow-up accounting requires an admitted coding run or an activity
+retry that can identify its own prior admission, including a run that already
+finished. An admission refusal or cross-goal collision preserves the
+follow-up allowance and actionable labels. Recording an admitted run remains
+idempotent across workflow replay.
+
 ### Technical acceptance follow-up
 
 An otherwise idle ready PR with valid explicit technical blockers is eligible for
@@ -441,3 +449,19 @@ Run-ID deduplication, transient classification, cooldowns, authorization and
 existing budgets remain in force. A retry does not grant approval or make checks
 green. The evidence verifier continues to require matching run, head, base,
 candidate, plan and attempt identities.
+
+## Rerun observation and repeated repair
+
+Paid requests a rerun only for a GitHub Actions check whose failed workflow
+and attempt are in provider inventory for the current head. It records each
+requested attempt and its own observation deadline. Prior red jobs from those runs are suppressed while the
+attempt is unconfirmed within the observation window or explicitly pending.
+A new red attempt can trigger repair. A successful attempt supersedes red jobs
+for repair routing. Other failures and new heads remain independent.
+
+Automatic coding follow-up pauses after two consecutive matching validation
+or infrastructure failures for the same PR head and focus. The park names the
+failure and release condition. A new revision, a successful manual attempt,
+or an explicit operational reset reopens the work. The scanner still evaluates
+merge, review and independently focused work. The park does not reset or
+invalidate existing artifact-only recovery.

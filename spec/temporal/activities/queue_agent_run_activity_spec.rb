@@ -27,6 +27,31 @@ RSpec.describe Activities::QueueAgentRunActivity do
       ActiveJob::Base.queue_adapter = original_adapter
     end
 
+    # @spec AUTO-MERGE-019
+    it "recognizes a retry of its own admission after the run has completed" do
+      first = instance_double(Temporalio::Activity::Info, workflow_run_id: "workflow", activity_id: "17", attempt: 1)
+      retry_info = instance_double(Temporalio::Activity::Info, workflow_run_id: "workflow", activity_id: "17", attempt: 2)
+      context = instance_double(Temporalio::Activity::Context, info: first)
+      allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context)
+      input = { project_id: project.id, issue_id: issue.id, source_pull_request_number: 42, goal: "create_pr" }
+
+      result = activity.execute(input)
+      AgentRun.find(result.fetch(:agent_run_id)).update!(status: "completed")
+      allow(context).to receive(:info).and_return(retry_info)
+
+      expect(activity.execute(input)).to include(agent_run_id: result[:agent_run_id], queued: false, same_admission: true)
+      expect(project.agent_runs.count).to eq(1)
+    end
+
+    it "rejects an issue from another project even within the same account" do
+      other_project = create(:project, account: user.account)
+      other_issue = create(:issue, project: other_project)
+      result = activity.execute(project_id: project.id, issue_id: other_issue.id, goal: "create_pr")
+
+      expect(result).to eq(queued: false, skipped: true, reason: "issue_project_mismatch")
+      expect(project.agent_runs).to be_empty
+    end
+
     it "retains the approval and test revision on a newly queued PR run" do # @spec TDD-PR-009
       approval = { approved_at: "2026-12-11T07:45:21Z", test_revision_sha: "approved-tests" }
       result = activity.execute(project_id: project.id, issue_id: issue.id, source_pull_request_number: 42,
