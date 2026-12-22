@@ -54,7 +54,7 @@ module PullRequests
 
     def replace_section(markdown, replacement)
       pattern = /^#{Regexp.escape(HEADING)}\n.*?(?=^## |\z)/m
-      return markdown.sub(pattern, replacement) if markdown.match?(pattern)
+      return markdown.sub(pattern) { "#{replacement}\n\n" } if markdown.match?(pattern)
 
       "#{markdown.rstrip}\n\n#{replacement}\n"
     end

@@ -22,4 +22,12 @@ RSpec.describe PullRequests::EmptyRepairCloseoutBody do
     expect(body).to include("Closes #42", "Source acceptance is already represented")
     expect(body).not_to include("Old result")
   end
+
+  it "preserves the separator before the following section" do # @spec FOCUSED-RUN-008
+    original = "## Delivery closeout\n\n- Delivery: Old result\n\n## Other\n\nStill current"
+
+    body = described_class.call(body: original, issue:, project:, outcome: :withdrawn)
+
+    expect(body).to include("Continue repair on this pull request.\n\n## Other")
+  end
 end
