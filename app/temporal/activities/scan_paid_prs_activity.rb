@@ -1199,7 +1199,7 @@ module Activities
 
       changed_paths = client.detailed_compare_files(project.full_name, approved_sha, head_sha, max_files: 100)
         .flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact
-      return unless (contract_paths & changed_paths).empty?
+      return if changed_paths.any? { |path| tdd_contract_path?(path) }
 
       { review_id: approval[:id], approved_sha:, contract_paths: contract_paths.sort }
     rescue GithubClient::Error
@@ -1229,9 +1229,15 @@ module Activities
       return false unless entry
 
       review_ids = Array(findings&.fetch("reviews", [])).map { |review| review.fetch("review_id") }
+      paths = approved_contract.fetch(:contract_paths)
+      listed_paths = paths.first(5).join(", ")
+      listed_paths = "#{listed_paths} (+#{paths.size - 5} more)" if paths.size > 5
+      listed_paths = listed_paths.truncate(400)
+      listed_review_ids = review_ids.first(5).join(", ")
+      listed_review_ids = "#{listed_review_ids} (+#{review_ids.size - 5} more)" if review_ids.size > 5
       evidence = "Trusted owner test-contract approval #{approved_contract.fetch(:review_id)} at " \
-        "#{approved_contract.fetch(:approved_sha)} verified unchanged contract #{approved_contract.fetch(:contract_paths).join(', ')} " \
-        "on current PR head; later coverage review findings #{review_ids.join(', ')} remain visible."
+        "#{approved_contract.fetch(:approved_sha)} verified unchanged contract #{listed_paths} " \
+        "on current PR head; later coverage review findings #{listed_review_ids} remain visible."
       PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
         key: entry.fetch("key"), version: entry.fetch("version"), head_sha:, evidence:)
       true

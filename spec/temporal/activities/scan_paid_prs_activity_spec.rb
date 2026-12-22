@@ -13515,6 +13515,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
+      contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/omnifocus-date-tags.md" ],
       checks: [ { name: "rspec", conclusion: "failure" } ])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
@@ -13526,7 +13527,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED", body: "Add weekend weekday and quarter-tag examples.", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
         ], review_threads: [])
       allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "c" * 40, "a" * 40, max_files: 100)
-        .and_return([ { filename: "spec/models/omnifocus/task_spec.rb" }, { filename: "docs/omnifocus-date-tags.md" } ])
+        .and_return(contract_paths.map { |filename| { filename: } })
       allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
         .and_return(changed_paths.map { |filename| { filename: } })
       allow(github_client).to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
@@ -14384,6 +14385,28 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains the capability stop when a new test is added after owner approval" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_tags_spec.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "bounds owner-approved reconciliation evidence for large contracts" do # @spec TDD-PR-011
+      contract_paths = Array.new(25) { |index| "spec/models/omnifocus/task_#{index}_spec.rb" }
+      contract_paths << "docs/omnifocus-date-tags.md"
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ], contract_paths:)
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata.fetch("evidence")).to include("(+21 more)")
     end
 
     it "retains the capability stop when a reverted head excludes the approved contract" do # @spec TDD-PR-011
