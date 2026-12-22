@@ -2400,6 +2400,8 @@ RSpec.describe ProcessRunQueueJob do
         user = project.created_by
         disabled_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         fallback_runner = create(:runner, user: user, runner_key: "codex")
+        create(:runner_credential, account: project.account, created_by: user,
+          runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
         run = create(:agent_run, :queued, project: project, runner: disabled_runner)
         create(:execution_control, :runner_scope, :enabled, runner: disabled_runner, reason: "Runner maintenance")
 
@@ -2955,7 +2957,9 @@ RSpec.describe ProcessRunQueueJob do
     # eligible runner is time-window-blocked are parked until a window opens.
     context "when all runners are time-window-blocked for an auto-pick run" do
       it "parks an unbound run until the earliest window opens" do
-        project = create_project_with_managed_claude
+        project = create(:project)
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "claude", token: file_fixture("claude_credentials_valid.json").read)
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         claude_runner.update_columns(time_restrictions: {

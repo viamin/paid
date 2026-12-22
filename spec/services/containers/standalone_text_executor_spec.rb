@@ -1057,7 +1057,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
 
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-    it "does not harvest non-rotating subscription runners" do
+    it "harvests managed Claude native credentials when the container closes" do
       claude_user = create(:user, account: account)
       claude_runner = claude_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
       credential.update!(runner_key: "claude")
@@ -1072,6 +1072,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
       executor.close
 
       expect(calls.count { |command| command.include?(described_class::MATERIALIZE_COMMAND) }).to eq(1)
+      expect(calls).to include([ "sh", "-lc", "base64 -w0 /home/agent/.claude/.credentials.json" ])
     end
   end
 end

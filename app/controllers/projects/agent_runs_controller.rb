@@ -1603,7 +1603,7 @@ module Projects
     end
 
     def marketplace_auto_attach_enabled_for_current_user?
-      !!current_user.settings&.marketplace_auto_attach_enabled?
+      !!rls_safe_current_user.settings&.marketplace_auto_attach_enabled?
     end
 
     def marketplace_auto_attach_required_for_current_account?

@@ -711,7 +711,7 @@ RSpec.describe Containers::Provision do
     before do
       service.instance_variable_set(:@container, mock_container)
       allow(service).to receive(:backend).and_return(backend)
-      allow(backend).to receive(:get_container).and_return(mock_container)
+      allow(backend).to receive_messages(identifier: "local", get_container: mock_container)
       allow(backend).to receive(:exec_in_container).with(mock_container,
         [ "git", "config", "--global", "--add", "safe.directory", "/workspace" ], user: "agent")
         .and_return([ [], [], 0 ])
@@ -2295,7 +2295,7 @@ RSpec.describe Containers::Provision do
         project.created_by.settings.update!(fallback_enabled: true, fallback_runners: [ claude.routing_key ])
         expect(service.provision).to be_success
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude")).not_to exist
-        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential:, **_|
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential, **_|
           credential.update!(expires_at: 8.hours.from_now)
           true
         end
@@ -2334,7 +2334,7 @@ RSpec.describe Containers::Provision do
         rotated = JSON.parse(managed_credential.token)
         rotated.fetch("claudeAiOauth")["accessToken"] = "refreshed-access"
         rotated.fetch("claudeAiOauth")["expiresAt"] = 8.hours.from_now.iso8601
-        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential:, **_|
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential, **_|
           credential.update!(token: JSON.generate(rotated), expires_at: 8.hours.from_now)
           true
         end

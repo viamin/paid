@@ -3817,6 +3817,8 @@ RSpec.describe "AgentRuns" do
     it "preserves selected-only routing and explicit placement on a plain retry" do
       sign_in user
       runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      create(:runner_credential, account:, created_by: project.effective_owner,
+        runner_key: "claude", token: file_fixture("claude_credentials_valid.json").read)
       host = create(:docker_host, :local, account: account)
       original = create(:agent_run, :failed, project: project, runner: runner,
         external_metadata: {

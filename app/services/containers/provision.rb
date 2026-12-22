@@ -529,7 +529,7 @@ module Containers
       workspace_mount = Shellwords.escape(options[:workspace_mount])
       commands = [
         [ [ "git", "config", "--global", "--add", "safe.directory", options[:workspace_mount] ], options[:user] ],
-        [ [ "sh", "-ec", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
+        [ [ "/bin/sh", "-ec", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
       ]
       commands.each do |command, user|
         _stdout, stderr, status = if user == "root"

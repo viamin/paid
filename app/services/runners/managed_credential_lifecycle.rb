@@ -101,7 +101,6 @@ module Runners
         return :missing unless credential
         return :revoked if credential.revoked?
         return :fresh unless near_expiry?(credential, runner_key: runner_key)
-        return :fresh if credential.active? && !refreshable?(credential, runner_key: runner_key)
         return :unsupported_refresh unless rotating?(runner_key) && refresh_supported?(runner_key)
         return :missing_refresh_material unless refreshable?(credential, runner_key: runner_key)
 
@@ -210,6 +209,7 @@ module Runners
 
       def rotation_read_command(runner_key)
         case runner_key.to_s
+        when "claude" then [ "sh", "-lc", "base64 -w0 /home/agent/.claude/.credentials.json" ]
         when "codex" then [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ]
         when "opencode" then [ "sh", "-lc", "base64 -w0 /home/agent/.local/share/opencode/auth.json" ]
         when "omp" then [ "python3", "-c", OMP_ROTATION_READ_SCRIPT ]
@@ -229,6 +229,7 @@ module Runners
             end
 
             case runner_key.to_s
+            when "claude" then persist_claude_rotation!(credential, raw)
             when "codex" then persist_codex_rotation!(credential, raw)
             when "opencode" then persist_opencode_rotation!(credential, raw)
             when "omp" then persist_omp_rotation!(credential, raw)
@@ -422,12 +423,33 @@ module Runners
         return rejection_result("rotated_credential_missing_access_token") unless parsed.access_token.present?
 
         current = CodexCredentials::Secret.parse(credential.token.to_s)
+        return rejection_result("rotated_credential_identity_mismatch") unless codex_identity_matches?(current, parsed)
+        return rejection_result("rotated_credential_billing_mismatch") if parsed.openai_api_key.present?
+
         if parsed.tokens == current.tokens
           return Result.new(supported: true, performed: false, reason: "no_rotated_credential")
         end
 
         update_credential_from_rotation!(credential, token: rotated,
           expires_at: parsed.expires_at || credential.expires_at, storage_format: "codex_auth_json")
+      end
+
+      def persist_claude_rotation!(credential, raw_stdout)
+        encoded = raw_stdout.to_s
+        return Result.new(supported: true, performed: false, reason: "no_rotated_credential") if encoded.blank?
+
+        token = Base64.strict_decode64(encoded)
+        parsed = ClaudeCredentials::Secret.parse(token)
+        return rejection_result("malformed_rotated_credential") unless parsed.native_credentials_json?
+        return rejection_result("rotated_credential_missing_access_token") if parsed.oauth_token.blank?
+
+        current = ClaudeCredentials::Secret.parse(credential.token.to_s)
+        return Result.new(supported: true, performed: false, reason: "no_rotated_credential") if parsed.credentials_json == current.credentials_json
+
+        update_credential_from_rotation!(credential, token: parsed.credentials_json,
+          expires_at: parsed.expires_at || credential.expires_at,
+          storage_format: "claude_credentials_json",
+          extra_metadata: { "subscription_type" => parsed.subscription_type, "scopes" => parsed.scopes.presence })
       end
 
       def persist_opencode_rotation!(credential, raw_stdout)
@@ -485,6 +507,12 @@ module Runners
 
       def rejection_result(reason)
         Result.new(supported: true, performed: false, reason: reason)
+      end
+
+      def codex_identity_matches?(current, rotated)
+        current.account_id.is_a?(String) && current.account_id.present? &&
+          rotated.account_id.is_a?(String) && rotated.account_id.present? &&
+          current.account_id == rotated.account_id
       end
 
       def metadata_with_stable_origin(credential)
