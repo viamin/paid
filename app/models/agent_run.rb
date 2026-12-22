@@ -378,7 +378,7 @@ class AgentRun < ApplicationRecord
   validates :goal, presence: true, inclusion: { in: GOALS }
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   validates :closeout_verification_generation, numericality: {
-    only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: MAX_CLOSEOUT_VERIFICATION_GENERATION
+    only_integer: true, greater_than_or_equal_to: 0
   }
   validates :originating_audit_run, presence: true, if: :layered_verification_repair?
   validate :originating_audit_run_is_audit, if: :layered_verification_repair?

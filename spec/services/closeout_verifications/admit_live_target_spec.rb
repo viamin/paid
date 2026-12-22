@@ -28,6 +28,16 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     }.merge(overrides))
   end
 
+  def exhaust_identity(first)
+    0.upto(AgentRun::MAX_CLOSEOUT_VERIFICATION_GENERATION) do |generation|
+      run = generation.zero? ? first : first.dup
+      run.proxy_token = nil unless generation.zero?
+      run.update!(status: "failed", completed_at: 2.minutes.ago,
+        closeout_verification_generation: generation,
+        verification_result: { "closeout_verification" => { "outcome" => "failed" } })
+    end
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-012
   it "admits one signal-bound run and converges duplicate signal delivery" do
     reviewed = mapping
@@ -74,11 +84,10 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-012 STAGED-CLOSEOUT-ADOPTION-020
-  it "continues the identity generation after its mapping is replaced" do
+  it "continues the identity generation beyond the old mapping's allowance after replacement" do
     original = mapping
     first = described_class.call(project:, target_revision:).runs.sole
-    first.update!(status: "failed", completed_at: 2.minutes.ago,
-      verification_result: { "closeout_verification" => { "outcome" => "failed" } })
+    exhaust_identity(first)
     create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
       "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
       "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
@@ -94,7 +103,7 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     renewed = described_class.call(project:, target_revision:).runs.sole
 
     expect(original.reload).not_to be_current
-    expect(renewed).to have_attributes(closeout_mapping_id: replacement.id, closeout_verification_generation: 1)
+    expect(renewed).to have_attributes(closeout_mapping_id: replacement.id, closeout_verification_generation: 7)
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
