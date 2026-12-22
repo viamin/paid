@@ -108,6 +108,40 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       )
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a canonical credential without the selected subscription account before remote materialization" do
+      identity_less = JSON.parse(valid_codex_auth)
+      identity_less.fetch("tokens").delete("account_id")
+      credential = create_codex_credential(token: JSON.generate(identity_less))
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "codex", auth_type: "subscription"))
+      svc = build_service(backend: remote_backend, credential: credential)
+
+      expect(svc).not_to receive(:write_container_file)
+
+      expect { svc.send(:seed_codex_credentials!) }
+        .to raise_error(Containers::Provision::ManagedCredentialRefreshFailedError)
+
+      attempt = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "materialization").last
+      expect(attempt).to have_attributes(result: "refresh_failed", failure_reason: "managed_credential_identity_missing")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects API-key billing in a canonical credential before remote materialization" do
+      api_key_billed = JSON.parse(valid_codex_auth)
+      api_key_billed["OPENAI_API_KEY"] = "synthetic-api-key-billing"
+      credential = create_codex_credential(token: JSON.generate(api_key_billed))
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "codex", auth_type: "subscription"))
+      svc = build_service(backend: remote_backend, credential: credential)
+
+      expect(svc).not_to receive(:write_container_file)
+
+      expect { svc.send(:seed_codex_credentials!) }
+        .to raise_error(Containers::Provision::ManagedCredentialRefreshFailedError)
+
+      attempt = RunnerAuthAttempt.where(runner_key: "codex", attempt_stage: "materialization").last
+      expect(attempt).to have_attributes(result: "refresh_failed", failure_reason: "managed_credential_billing_mismatch")
+    end
+
     # @spec SUBSCRIPTION-RUNNER-AUTH-009
     it "binds provenance to the generation that supplied the written bytes" do
       credential = create_codex_credential(token: valid_codex_auth)

@@ -4062,6 +4062,10 @@ module Containers
     end
 
     def materialize_codex_login!(credential)
+      if (failure_reason = codex_managed_credential_qualification_failure(credential))
+        return codex_managed_materialization_failed!(failure_reason)
+      end
+
       refreshed = refresh_codex_managed_credential!(provision: true)
       unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
         return codex_managed_materialization_failed!("credential_refresh_failed")
@@ -4070,6 +4074,10 @@ module Containers
       # Re-resolve materialization after a refresh may have rotated the token.
       reset_codex_managed_caches
       credential.reload
+      if (failure_reason = codex_managed_credential_qualification_failure(credential))
+        return codex_managed_materialization_failed!(failure_reason)
+      end
+
       materialization = codex_subscription_auth_provider.materialize(secret: credential.token.to_s)
       return codex_managed_materialization_failed!("materialization_unsupported") unless materialization&.supported?
       credential_generation = credential.updated_at
@@ -4092,6 +4100,15 @@ module Containers
       return true if record_managed_materialization!("codex", credential, credential_generation)
 
       codex_managed_materialization_failed!("materialization_provenance_conflict")
+    end
+
+    # A managed Codex credential represents one selected ChatGPT subscription;
+    # API-key billing and an unspecified subscription identity are never safe to
+    # materialize, including for canonical rows predating rotation validation.
+    def codex_managed_credential_qualification_failure(credential)
+      parsed = CodexCredentials::Secret.parse(credential.token.to_s)
+      return "managed_credential_identity_missing" unless parsed.account_id.is_a?(String) && parsed.account_id.present?
+      "managed_credential_billing_mismatch" if parsed.openai_api_key.present?
     end
 
     def codex_managed_materialization_failed!(reason)

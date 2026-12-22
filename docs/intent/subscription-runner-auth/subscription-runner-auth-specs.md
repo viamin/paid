@@ -10,7 +10,9 @@
   rotation risk, and remote-safety, including remote-safe managed Codex
   native-file credentials. Host-forwarded Codex credentials SHALL remain
   restricted to host-path-capable backends. Remote eligibility SHALL reject
-  expired, revoked or refresh-failed credentials; materialization and
+  expired, revoked or refresh-failed credentials; managed Codex
+  materialization SHALL reject canonical auth state without the selected
+  subscription account or with API-key billing; materialization and
   generation-checked harvest SHALL preserve the selected canonical identity
   without copying host credential directories.
   *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,

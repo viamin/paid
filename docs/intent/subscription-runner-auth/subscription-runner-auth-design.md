@@ -247,8 +247,9 @@ potentially sensitive message. The existing six-hour renewal window is unchanged
 
 - **Codex host-forwarded credentials remain host-path-bound.** Remote Codex
   uses explicitly selected managed credentials, never a copy of the host auth
-  directory. Rotation writeback must retain the selected subscription account
-  and reject missing or changed identity as well as stale canonical generations.
+  directory. Canonical materialization and rotation writeback must retain the
+  selected subscription account and reject missing or changed identity,
+  API-key billing, and stale canonical generations.
 - **Gemini refresh/harvest is blocked on an upstream `agent-harness` release,
   verified against the pinned release rather than assumed.** Gemini's credential
   shape carries a real Google OAuth2 refresh token, but the pinned harness

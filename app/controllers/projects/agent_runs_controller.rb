@@ -2244,6 +2244,9 @@ module Projects
     end
 
     def managed_subscription_credential_for(runner_key, require_active: true)
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: current_account, runner_key:)
+      return preferred if preferred
+
       scope = current_account.runner_credentials.for_runner(runner_key)
       scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
       scope = scope.active if require_active
