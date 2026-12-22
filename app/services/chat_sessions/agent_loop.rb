@@ -265,12 +265,34 @@ module ChatSessions
             executed_results << [ tool_call, tool_result ]
           end
         else
-          persist_pending_tool_call_message(tool_call, provider_state:, tool_call_batch_id:)
-          paused_for_confirmation = true
+          invalid_destination = invalid_issue_destination_result(tool_call)
+          if invalid_destination
+            persist_tool_call_message(tool_call, provider_state:, tool_call_batch_id:)
+            persist_tool_result_message(tool_call, invalid_destination)
+            executed_results << [ tool_call, invalid_destination ]
+          else
+            persist_pending_tool_call_message(tool_call, provider_state:, tool_call_batch_id:)
+            paused_for_confirmation = true
+          end
         end
       end
 
       [ executed_results, paused_for_confirmation ]
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def invalid_issue_destination_result(tool_call)
+      return unless tool_call[:name] == "create_issue"
+
+      arguments = parse_tool_arguments(tool_call)
+      project_id = arguments["project_id"] || arguments[:project_id]
+      return if Project.where(account: chat_session.account).exists?(id: project_id)
+
+      {
+        status: "error",
+        error: "invalid_arguments",
+        message: "create_issue requires a project_id from this account"
+      }
     end
 
     # Splits a write-tool batch into tools the per-session auto-approve toggle

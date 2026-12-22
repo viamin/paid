@@ -12,10 +12,14 @@
   keyword routing. A pending `create_issue` confirmation SHALL display the
   proposed repository, and approval SHALL dispatch the persisted `project_id`
   unchanged only while that project's repository still matches the displayed
-  snapshot. If the repository changes before approval, the confirmation SHALL
-  remain pending and require reconfirmation without dispatching the write. The
-  resulting `issue.created` audit event SHALL record that project ID and
-  repository after normal tenant authorization and project-policy checks.
+  snapshot, including a dispatch-boundary check immediately before GitHub I/O.
+  If the repository changes before or during approval, the confirmation SHALL
+  remain pending, the revoked approval SHALL be logged, and reconfirmation SHALL
+  be required without dispatching the write. An unknown or cross-account
+  destination SHALL return an invalid tool result without creating an
+  approvable confirmation. The resulting `issue.created` audit event SHALL
+  record that project ID and repository after normal tenant authorization and
+  project-policy checks.
 
   *Tests:* `spec/system/chat_issue_destination_confirmation_spec.rb`,
   `spec/services/chat_sessions/build_system_prompt_spec.rb`,

@@ -64,6 +64,7 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
     pending = chat_session.messages.find_by!(tool_status: "pending")
     destination_project.update!(repo: "renamed-crystalball")
 
+    expect_destination_reconfirmation("viamin/renamed-crystalball")
     approve_without_creation(pending)
 
     expect(pending.reload).to have_attributes(
@@ -79,6 +80,63 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
       "viamin/renamed-crystalball", title: "Clarify settings", body: "", labels: [], assignees: []
     ).once
     expect(pending.reload.tool_status).to eq("approved")
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "reconfirms when the destination repository changes during dispatch" do
+    expect(ChatSessions::AgentLoop.new(chat_session:, llm_client:).run).to be_nil
+
+    pending = chat_session.messages.find_by!(tool_status: "pending")
+    allow(GithubClient).to receive(:new) do
+      destination_project.update!(repo: "renamed-during-dispatch")
+      github_client
+    end
+
+    expect_destination_reconfirmation("viamin/renamed-during-dispatch")
+    approve_without_creation(pending)
+
+    expect(pending.reload).to have_attributes(
+      tool_status: "pending",
+      metadata: hash_including("destination_repository" => "viamin/renamed-during-dispatch")
+    )
+    expect(github_client).not_to have_received(:create_issue)
+    expect(AccountActivityEvent.where(action: "issue.created")).to be_empty
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "returns a deleted destination to the model instead of creating a destination-less confirmation" do
+    expect(ChatSessions::AgentLoop.new(chat_session:, llm_client:).run).to be_nil
+
+    pending = chat_session.messages.find_by!(tool_status: "pending")
+    destination_project.destroy!
+
+    approve_without_creation(pending)
+
+    expect(pending.reload.tool_status).to eq("approved")
+    expect(chat_session.messages.where(tool_status: "pending")).to be_empty
+    expect(chat_session.messages.find_by!(role: "tool", tool_call_id: "create-crystalball-issue").tool_result).to include(
+      "status" => "error",
+      "error" => "invalid_arguments",
+      "message" => "create_issue requires a project_id from this account"
+    )
+    expect(github_client).not_to have_received(:create_issue)
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "returns an invalid destination to the model without creating an approvable confirmation" do
+    initial_response[:tool_calls].first[:arguments]["project_id"] = create(:project).id
+
+    ChatSessions::AgentLoop.new(chat_session:, llm_client:).run
+
+    tool_call = chat_session.messages.find_by!(tool_name: "create_issue", role: "assistant")
+    expect(tool_call.tool_status).to be_nil
+    expect(tool_call.metadata).not_to include("destination_repository")
+    expect(chat_session.messages.where(tool_status: "pending")).to be_empty
+    expect(chat_session.messages.find_by!(role: "tool", tool_call_id: "create-crystalball-issue").tool_result).to include(
+      "status" => "error",
+      "error" => "invalid_arguments",
+      "message" => "create_issue requires a project_id from this account"
+    )
   end
 
   # @spec CHAT-TOOL-CONFIRMATION-006
@@ -131,6 +189,15 @@ RSpec.describe ChatSessions::ResolveToolCall, "#call" do
 
   def approve_without_creation(pending)
     described_class.call(chat_session:, tool_call_message: pending, decision: :approve, llm_client:)
+  end
+
+  def expect_destination_reconfirmation(repository)
+    expect(Rails.logger).to receive(:warn).with(
+      message: "chat_tool_confirmation.destination_reconfirmed",
+      chat_session_id: chat_session.id,
+      tool_name: "create_issue",
+      destination_repository: repository
+    )
   end
 
   def expect_confirmed_destination(pending)

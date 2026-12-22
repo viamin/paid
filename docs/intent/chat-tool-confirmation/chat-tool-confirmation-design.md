@@ -33,8 +33,12 @@ by the chat model through `agent_harness`, not by keyword routing in a tool.
 Once the assistant proposes an explicit `project_id`, the pending confirmation
 snapshots that project's repository for the confirmation card. Approval
 dispatches the persisted `project_id` unchanged only while the project still
-names the snapshotted repository. If the repository changes, Paid refreshes the
-pending confirmation with the new destination and requires another approval.
+names the snapshotted repository. The snapshot is enforced again at the tool
+dispatch boundary immediately before GitHub I/O. If the repository changes,
+Paid refreshes the pending confirmation with the new destination, records the
+revoked approval in structured logs, and requires another approval. An unknown
+or cross-account project is returned to the model as an invalid destination
+without creating an approvable confirmation.
 Normal tenant-scoped Pundit authorization and project policy are rechecked at
 dispatch. The issue-created audit record binds the selected project ID and
 repository to the resulting issue, so the confirmed destination is inspectable

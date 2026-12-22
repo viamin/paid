@@ -134,9 +134,17 @@ module ChatSessions
     end
 
     def resolve_pending_tool_call!
-      return refresh_destination_confirmation! if destination_repository_changed?
+      if destination_repository_changed?
+        return resolve_missing_destination! unless destination_project
 
-      approve? ? approve_tool_call! : deny_tool_call!
+        refresh_destination_confirmation!(destination_project.full_name)
+        return false
+      end
+
+      return approve_tool_call! if approve?
+
+      deny_tool_call!
+      true
     end
 
     # @spec CHAT-TOOL-CONFIRMATION-006
@@ -146,14 +154,32 @@ module ChatSessions
       destination_project&.full_name != tool_call_message.metadata["destination_repository"]
     end
 
-    def refresh_destination_confirmation!
+    def refresh_destination_confirmation!(repository)
       metadata = tool_call_message.metadata.merge(
         "destination_project_id" => destination_project_id,
-        "destination_repository" => destination_project&.full_name
+        "destination_repository" => repository
       )
       tool_call_message.update!(tool_status: "pending", metadata:)
       on_tool_call_resolved&.call(tool_call_message)
-      false
+      log_destination_reconfirmation(repository)
+    end
+
+    def resolve_missing_destination!
+      persist_tool_result(
+        status: "error",
+        error: "invalid_arguments",
+        message: "create_issue requires a project_id from this account"
+      )
+      true
+    end
+
+    def log_destination_reconfirmation(repository)
+      Rails.logger.warn(
+        message: "chat_tool_confirmation.destination_reconfirmed",
+        chat_session_id: chat_session.id,
+        tool_name: tool_call_message.tool_name,
+        destination_repository: repository
+      )
     end
 
     def destination_project
@@ -182,11 +208,25 @@ module ChatSessions
 
     def approve_tool_call!
       result = dispatch_tool(name: tool_call_message.tool_name, arguments: confirmed_arguments)
+      return refresh_destination_after_dispatch!(result) if destination_changed_result?(result)
+
       persist_tool_result(result)
+      true
     end
 
     def deny_tool_call!
       persist_tool_result(DENIED_RESULT)
+      true
+    end
+
+    def destination_changed_result?(result)
+      result.is_a?(Hash) && (result[:error] || result["error"]) == "destination_changed"
+    end
+
+    def refresh_destination_after_dispatch!(result)
+      @destination_project = nil
+      refresh_destination_confirmation!(result[:repository] || result["repository"])
+      false
     end
 
     def rollback_to_pending(error_result:)
@@ -231,7 +271,10 @@ module ChatSessions
     # human approver, not the model, authorizes the mutation.
     def confirmed_arguments
       # @spec CHAT-API-004
-      (tool_call_message.tool_arguments || {}).merge("confirmed" => true)
+      arguments = (tool_call_message.tool_arguments || {}).merge("confirmed" => true)
+      return arguments unless tool_call_message.tool_name == "create_issue"
+
+      arguments.merge("confirmed_repository" => tool_call_message.metadata["destination_repository"])
     end
 
     def resolve_post_dispatch_confirmation
