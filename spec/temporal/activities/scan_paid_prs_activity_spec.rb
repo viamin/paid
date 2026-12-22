@@ -10388,12 +10388,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           checks: [ { name: "ci", conclusion: "failure" } ])
       end
 
+      # @spec PR-ESCALATION-014
       it "advances the local phase to ready" do
         activity.execute(project_id: project.id)
 
         expect(pr_issue.reload.pr_review_phase).to eq("ready")
       end
 
+      # @spec PR-ESCALATION-014
       it "scans the PR using ready-phase logic" do
         result = activity.execute(project_id: project.id)
 
