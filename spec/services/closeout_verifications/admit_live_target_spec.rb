@@ -72,4 +72,28 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     expect(outcome.runs).to be_empty
     expect(outcome.reason).to eq("already_admitted")
   end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-012 STAGED-CLOSEOUT-ADOPTION-020
+  it "continues the identity generation after its mapping is replaced" do
+    original = mapping
+    first = described_class.call(project:, target_revision:).runs.sole
+    first.update!(status: "failed", completed_at: 2.minutes.ago,
+      verification_result: { "closeout_verification" => { "outcome" => "failed" } })
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "Live evidence", "state" => "unmet" } ], "gaps" => []
+    } })
+    replacement = StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
+      criterion_key: "Live evidence", stage: "live_environment", phase: "operations", target_shape: "live_signal",
+      execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
+      environment_class: Rails.env.to_s, freshness_seconds: 60,
+      retry_policy: { "max_attempts" => 1, "max_renewals" => 1 }
+    })
+
+    renewed = described_class.call(project:, target_revision:).runs.sole
+
+    expect(original.reload).not_to be_current
+    expect(renewed).to have_attributes(closeout_mapping_id: replacement.id, closeout_verification_generation: 1)
+  end
 end

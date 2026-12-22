@@ -131,4 +131,20 @@ RSpec.describe Inbox::StagedCloseoutProgress do
   ensure
     ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
   end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "reports an exhausted multi-run renewal allowance" do
+    mapping = issue.staged_closeout_mappings.current.sole
+    mapping.update!(retry_policy: { "max_attempts" => 2, "max_renewals" => 1, "renewal_backoff_seconds" => 60 })
+    first = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+    CloseoutVerificationJob.perform_now(first.id)
+    travel 61.seconds do
+      second = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(second.id)
+      travel 61.seconds do
+        expect(verification.next_action).to include("renewal allowance is exhausted")
+        expect(verification.evidence.sole).to include(retry_reason: "renewal_exhausted")
+      end
+    end
+  end
 end

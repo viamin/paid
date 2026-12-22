@@ -37,4 +37,18 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     expect(state.renewals).to eq(0)
     expect(state.failure_attempts).to eq(1)
   end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "rejects a blank failed-check allowance" do
+    expect(described_class.valid?({ "max_attempts" => "", "max_renewals" => 1 })).to be(false)
+    expect(described_class.valid?({ "max_attempts" => nil, "max_renewals" => 1 })).to be(false)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "requires full history for separate-budget evaluation" do
+    mapping = Data.define(:retry_policy).new({ "max_attempts" => 2, "max_renewals" => 1 })
+
+    expect(described_class.for(mapping:, run: passed_run(1, 2.minutes.ago)).reason)
+      .to eq("retry_history_required")
+  end
 end

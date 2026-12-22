@@ -17,10 +17,15 @@ module CloseoutVerifications
 
     Row = Data.define(:id, :issue_id, :pr_number, :base_sha, :criterion_key,
       :recipe_version, :recipe_digest, :mapping_id, :completed_at, :verification_result,
-      :target_revision, :environment_class, :measurement_attempt_id, :generation)
+      :target_revision, :environment_class, :measurement_attempt_id, :generation, :receipt_digest)
     PLUCK_COLUMNS = %i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
       closeout_recipe_version closeout_recipe_digest closeout_mapping_id completed_at verification_result
-      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation].freeze
+      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation
+      closeout_receipt_digest].freeze
+
+    def self.receipt_digest(evidence)
+      Digest::SHA256.hexdigest(JSON.generate(canonical(evidence)))
+    end
 
     def self.records_for(issue)
       records_for_issues([ issue ]).fetch(issue.id, [])
@@ -148,7 +153,7 @@ module CloseoutVerifications
           .transform_values { |value| value.nil? ? nil : bounded(value.to_s, 250) },
         "cleanup_completed" => technical.dig("cleanup", "completed"),
         "evidence_truncated" => native_output_truncated?(native) || strings.values.any? { |value, limit| value.bytesize > limit },
-        "receipt_digest" => Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
+        "receipt_digest" => row.receipt_digest.presence || receipt_digest(evidence),
         "current" => reasons.empty?,
         "stale_reasons" => reasons
       }
@@ -184,6 +189,9 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
+      if (RetryPolicy.version_bound?(mapping) || row.receipt_digest.present?) && row.receipt_digest != receipt_digest(evidence)
+        reasons << "receipt_integrity_changed"
+      end
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,
         "recipe_digest" => row.recipe_digest, "mapping_id" => row.mapping_id }
@@ -192,6 +200,14 @@ module CloseoutVerifications
       reasons
     end
     private_class_method :stale_reasons
+
+    def self.canonical(value)
+      return value.map { |entry| canonical(entry) } if value.is_a?(Array)
+      return value.to_h.keys.sort.to_h { |key| [ key, canonical(value.to_h.fetch(key)) ] } if value.respond_to?(:to_h)
+
+      value
+    end
+    private_class_method :canonical
 
     def self.live_target?(row, mapping)
       row.target_revision.present? || mapping&.stage == "live_environment"

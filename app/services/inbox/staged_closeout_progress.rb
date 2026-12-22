@@ -28,8 +28,13 @@ module Inbox
     def ready? = (@result ||= readiness.call).ready?
     def assessment = @assessment ||= PartialCloseouts::Assessment.call(issue)
     def records = @records ||= CloseoutVerifications::Evidence.records_for(issue)
-    def runs = @runs ||= issue.agent_runs.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true).order(id: :desc).limit(100).to_a
-    def current_runs = requirements.filter_map { |mapping| runs.find { |run| run.closeout_mapping_id == mapping.id } }
+    def runs
+      @runs ||= issue.agent_runs.where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true,
+        closeout_mapping_id: requirements.map(&:id)).order(:closeout_verification_generation).to_a
+    end
+
+    def runs_by_mapping = @runs_by_mapping ||= runs.group_by(&:closeout_mapping_id)
+    def current_runs = requirements.filter_map { |mapping| mapping_runs(mapping).last }
     def current_records = current_runs.filter_map { |run| records.find { |record| record["verification_run_id"] == run.id } }
 
     def verification
@@ -63,9 +68,10 @@ module Inbox
 
     def retry_action
       states = requirements.map do |mapping|
-        run = runs.find { |candidate| candidate.closeout_mapping_id == mapping.id }
+        history = mapping_runs(mapping)
+        run = history.last
         record = records.find { |candidate| candidate["verification_run_id"] == run&.id }
-        CloseoutVerifications::RetryPolicy.for(mapping:, run:, current_result: record&.fetch("current", false))
+        CloseoutVerifications::RetryPolicy.for(mapping:, run:, history:, current_result: record&.fetch("current", false))
       end
       if states.any? { |state| state.reason == "cleanup_required" }
         "Resolve the incomplete environment cleanup before another verification attempt."
@@ -81,9 +87,10 @@ module Inbox
     end
 
     def verification_evidence(mapping)
-      run = runs.find { |candidate| candidate.closeout_mapping_id == mapping.id }
+      history = mapping_runs(mapping)
+      run = history.last
       record = records.find { |candidate| candidate["verification_run_id"] == run&.id }
-      retry_state = CloseoutVerifications::RetryPolicy.for(mapping:, run:, current_result: record&.fetch("current", false))
+      retry_state = CloseoutVerifications::RetryPolicy.for(mapping:, run:, history:, current_result: record&.fetch("current", false))
       { source: "closeout_verification", criterion: mapping.criterion_key.truncate(500),
         run_state: run&.status || "waiting", run_id: run&.id,
         revision: (run&.closeout_target_revision.presence || run&.base_commit_sha).to_s.truncate(250),
@@ -93,6 +100,10 @@ module Inbox
         capacity_reason: run&.external_metadata&.dig("closeout_capacity", "reason")&.to_s&.truncate(150),
         observed_values: observed_values(record),
         completed_at: record&.fetch("completed_at", nil), expires_at: record&.fetch("expires_at", nil) }.compact
+    end
+
+    def mapping_runs(mapping)
+      runs_by_mapping.fetch(mapping.id, [])
     end
 
     def observed_values(record)

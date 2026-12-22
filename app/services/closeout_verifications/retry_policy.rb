@@ -12,7 +12,7 @@ module CloseoutVerifications
     def self.limit(raw)
       return unless raw.is_a?(Hash)
 
-      value = policy(raw).fetch("max_attempts", 1)
+      value = raw.stringify_keys.fetch("max_attempts", 1)
       parsed = Integer(value.to_s, 10)
       parsed if (1..MAX_ATTEMPTS).cover?(parsed)
     rescue ArgumentError, TypeError
@@ -39,8 +39,9 @@ module CloseoutVerifications
       return State.new(0, nil, 0, maximum, nil, 0, renewal_limit(mapping), 0) unless run
 
       return legacy_state(mapping:, run:, current_result:, maximum:) unless separate_budgets?(mapping)
+      return state(nil, "retry_history_required", 0, maximum, 0, mapping, 0) if history.nil?
 
-      separate_state(mapping:, run:, current_result:, history: Array(history || run), maximum:)
+      separate_state(mapping:, run:, current_result:, history: Array(history), maximum:)
     end
 
     def self.legacy_state(mapping:, run:, current_result:, maximum:)

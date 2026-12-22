@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_043316) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -307,6 +307,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_043316) do
     t.string "closeout_environment", comment: "Reviewed live environment class bound to a closeout verification run."
     t.bigint "closeout_mapping_id", comment: "Reviewed staged-closeout mapping revision admitted for this synthetic verification run."
     t.bigint "closeout_measurement_attempt_id", comment: "Trusted measurement attempt attached to a live-target closeout verification run."
+    t.string "closeout_receipt_digest", comment: "Execution-time digest binding the retained closeout verification receipt."
     t.string "closeout_recipe_digest", comment: "Reviewed recipe digest bound to this synthetic closeout verification run."
     t.string "closeout_recipe_version", comment: "Reviewed recipe version bound to this synthetic closeout verification run."
     t.string "closeout_target_revision", comment: "Confirmed environment signal revision bound to a live-target verification run."
