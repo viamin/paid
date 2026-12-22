@@ -462,6 +462,21 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(credential.reload.token).to eq(valid_codex_auth)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a rotation that switches to auth_mode API-key billing" do
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["auth_mode"] = "api_key"
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result.reason).to eq("rotated_credential_billing_mismatch")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
     it "reports harvest_failed when the container exec fails" do
       allow(backend).to receive(:exec_in_container).and_return([ [], [ "boom" ], 1 ])
 

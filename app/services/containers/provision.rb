@@ -3858,6 +3858,9 @@ module Containers
       scope = managed_subscription_credential_scope_for(runner_key)
       return nil unless scope
 
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key: runner_key)
+      return preferred if preferred
+
       scope = scope.active if require_active
       scope.order(created_at: :desc, id: :desc).first
     end
@@ -4107,8 +4110,10 @@ module Containers
     # materialize, including for canonical rows predating rotation validation.
     def codex_managed_credential_qualification_failure(credential)
       parsed = CodexCredentials::Secret.parse(credential.token.to_s)
+      return nil unless parsed.codex_auth?
+
       return "managed_credential_identity_missing" unless parsed.account_id.is_a?(String) && parsed.account_id.present?
-      "managed_credential_billing_mismatch" if parsed.openai_api_key.present?
+      "managed_credential_billing_mismatch" if parsed.api_key_billed?
     end
 
     def codex_managed_materialization_failed!(reason)

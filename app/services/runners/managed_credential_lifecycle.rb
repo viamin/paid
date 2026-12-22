@@ -417,7 +417,7 @@ module Runners
         current = CodexCredentials::Secret.parse(credential.token.to_s)
         return rejection_result("rotated_credential_identity_mismatch") unless codex_account_identity_matches?(current, parsed)
 
-        return rejection_result("rotated_credential_billing_mismatch") if parsed.openai_api_key.present?
+        return rejection_result("rotated_credential_billing_mismatch") if parsed.api_key_billed?
 
         if parsed.tokens == current.tokens
           return Result.new(supported: true, performed: false, reason: "no_rotated_credential")
