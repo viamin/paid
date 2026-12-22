@@ -10,6 +10,7 @@ module AppleVerification
     class Declaration
       DIGEST_PATTERN = /\Asha256:[0-9a-f]{64}\z/
       SECRET_REFERENCE_PATTERN = /\Asecret:\/\/[a-z0-9][a-z0-9._\/-]*\z/i
+      MANAGED_STORAGE_ROOT = "/var/lib/paid"
       FIELDS = %w[version service_identity image_digest guest_executor secret_references storage_root capacity network].freeze
       GUEST_EXECUTOR_FIELDS = %w[endpoint version protocol_version].freeze
       SECRET_FIELDS = %w[host_service_token guest_executor_token].freeze
@@ -94,9 +95,11 @@ module AppleVerification
       end
 
       def validate_storage_root!
-        root = attributes["storage_root"].to_s
-        return if root.start_with?("/var/lib/paid/")
+        root = File.expand_path(attributes["storage_root"].to_s)
+        return if root.start_with?("#{MANAGED_STORAGE_ROOT}/")
 
+        raise InvalidDeclarationError, "storage root must be under /var/lib/paid"
+      rescue ArgumentError
         raise InvalidDeclarationError, "storage root must be under /var/lib/paid"
       end
 
