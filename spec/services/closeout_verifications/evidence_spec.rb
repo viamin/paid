@@ -133,7 +133,7 @@ RSpec.describe CloseoutVerifications::Evidence do
     persist_assessment!
     mapping = approve_mapping
     run = create_verification_run(mapping:, outcome: "passed")
-    evidence = run.verification_result.fetch("closeout_verification")
+    evidence = run.reload.verification_result.fetch("closeout_verification")
 
     expect(described_class.records_for(source_issue).sole.fetch("receipt_digest"))
       .to eq(Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))))

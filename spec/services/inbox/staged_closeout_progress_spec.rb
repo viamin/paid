@@ -122,7 +122,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     expect(current.closeout_verification_generation).to eq(0)
     expect(verification.state).to eq("waiting")
     expect(verification.evidence.sole).to include(
-      run_id: current.id, run_state: "queued", revision: "fixture-new-live-progress-target", attempt: 0
+      run_id: current.id, run_state: "queued", revision: "fixture-new-live-progress-target", attempt: 1
     )
   end
 

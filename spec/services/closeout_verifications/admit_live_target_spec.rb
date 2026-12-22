@@ -8,6 +8,14 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
   let(:issue) { create(:issue, project:) }
   let(:target_revision) { "development:fixture:content" }
 
+  around do |example|
+    previous = ENV["PAID_DEPLOYED_REVISION"]
+    ENV["PAID_DEPLOYED_REVISION"] = target_revision
+    example.run
+  ensure
+    ENV["PAID_DEPLOYED_REVISION"] = previous
+  end
+
   before do
     project.update!(created_by: maintainer)
     FeatureFlags.enable!(:automation_phases, project:)
@@ -36,6 +44,25 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
         closeout_verification_generation: generation,
         verification_result: { "closeout_verification" => { "outcome" => "failed" } })
     end
+  end
+
+  def complete_generations(first, outcomes)
+    outcomes.each_with_index do |outcome, generation|
+      run = generation.zero? ? first : first.dup
+      unless generation.zero?
+        run.proxy_token = nil
+        run.assign_attributes(status: "queued", completed_at: nil, verification_result: {},
+          closeout_verification_generation: generation)
+        run.save!
+      end
+      outcome == "observed" ? CloseoutVerificationJob.perform_now(run.id) : fail_run(run, outcome)
+      travel 61.seconds
+    end
+  end
+
+  def fail_run(run, outcome)
+    run.update!(status: "failed", completed_at: Time.current,
+      verification_result: { "closeout_verification" => { "outcome" => outcome } })
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-012
@@ -110,19 +137,14 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
   it "admits the maximum combined failure and renewal generation" do
     reviewed = mapping(retry_policy: { "max_attempts" => 3, "max_renewals" => 3 })
     first = described_class.call(project:, target_revision:).runs.sole
-    outcomes = %w[failed observed failed observed failed observed]
+    complete_generations(first, %w[failed observed failed observed failed observed])
 
-    outcomes.each_with_index do |outcome, generation|
-      run = generation.zero? ? first : first.dup
-      run.proxy_token = nil unless generation.zero?
-      run.assign_attributes(status: "completed", completed_at: 2.minutes.ago,
-        closeout_verification_generation: generation,
-        verification_result: { "closeout_verification" => { "outcome" => outcome } })
-      run.save!
-    end
-
-    renewed = described_class.call(project:, target_revision:).runs.sole
+    admission = described_class.call(project:, target_revision:)
+    expect(admission.runs).not_to be_empty, admission.reason
+    renewed = admission.runs.sole
 
     expect(renewed).to have_attributes(closeout_mapping_id: reviewed.id, closeout_verification_generation: 6)
+  ensure
+    travel_back
   end
 end
