@@ -35,7 +35,7 @@ module CloseoutVerifications
       false
     end
 
-    def self.for(mapping:, run:, current_result: nil, history: nil)
+    def self.for(mapping:, run:, current_result: nil, stale_reasons: nil, history: nil)
       maximum = limit(mapping.retry_policy)
       return State.new(nil, "retry_policy_invalid", 0, nil, nil, 0, nil, 0) unless maximum && valid?(mapping.retry_policy)
       return State.new(0, nil, 0, maximum, nil, 0, renewal_limit(mapping), 0) unless run
@@ -43,7 +43,7 @@ module CloseoutVerifications
       return legacy_state(mapping:, run:, current_result:, maximum:) unless separate_budgets?(mapping)
       return state(nil, "retry_history_required", 0, maximum, 0, mapping, 0) if history.nil?
 
-      separate_state(mapping:, run:, current_result:, history: Array(history), maximum:)
+      separate_state(mapping:, run:, current_result:, stale_reasons:, history: Array(history), maximum:)
     end
 
     def self.legacy_state(mapping:, run:, current_result:, maximum:)
@@ -69,7 +69,8 @@ module CloseoutVerifications
       State.new(attempts, nil, attempts, maximum, eligible_after, 0, nil, 0)
     end
 
-    def self.separate_state(mapping:, run:, current_result:, history:, maximum:)
+    def self.separate_state(mapping:, run:, current_result:, stale_reasons:, history:, maximum:)
+      current_result, stale_reasons = evidence_state(run, current_result, stale_reasons)
       attempts = run.closeout_verification_generation + 1
       renewals = [ history.count { |candidate| successful?(candidate) } - 1, 0 ].max
       failures = history.count { |candidate| terminal?(candidate) && !successful?(candidate) }
@@ -78,6 +79,9 @@ module CloseoutVerifications
       return state(nil, "result_current", attempts, maximum, renewals, mapping, failures) if current?(run, current_result)
       return state(nil, "completion_time_unavailable", attempts, maximum, renewals, mapping, failures) if run.completed_at.nil? || run.completed_at > Time.current
       return state(nil, "cleanup_required", attempts, maximum, renewals, mapping, failures) if cleanup_incomplete?(run)
+      if successful?(run) && stale_reasons != [ "verification_expired" ]
+        return state(nil, stale_reasons.first || "evidence_unavailable", attempts, maximum, renewals, mapping, failures)
+      end
 
       reason = if successful?(run)
         "renewal_exhausted" if renewals >= renewal_limit(mapping)
@@ -102,6 +106,13 @@ module CloseoutVerifications
     def self.successful?(run) = run.verification_result.dig("closeout_verification", "outcome").in?(%w[passed observed])
     def self.current?(run, current_result) = run.status == "completed" && (current_result.nil? ? Evidence.current_for_run?(run) : current_result)
     def self.cleanup_incomplete?(run) = run.verification_result.dig("closeout_verification", "technical_evidence", "cleanup", "completed") == false
+
+    def self.evidence_state(run, current_result, stale_reasons)
+      return [ current_result, Array(stale_reasons) ] unless current_result.nil?
+
+      record = Evidence.record_for_run(run)
+      [ record&.fetch("current", false), record&.fetch("stale_reasons", []) || [] ]
+    end
 
     def self.state(generation, reason, attempts, maximum, renewals, mapping, failures, eligible_after = nil)
       State.new(generation, reason, attempts, maximum, eligible_after, renewals, renewal_limit(mapping), failures)

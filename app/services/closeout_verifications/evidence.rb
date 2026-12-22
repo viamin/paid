@@ -5,7 +5,7 @@ require "digest"
 module CloseoutVerifications
   # Bounded primary evidence for semantic acceptance. Currentness requires
   # reviewed bindings and lifetime; a passing command never satisfies a criterion.
-  # @spec PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-057 STAGED-CLOSEOUT-ADOPTION-020
   class Evidence
     MAX_CURRENT_RECORDS = 12
     MAX_HISTORY_RECORDS = 8
@@ -53,11 +53,14 @@ module CloseoutVerifications
     private_class_method :incomplete?
 
     def self.current_for_run?(agent_run)
-      return false unless agent_run.issue
+      record_for_run(agent_run)&.fetch("current", false) || false
+    end
 
-      project_records([ agent_run.issue ]).fetch(agent_run.issue_id, []).any? do |record|
-        record["verification_run_id"] == agent_run.id && record["current"]
-      end
+    def self.record_for_run(agent_run)
+      return unless agent_run.issue
+
+      project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
+        .find { |record| record["verification_run_id"] == agent_run.id }
     end
 
     def self.project_records(issues)
@@ -153,7 +156,7 @@ module CloseoutVerifications
           .transform_values { |value| value.nil? ? nil : bounded(value.to_s, 250) },
         "cleanup_completed" => technical.dig("cleanup", "completed"),
         "evidence_truncated" => native_output_truncated?(native) || strings.values.any? { |value, limit| value.bytesize > limit },
-        "receipt_digest" => row.receipt_digest.presence || receipt_digest(evidence),
+        "receipt_digest" => row.receipt_digest.presence || legacy_receipt_digest(evidence),
         "current" => reasons.empty?,
         "stale_reasons" => reasons
       }
@@ -208,6 +211,11 @@ module CloseoutVerifications
       value
     end
     private_class_method :canonical
+
+    def self.legacy_receipt_digest(evidence)
+      Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at")))
+    end
+    private_class_method :legacy_receipt_digest
 
     def self.live_target?(row, mapping)
       row.target_revision.present? || mapping&.stage == "live_environment"

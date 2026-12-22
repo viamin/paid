@@ -20,9 +20,10 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     second = passed_run(1, 61.seconds.ago)
     third = passed_run(2, 61.seconds.ago)
 
-    expect(described_class.for(mapping:, run: first, history: [ first ], current_result: false).generation).to eq(1)
-    expect(described_class.for(mapping:, run: second, history: [ first, second ], current_result: false).generation).to eq(2)
-    expect(described_class.for(mapping:, run: third, history: [ first, second, third ], current_result: false).reason).to eq("renewal_exhausted")
+    stale_reasons = [ "verification_expired" ]
+    expect(described_class.for(mapping:, run: first, history: [ first ], current_result: false, stale_reasons:).generation).to eq(1)
+    expect(described_class.for(mapping:, run: second, history: [ first, second ], current_result: false, stale_reasons:).generation).to eq(2)
+    expect(described_class.for(mapping:, run: third, history: [ first, second, third ], current_result: false, stale_reasons:).reason).to eq("renewal_exhausted")
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
@@ -36,6 +37,18 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     expect(state.reason).to eq("failure_retry_exhausted")
     expect(state.renewals).to eq(0)
     expect(state.failure_attempts).to eq(1)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "does not renew successful evidence whose receipt integrity changed" do
+    mapping = Data.define(:retry_policy).new({ "max_attempts" => 1, "max_renewals" => 1 })
+    run = passed_run(0, 2.minutes.ago)
+
+    state = described_class.for(mapping:, run:, history: [ run ], current_result: false,
+      stale_reasons: [ "receipt_integrity_changed" ])
+
+    expect(state.generation).to be_nil
+    expect(state.reason).to eq("receipt_integrity_changed")
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020

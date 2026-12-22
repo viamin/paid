@@ -119,6 +119,24 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(described_class.records_for(source_issue).first).to include(
       "current" => false, "stale_reasons" => include("receipt_integrity_changed")
     )
+
+    create(:agent_run, :completed, project:, issue: source_issue,
+      pull_request_number: source_pr.github_number, result_commit_sha: "b" * 40)
+    outcome = CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: source_pr.merged_commit_sha)
+
+    expect(outcome).not_to be_admitted
+    expect(outcome.reason).to eq("receipt_integrity_changed")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "keeps the legacy receipt digest stable when no stored digest exists" do
+    persist_assessment!
+    mapping = approve_mapping
+    run = create_verification_run(mapping:, outcome: "passed")
+    evidence = run.verification_result.fetch("closeout_verification")
+
+    expect(described_class.records_for(source_issue).sole.fetch("receipt_digest"))
+      .to eq(Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))))
   end
 
   it "includes a failed record visibly without ever marking it satisfied" do

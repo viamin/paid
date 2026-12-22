@@ -111,6 +111,21 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       .to eq(verification.evidence)
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-014 STAGED-CLOSEOUT-ADOPTION-020
+  it "selects the newest admission identity when generations restart" do
+    old = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+    old.update!(status: "failed", completed_at: 2.minutes.ago, closeout_verification_generation: 2,
+      verification_result: { "closeout_verification" => { "outcome" => "failed" } })
+    ENV["PAID_DEPLOYED_REVISION"] = "fixture-new-live-progress-target"
+    current = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+
+    expect(current.closeout_verification_generation).to eq(0)
+    expect(verification.state).to eq("waiting")
+    expect(verification.evidence.sole).to include(
+      run_id: current.id, run_state: "queued", revision: "fixture-new-live-progress-target", attempt: 0
+    )
+  end
+
   it "shows a current failed read as blocked even when older targets are stale" do
     first = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
     CloseoutVerificationJob.perform_now(first.id)
