@@ -215,7 +215,7 @@ gem "good_job", "~> 4.24"
 gem "pagy", "~> 43.8"
 
 # PDF text extraction for knowledge imports
-gem "pdf-reader"
+gem "pdf-reader", ">= 2.17.0"
 
 # Search and filtering [https://github.com/activerecord-hackery/ransack]
 gem "ransack"
