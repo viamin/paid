@@ -426,7 +426,8 @@ class ProducerWindowCases(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(main(), 0, stderr.getvalue())
             self.assertEqual(json.loads(stdout.getvalue())['phase'], 'active')
-        with patch('sys.argv', ['producer-window', '--workspace', str(self.root), '--mode', 'open']), \
+        with patch.dict(os.environ, {'RAILS_ENV': 'development'}), \
+                patch('sys.argv', ['producer-window', '--workspace', str(self.root), '--mode', 'open']), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(main(), 1)
             self.assertIn('already active', json.loads(stderr.getvalue())['reason'])
