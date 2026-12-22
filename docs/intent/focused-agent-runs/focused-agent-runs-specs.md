@@ -238,8 +238,17 @@
   reconciliation before terminal completion and record its assessment outcome,
   bounded reason, observed head and captured thread versions. Identical
   thread-only feedback at that head SHALL NOT admit another automatic coding
-  run while reconciliation remains pending, inconclusive or unavailable, or
-  an authorized resolution has not completed. Changed heads, changed feedback
+  run while reconciliation remains pending or unavailable, or an authorized
+  resolution has not completed. After `no_supported_resolution`, Paid SHALL
+  admit at most one focused automatic recovery per PR head and set of trusted
+  thread versions, through normal queue and review limits. Prompt preparation
+  SHALL recheck that scope before coding. The recovery SHALL inspect the checkout
+  and relevant tests and report why a finding remains inconclusive. Verification
+  MAY include bounded excerpts of reviewed files pinned to the assessed head
+  within the existing prompt ceiling and SHALL retain the thread resolution checks.
+  An inconclusive recovery SHALL post one status note for that recovery
+  when PR summary comments are enabled and the head is still current.
+  Changed heads, changed feedback
   and independent work SHALL retain normal admission. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.

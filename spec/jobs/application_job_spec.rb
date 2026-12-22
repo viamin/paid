@@ -174,7 +174,8 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
         data: {
           account: nil,
           subsystem: "knowledge",
-          project_id: nil
+          project_id: nil,
+          context: {}
         }
       )
     end
@@ -201,7 +202,8 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
         data: {
           account: nil,
           subsystem: "general",
-          project_id: nil
+          project_id: nil,
+          context: {}
         }
       )
     end
@@ -249,7 +251,7 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
 
         expect(notifier).to have_received(:call).with(
           an_instance_of(RuntimeError),
-          data: { account: nil, subsystem: "knowledge", project_id: project.id }
+          data: { account: nil, subsystem: "knowledge", project_id: project.id, context: {} }
         )
       end
     end

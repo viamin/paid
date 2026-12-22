@@ -437,12 +437,22 @@ turn a completed page into a failed handoff. No workflow command changes.
 The `github-poll-pr-scan-pages-v1` patch preserves the unpaged command sequence
 for recorded histories.
 The `github-poll-pr-handoff-progress-v1` patch preserves recorded handoff
-command sequences while new executions record progress between PRs.
+command sequences while new executions record progress between PRs. The
+`github-poll-pr-scan-timeout-v1` patch preserves the 300-second scan command
+deadline for recorded histories while new histories use the 3,300-second
+deadline required for serial review-feedback classification.
 
 The poll health checker considers both persisted step progress and the latest
 server-observed activity heartbeat. A heartbeat within the existing project
-staleness window prevents a restart even when a scan has not returned. Stale or
-absent heartbeats retain existing restart behavior. Heartbeats do not extend
+staleness window prevents a restart even when a scan has not returned. Two
+more server-observed signals count as progress within that window: a pending
+activity the workflow scheduled (it completed a decision and is waiting for a
+worker slot; retries keep the original scheduled time), and a run that started
+(it has not yet had a chance to record step progress). While the poll worker
+is saturated, restarting such a workflow only discards its queued place, and
+judging a replacement by the previous run's timestamp terminated every
+replacement before its first heartbeat. A workflow wedged in replay schedules
+nothing new, so stale or absent signals retain existing restart behavior. Heartbeats do not extend
 activity deadlines, retry budgets, or agent admission authority.
 
 RunAgent periodic heartbeats use the activity task token through the worker

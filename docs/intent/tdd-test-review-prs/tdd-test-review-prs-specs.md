@@ -96,7 +96,9 @@
   a valid proposed contract solely because production implementation is absent,
   and unavailable local test capability SHALL be reported as a limitation
   rather than a clean verdict. Trusted current rejection feedback SHALL be
-  classified through agent_harness in non-strict mode before a follow-up is queued: feedback only
+  classified through agent_harness in non-strict mode before a follow-up is
+  queued, using a 300-second Numeric request timeout within a 3,300-second
+  PR-scan activity that covers all ten serial PRs in a page: feedback only
   about missing implementation SHALL remain unverified and queue a bounded,
   purpose-bound test-contract review; only its clean verdict may approve the
   tests,

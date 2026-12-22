@@ -2324,6 +2324,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           paid_state: "completed")
       end
 
+      let(:failed_workflow) do
+        { id: 12345, head_sha: "abc123", run_attempt: 1, name: "CI", status: "completed", conclusion: "failure" }
+      end
+
       before do
         pr_issue
         allow(github_client).to receive_messages(check_run_log: "", rerun_workflow_run: true, rerun_workflow_run_failed_jobs: true)
@@ -2331,8 +2335,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "retries transient CI failures instead of triggering agent run" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2347,14 +2352,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       # @spec AUTO-MERGE-014
       it "retries transient job failures when the workflow rollup also reports failure" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
-          ],
-          workflow_runs: [
-            { id: 12345, name: "CI", status: "completed", conclusion: "failure",
-              html_url: "https://github.com/owner/repo/actions/runs/12345" }
           ]
         )
 
@@ -2369,11 +2371,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "regenerates sibling receipts through one complete workflow retry" do
         allow(github_client).to receive(:rerun_workflow_run).and_return(true)
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec shard 0", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec shard 0", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" },
-            { id: 2, name: "rspec shard 1", conclusion: "failure",
+            { id: 2, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec shard 1", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67891" }
           ]
@@ -2387,10 +2390,62 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(pr_issue.reload.ci_retry_requested_at).to be_present
       end
 
+      # @spec AUTO-MERGE-020
+      it "retains per-run evidence when requesting multiple workflow retries" do
+        second_workflow = failed_workflow.merge(id: 67_890, name: "System")
+        stub_github_for_pr(
+          workflow_runs: [ failed_workflow, second_workflow ],
+          checks: [
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12_345, head_sha: "abc123", name: "rspec", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443" },
+            { id: 2, app_slug: "github-actions", workflow_run_id: 67_890, head_sha: "abc123", name: "rubocop", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443" }
+          ]
+        )
+
+        activity.execute(project_id: project.id)
+
+        receipt = pr_issue.reload.ci_retry_receipt
+        expect(receipt.fetch("prior_checks").keys).to contain_exactly("12345", "67890")
+        expect(receipt.fetch("requested_at_by_run").keys).to contain_exactly("12345", "67890")
+      end
+
+      # @spec AUTO-MERGE-020
+      it "waits for the requested attempt and acts on its terminal failure" do
+        stale_red = { name: "old check", conclusion: "failure", app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123" }
+        pr_issue.update!(ci_retry_requested_at: 2.minutes.ago,
+          ci_retry_receipt: { head_sha: "abc123", runs: { "12345" => 2 } })
+        running = { id: 12345, head_sha: "abc123", run_attempt: 2, name: "CI", status: "in_progress" }
+        stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running ])
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+
+        pr_issue.update_column(:last_pr_scan_at, nil)
+        stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running.merge(status: "completed", conclusion: "failure") ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).sole[:triggers]).to include(type: "ci_failure", details: [ "Workflow: CI" ])
+        expect(github_client).not_to have_received(:rerun_workflow_run)
+      end
+
+      # @spec AUTO-MERGE-021
+      it "parks repeated automatic failures of the same focused repair" do
+        2.times do
+          create(:agent_run, project:, issue: pr_issue, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+            trigger_type: "automatic", status: "failed", expected_remote_head_sha: "abc123", completed_at: 1.minute.ago,
+            error_message: "Post-run dependency lockfile validation failed: Unable to inspect dependency lockfiles")
+        end
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+        observation = InboxHistoryEvent.find_by!(project:, result: "repair_parked")
+        expect(observation.metadata.dig("repair_park", "reason")).to eq("lockfile_inspection")
+      end
+
       it "calls rerun_workflow_run with the correct run_id" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2406,8 +2461,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:ci_retry_requested_at, 10.minutes.ago)
 
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2423,8 +2479,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:ci_retry_requested_at, 45.minutes.ago)
 
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2437,8 +2494,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not retry non-transient CI failures" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "SyntaxError: unexpected end of input",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2453,8 +2511,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "falls through to normal trigger when rerun fails" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2469,10 +2528,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result).first[:triggers].first[:type]).to eq("ci_failure")
       end
 
-      it "falls through when check has no details_url for run_id extraction" do
+      it "falls through when the failed check has no provider workflow identity" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: nil }
           ]
@@ -3370,7 +3430,22 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec FOCUSED-RUN-014
-      it "does not dispatch repeated coding or spend draft rounds on unchanged feedback" do
+      it "offers one focused recovery for inconclusive feedback" do
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42, focus: "review_feedback"))
+        decisions = result[:automation_results].flat_map { |scan| scan[:decisions] }
+        expect(decisions).to include(hash_including(type: "queue_create_pr_run", focus_evidence: hash_including(
+          review_feedback_recovery: hash_including(source_run_id: no_change_run.id, head_sha: "abc123")
+        )))
+        expect(review_pr.reload.draft_review_count).to eq(0)
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not dispatch repeated coding once recovery has been admitted" do
+        create(:agent_run, project:, issue: review_pr, source_pull_request_number: 42,
+          goal: "create_pr", focus: "review_feedback", status: "failed", completed_at: 5.minutes.ago,
+          external_metadata: { ReviewThreads::FollowupAssessment::RECOVERY_KEY =>
+            ReviewThreads::FollowupAssessment.recovery_evidence(no_change_run) })
         2.times do
           result = activity.execute(project_id: project.id)
           expect(automation_scan_results(result)).to be_empty
@@ -10313,12 +10388,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           checks: [ { name: "ci", conclusion: "failure" } ])
       end
 
+      # @spec PR-ESCALATION-014
       it "advances the local phase to ready" do
         activity.execute(project_id: project.id)
 
         expect(pr_issue.reload.pr_review_phase).to eq("ready")
       end
 
+      # @spec PR-ESCALATION-014
       it "scans the PR using ready-phase logic" do
         result = activity.execute(project_id: project.id)
 
@@ -11762,7 +11839,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "skips escalation when pr_data fetch fails in ready phase at retry limit" do
-        pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3)
+        pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3, last_scanned_head_sha: "known-head")
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
 
         allow(github_client).to receive(:pull_request)
@@ -11772,6 +11849,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to be_empty
+        expect(InboxHistoryEvent.find_by!(project:, revision: "known-head", result: "incomplete").metadata)
+          .to include("checks_status" => "unobserved")
       end
 
       it "does not emit review_goal_retry when pr_data fetch fails in ready phase" do
@@ -14438,7 +14517,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] })
+        .not_to include(hash_including(type: "tdd_tests_approved"))
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
     end
@@ -14465,7 +14545,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] })
+        .not_to include(hash_including(type: "tdd_tests_approved"))
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
     end
@@ -14487,7 +14568,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] })
+        .not_to include(hash_including(type: "tdd_tests_approved"))
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
     end

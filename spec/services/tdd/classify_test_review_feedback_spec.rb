@@ -18,7 +18,9 @@ RSpec.describe Tdd::ClassifyTestReviewFeedback do
     response = instance_double(AgentHarness::Response, success?: true, output: JSON.generate(
       outcome: "mixed", defects: [ { source_key: "review:7", body: "Fix the assertion." } ]
     ))
-    allow(Llm::Request).to receive(:call).and_return(response)
+    expect(Llm::Request).to receive(:call).with(
+      prompt: a_kind_of(String), project: project, timeout: eq(300).and(be_a(Integer))
+    ).and_return(response)
 
     result = described_class.call(project:, feedback:)
 
