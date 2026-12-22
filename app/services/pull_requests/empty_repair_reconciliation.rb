@@ -48,7 +48,7 @@ module PullRequests
       outcome = call
       return outcome unless recordable?(outcome)
 
-      project.with_lock do
+      Project.find(project.id).with_lock do
         outcome = result(:active_owner, outcome_refs(outcome)) if reconciliation_outcome?(outcome) && active_owner?
         agent_run.update!(reconciliation: agent_run.reconciliation.merge("empty_repair_reconciliation" => reconciliation(outcome)))
         outcome

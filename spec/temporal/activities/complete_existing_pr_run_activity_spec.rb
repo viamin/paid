@@ -150,7 +150,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
       activity.execute(agent_run_id: agent_run.id)
 
       expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to be_empty
-      expect(account.account_activity_events.last.metadata).to include("head_sha" => "b" * 40)
+      expect(project.account.account_activity_events.last.metadata).to include("head_sha" => "b" * 40)
     end
 
     it "skips empty-repair reconciliation when its remaining budget is too small" do # @spec FOCUSED-RUN-008
