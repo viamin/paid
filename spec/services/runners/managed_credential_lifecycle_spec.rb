@@ -232,11 +232,11 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
-    it "requires reconnection when the harness cannot refresh a near-expiry Codex credential" do
+    it "keeps a near-expiry Codex credential usable until it expires when the harness cannot refresh it" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 5.minutes.from_now)
       allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(false)
 
-      expect(described_class.readiness(credential, runner_key: "codex")).to eq(:unsupported_refresh)
+      expect(described_class.readiness(credential, runner_key: "codex")).to eq(:fresh)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011

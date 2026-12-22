@@ -101,7 +101,10 @@ module Runners
         return :missing unless credential
         return :revoked if credential.revoked?
         return :fresh unless near_expiry?(credential, runner_key: runner_key)
-        return :unsupported_refresh unless rotating?(runner_key) && refresh_supported?(runner_key)
+        return :unsupported_refresh if expired?(credential, runner_key: runner_key) &&
+          (!rotating?(runner_key) || !refresh_supported?(runner_key))
+        return :fresh unless rotating?(runner_key)
+        return :fresh unless refresh_supported?(runner_key)
         return :missing_refresh_material unless refreshable?(credential, runner_key: runner_key)
 
         :refreshable
@@ -133,10 +136,15 @@ module Runners
       def near_expiry?(credential, runner_key:)
         return false unless credential
 
-        expiry = credential.expires_at || parsed_secret(credential, runner_key: runner_key)&.expires_at
+        expiry = credential_expiry(credential, runner_key: runner_key)
         return false if expiry.nil?
 
         expiry <= REFRESH_WINDOW_SECONDS.seconds.from_now
+      end
+
+      def expired?(credential, runner_key:)
+        expiry = credential_expiry(credential, runner_key: runner_key)
+        expiry.present? && expiry <= Time.current
       end
 
       # Refreshes the canonical credential under a per-credential row lease when
@@ -289,6 +297,10 @@ module Runners
         credential_scope(account:, runner_key:).first ||
           account.runner_credentials.where(auth_kind: "oauth_token").for_runner(runner_key)
             .order(created_at: :desc, id: :desc).first
+      end
+
+      def credential_expiry(credential, runner_key:)
+        credential.expires_at || parsed_secret(credential, runner_key: runner_key)&.expires_at
       end
 
       def parsed_secret(credential, runner_key:)
