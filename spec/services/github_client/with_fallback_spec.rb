@@ -129,6 +129,16 @@ RSpec.describe GithubClient::WithFallback do
       expect(wrapper.enable_dependabot_alerts("owner/repo")).to be(true)
     end
 
+    # @spec DEPENDABOT-COVERAGE-002
+    # @spec GITHUB-SYNC-017
+    it "retries a 404 vulnerability-alert read with the PAT instead of reporting disabled" do
+      expect(primary).to receive(:dependabot_alerts_enabled?).with("owner/repo")
+        .and_raise(GithubClient::NotFoundError, "Not Found")
+      expect(fallback).to receive(:dependabot_alerts_enabled?).with("owner/repo").and_return(true)
+
+      expect(wrapper.dependabot_alerts_enabled?("owner/repo")).to be(true)
+    end
+
     # @spec GITHUB-SYNC-021
     it "preserves PAT fallback attribution for denied Actions log API hops" do
       check = { details_url: "https://github.com/owner/repo/actions/runs/456/job/789" }

@@ -2192,6 +2192,7 @@ RSpec.describe "Projects" do
 
       # @spec GITHUB-SYNC-020
       it "explains unavailable code scanning and offers a refresh in settings" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
         project = create(:project, account: account, github_token: github_token,
           security_alert_types: [ "dependabot" ],
           code_scanning_scan_error_kind: "unavailable",
@@ -2201,8 +2202,8 @@ RSpec.describe "Projects" do
 
         expect(response.body).to include("Code scanning is not enabled for this repository.")
         expect(response.body).to include("Refresh code-scanning availability")
-        expect(response.body).to include("formaction=\"#{refresh_code_scanning_availability_project_path(project)}\"")
-        expect(response.body).to include("formmethod=\"post\"")
+        expect(response.body).to include("form=\"code-scanning-refresh-form\"")
+        expect(response.body).to include(%(action="#{refresh_code_scanning_availability_project_path(project)}"))
       end
 
       it "shows the repository name (not editable)" do
@@ -2467,6 +2468,20 @@ RSpec.describe "Projects" do
         input = Nokogiri::HTML(response.body).at_css("input[name='project[pr_escalation_limits_suspended_until]']")
         expect(input["value"]).to eq("tomorrow")
         expect(project.reload.pr_escalation_limits_suspended_until).to eq(deadline)
+      end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "keeps the Dependabot warning and enable action when a settings save fails validation" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+        project = create(:project, account: account, github_token: github_token)
+        publish_dependabot_ingestion_notification(project, reason: "disabled_repository_configuration")
+
+        patch project_path(project), params: { project: { pr_escalation_limits_suspended_until: "tomorrow" } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("Dependabot alerts are disabled for")
+        expect(response.body).to include("<code>#{project.full_name}</code>")
+        expect(response.body).to include("Enable Dependabot alerts")
       end
 
       # @spec PR-ESCALATION-030
@@ -3503,6 +3518,7 @@ RSpec.describe "Projects" do
   describe "POST /projects/:id/enable_dependabot_alerts" do
     context "when not authenticated" do
       it "redirects to the sign in page" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
         project = create(:project, account: account, github_token: github_token)
         post enable_dependabot_alerts_project_path(project)
         expect(response).to redirect_to(new_user_session_path)
@@ -3510,7 +3526,10 @@ RSpec.describe "Projects" do
     end
 
     context "when authenticated" do
-      before { sign_in user }
+      before do
+        sign_in user
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+      end
 
       it "does not allow users from another account to enable alerts" do
         project = create(:project, account: account, github_token: github_token)

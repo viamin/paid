@@ -12,7 +12,7 @@ module SecurityAlerts
 
     # @spec DEPENDABOT-COVERAGE-002
     def call
-      enabled = client.dependabot_alerts_enabled?(project.full_name)
+      enabled = alerts_enabled?
       client.enable_dependabot_alerts(project.full_name) unless enabled
       verify_enabled!
       alerts = client.dependabot_alerts(project.full_name)
@@ -29,8 +29,17 @@ module SecurityAlerts
 
     def client = project.client
 
+    # A 404 after any PAT fallback still ran means no credential can see the
+    # setting; GitHub reports that same 404 for disabled alerts, so treat it
+    # as disabled rather than a credentials failure.
+    def alerts_enabled?
+      client.dependabot_alerts_enabled?(project.full_name)
+    rescue GithubClient::NotFoundError
+      false
+    end
+
     def verify_enabled!
-      return if client.dependabot_alerts_enabled?(project.full_name)
+      return if alerts_enabled?
 
       raise GithubClient::ApiError.new("GitHub did not confirm Dependabot alerts are enabled for #{project.full_name}.")
     end

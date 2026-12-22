@@ -4,6 +4,7 @@ class ProjectsController < ApplicationController
   include AuditLogging
 
   before_action :set_project, only: [ :show, :edit, :update, :destroy, :toggle_auto_pick, :toggle_auto_merge, :toggle_pause, :update_issue_control_state, :refresh_code_scanning_availability, :enable_dependabot_alerts, :quality_resume, :detect_services, :detect_screenshot_settings, :commit_screenshot_config, :ensure_labels, :cleanup_paid_labels, :cleanup_stale_runs, :start_preview, :stop_preview, :restart_preview, :start_lid, :start_setup_chat, :finish_setup ]
+  before_action :load_dependabot_ingestion_notification, only: [ :edit, :update ]
   skip_after_action :verify_authorized, only: :index
 
   NULLS_LAST_SORT_ATTRIBUTES = %w[last_agent_run_at last_github_activity_at].freeze
@@ -177,10 +178,17 @@ class ProjectsController < ApplicationController
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
     load_screenshot_settings_context
+  end
+
+  # Runs for edit and update so a failed settings save that re-renders the
+  # edit page keeps the Dependabot ingestion warning and its recovery action
+  # visible instead of silently dropping both. # @spec DEPENDABOT-COVERAGE-002
+  def load_dependabot_ingestion_notification
     @dependabot_ingestion_notification = Notification.active.find_by(
       account: @project.account, source: "dependabot_alert_coverage_ingestion", subject: @project
     )
   end
+  private :load_dependabot_ingestion_notification
 
   # @spec PR-ESCALATION-030 PR-ESCALATION-031 PARTIAL-CLOSEOUT-CONFIG-002
   def update

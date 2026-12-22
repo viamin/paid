@@ -102,6 +102,20 @@
         <% end %>
       </div>
 
+      <%# Standalone submit targets for the member-action buttons rendered
+          inside the settings form below. HTML forbids nested forms, and a
+          formaction override would serialize that form's hidden _method=patch
+          field and per-form CSRF token, so the POST-only member routes would
+          404 as PATCH and the token check would fail anyway. The buttons
+          reference these forms via the form= attribute (honored by browsers,
+          Turbo, and Capybara's rack_test driver). %>
+      <%= form_with url: refresh_code_scanning_availability_project_path(@project), method: :post, id: "code-scanning-refresh-form", class: "hidden" do %>
+        <%# Submit target only; Rails emits the per-form token input. %>
+      <% end %>
+      <%= form_with url: enable_dependabot_alerts_project_path(@project), method: :post, id: "dependabot-enable-form", class: "hidden" do %>
+        <%# Submit target only; Rails emits the per-form token input. %>
+      <% end %>
+
       <%= form_with model: @project, url: project_path(@project), method: :patch, class: "mt-6",
         data: { controller: "project-settings-form", action: "keydown->project-settings-form#submitOnEnter" } do |form| %>
         <% if @project.errors.any? %>
@@ -1012,7 +1026,9 @@
               </p>
               <% if @project.code_scanning_unavailable? %>
                 <p class="mt-1 ml-7 text-xs text-amber-700"><%= @project.code_scanning_scan_error_reason.presence || "GitHub code scanning is unavailable for this repository." %></p>
-                <%= form.button "Refresh code-scanning availability", formaction: refresh_code_scanning_availability_project_path(@project), formmethod: :post, class: "mt-2 ml-7 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
+                <%# Submits the standalone form above via the form= attribute;
+                    see the comment there for why this cannot use formaction. %>
+                <%= form.button "Refresh code-scanning availability", form: "code-scanning-refresh-form", class: "mt-2 ml-7 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
               <% end %>
             </div>
 
@@ -1046,7 +1062,9 @@
                 <p>Enabling Dependabot alerts also enables GitHub's dependency graph. Automatic security update pull requests are a separate GitHub setting.</p>
                 <% if @dependabot_ingestion_notification&.metadata&.fetch("reason", nil) == "disabled_repository_configuration" %>
                   <p class="mt-1 text-amber-700">Dependabot alerts are disabled for <code><%= @project.full_name %></code>.</p>
-                  <%= form.button "Enable Dependabot alerts", formaction: enable_dependabot_alerts_project_path(@project), formmethod: :post, class: "mt-2 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
+                  <%# Submits the standalone form above via the form= attribute;
+                      see the comment there for why this cannot use formaction. %>
+                  <%= form.button "Enable Dependabot alerts", form: "dependabot-enable-form", class: "mt-2 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
                 <% elsif @dependabot_ingestion_notification.present? %>
                   <p class="mt-1 text-amber-700">Paid cannot read Dependabot alerts. Grant the project GitHub App or fallback token the required access, then retry.</p>
                   <%= link_to "Open GitHub security settings", @project.github_security_settings_url, class: "mt-1 inline-block text-indigo-600 underline", target: "_blank", rel: "noopener" %>

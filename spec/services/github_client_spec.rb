@@ -2084,10 +2084,11 @@ RSpec.describe GithubClient do
     end
 
     # @spec DEPENDABOT-COVERAGE-002
-    it "reports disabled vulnerability alerts without treating them as credentials failure" do
+    # @spec GITHUB-SYNC-017
+    it "raises on 404 so a fallback wrapper can retry the read before callers conclude alerts are disabled" do
       stub_request(:get, path).to_return(status: 404, body: { message: "Not Found" }.to_json)
 
-      expect(client.dependabot_alerts_enabled?(repo)).to be(false)
+      expect { client.dependabot_alerts_enabled?(repo) }.to raise_error(GithubClient::NotFoundError)
     end
 
     # @spec DEPENDABOT-COVERAGE-002

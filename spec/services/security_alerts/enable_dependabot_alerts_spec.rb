@@ -33,6 +33,26 @@ RSpec.describe SecurityAlerts::EnableDependabotAlerts do
   end
 
   # @spec DEPENDABOT-COVERAGE-002
+  # @spec GITHUB-SYNC-017
+  it "treats a 404 that survives the PAT fallback as disabled and enables the repository" do
+    reads = 0
+    allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name) do
+      reads += 1
+      raise GithubClient::NotFoundError, "Not Found" if reads == 1
+
+      true
+    end
+    allow(client).to receive(:enable_dependabot_alerts).with(project.full_name).and_return(true)
+    allow(client).to receive(:dependabot_alerts).with(project.full_name).and_return([])
+
+    result = described_class.call(project: project)
+
+    expect(result.status).to eq(:enabled)
+    expect(client).to have_received(:enable_dependabot_alerts).with(project.full_name).once
+    expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_nil
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
   it "does not write when GitHub already has alerts enabled, but still verifies discovery" do
     allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name).and_return(true)
     allow(client).to receive(:enable_dependabot_alerts)
@@ -52,6 +72,18 @@ RSpec.describe SecurityAlerts::EnableDependabotAlerts do
       .and_raise(GithubClient::ApiError.new("Resource not accessible by integration", status: 403))
 
     expect { described_class.call(project: project) }.to raise_error(GithubClient::ApiError)
+    expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_present
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  it "retains the warning when the post-enable read-back still reports 404" do
+    allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name)
+      .and_raise(GithubClient::NotFoundError.new("Not Found"))
+    allow(client).to receive(:enable_dependabot_alerts).with(project.full_name).and_return(true)
+    allow(client).to receive(:dependabot_alerts)
+
+    expect { described_class.call(project: project) }.to raise_error(GithubClient::ApiError)
+    expect(client).not_to have_received(:dependabot_alerts)
     expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_present
   end
 

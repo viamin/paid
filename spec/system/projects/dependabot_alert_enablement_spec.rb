@@ -34,6 +34,27 @@ RSpec.describe "Dependabot alert enablement", system_driver: :rack_test, type: :
   end
 
   # @spec DEPENDABOT-COVERAGE-002
+  # Clicks the button from inside the project settings form: a formaction
+  # override would serialize that form's hidden _method=patch field, and
+  # Rack::MethodOverride would rewrite the request to PATCH, 404ing against
+  # the POST-only route. The button instead references the standalone hidden
+  # form, and this exercises that submission end to end.
+  it "submits the enablement action from within the project settings form" do
+    client = instance_double(GithubClient)
+    allow(GithubClient).to receive(:new).and_return(client)
+    allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name).and_return(false, true)
+    allow(client).to receive(:enable_dependabot_alerts).with(project.full_name).and_return(true)
+    allow(client).to receive(:dependabot_alerts).with(project.full_name).and_return([])
+
+    visit edit_project_path(project)
+    click_button "Enable Dependabot alerts"
+
+    expect(page).to have_content("Dependabot alerts and the dependency graph are enabled; alert discovery was verified")
+    expect(client).to have_received(:enable_dependabot_alerts).with(project.full_name).once
+    expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_nil
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
   it "derives the settings link from the repository, never from notification metadata" do
     publish_ingestion_notification(metadata: {
       project_id: project.id, reason: "permission_denied", github_settings_url: "javascript:alert(document.domain)"
