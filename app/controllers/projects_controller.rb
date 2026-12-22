@@ -182,7 +182,8 @@ class ProjectsController < ApplicationController
 
   # Runs for edit and update so a failed settings save that re-renders the
   # edit page keeps the Dependabot ingestion warning and its recovery action
-  # visible instead of silently dropping both. # @spec DEPENDABOT-COVERAGE-002
+  # visible instead of silently dropping both.
+  # @spec DEPENDABOT-COVERAGE-002
   def load_dependabot_ingestion_notification
     @dependabot_ingestion_notification = Notification.active.find_by(
       account: @project.account, source: "dependabot_alert_coverage_ingestion", subject: @project
