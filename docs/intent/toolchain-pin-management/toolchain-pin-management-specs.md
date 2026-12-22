@@ -133,10 +133,11 @@
   is unusable, so a transient network failure cannot fail the job before its
   tests run.
   *Tests:* `spec/config/system_workflow_file_spec.rb`,
-  `spec/config/ci_database_workflow_file_spec.rb`.
+  `spec/config/ci_database_workflow_file_spec.rb`,
+  `spec/config/mutation_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`, `.github/workflows/ci.yml`,
   `.github/workflows/test_prof.yml`, `.github/workflows/pr-screenshots.yml`,
-  `.github/workflows/ephemeral_tests.yml`.
+  `.github/workflows/ephemeral_tests.yml`, `.github/workflows/mutation.yml`.
 
 - [x] **TOOLCHAIN-PIN-029** — When the system-test job installs the browser
   runtime libraries required by Chrome, it SHALL install GLib and GTK from the
@@ -274,3 +275,14 @@
   that repository.
   *Tests:* `spec/config/agent_image_build_script_spec.rb`.
   *Code:* `docker/agent/Dockerfile`.
+
+- [x] **TOOLCHAIN-PIN-055** — When CI caches the installed ast-grep binary for
+  test shards or dropped-shard recovery, the cache key and entry validation
+  SHALL derive from `bin/install-ast-grep`, the file the pin registry and
+  `bin/update` rewrite for ast-grep version and checksum updates, so a normal
+  pin change invalidates the cache instead of serving the superseded version,
+  and no workflow or cache configuration SHALL declare a second ast-grep
+  version or checksum pin.
+  *Tests:* `spec/config/ci_workflow_file_spec.rb`,
+  `spec/config/ast_grep_installer_spec.rb`.
+  *Code:* `.github/workflows/ci.yml`, `bin/install-ast-grep`.

@@ -2942,7 +2942,7 @@ RSpec.describe "AgentRuns" do
         }.not_to change(AgentRun, :count)
 
         escalated_pr.reload
-        expect(escalated_pr.pr_review_phase).to eq("ready")
+        expect(escalated_pr.pr_review_phase).to eq("restarted")
         expect(escalated_pr.pr_escalation_reason).to be_nil
         expect(escalated_pr.draft_review_count).to eq(0)
         expect(response).to redirect_to(dashboard_path)

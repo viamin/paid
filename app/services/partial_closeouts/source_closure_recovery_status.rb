@@ -13,9 +13,14 @@ module PartialCloseouts
 
     def self.for(...) = new(...).status
 
-    def initialize(agent_run:, actor: nil)
+    def initialize(agent_run:, actor: nil, project_snapshot: nil)
+      if project_snapshot && project_snapshot.id != agent_run.project_id
+        raise ArgumentError, "Recovery limits must belong to the run's project"
+      end
+
       @agent_run = agent_run
       @actor = actor
+      @configured_limits = project_snapshot
     end
 
     def status
@@ -31,8 +36,9 @@ module PartialCloseouts
     def recovery = agent_run.reconciliation.to_h.fetch(SourceClosureRecovery::KEY, {})
     def automatic_attempts = recovery.fetch("automatic_recovery_attempt", recovery.fetch("recovery_attempt", 0)).to_i
     def operator_attempts = recovery.fetch("operator_recovery_attempt", 0).to_i
-    def automatic_remaining = [ SourceClosureRecovery::MAX_AUTOMATIC_RECOVERY_ATTEMPTS - automatic_attempts, 0 ].max
-    def operator_remaining = [ SourceClosureRecovery::MAX_OPERATOR_RECOVERY_ATTEMPTS - operator_attempts, 0 ].max
+    def configured_limits = @configured_limits ||= SourceClosureRecovery.project_limits(agent_run)
+    def automatic_remaining = [ configured_limits.effective_source_closure_automatic_max_attempts - automatic_attempts, 0 ].max
+    def operator_remaining = [ configured_limits.effective_source_closure_operator_max_attempts - operator_attempts, 0 ].max
 
     def state
       return "completed" if agent_run.successful?
@@ -77,13 +83,24 @@ module PartialCloseouts
       return "The operator recovery allowance is exhausted. Preserved work remains on the original run." if operator_remaining.zero?
       return denial_guidance if admission_reason
       return "Branch and head no longer match. Preserved work remains on the original run; an authorized operator may request an assessment retry." if state == "branch_mismatch"
+      if allowance_available_after_stop?
+        return "No automatic retry is scheduled. The current recovery limit permits another assessment request, subject to current authorization and budget checks."
+      end
       return "No automatic retry is scheduled. Preserved work remains on the original run; an authorized operator may request an assessment retry." if state == "waiting"
 
       "#{recovery.fetch("stop_reason").humanize}. Preserved work remains on the original run; an authorized operator may request an assessment retry."
     end
 
+    def allowance_available_after_stop?
+      recovery["stop_reason"] == "automatic_recovery_budget_exhausted" && automatic_remaining.positive? ||
+        recovery["stop_reason"] == "operator_recovery_budget_exhausted" && operator_remaining.positive?
+    end
+
     def denial_guidance
       release_condition = {
+        "not_waiting_recovery" => "Refresh the run to inspect its current state; recovery is no longer waiting.",
+        "operator_recovery_claimed" => "A recovery assessment is already claimed; wait for its owner to finish.",
+        "operator_recovery_budget_exhausted" => "The operator recovery allowance is exhausted. Review the project's recovery limit before another request.",
         "operator_recovery_authorization_withdrawn" => "Ask an account or project owner to grant this operator permission to run agents.",
         "operator_recovery_paused" => "Resume the paused account, project, or issue before requesting recovery.",
         "operator_recovery_source_untrusted" => "Restore the source issue to the project's trusted-user allowlist before requesting recovery.",

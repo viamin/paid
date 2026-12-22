@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_043316) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -100,6 +100,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
     t.string "name", null: false
     t.datetime "onboarding_completed_at"
     t.string "plan", default: "trial", null: false
+    t.bigint "platform_defect_project_id", comment: "Tenant-authorized repository for Paid control-plane defect filing."
     t.jsonb "remediation_policy", default: {}, null: false, comment: "Per-action self-heal remediation modes and thresholds for this account."
     t.datetime "scheduler_paused_at"
     t.string "seed_owner", comment: "Seed tool that owns this account (paid-journey); NULL for accounts not created by a seed tool."
@@ -108,6 +109,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
     t.datetime "suspended_at"
     t.datetime "trial_ends_at"
     t.datetime "updated_at", null: false
+    t.index ["platform_defect_project_id"], name: "index_accounts_on_platform_defect_project_id"
     t.index ["slug"], name: "index_accounts_on_slug", unique: true
     t.index ["status"], name: "index_accounts_on_status"
   end
@@ -1639,6 +1641,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
     t.jsonb "context", default: {}, null: false
     t.datetime "created_at", null: false
     t.string "exception_class", null: false
+    t.bigint "filing_project_id", comment: "Repository owning remediation; affected project remains project_id."
     t.string "fingerprint", null: false
     t.integer "github_issue_number"
     t.string "github_issue_url"
@@ -1655,6 +1658,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
     t.index ["account_id", "fingerprint"], name: "index_exception_incidents_on_dedup", unique: true
     t.index ["account_id", "status"], name: "index_exception_incidents_on_status"
     t.index ["account_id", "subsystem"], name: "index_exception_incidents_on_subsystem"
+    t.index ["filing_project_id"], name: "index_exception_incidents_on_filing_project_id"
     t.index ["project_id"], name: "index_exception_incidents_on_project"
     t.index ["severity"], name: "index_exception_incidents_on_severity"
   end
@@ -2692,6 +2696,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
     t.datetime "awaiting_approval_since", comment: "When the scan first observed this PR green and blocked only on owner approval; cleared whenever a non-approval blocker appears. Drives the awaiting_approval escalation ceiling."
     t.text "body"
     t.datetime "ci_action_dispatched_at"
+    t.jsonb "ci_retry_receipt"
     t.datetime "ci_retry_requested_at"
     t.datetime "closed_at", comment: "When github_state first transitioned to 'closed'. Distinct from updated_at and github_updated_at so unrelated sync metadata (label edits, comments) cannot move the resolution timestamp used by epic re-audit eligibility."
     t.datetime "closeout_closing_at", comment: "When a remote GitHub close is in flight and continuation admission is revoked"
@@ -4069,6 +4074,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
     t.jsonb "screenshot_status", default: {}, null: false, comment: "Latest screenshot capture status shown in project settings."
     t.jsonb "security_alert_types", default: ["dependabot", "code_scanning"], null: false
     t.string "setup_status", comment: "Blank-project bootstrap state: pending, in_progress, or completed. Null when setup is not required."
+    t.integer "source_closure_automatic_max_attempts", comment: "Optional automatic source-closure recovery claim limit per run; nil defaults to five."
+    t.integer "source_closure_operator_max_attempts", comment: "Optional operator source-closure recovery claim limit per run; nil defaults to five."
     t.string "tdd_mode", default: "off", null: false, comment: "Project-level TDD mode from RDR-056: off | non_strict | strict"
     t.integer "technical_threshold", default: 80, null: false, comment: "Minimum technical confidence (0-100) for each mapped facet prerequisite."
     t.integer "token_budget_max_input_tokens", comment: "Per-run input token budget; runs exceeding it without output are terminated early (nil = defer to provider/global default)"
@@ -5380,6 +5387,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
   add_foreign_key "account_activity_events", "users", column: "actor_id"
   add_foreign_key "account_memberships", "accounts", on_delete: :cascade
   add_foreign_key "account_memberships", "users"
+  add_foreign_key "accounts", "projects", column: "platform_defect_project_id", on_delete: :nullify
   add_foreign_key "agent_coordination_signals", "agent_runs", column: "source_agent_run_id"
   add_foreign_key "agent_coordination_signals", "agent_runs", column: "target_agent_run_id"
   add_foreign_key "agent_images", "accounts"
@@ -5561,6 +5569,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
   add_foreign_key "egress_security_events", "projects", on_delete: :cascade
   add_foreign_key "exception_incidents", "accounts"
   add_foreign_key "exception_incidents", "projects"
+  add_foreign_key "exception_incidents", "projects", column: "filing_project_id", on_delete: :nullify
   add_foreign_key "execution_audit_events", "accounts"
   add_foreign_key "execution_audit_events", "agent_runs", on_delete: :nullify
   add_foreign_key "execution_audit_events", "apple_verification_attempts", on_delete: :nullify
@@ -7263,12 +7272,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_054611) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL

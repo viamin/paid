@@ -4,6 +4,15 @@ module Tools
   class CreateIssue < BaseTool
     include GithubIssueToolSupport
 
+    class DestinationChangedError < ArgumentError
+      attr_reader :repository
+
+      def initialize(repository)
+        @repository = repository
+        super("The destination repository changed to #{repository}")
+      end
+    end
+
     authorize :manage_issues?, ->(args) { project_for(args.fetch(:project_id)) }, policy_class: ProjectPolicy
 
     def self.tool_name = "create_issue"
@@ -41,12 +50,13 @@ module Tools
     end
 
     # @spec CHAT-TOOL-CONFIRMATION-001
-    def perform(project_id:, title:, confirmed: false, body: "", labels: [], assignees: [])
+    def perform(project_id:, title:, confirmed: false, confirmed_repository: nil, body: "", labels: [], assignees: [])
       raise ArgumentError, "Confirmation required: set confirmed=true to create an issue" unless confirmed
 
       project = project_for(project_id)
       client = require_github_client!(project)
-      repo = project.full_name
+      repo = project.reload.full_name
+      raise DestinationChangedError, repo if confirmed_repository && repo != confirmed_repository
       Issues::DependencyBlock.call(body) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
 
       validate_labels!(client, repo, labels) if labels.any?
@@ -58,7 +68,7 @@ module Tools
         action: "issue.created",
         actor: user,
         subject: project,
-        metadata: { issue_number: issue.number, title:, repo:, labels: }
+        metadata: { issue_number: issue.number, title:, project_id: project.id, repo:, labels: }
       )
 
       { number: issue.number, url: issue.html_url }

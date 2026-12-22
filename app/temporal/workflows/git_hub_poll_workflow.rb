@@ -13,6 +13,12 @@ module Workflows
   class GitHubPollWorkflow < BaseWorkflow
     MAX_ITERATIONS = 100
     JITTER_FRACTION = 0.15
+    LEGACY_PR_SCAN_ACTIVITY_TIMEOUT = 5.minutes.to_i
+    # A page can contain ten PRs, and rejected non-strict TDD PRs are
+    # classified serially within ScanPaidPrsActivity. This retains the
+    # original scan allowance plus one classifier budget per PR.
+    PR_SCAN_ACTIVITY_TIMEOUT = Tdd::ClassifyTestReviewFeedback::TIMEOUT *
+      (Activities::ScanPaidPrsActivity::PR_PAGE_SIZE + 1)
 
     workflow_signal
     def request_sync
@@ -244,7 +250,7 @@ module Workflows
     end
 
     def scan_paid_pr_page(project_id, **cursor)
-      activity_options = poll_activity_options(timeout: 300)
+      activity_options = poll_activity_options(timeout: pr_scan_activity_timeout)
       scan_result = begin
         run_activity(Activities::ScanPaidPrsActivity,
           { project_id: project_id, **cursor }, **activity_options)
@@ -269,6 +275,12 @@ module Workflows
 
       handle_pr_scan_results(scan_result, project_id)
       scan_result
+    end
+
+    def pr_scan_activity_timeout
+      return LEGACY_PR_SCAN_ACTIVITY_TIMEOUT unless Temporalio::Workflow.patched("github-poll-pr-scan-timeout-v1")
+
+      PR_SCAN_ACTIVITY_TIMEOUT
     end
 
     def auth_error_activity_failure?(error)
@@ -394,7 +406,9 @@ module Workflows
     end
 
     def handle_automation_result(result, project_id)
-      Automation::WorkflowDecisionExecutor.call(workflow: self, project_id:, result:)
+      require_followup_admission = Array(result[:decisions]).any? { |decision| decision[:type] == "record_pr_followup" } &&
+        Temporalio::Workflow.patched("github-poll-followup-admission-v1")
+      Automation::WorkflowDecisionExecutor.call(workflow: self, project_id:, result:, require_followup_admission:)
     end
 
     def queue_create_pr_run(project_id, decision)
@@ -674,7 +688,11 @@ module Workflows
         source_pull_request_number: pr_number,
         focus: pr_data[:focus] || "general",
         goal: "create_pr" }
-      run_activity(Activities::QueueAgentRunActivity, followup_queue_input, timeout: 30)
+      queue_result = run_activity(Activities::QueueAgentRunActivity, followup_queue_input, timeout: 30)
+      if Temporalio::Workflow.patched("github-poll-followup-admission-v1")
+        return unless Automation::WorkflowDecisionExecutor.admitted_followup?(queue_result)
+      end
+
       run_activity(Activities::RecordPrFollowupActivity, followup_input, timeout: 30)
     end
 

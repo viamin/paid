@@ -3,7 +3,8 @@
 class ProjectsController < ApplicationController
   include AuditLogging
 
-  before_action :set_project, only: [ :show, :edit, :update, :destroy, :toggle_auto_pick, :toggle_auto_merge, :toggle_pause, :update_issue_control_state, :refresh_code_scanning_availability, :quality_resume, :detect_services, :detect_screenshot_settings, :commit_screenshot_config, :ensure_labels, :cleanup_paid_labels, :cleanup_stale_runs, :start_preview, :stop_preview, :restart_preview, :start_lid, :start_setup_chat, :finish_setup ]
+  before_action :set_project, only: [ :show, :edit, :update, :destroy, :toggle_auto_pick, :toggle_auto_merge, :toggle_pause, :update_issue_control_state, :refresh_code_scanning_availability, :enable_dependabot_alerts, :quality_resume, :detect_services, :detect_screenshot_settings, :commit_screenshot_config, :ensure_labels, :cleanup_paid_labels, :cleanup_stale_runs, :start_preview, :stop_preview, :restart_preview, :start_lid, :start_setup_chat, :finish_setup ]
+  before_action :load_dependabot_ingestion_notification, only: [ :edit, :update ]
   skip_after_action :verify_authorized, only: :index
 
   NULLS_LAST_SORT_ATTRIBUTES = %w[last_agent_run_at last_github_activity_at].freeze
@@ -179,6 +180,17 @@ class ProjectsController < ApplicationController
     load_screenshot_settings_context
   end
 
+  # Runs for edit and update so a failed settings save that re-renders the
+  # edit page keeps the Dependabot ingestion warning and its recovery action
+  # visible instead of silently dropping both.
+  # @spec DEPENDABOT-COVERAGE-002
+  def load_dependabot_ingestion_notification
+    @dependabot_ingestion_notification = Notification.active.find_by(
+      account: @project.account, source: "dependabot_alert_coverage_ingestion", subject: @project
+    )
+  end
+  private :load_dependabot_ingestion_notification
+
   # @spec PR-ESCALATION-030 PR-ESCALATION-031 PARTIAL-CLOSEOUT-CONFIG-002
   def update
     authorize @project
@@ -293,6 +305,22 @@ class ProjectsController < ApplicationController
     redirect_to edit_project_path(@project), notice:
   rescue => e
     redirect_to edit_project_path(@project), alert: "Could not refresh code-scanning availability: #{e.message}"
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  def enable_dependabot_alerts
+    authorize @project, :update?
+    result = SecurityAlerts::EnableDependabotAlerts.call(project: @project)
+    audit_event("project.dependabot_alerts_enabled", subject: @project, metadata: {
+      repository: @project.full_name, result: result.status
+    })
+    notice = result.status == :already_enabled ? "Dependabot alerts were already enabled; alert discovery was verified." : "Dependabot alerts and the dependency graph are enabled; alert discovery was verified. Automatic security update pull requests remain a separate GitHub choice."
+    redirect_to edit_project_path(@project), notice: notice
+  rescue GithubClient::Error, Faraday::Error => e
+    audit_event("project.dependabot_alerts_enablement_failed", subject: @project, metadata: {
+      repository: @project.full_name, error_class: e.class.name
+    })
+    redirect_to edit_project_path(@project), alert: "GitHub could not enable or verify Dependabot alerts: #{e.message}. Check Administration: write and Dependabot alerts read access at #{@project.github_security_settings_url}."
   end
 
   def toggle_auto_pick
@@ -748,6 +776,8 @@ class ProjectsController < ApplicationController
       :plan_review_timeout_hours,
       :max_issue_runner_failures,
       :acceptance_audit_max_attempts,
+      :source_closure_automatic_max_attempts,
+      :source_closure_operator_max_attempts,
       :agent_run_lifecycle_sync_enabled,
       :pr_target, :upstream_full_name,
       auto_pick_skip_labels: [],

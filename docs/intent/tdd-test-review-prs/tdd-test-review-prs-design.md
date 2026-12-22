@@ -45,7 +45,12 @@ and the run-scoped file boundary checks in
   verdict.
 - Non-strict verdict routing: trusted feedback from an earlier or mixed-purpose
   review is classified through agent_harness before Paid chooses the next
-  phase. Missing-implementation-only feedback cannot verify the proposed test
+  phase. Classification has a five-minute (300-second Numeric) total request
+  budget, including runner setup and fallback attempts. A PR-scan activity
+  allows 3,300 seconds: the normal five-minute scan allowance plus the
+  classifier budget for each of the ten serial PRs in a page. This preserves
+  time to persist every classification result or technical stop.
+  Missing-implementation-only feedback cannot verify the proposed test
   contract, so Paid retains the red-phase gate and retries the purpose-bound
   review within its existing budget. Capability-only feedback follows the same
   bounded recovery, and either unverified result records a technical stop once
@@ -63,9 +68,13 @@ and the run-scoped file boundary checks in
   resolves only the matching `tdd_review_capability` blocker version and
   records the native review/run evidence in the resolution audit. A generic
   clean review, a stale review, a label, or green CI cannot resolve that stop.
+  The scanner checks for this evidence even while a test approval is visible
+  or has already been consumed. A dismissed review cannot release the stop.
   A retained capability stop is a technical wait, not generic coding work: the
   scanner may request the bounded purpose-bound review while eligible, but it
-  never dispatches a `create_pr` repair from that stop alone.
+  never dispatches a `create_pr` repair from that stop alone. Independently
+  observed conflicts, failed CI, and trusted human feedback can still route
+  through their existing checks.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the
@@ -90,6 +99,12 @@ and the run-scoped file boundary checks in
   follow-up indefinitely.
 
 ## Consuming test approval
+
+If the PR-specific event feed omits the current approval, the scanner checks
+the two newest pages of the repository event feed with the project's GitHub
+credential. The scan shares that repository snapshot across PRs. It matches
+the PR number and label and reconciles the transition with newer evidence
+already visible in the PR's event feeds.
 
 An approval may start implementation beyond the draft review-round cap, but
 must not repeatedly start the same completed work. The scanner identifies the
