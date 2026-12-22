@@ -64,9 +64,11 @@ class ProjectWorkflowManager
       if running
         raw = desc.raw_description
         heartbeat_at = raw.pending_activities.filter_map { |activity| activity.last_heartbeat_time&.to_time }.max
+        scheduled_at = raw.pending_activities.filter_map { |activity| activity.scheduled_time&.to_time }.max
         started_at = raw.workflow_execution_info&.start_time&.to_time
       end
-      { status: desc.status, running: running, last_activity_heartbeat_at: heartbeat_at, started_at: started_at }
+      { status: desc.status, running: running, last_activity_heartbeat_at: heartbeat_at,
+        last_activity_scheduled_at: scheduled_at, started_at: started_at }
     rescue Temporalio::Error::RPCError => e
       raise unless e.code == Temporalio::Error::RPCError::Code::NOT_FOUND
       { status: :not_found, running: false }

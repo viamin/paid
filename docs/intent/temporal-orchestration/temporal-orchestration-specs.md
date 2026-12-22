@@ -459,9 +459,10 @@
 
 - [x] **TEMPORAL-ORCHESTRATION-026** — When a running poll workflow has a
   server-observed activity heartbeat within the project's existing staleness
-  window, or its current run started within that window, the health checker
-  SHALL NOT restart it solely because persisted step progress is stale. On an
-  older run, absent or stale activity heartbeats SHALL retain
+  window, a pending activity it scheduled within that window, or a current run
+  that started within that window, the health checker SHALL NOT restart it
+  solely because persisted step progress is stale. Without any of these, absent
+  or stale activity heartbeats SHALL retain
   existing stale-workflow recovery without changing activity deadlines or
   retry budgets.
   *Tests:* `spec/jobs/poll_workflow_health_check_job_spec.rb`,
