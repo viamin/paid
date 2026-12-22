@@ -2360,12 +2360,15 @@ RSpec.describe Containers::Provision do
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
       it "reports reconnection instead of a temporary outage for a rejected refresh grant" do
+        claude_runner = project.created_by.runners.subscription.find_by!(runner_key: "claude")
+        agent_run.update!(runner: claude_runner)
         managed_credential.update!(expires_at: 1.minute.ago)
         expired = JSON.parse(managed_credential.token)
+        expired.fetch("claudeAiOauth")["expiresAt"] = 1.minute.ago.iso8601
         expired.fetch("claudeAiOauth").delete("refreshToken")
         managed_credential.update!(token: JSON.generate(expired))
         expect { service.provision }
-          .to raise_error(Containers::Provision::ProvisionError, "Managed Claude credential requires reconnecting")
+          .to raise_error(Containers::Provision::ProvisionError, /expired and cannot authenticate.*Reconnect through Runner Logins/)
         expect(managed_credential.reload).not_to be_revoked
       end
 
@@ -2539,12 +2542,14 @@ RSpec.describe Containers::Provision do
         expect(described_class.new(project: project).network_name).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
       end
 
-      it "uses the infrastructure network when execution falls back from an unrunnable saved runner to a direct-outbound default" do
+      it "uses the infrastructure network when a missing subscription login has a configured direct-outbound fallback" do
         copilot_runner = create(:runner, user: project.created_by, runner_key: "copilot")
         agent_run.update!(runner: copilot_runner, agent_type: "copilot")
-        project.created_by.settings.update!(default_agent_runner: direct_outbound_runner.routing_key, fallback_enabled: false)
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).and_call_original
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).with("copilot").and_return(false)
+        project.created_by.settings.update!(
+          default_agent_runner: direct_outbound_runner.routing_key,
+          fallback_enabled: true,
+          fallback_runners: [ direct_outbound_runner.routing_key ]
+        )
 
         expect(Docker::Container).to receive(:create) do |config|
           expect(config["HostConfig"]["NetworkMode"]).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
