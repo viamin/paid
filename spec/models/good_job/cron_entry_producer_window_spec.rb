@@ -4,6 +4,7 @@ require "rails_helper"
 require "json"
 require "open3"
 require "stringio"
+require "tempfile"
 
 RSpec.describe GoodJob::CronEntry do
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
@@ -39,7 +40,11 @@ RSpec.describe GoodJob::CronEntry do
     stream = StringIO.new
     ARGV.replace([ JSON.generate(argument) ]) if argument
     $stdout = stream
-    eval(probe_source(probe), binding, __FILE__, __LINE__)
+    Tempfile.create([ "dev_producer_window_probe", ".rb" ]) do |file|
+      file.write(probe_source(probe))
+      file.flush
+      load file.path
+    end
     output = stream.string
     JSON.parse(output.lines.find { |line| line.start_with?(marker(probe)) }.delete_prefix(marker(probe)))
   ensure
