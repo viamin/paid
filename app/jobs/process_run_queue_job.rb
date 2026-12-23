@@ -226,6 +226,12 @@ class ProcessRunQueueJob < ApplicationJob
         # selection can otherwise reject every host for an unavailable runner
         # before the normal reroute path has a chance to bind its fallback.
         # @spec EXEC-DISABLE-003
+        preflight_result = nil
+        if next_run.runner_id && blocked_runner_ids.include?(next_run.runner_id)
+          reroute_unavailable_runner(next_run, blocked_runner_ids, skipped_ids, reroute_cache,
+            disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
+          next
+        end
         unless next_run.native_queue_run?
           preflight_result = check_runner_preflight(next_run, user,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
@@ -359,6 +365,21 @@ class ProcessRunQueueJob < ApplicationJob
         # — availability is a hard filter that never blocks work from running.
         next unless bind_queued_runner(next_run, blocked_runner_ids,
           disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
+
+        # Auto-pick runs are unbound before host selection and receive their
+        # runner here. Verify that late-bound runner before it can dispatch.
+        # Pinned runners already passed the preflight above.
+        unless preflight_result
+          preflight_result = check_runner_preflight(next_run, user,
+            disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
+          if preflight_result && !preflight_result.pass?
+            log_preflight_skip(next_run, preflight_result)
+            blocked_runner_ids.add(preflight_result.runner_id) if preflight_result.runner_id
+            reroute_unavailable_runner(next_run, blocked_runner_ids, skipped_ids, reroute_cache,
+              disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
+            next
+          end
+        end
 
         if next_run.runner_id && blocked_runner_ids.include?(next_run.runner_id)
           # Runner already failed preflight earlier this pass — reroute to a
