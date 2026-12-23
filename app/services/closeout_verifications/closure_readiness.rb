@@ -12,9 +12,10 @@ module CloseoutVerifications
 
     def self.call(...) = new(...).call
 
-    def initialize(issue:, criteria: nil)
+    def initialize(issue:, criteria: nil, records: nil)
       @issue = issue
       @criteria = criteria
+      @records = records
     end
 
     def call

@@ -5,7 +5,7 @@ require "digest"
 module CloseoutVerifications
   # Bounded primary evidence for semantic acceptance. Currentness requires
   # reviewed bindings and lifetime; a passing command never satisfies a criterion.
-  # @spec PARTIAL-CLOSEOUT-057 STAGED-CLOSEOUT-ADOPTION-020
+  # @spec PARTIAL-CLOSEOUT-057
   class Evidence
     MAX_CURRENT_RECORDS = 12
     MAX_HISTORY_RECORDS = 8
@@ -25,12 +25,9 @@ module CloseoutVerifications
       closeout_receipt_digest expected_remote_head_sha],
       Arel.sql("external_metadata #> '{closeout_verification,hosted_ci}'") ].freeze
 
-    def self.receipt_digest(evidence)
-      Digest::SHA256.hexdigest(JSON.generate(canonical(evidence)))
-    end
-
-    def self.records_for(issue)
-      records_for_issues([ issue ]).fetch(issue.id, [])
+    def self.records_for(issue, runs: nil)
+      records = runs ? bound(project_records([ issue ], rows: rows_for(runs))) : records_for_issues([ issue ])
+      records.fetch(issue.id, [])
     end
 
     def self.records_for_issues(issues)
@@ -55,25 +52,62 @@ module CloseoutVerifications
     private_class_method :incomplete?
 
     def self.current_for_run?(agent_run)
-      record_for_run(agent_run)&.fetch("current", false) || false
+      return false unless agent_run.issue
+
+      project_records([ agent_run.issue ]).fetch(agent_run.issue_id, []).any? do |record|
+        record["verification_run_id"] == agent_run.id && record["current"]
+      end
     end
 
-    def self.record_for_run(agent_run)
-      return unless agent_run.issue
+    # Only elapsed TTL permits automatic renewal of a successful observation.
+    # Missing, changed or truncated evidence requires responsible repair first.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.renewal_blocker_for(agent_run)
+      return "renewal_evidence_unavailable" unless agent_run.issue
 
-      project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
-        .find { |record| record["verification_run_id"] == agent_run.id }
+      record = project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
+        .find { |candidate| candidate["verification_run_id"] == agent_run.id }
+      renewal_blocker_for_record(record)
     end
 
-    def self.project_records(issues)
+    def self.renewal_blocker_for_record(record)
+      return "renewal_evidence_unavailable" unless record.present?
+      return "result_current" if record["current"]
+      return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"]
+      return if record["stale_reasons"] == [ "verification_expired" ]
+
+      "renewal_evidence_invalid"
+    end
+
+    # Hash order can change during JSONB persistence without changing a receipt.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.receipt_digest_for(evidence)
+      Digest::SHA256.hexdigest(JSON.generate(canonical_receipt(evidence)))
+    end
+
+    class << self
+      alias_method :receipt_digest, :receipt_digest_for
+    end
+
+    def self.canonical_receipt(value)
+      return value.map { |entry| canonical_receipt(entry) } if value.is_a?(Array)
+      return value.to_h { |key, entry| [ key.to_s, canonical_receipt(entry) ] }.sort.to_h if value.is_a?(Hash)
+
+      value
+    end
+    private_class_method :canonical_receipt
+
+    def self.project_records(issues, rows: nil)
       records = issues.index_by(&:id).transform_values { [] }
       return records if records.empty?
 
-      rows = fetch_rows(issues)
+      rows ||= fetch_rows(issues)
       return records if rows.empty?
 
       issues_by_id = issues.index_by(&:id)
       mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project).index_by(&:id)
+      preparations = ImmutableInputs.builds_for(rows, issues:)
+      auxiliary_project_ids = preparations.empty? ? [] : ImmutableInputs.projects_with_auxiliary_inputs(issues.map(&:project_id).uniq)
       merged_shas = merged_shas_for(issues_by_id, rows)
       measurements = TrustedMeasurementAttempt.where(id: rows.filter_map(&:measurement_attempt_id),
         issue_id: records.keys, project_id: issues.map(&:project_id)).index_by(&:id)
@@ -85,11 +119,19 @@ module CloseoutVerifications
         records[row.issue_id] << present(row, mapping: mappings[row.mapping_id],
           merged_sha: merged_shas[[ row.issue_id, row.pr_number ]], issue: issues_by_id.fetch(row.issue_id),
           superseded: mappings[row.mapping_id]&.execution_path != "hosted_ci" && latest_ids[[ row.issue_id, row.criterion_key ]] != row.id, observed_at:,
-          measurement: measurements[row.measurement_attempt_id], live_revision:)
+          measurement: measurements[row.measurement_attempt_id], live_revision:, preparations:, auxiliary_project_ids:)
       end
       records.transform_values { |entries| deduplicate_hosted_records(entries) }
     end
     private_class_method :project_records
+
+    def self.rows_for(runs)
+      runs.select { |run| run.status.in?(CloseoutVerifications::Execute::TERMINAL_STATUSES) }
+        .sort_by(&:id).map do |run|
+          Row.new(*PLUCK_COLUMNS.map { |column| run.public_send(column) })
+        end
+    end
+    private_class_method :rows_for
 
     def self.revision_for(issue, records: nil)
       records ||= records_for(issue)
@@ -154,11 +196,13 @@ module CloseoutVerifications
     end
     private_class_method :merged_shas_for
 
-    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:)
+    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:, preparations:, auxiliary_project_ids:)
       evidence = row.verification_result.to_h[CloseoutVerifications::Execute::EVIDENCE_KEY].to_h
       technical = evidence["technical_evidence"].to_h
       native = technical["native"].to_h
-      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
+      proof = evidence["immutable_inputs"]
+      preparation = preparations[proof["build_id"]] if proof.is_a?(Hash)
+      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       reasons << "superseded_result" if superseded
       expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping && !RetryPolicy.version_bound?(mapping)
       if reasons.empty?
@@ -190,7 +234,7 @@ module CloseoutVerifications
           .transform_values { |value| value.nil? ? nil : bounded(value.to_s, 250) },
         "cleanup_completed" => technical.dig("cleanup", "completed"),
         "evidence_truncated" => native_output_truncated?(native) || strings.values.any? { |value, limit| value.bytesize > limit },
-        "receipt_digest" => row.receipt_digest.presence || legacy_receipt_digest(evidence),
+        "receipt_digest" => row.receipt_digest.presence || Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
         "current" => reasons.empty?,
         "stale_reasons" => reasons
       }
@@ -218,7 +262,7 @@ module CloseoutVerifications
     end
     private_class_method :bounded
 
-    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
+    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       return [ "mapping_revoked" ] unless mapping&.current?
       return [ "mapping_scope_mismatch" ] unless mapping.issue_id == issue.id &&
         mapping.project_id == issue.project_id && mapping.account_id == mapping.project.account_id && mapping.criterion_key == row.criterion_key
@@ -233,8 +277,22 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
-      if (RetryPolicy.version_bound?(mapping) || row.receipt_digest.present?) && row.receipt_digest != receipt_digest(evidence)
-        reasons << "receipt_integrity_changed"
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && evidence.key?("immutable_inputs"))
+        unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
+          reasons << "immutable_inputs_unavailable_or_changed"
+        end
+      end
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
+        if row.receipt_digest.present? && row.receipt_digest != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_changed"
+        end
+        if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_unavailable_or_changed"
+        end
+        native = evidence.dig("technical_evidence", "native")
+        reasons << "native_evidence_unavailable" unless native.is_a?(Hash) && native["exit_code"].is_a?(Integer)
       end
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,
@@ -244,11 +302,6 @@ module CloseoutVerifications
       reasons
     end
     private_class_method :stale_reasons
-
-    def self.legacy_receipt_digest(evidence)
-      Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at")))
-    end
-    private_class_method :legacy_receipt_digest
 
     def self.live_target?(row, mapping)
       row.target_revision.present? || mapping&.stage == "live_environment"

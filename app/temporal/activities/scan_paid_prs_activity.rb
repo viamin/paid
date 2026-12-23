@@ -62,6 +62,15 @@ module Activities
     TDD_TEST_CHANGES_REQUESTED_LABEL = Projects::EnsureStandardLabels::LABEL_DEFINITIONS
       .dig(:tdd_test_changes_requested, :name)
       .freeze
+    # Owner-approved contract recovery reconciles an obsolete capability stop
+    # but never grants another implementation attempt (TDD-PR-011); it holds the
+    # PR for the normal purpose-bound review gate while retaining later findings.
+    TDD_OWNER_APPROVED_CONTRACT_HELD_TRIGGER = "tdd_owner_approved_contract_held"
+    # GitHub truncates a comparison at COMPARE_FILE_LIMIT (300) files; request the
+    # largest complete listing so a large but legitimate frozen contract still
+    # reconciles instead of silently retaining the obsolete capability stop. A
+    # compared range of 300+ files remains a known GitHub-imposed exclusion.
+    OWNER_APPROVED_CONTRACT_COMPARE_MAX_FILES = GithubClient::COMPARE_FILE_LIMIT - 1
     TRIGGER_TO_FOCUS = {
       "actionable_labels" => "label_action",
       "changes_requested" => "review_feedback",
@@ -1134,9 +1143,7 @@ module Activities
       end
 
       if reviews && tdd_mode == "non_strict" && project.review_method_enabled?("paid_agent")
-        pending = check_paid_agent_review_status(project, issue).map do |trigger|
-          trigger.merge(tdd_review_purpose: "test_contract")
-        end
+        pending = tdd_contract_review_pending(project, issue)
         return draft_trigger_payload(issue, pending) if pending.any?
       end
 
@@ -1148,6 +1155,9 @@ module Activities
     end
 
     def tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews:)
+      conflicts = check_merge_conflicts(project, issue, pr_data)
+      return conflicts if conflicts.any?
+
       threads = fetch_unresolved_threads(client, project, issue)
       human_feedback = human_review_thread_triggers(project, threads)
       return human_feedback if human_feedback.any?
@@ -1178,12 +1188,12 @@ module Activities
       revision&.result_commit_sha == head_sha && applied_at.present? && applied_at >= revision.completed_at
     end
 
-    def scan_non_strict_tdd_draft_pr(project, client, issue, pr_data: nil) # @spec TDD-PR-006
-      reviews = fetch_reviews(client, project, issue)
+    def scan_non_strict_tdd_draft_pr(project, client, issue, pr_data: nil) # @spec TDD-PR-006 TDD-PR-011
+      all_reviews = fetch_reviews(client, project, issue)
       unresolved_threads = fetch_unresolved_threads(client, project, issue)
-      return :skipped if reviews.nil? || unresolved_threads.nil?
+      return :skipped if all_reviews.nil? || unresolved_threads.nil?
 
-      reviews = current_tdd_test_review_verdicts(project, issue, reviews, pr_data:)
+      reviews = current_tdd_test_review_verdicts(project, issue, all_reviews, pr_data:)
       unresolved_threads = current_tdd_unresolved_threads(project, issue, unresolved_threads, reviews:, pr_data:)
       last_run = last_completed_run(project, issue)
       status_triggers = check_review_bot_status(reviews, unresolved_threads,
@@ -1194,13 +1204,23 @@ module Activities
         return draft_trigger_payload(issue, status_triggers)
       end
 
-      if tdd_review_rejected?(status_triggers)
+      rejected = tdd_review_rejected?(status_triggers)
+      clean_review, clean_run = completed_tdd_test_contract_review(project, issue, reviews)
+      approved_contract = owner_approved_tdd_test_contract_for(project, client, issue, pr_data, all_reviews,
+        rejected:, clean_review:)
+
+      if approved_contract
+        return scan_owner_approved_tdd_contract(project, client, issue, pr_data:,
+          approved_contract:, all_reviews:, reviews:, unresolved_threads:,
+          rejected:, clean_review:, clean_run:)
+      end
+
+      if rejected
         return tdd_rejection_trigger(project, client, issue, tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
       end
 
-      review, run = completed_tdd_test_contract_review(project, issue, reviews)
-      if review
-        reconcile_verified_tdd_review_capability_stop(project, issue, review:, run:, pr_data:)
+      if clean_review
+        reconcile_verified_tdd_review_capability_stop(project, issue, review: clean_review, run: clean_run, pr_data:)
         sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
           head_sha: pr_head_sha(pr_data))
         issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
@@ -1211,10 +1231,84 @@ module Activities
 
       return if tdd_review_goal_retry_limit_reached?(project, issue)
 
-      pending_review = check_paid_agent_review_status(project, issue).map do |trigger|
-        trigger.merge(tdd_review_purpose: "test_contract")
-      end
+      pending_review = tdd_contract_review_pending(project, issue)
       draft_trigger_payload(issue, pending_review) if pending_review.any?
+    end
+
+    # The owner-approval compare is two heavy GitHub reads, so only perform it
+    # when the result can change the outcome: an existing capability stop to
+    # reconcile, a reported rejection to classify, or a clean review to attribute.
+    # @spec TDD-PR-011
+    def owner_approved_tdd_test_contract_for(project, client, issue, pr_data, reviews, rejected:, clean_review:)
+      return unless rejected || clean_review || tdd_review_capability_blocker?(issue)
+
+      owner_approved_tdd_test_contract(project, client, pr_data, reviews)
+    end
+
+    def tdd_review_capability_blocker?(issue)
+      PullRequests::TechnicalMergeBlockers.entries(issue).any? { |entry| entry["key"] == "tdd_review_capability" }
+    end
+
+    # Owner approval reconciles the obsolete capability stop and retains later
+    # coverage findings, but per TDD-PR-011 it never grants another
+    # implementation attempt: implementation still requires a clean purpose-bound
+    # review, and a coverage-only finding holds the PR rather than queuing a run.
+    # @spec TDD-PR-011
+    def scan_owner_approved_tdd_contract(project, client, issue, pr_data:, approved_contract:, all_reviews:,
+      reviews:, unresolved_threads:, rejected:, clean_review:, clean_run:)
+      if rejected
+        feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
+        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:) if feedback.present?
+        unless classification&.outcome == "coverage_only"
+          return tdd_rejection_trigger(project, client, issue,
+            tdd_mode: "non_strict", feedback:, classification:, reviews:, unresolved_threads:, pr_data:)
+        end
+      end
+
+      reconciled = reconcile_owner_approved_tdd_review_capability_stop(project, issue,
+        approved_contract:, findings: feedback, pr_data:)
+      reconcile_verified_tdd_review_capability_stop(project, issue, review: clean_review, run: clean_run, pr_data:) if clean_review
+
+      if reconciled || clean_review
+        independent = tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews: all_reviews)
+        return draft_trigger_payload(issue, independent) if independent.any?
+      end
+
+      if clean_review
+        sync_tdd_test_review_verdict!(client, project, issue, TDD_TESTS_APPROVED_LABEL,
+          head_sha: pr_head_sha(pr_data))
+        issue.update!(review_goal_retry_count: 0) if issue.review_goal_retry_count.positive?
+        return tdd_followup_trigger(issue,
+          type: "tdd_tests_approved",
+          details: "Automated test review approved the owner-approved proposed tests",
+          owner_approved_test_contract: true,
+          contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths))
+      end
+
+      return owner_approved_tdd_contract_hold(issue, approved_contract) if reconciled
+
+      pending = tdd_contract_review_pending(project, issue)
+      return draft_trigger_payload(issue, pending) if pending.any?
+
+      :not_applicable
+    end
+
+    # The owner approved the frozen contract, so the obsolete capability stop is
+    # reconciled, but TDD-PR-011 forbids granting another implementation attempt.
+    # Hold the PR (a noop in the review strategy) with the retained finding
+    # recorded in the blocker audit instead of queuing a create_pr follow-up.
+    # @spec TDD-PR-011
+    def owner_approved_tdd_contract_hold(issue, approved_contract)
+      tdd_followup_trigger(issue,
+        type: TDD_OWNER_APPROVED_CONTRACT_HELD_TRIGGER,
+        details: "Trusted owner approved the unchanged test contract; recovery reconciled the capability stop " \
+          "without granting another implementation attempt, and later coverage findings remain visible.",
+        owner_approved_test_contract: true,
+        contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths))
+    end
+
+    def tdd_contract_review_pending(project, issue)
+      check_paid_agent_review_status(project, issue).map { |trigger| trigger.merge(tdd_review_purpose: "test_contract") }
     end
 
     # @spec TDD-PR-010
@@ -1234,6 +1328,117 @@ module Activities
       logger.warn(message: "tdd_review.capability_stop_unchanged", project_id: project.id,
         issue_id: issue.id, error_class: error.class.name)
       nil
+    end
+
+    # An owner can freeze the red-phase contract at a review revision. A later
+    # automated review may report coverage gaps, but it cannot replace that
+    # decision while the exact tests and intent documents remain unchanged.
+    # @spec TDD-PR-011
+    def owner_approved_tdd_test_contract(project, client, pr_data, reviews)
+      approval = Reviews::OwnerApproval.latest_approval(project:, reviews:)
+      approved_sha = approval&.fetch(:commit_id, nil).to_s
+      head_sha = pr_head_sha(pr_data).to_s
+      base_sha = pr_base_sha(pr_data).to_s
+      return unless [ approved_sha, head_sha, base_sha ].all? { |sha| sha.match?(/\A[0-9a-f]{40}\z/) }
+
+      approved_comparison = client.detailed_compare_evidence(project.full_name, base_sha, approved_sha,
+        max_files: OWNER_APPROVED_CONTRACT_COMPARE_MAX_FILES)
+      merge_base_sha = approved_comparison.fetch(:merge_base_sha).to_s
+      return unless merge_base_sha.match?(/\A[0-9a-f]{40}\z/)
+
+      approved_files = approved_comparison.fetch(:files)
+      contract_paths = approved_files.filter_map { |file| file[:filename] if tdd_contract_path?(file[:filename]) }
+      unless contract_paths.any? { |path| PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path) }
+        log_owner_approved_contract_decline(project, "missing_tests")
+        return
+      end
+      if project.lid_mode.present? && !contract_paths.any? { |path| tdd_intent_path?(path) }
+        log_owner_approved_contract_decline(project, "missing_intent")
+        return
+      end
+      comparison = client.detailed_compare_evidence(project.full_name, approved_sha, head_sha,
+        max_files: OWNER_APPROVED_CONTRACT_COMPARE_MAX_FILES)
+      unless comparison.fetch(:status).in?(%w[ahead identical])
+        log_owner_approved_contract_decline(project, "not_ancestor", status: comparison.fetch(:status))
+        return
+      end
+
+      changed_paths = comparison.fetch(:files).flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact_blank
+      if changed_paths.any? { |path| tdd_contract_path?(path) }
+        log_owner_approved_contract_decline(project, "changed", changed_paths: changed_paths.first(5))
+        return
+      end
+
+      { review_id: approval[:id], approved_sha:, contract_paths: contract_paths.sort }
+    rescue GithubClient::AuthenticationError
+      raise
+    rescue GithubClient::Error => error
+      logger.warn(message: "tdd_review.owner_approved_contract_compare_failed", project_id: project.id,
+        error_class: error.class.name)
+      nil
+    end
+
+    def tdd_contract_path?(path)
+      PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path.to_s) ||
+        tdd_intent_path?(path)
+    end
+
+    def tdd_intent_path?(path)
+      PullRequests::ReviewSurface::LID_DOC_PATTERN.match?(path.to_s)
+    end
+
+    def log_owner_approved_contract_decline(project, reason, **metadata)
+      logger.info(message: "tdd_review.owner_approved_contract_#{reason}", project_id: project.id, **metadata)
+    end
+
+    def reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
+      head_sha = pr_head_sha(pr_data)
+      return false unless head_sha.to_s.match?(/\A[0-9a-f]{40}\z/)
+
+      entry = PullRequests::TechnicalMergeBlockers.entries(issue)
+        .find { |item| item["key"] == "tdd_review_capability" }
+      return false unless entry
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor: project.effective_owner,
+        key: entry.fetch("key"), version: entry.fetch("version"), head_sha:,
+        evidence: owner_approved_contract_evidence(approved_contract, findings))
+      true
+    rescue ArgumentError => error
+      logger.warn(message: "tdd_review.owner_approved_contract_stop_unchanged", project_id: project.id,
+        issue_id: issue.id, error_class: error.class.name)
+      false
+    end
+
+    # Records the owner approval, frozen contract identity, retained finding
+    # provenance, and a bounded excerpt of the finding bodies so an operator can
+    # see the later coverage findings in the persisted blocker audit (TDD-PR-011).
+    def owner_approved_contract_evidence(approved_contract, findings)
+      review_ids = Array(findings&.fetch("reviews", [])).map { |review| review.fetch("review_id") }
+      evidence = "Trusted owner test-contract approval #{approved_contract.fetch(:review_id)} at " \
+        "#{approved_contract.fetch(:approved_sha)} verified unchanged contract " \
+        "#{bounded_list(approved_contract.fetch(:contract_paths), 400)} on current PR head; " \
+        "later coverage review findings #{bounded_list(review_ids, 200)} remain visible."
+      excerpt = owner_approved_finding_excerpt(findings)
+      evidence = "#{evidence} Findings: #{excerpt}" if excerpt.present?
+      evidence.truncate(1000)
+    end
+
+    def bounded_list(items, limit)
+      listed = items.first(5).join(", ")
+      listed = "#{listed} (+#{items.size - 5} more)" if items.size > 5
+      listed.truncate(limit)
+    end
+
+    def owner_approved_finding_excerpt(findings)
+      return if findings.blank?
+
+      bodies = Array(findings["reviews"]).filter_map { |review| review["body"].presence }
+      bodies += Array(findings["threads"]).flat_map do |thread|
+        Array(thread["comments"]).filter_map { |comment| comment["body"].presence }
+      end
+      return if bodies.empty?
+
+      bodies.join(" | ").squish.truncate(300)
     end
 
     def current_tdd_test_review_verdicts(project, issue, reviews, pr_data: nil)
@@ -1460,22 +1665,25 @@ module Activities
     end
 
     # @spec TDD-PR-007 TDD-PR-008
-    def tdd_rejection_trigger(project, client, issue, tdd_mode:, reviews: nil, unresolved_threads: nil, pr_data: nil)
+    def tdd_rejection_trigger(project, client, issue, tdd_mode:, feedback: nil, classification: :not_classified,
+      reviews: nil, unresolved_threads: nil, pr_data: nil)
       return tdd_draft_review_limit_result(project, client, issue) if draft_review_limit_reached?(project, issue)
 
-      feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
+      feedback ||= tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
       return escalate_trigger(issue, reason: "TDD test review requested changes, but no trusted current feedback is accessible") if feedback.blank?
 
       if tdd_mode == "non_strict"
-        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
+        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:) if classification == :not_classified
         return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
         return recover_unverified_tdd_review(project, issue, pr_data:,
           reason: "Missing-implementation feedback cannot verify the red-phase test contract.") if classification.outcome == "missing_implementation"
         return recover_unverified_tdd_review(project, issue, pr_data:,
           reason: "The red-phase test-contract review capability is unavailable.") if classification.outcome == "capability_unavailable"
 
-        feedback = classification.feedback
-        return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+        unless classification.outcome == "coverage_only"
+          feedback = classification.feedback
+          return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+        end
       end
 
       if repeated_tdd_no_changes?(project, issue, feedback)
@@ -1590,13 +1798,13 @@ module Activities
       run&.external_metadata&.dig("tdd_review_feedback", "fingerprint") == feedback["fingerprint"]
     end
 
-    def tdd_followup_trigger(issue, type:, details:, feedback: nil)
+    def tdd_followup_trigger(issue, type:, details:, feedback: nil, **metadata)
       approval = if type == "tdd_tests_approved"
         approved_at = tdd_tests_approved_at(issue.project, issue)
         revision = latest_completed_tdd_test_revision_run(issue.project, issue)
         tdd_approval_snapshot(approved_at, revision) if approved_at
       end
-      trigger = { type: type, details: details, feedback: feedback }.compact
+      trigger = { type: type, details: details, feedback: feedback }.compact.merge(metadata)
       trigger[:evidence] = { tdd_approval: approval } if approval
       log_triggers(issue.project, issue, [ trigger ])
 

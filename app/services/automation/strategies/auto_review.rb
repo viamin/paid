@@ -53,6 +53,11 @@ module Automation
       POSTED_BOT_FEEDBACK_TRIGGER_TYPES = %w[
         review_bot_comments review_bot_threads
       ].freeze
+      # Triggers that represent an owned technical wait or hold: the strategy
+      # takes no follow-up action for them.
+      NO_FOLLOWUP_TRIGGER_TYPES = %w[
+        tdd_review_technical_stop tdd_owner_approved_contract_held
+      ].freeze
 
       # Scan may be provided via +context.metadata[:scan]+; when absent,
       # the strategy emits a noop result (this mirrors the behavior of
@@ -66,8 +71,11 @@ module Automation
         return noop_result if scan.nil?
 
         signals = AutoReview::Signals.from_scan(scan)
-        # @spec TDD-PR-008
-        return noop_result if signals.trigger_types.include?("tdd_review_technical_stop")
+        # tdd_review_technical_stop is an owned technical wait; the owner-approved
+        # contract hold reconciles the obsolete stop without granting another
+        # implementation attempt. Both suppress follow-up work.
+        # @spec TDD-PR-008 TDD-PR-011
+        return noop_result if signals.trigger_types.intersect?(NO_FOLLOWUP_TRIGGER_TYPES)
 
         config = Automation::Configuration::AutoReview.from_project(context.project)
         plugins = build_plugins(config, signals)

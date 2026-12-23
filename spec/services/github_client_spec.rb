@@ -2803,6 +2803,7 @@ RSpec.describe GithubClient do
         .to_return(
           status: 200,
           body: {
+            status: "ahead",
             merge_base_commit: { sha: "merge-base" },
             files: [
               { filename: "app/models/provider.rb", sha: "b" * 40, status: "modified",
@@ -2861,6 +2862,7 @@ RSpec.describe GithubClient do
     it "returns the merge base with files from the same comparison read" do # @spec REVIEW-VERIFY-007
       expect(client.detailed_compare_evidence(repo, "base123", "head456")).to include(
         merge_base_sha: "merge-base",
+        status: "ahead",
         files: [ hash_including(filename: "app/models/provider.rb") ]
       )
     end

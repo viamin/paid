@@ -46,6 +46,13 @@ module TechnicalPrerequisites
       end
 
       execute_validation(inspection)
+    rescue ReviewDependencyImages::Selection::UnavailableError => error
+      return cancelled_result if cancelled?
+
+      # A rejected prepared environment is honest unavailable setup evidence:
+      # never a silent substitution and never a passed source test.
+      # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      persist_terminal("unavailable", error: error.message)
     rescue Containers::ServiceProvisioner::Error => error
       return cancelled_result if cancelled?
 
@@ -96,7 +103,7 @@ module TechnicalPrerequisites
       evidence["checkout"] = prepare_checkout
       return cancelled_result if cancelled?
 
-      verify_prepared_environment
+      verify_prepared_environment unless local_snapshot?
       return cancelled_result if cancelled?
 
       provision_browser
@@ -241,6 +248,7 @@ module TechnicalPrerequisites
       agent_run.reload
       evidence["tool_endpoints"] = agent_run.tool_sidecar_endpoints
       evidence["tool_sidecars"] = agent_run.tool_sidecar_container_ids
+      evidence["mcp_sidecars"] = agent_run.mcp_sidecar_container_ids
     end
 
     def command_environment
@@ -430,6 +438,7 @@ module TechnicalPrerequisites
         "technical_authorization_id" => agent_run.external_metadata.dig(RECIPE_KEY, "technical_authorization_id"),
         "checkout" => nil,
         "tool_identity" => agent_run.tool_sidecar_snapshot.map { |tool| tool.slice("name", "image", "version") },
+        "mcp_identity" => agent_run.mcp_server_snapshot.map { |server| server.slice("name", "transport", "install_type", "image") },
         "cleanup" => { "attempted" => true }
       }
     end

@@ -19,7 +19,6 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       provision_services: {}, cleanup_services: nil)
   end
   let(:execution_environment) { instance_double(Containers::Provision) }
-  let(:local_snapshot_patch) { "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n" }
   let(:git_operations) do
     instance_double(Containers::GitOperations, clone_and_checkout_pinned_commit: "a" * 40, checkout_commit: nil, head_sha: "b" * 40)
   end
@@ -220,6 +219,9 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       create(:agent_image, architecture: "arm64", account: project.account,
         provenance: { "review_dependencies" => dependency_build.manifest })
     end
+    let(:container) do
+      instance_double(Docker::Container, info: { "Image" => dependency_build.receipt["local_image_id"], "Config" => { "User" => "agent" } })
+    end
 
     before do
       FeatureFlags.enable!(:prepared_closeout_dependencies, project: project)
@@ -229,9 +231,7 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       stub_compatible_host
       stub_provisioning
       allow(execution_environment).to receive_messages(
-        container: instance_double(Docker::Container,
-          info: { "Image" => dependency_build.receipt["local_image_id"], "Config" => { "User" => "agent" } }),
-        execute: Containers::Provision::Result.success(exit_code: 0)
+        container:, execute: Containers::Provision::Result.success(exit_code: 0)
       )
     end
 
@@ -945,6 +945,10 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       timeout: described_class::COMMAND_TIMEOUT,
       env: environment
     ).and_return(stdout:, stderr:, exit_code:)
+  end
+
+  def local_snapshot_patch
+    "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
   end
 
   def stub_provisioning

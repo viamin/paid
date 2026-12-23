@@ -91,6 +91,11 @@ module ReviewDependencyImages
         raise ArgumentError, "Prepared closeout selection requires the closeout selection mode" unless snapshot["selection_mode"] == "closeout"
         CloseoutSelection.validate_current!(run, snapshot:)
         for_closeout(project: run.project, image_id: snapshot.fetch("agent_image_id"))
+      elsif local_snapshot_run?(run)
+        raise ArgumentError, "Prepared local snapshot selection requires the local snapshot selection mode" unless snapshot["selection_mode"] == "local_snapshot"
+        for_local_snapshot(project: run.project, image_id: snapshot.fetch("agent_image_id"),
+          parent_revision: run.base_commit_sha,
+          changed_paths: run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "tested_files"))
       elsif run.goal == "review" && run.source_pull_request_number.present?
         case snapshot["selection_mode"]
         when nil
@@ -100,10 +105,6 @@ module ReviewDependencyImages
         else
           raise ArgumentError, "Unknown prepared image selection mode"
         end
-      elsif local_snapshot_run?(run)
-        raise ArgumentError, "Prepared local snapshot requires the local snapshot selection mode" unless snapshot["selection_mode"] == "local_snapshot"
-        for_local_snapshot(project: run.project, image_id: snapshot.fetch("agent_image_id"),
-          parent_revision: run.base_commit_sha, changed_paths: run.external_metadata.dig(TechnicalPrerequisites::RECIPE_KEY, "tested_files"))
       else
         raise ArgumentError, "Prepared images are only available for PR review, local snapshot validation, and reviewed native closeout"
       end
