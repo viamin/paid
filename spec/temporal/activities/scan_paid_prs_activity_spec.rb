@@ -14447,6 +14447,21 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
     end
 
+    it "routes coverage-only feedback without owner approval to test writing" do # @spec TDD-PR-011
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_current_non_strict_tdd_review(review_body: "Add weekend weekday and quarter-tag examples.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to contain_exactly(
+        hash_including(type: "tdd_test_changes_requested")
+      )
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-test-changes-requested")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request)).to be_empty
+    end
+
     it "retains a CI failure instead of starting implementation for an owner-approved contract" do # @spec TDD-PR-011
       stub_owner_approved_omnifocus_contract(
         changed_paths: [ "app/models/omnifocus/task.rb" ],
@@ -14530,6 +14545,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
+      expect(Llm::Request).to have_received(:call).once
       expect(automation_scan_results(result).first.fetch(:triggers)).to contain_exactly(
         hash_including(type: "tdd_test_changes_requested")
       )

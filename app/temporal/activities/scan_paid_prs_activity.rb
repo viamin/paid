@@ -1198,15 +1198,15 @@ module Activities
       approved_contract = owner_approved_tdd_test_contract(project, client, pr_data, all_reviews)
       if approved_contract && tdd_review_rejected?(status_triggers)
         feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
-        unless tdd_coverage_only_feedback?(project, feedback)
+        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:) if feedback.present?
+        unless classification&.outcome == "coverage_only"
           return tdd_rejection_trigger(project, client, issue,
-            tdd_mode: "non_strict", reviews:, unresolved_threads:, pr_data:)
+            tdd_mode: "non_strict", feedback:, classification:, reviews:, unresolved_threads:, pr_data:)
         end
       end
 
       if approved_contract
-        findings = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
-        if reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)
+        if reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings: feedback, pr_data:)
           independent = tdd_review_stop_independent_triggers(project, client, issue, pr_data:, reviews: all_reviews)
           return draft_trigger_payload(issue, independent) if independent.any?
 
@@ -1217,7 +1217,7 @@ module Activities
             details: "Trusted owner approved the unchanged test contract; later coverage findings remain visible.",
             owner_approved_test_contract: true,
             contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths),
-            review_findings: findings)
+            review_findings: feedback)
         end
 
         review, run = completed_tdd_test_contract_review(project, issue, reviews)
@@ -1234,7 +1234,7 @@ module Activities
             details: "Automated test review approved the owner-approved proposed tests",
             owner_approved_test_contract: true,
             contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths),
-            review_findings: findings)
+            review_findings: feedback)
         end
 
         pending = tdd_contract_review_pending(project, issue)
@@ -1577,32 +1577,26 @@ module Activities
       end
     end
 
-    # Owner approval supersedes requests for more coverage, but not a defect
-    # in the frozen tests or intent contract.
-    # @spec TDD-PR-011
-    def tdd_coverage_only_feedback?(project, feedback)
-      return false if feedback.blank?
-
-      Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)&.outcome == "coverage_only"
-    end
-
     # @spec TDD-PR-007 TDD-PR-008
-    def tdd_rejection_trigger(project, client, issue, tdd_mode:, reviews: nil, unresolved_threads: nil, pr_data: nil)
+    def tdd_rejection_trigger(project, client, issue, tdd_mode:, feedback: nil, classification: :not_classified,
+      reviews: nil, unresolved_threads: nil, pr_data: nil)
       return tdd_draft_review_limit_result(project, client, issue) if draft_review_limit_reached?(project, issue)
 
-      feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
+      feedback ||= tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
       return escalate_trigger(issue, reason: "TDD test review requested changes, but no trusted current feedback is accessible") if feedback.blank?
 
       if tdd_mode == "non_strict"
-        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:)
+        classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:) if classification == :not_classified
         return tdd_feedback_classification_unavailable(project, issue, pr_data:) unless classification
         return recover_unverified_tdd_review(project, issue, pr_data:,
           reason: "Missing-implementation feedback cannot verify the red-phase test contract.") if classification.outcome == "missing_implementation"
         return recover_unverified_tdd_review(project, issue, pr_data:,
           reason: "The red-phase test-contract review capability is unavailable.") if classification.outcome == "capability_unavailable"
 
-        feedback = classification.feedback
-        return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+        unless classification.outcome == "coverage_only"
+          feedback = classification.feedback
+          return tdd_feedback_classification_unavailable(project, issue, pr_data:) if feedback.blank?
+        end
       end
 
       if repeated_tdd_no_changes?(project, issue, feedback)
