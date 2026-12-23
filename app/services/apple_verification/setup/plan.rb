@@ -99,7 +99,7 @@ module AppleVerification
             "vm_stat | awk '/free/ {print $3}'"
           ],
           proof: "must report ≥ 60 GiB free disk and ≥ 25% free host memory; only the deployed ownership-aware reconciler may clean Paid-owned terminal VMs",
-          guide_section: "Cleanup and quarantine"
+          guide_section: "Troubleshooting"
         )
       }.freeze
 

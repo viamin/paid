@@ -74,6 +74,18 @@ RSpec.describe "bin/apple-worker-setup" do # rubocop:disable RSpec/DescribeClass
     end
 
     # @spec APPLE-SETUP-010
+    it "rejects a deployment declaration the operator cannot read" do
+      skip "root bypasses file permissions" if Process.uid.zero?
+
+      with_deployment_file(deployment_declaration.to_json, mode: 0o000) do |path|
+        _stdout, stderr, status = run_setup("--preflight", "--deployment-declaration", path)
+
+        expect(status.exitstatus).to eq(2), -> { "stderr: #{stderr}" }
+        expect(stderr).to include("Invalid deployment declaration")
+      end
+    end
+
+    # @spec APPLE-SETUP-010
     it "passes a valid deployment declaration to preflight" do
       with_deployment_file(deployment_declaration.to_json) do |path|
         stdout, _stderr, status = run_setup(
@@ -139,9 +151,10 @@ RSpec.describe "bin/apple-worker-setup" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  def with_deployment_file(contents)
+  def with_deployment_file(contents, mode: nil)
     path = Rails.root.join("tmp", "apple-worker-setup-#{SecureRandom.hex}.json")
     File.write(path, contents)
+    File.chmod(mode, path) if mode
     yield path.relative_path_from(Rails.root).to_s
   ensure
     FileUtils.rm_f(path) if path

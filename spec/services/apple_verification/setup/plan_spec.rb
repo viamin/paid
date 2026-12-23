@@ -53,6 +53,26 @@ RSpec.describe AppleVerification::Setup::Plan do
       expect(described_class.new(ready_report).call).to be_empty
     end
 
+    # @spec APPLE-SETUP-005
+    it "ships no local command for checks this checkout cannot remediate itself" do
+      deployment_actions = described_class::MANUAL_ACTIONS.values_at(
+        :guest_executor_deployment, :host_service_authentication, :proxy_enforcement
+      )
+
+      expect(deployment_actions.map(&:commands)).to all(be_empty)
+      expect(deployment_actions.map(&:guide_section).uniq).to eq([ "Deployment status" ])
+    end
+
+    # @spec APPLE-SETUP-005
+    it "points every action at a section the canonical operator guide actually has" do
+      headings = guide_headings
+
+      described_class::MANUAL_ACTIONS.each_value do |action|
+        expect(headings.any? { |heading| heading.include?(action.guide_section) })
+          .to be(true), -> { "#{action.id} points at a missing guide section: #{action.guide_section}" }
+      end
+    end
+
     it "raises a clear error when a gap has no registered manual action" do
       orphan = AppleVerification::Setup::Preflight::Result.new(
         id: :no_such_check, status: :gap, detail: "x", fix: "y"
@@ -62,5 +82,10 @@ RSpec.describe AppleVerification::Setup::Plan do
       expect { described_class.new(report).call }
         .to raise_error(AppleVerification::Setup::Plan::MissingActionError, /no_such_check/)
     end
+  end
+
+  def guide_headings
+    guide = Rails.root.join("docs/rdrs/apple-worker-operator-guide.md").read
+    guide.scan(/^##[ \t]+(.+)$/).flatten
   end
 end
