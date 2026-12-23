@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -303,6 +304,33 @@ class ProducerWindowCases(unittest.TestCase):
         self.assertEqual(watcher.returncode, 0, stderr + stdout)
         self.assertEqual(self.calls(), [])
         self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'active')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_watcher_waits_for_its_identity_before_restoring_an_expired_window(self):
+        state = self.recorded_window(deadline=time.time() - 0.5)
+        state.pop('watcher')
+        write_json(self.window.journal, state)
+        started = threading.Event()
+        original_read = self.window.read
+
+        def read(*, allow_unbound_watcher=False):
+            value = original_read(allow_unbound_watcher=allow_unbound_watcher)
+            if allow_unbound_watcher and value.get('watcher') is None:
+                started.set()
+            return value
+
+        result = []
+        with patch.object(self.window, 'read', side_effect=read):
+            watcher = threading.Thread(target=lambda: result.append(self.window.watch(state['window_id'])))
+            watcher.start()
+            self.assertTrue(started.wait(timeout=10))
+            state['watcher'] = {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}
+            write_json(self.window.journal, state)
+            watcher.join(timeout=10)
+
+        self.assertFalse(watcher.is_alive())
+        self.assertEqual(result, [0])
+        self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_open_recovers_and_archives_an_expired_window_before_opening_a_new_one(self):

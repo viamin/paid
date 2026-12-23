@@ -180,7 +180,7 @@ class ProducerWindow:
             raise WindowError('producer window operation failed: ' + Path(arguments[0]).name)
         return result.stdout.decode().strip()
 
-    def read(self):
+    def read(self, *, allow_unbound_watcher=False):
         state = read_json(self.journal, limit=MAX_JOURNAL_BYTES)
         if (state.get('protocol') != 1 or state.get('kind') != 'goodjob-producer-window' or
                 state.get('phase') not in ('active', 'restored')):
@@ -199,7 +199,7 @@ class ProducerWindow:
         if not set(state['owned']) <= {entry['key'] for entry in state['baseline']}:
             raise WindowError('malformed producer window keys')
         watcher = state.get('watcher')
-        if ((state['phase'] == 'active' and watcher is None) or
+        if ((state['phase'] == 'active' and watcher is None and not allow_unbound_watcher) or
                 (watcher is not None and not valid_process_identity(watcher))):
             raise WindowError('malformed producer window watcher')
         return state
@@ -306,20 +306,26 @@ class ProducerWindow:
                 with Handoff.lock(self.lock_path):
                     if not self.present():
                         return 0
-                    state = self.read()
+                    # A newly spawned watcher can acquire the lock before its
+                    # parent records its identity. It must wait for that
+                    # atomic replacement rather than abandoning the journal.
+                    state = self.read(allow_unbound_watcher=True)
                     if state['window_id'] != window_id:
                         return 0
                     if state['phase'] == 'restored':
                         return 0
-                    remaining = state['deadline'] - time.time()
-                    if remaining <= 0:
-                        try:
-                            self.restore(state)
-                        except (WindowError, OSError, ValueError, subprocess.SubprocessError):
-                            pass
-                        else:
-                            return 0
+                    if state.get('watcher') is None:
                         remaining = self.watch_interval
+                    else:
+                        remaining = state['deadline'] - time.time()
+                        if remaining <= 0:
+                            try:
+                                self.restore(state)
+                            except (WindowError, OSError, ValueError, subprocess.SubprocessError):
+                                pass
+                            else:
+                                return 0
+                            remaining = self.watch_interval
             except BlockingIOError:
                 remaining = self.watch_interval
             time.sleep(min(self.watch_interval, max(remaining, 0.05)))
