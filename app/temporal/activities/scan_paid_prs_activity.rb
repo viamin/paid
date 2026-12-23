@@ -1194,7 +1194,7 @@ module Activities
         return draft_trigger_payload(issue, status_triggers)
       end
 
-      approved_contract = owner_approved_tdd_test_contract(project, client, pr_data, all_reviews)
+      approved_contract = owner_approved_tdd_test_contract(project, client, issue, pr_data, all_reviews)
       if approved_contract && tdd_review_rejected?(status_triggers)
         feedback = tdd_rejection_feedback(project, client, issue, reviews:, unresolved_threads:, pr_data:)
         classification = Tdd::ClassifyTestReviewFeedback.call(project:, feedback:) if feedback.present?
@@ -1290,14 +1290,18 @@ module Activities
     # automated review may report coverage gaps, but it cannot replace that
     # decision while the exact tests and intent documents remain unchanged.
     # @spec TDD-PR-011
-    def owner_approved_tdd_test_contract(project, client, pr_data, reviews)
+    def owner_approved_tdd_test_contract(project, client, issue, pr_data, reviews)
       approval = Reviews::OwnerApproval.latest_approval(project:, reviews:)
       approved_sha = approval&.fetch(:commit_id, nil).to_s
       head_sha = pr_head_sha(pr_data).to_s
       base_sha = pr_base_sha(pr_data).to_s
       return unless [ approved_sha, head_sha, base_sha ].all? { |sha| sha.match?(/\A[0-9a-f]{40}\z/) }
 
-      approved_files = client.detailed_compare_files(project.full_name, base_sha, approved_sha, max_files: 100)
+      approved_comparison = client.detailed_compare_evidence(project.full_name, base_sha, approved_sha, max_files: 100)
+      merge_base_sha = approved_comparison.fetch(:merge_base_sha).to_s
+      return unless merge_base_sha.match?(/\A[0-9a-f]{40}\z/)
+
+      approved_files = client.detailed_compare_files(project.full_name, merge_base_sha, approved_sha, max_files: 100)
       contract_paths = approved_files.filter_map { |file| file[:filename] if tdd_contract_path?(file[:filename]) }
       unless contract_paths.any? { |path| PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path) }
         log_owner_approved_contract_decline(project, "missing_tests")
@@ -1314,7 +1318,8 @@ module Activities
       end
 
       changed_paths = comparison.fetch(:files).flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact
-      if changed_paths.any? { |path| tdd_contract_path?(path) }
+      if changed_paths.any? { |path| tdd_contract_path?(path) } &&
+          !only_base_merges_since_owner_approval?(project, client, issue, pr_data, approved_sha, head_sha)
         log_owner_approved_contract_decline(project, "changed", changed_paths: changed_paths.first(5))
         return
       end
@@ -1326,6 +1331,15 @@ module Activities
       logger.warn(message: "tdd_review.owner_approved_contract_compare_failed", project_id: project.id,
         error_class: error.class.name)
       nil
+    end
+
+    def only_base_merges_since_owner_approval?(project, client, issue, pr_data, approved_sha, head_sha)
+      base_branch = pr_data&.base_ref.to_s
+      return false if base_branch.blank?
+
+      pull_request_collector(project, client:).only_base_merge_commits_since?(
+        approval_sha: approved_sha, head_sha:, base_branch:, issue:
+      )
     end
 
     def tdd_contract_path?(path)
