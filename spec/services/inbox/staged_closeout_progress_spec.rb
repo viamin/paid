@@ -111,6 +111,21 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       .to eq(verification.evidence)
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-014 STAGED-CLOSEOUT-ADOPTION-020
+  it "selects the newest admission identity when generations restart" do
+    old = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+    old.update!(status: "failed", completed_at: 2.minutes.ago, closeout_verification_generation: 2,
+      verification_result: { "closeout_verification" => { "outcome" => "failed" } })
+    ENV["PAID_DEPLOYED_REVISION"] = "fixture-new-live-progress-target"
+    current = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+
+    expect(current.closeout_verification_generation).to eq(0)
+    expect(verification.state).to eq("waiting")
+    expect(verification.evidence.sole).to include(
+      run_id: current.id, run_state: "queued", revision: "fixture-new-live-progress-target", attempt: 1
+    )
+  end
+
   it "shows a current failed read as blocked even when older targets are stale" do
     first = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
     CloseoutVerificationJob.perform_now(first.id)
@@ -193,5 +208,45 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     assessment = run.reconciliation.fetch("assessment")
     assessment["source_revision"] = PartialCloseouts::Assessment.source_revision_for(issue)
     run.update!(reconciliation: { "assessment" => assessment })
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "reports failed-check attempts separately from successful renewal generations" do
+    StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
+      execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
+      environment_class: Rails.env.to_s, freshness_seconds: 60,
+      retry_policy: { "max_attempts" => 2, "max_renewals" => 3, "renewal_backoff_seconds" => 60 }
+    })
+
+    3.times do
+      run = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(run.id)
+      travel 61.seconds
+    end
+
+    expect(verification.evidence.sole).to include(attempt: 0, maximum_attempts: 2)
+    expect(verification.evidence.sole).not_to have_key(:retry_reason)
+  ensure
+    travel_back
+  end
+
+  it "reports an exhausted multi-run renewal allowance" do
+    StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
+      execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
+      environment_class: Rails.env.to_s, freshness_seconds: 60,
+      retry_policy: { "max_attempts" => 2, "max_renewals" => 1, "renewal_backoff_seconds" => 60 }
+    })
+    first = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+    CloseoutVerificationJob.perform_now(first.id)
+    travel 61.seconds
+    second = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+    CloseoutVerificationJob.perform_now(second.id)
+    travel 61.seconds
+    expect(verification.next_action).to include("renewal allowance is exhausted")
+    expect(verification.evidence.sole).to include(retry_reason: "renewal_exhausted")
+  ensure
+    travel_back
   end
 end

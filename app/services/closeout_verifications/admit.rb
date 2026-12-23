@@ -104,8 +104,9 @@ module CloseoutVerifications
     end
 
     def admit(mapping)
-      existing = existing_run(mapping)
-      retry_state = RetryPolicy.for(mapping:, run: existing)
+      history = identity_scope(mapping).order(:closeout_verification_generation).to_a
+      existing = existing_run(mapping, history:)
+      retry_state = RetryPolicy.for(mapping:, run: existing, history:)
       unless retry_state.generation
         @existing_reason = retry_reason(retry_state)
         return
@@ -212,8 +213,8 @@ module CloseoutVerifications
       error.message.include?(IDENTITY_INDEX)
     end
 
-    def existing_run(mapping)
-      run = identity_scope(mapping).order(closeout_verification_generation: :desc).first
+    def existing_run(mapping, history: nil)
+      run = history&.last || identity_scope(mapping).order(closeout_verification_generation: :desc).first
       return unless run
 
       ProcessRunQueueJob.perform_later if run.status == "queued"

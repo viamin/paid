@@ -902,7 +902,7 @@ DEPENDENCIES
   opentelemetry-sdk
   pact-provider-verifier (~> 1.39)
   pagy (~> 43.8)
-  pdf-reader
+  pdf-reader (>= 2.17.0)
   pg (~> 1.7)
   pg_query
   pghero (~> 4.1)
