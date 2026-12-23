@@ -628,5 +628,19 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
         }.to raise_error(described_class::CredentialBusyError)
       end
     end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-006
+    it "closes the lockfile when the lease lock times out" do
+      file = instance_double(File, closed?: false, close: nil)
+      allow(File).to receive(:open).and_return(file)
+      allow(described_class).to receive(:acquire_lock_with_timeout).and_return(false)
+
+      expect {
+        described_class.with_managed_auth_lease(runner_key: "codex", credential: credential,
+          timeout: 0) { :ran }
+      }.to raise_error(described_class::CredentialBusyError)
+
+      expect(file).to have_received(:close)
+    end
   end
 end

@@ -266,10 +266,9 @@ module Runners
       end
 
       # Holds the per-credential lockfile lease around one container exec so
-      # concurrent runs sharing the credential cannot interleave rotations. On
-      # lock timeout the block proceeds unlocked (matching
-      # Containers::Provision#with_subscription_managed_auth_lock) and the
-      # outcome is surfaced as a warning.
+      # concurrent runs sharing the credential cannot interleave rotations.
+      # Lock contention is surfaced to the caller so it can retry rather than
+      # materializing or refreshing credentials without a lease.
       def with_managed_auth_lease(runner_key:, credential:, timeout: DEFAULT_LOCK_TIMEOUT_SECONDS)
         lockfile = managed_auth_lockfile_path(runner_key: runner_key, credential: credential)
         file = File.open(lockfile, File::WRONLY | File::CREAT, 0o600)
@@ -283,7 +282,11 @@ module Runners
         lease = ManagedAuthLease.new(file:, acquired:)
         yield lease
       ensure
-        lease&.release! unless lease&.transferred?
+        if lease
+          lease.release! unless lease.transferred?
+        else
+          file&.close unless file&.closed?
+        end
       end
 
       private
