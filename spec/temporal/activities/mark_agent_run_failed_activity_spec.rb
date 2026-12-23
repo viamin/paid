@@ -794,7 +794,7 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
     context "with a failed report-only acceptance audit (#4992)" do
       let(:account) { create(:account) }
       let(:owner) { create(:user, account: account) }
-      let(:audit_project) { create(:project, account: account, created_by: owner, auto_pick_enabled: true) }
+      let(:audit_project) { create(:project, acceptance_audit_max_attempts: 3, account: account, created_by: owner, auto_pick_enabled: true) }
 
       def audit_issue_with_run
         issue = create(:issue, project: audit_project, github_state: "open", paid_state: "completed")

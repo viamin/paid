@@ -30,8 +30,11 @@ host refresh scheduling, and auth health. Malformed expiry remains unknown.
 
 Claude remains remote-safe through managed env/native-file materialization with
 server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
-login-scoped refresh/materialization lease with concurrent command execution, and intentionally remains
-`remote_safe: false` until the broader hardening bar is met. Gemini and
+login-scoped refresh/materialization lease with concurrent command execution,
+and supports remote placement through its managed native-file materializer.
+Host-forwarded Codex auth remains local to host-path-capable backends. Remote
+acceptance requires an actual selected-credential run and successful cleanup;
+registry eligibility alone does not establish operating acceptance. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
 remote-safe for the shipped acceptance scope. Gemini's refresh/harvest is
 blocked on the `agent-harness` release that adds the Google OAuth2
@@ -165,7 +168,12 @@ logging token contents. An expired Codex or OpenCode credential is selected
 only while its canonical unrevoked auth state can reach the configured
 provider-owned OpenAI OAuth client; OMP uses the agent-harness Claude exchange.
 The same row and lease serialize refresh and later rotation harvest. If that
-exchange cannot make the record fresh, no expired native file is materialized.
+exchange cannot make the record fresh, no expired native file is materialized,
+and a run that already selected the managed credential is rejected with
+`credential_refresh_failed` materialization telemetry rather than falling
+through to host-forwarded or API-key/proxy auth — silently switching a
+selected managed subscription run's billing or account identity after host
+admission is not an acceptable fallback.
 When concurrent records exist, a usable fresh credential takes precedence over
 a newer expired credential that cannot reach refresh; the latter cannot shadow
 the former at routing, readiness, materialization, or harvest boundaries.
@@ -237,8 +245,11 @@ potentially sensitive message. The existing six-hour renewal window is unchanged
 
 ## Exceptions Preserved
 
-- **Codex remote placement is still gated off.** The managed materializer is
-  shipped, but remote-safe scheduling remains intentionally disabled.
+- **Codex host-forwarded credentials remain host-path-bound.** Remote Codex
+  uses explicitly selected managed credentials, never a copy of the host auth
+  directory. Canonical materialization and rotation writeback must retain the
+  selected subscription account and reject missing or changed identity,
+  API-key billing, and stale canonical generations.
 - **Gemini refresh/harvest is blocked on an upstream `agent-harness` release,
   verified against the pinned release rather than assumed.** Gemini's credential
   shape carries a real Google OAuth2 refresh token, but the pinned harness

@@ -25,11 +25,11 @@ RSpec.describe CloseoutVerifications::Evidence do
     } })
   end
 
-  def approve_mapping(issue: source_issue, criterion_key: "Merged evidence")
+  def approve_mapping(issue: source_issue, criterion_key: "Merged evidence", retry_policy: {})
     StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
       criterion_key:, stage: "merged_revision", phase: "release_deployment",
       target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
-      target_key: recipe.id, freshness_seconds: 60
+      target_key: recipe.id, freshness_seconds: 60, retry_policy:
     })
   end
 
@@ -100,6 +100,43 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(record).to include("criterion_key" => "Merged evidence", "pr_number" => 42,
       "target_sha" => "a" * 40, "recipe_version" => mapping.target_version,
       "outcome" => "passed", "current" => true, "stale_reasons" => [])
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "rejects a mutated version-bound receipt" do
+    persist_assessment!
+    mapping = approve_mapping(retry_policy: {
+      "max_attempts" => 1, "max_renewals" => 1, "evidence_validity" => "version_bound"
+    })
+    run = create_verification_run(mapping:, outcome: "passed")
+    receipt = run.verification_result.fetch("closeout_verification")
+    run.update!(closeout_receipt_digest: described_class.receipt_digest(receipt))
+    expect(described_class.records_for(source_issue).first).to include("current" => true)
+
+    changed = receipt.merge("technical_evidence" => { "native" => { "stdout" => "changed" } })
+    run.update!(verification_result: { "closeout_verification" => changed })
+
+    expect(described_class.records_for(source_issue).first).to include(
+      "current" => false, "stale_reasons" => include("receipt_integrity_changed")
+    )
+
+    create(:agent_run, :completed, project:, issue: source_issue,
+      pull_request_number: source_pr.github_number, result_commit_sha: "b" * 40)
+    outcome = CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: source_pr.merged_commit_sha)
+
+    expect(outcome).not_to be_admitted
+    expect(outcome.reason).to eq("receipt_integrity_changed")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "keeps the legacy receipt digest stable when no stored digest exists" do
+    persist_assessment!
+    mapping = approve_mapping
+    run = create_verification_run(mapping:, outcome: "passed")
+    evidence = run.reload.verification_result.fetch("closeout_verification")
+
+    expect(described_class.records_for(source_issue).sole.fetch("receipt_digest"))
+      .to eq(Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))))
   end
 
   it "includes a failed record visibly without ever marking it satisfied" do

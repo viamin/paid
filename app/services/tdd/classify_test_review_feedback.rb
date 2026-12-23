@@ -9,7 +9,7 @@ module Tdd
     include Llm::OutputNormalizer
 
     OUTCOMES = %w[contract_defect missing_implementation capability_unavailable mixed].freeze
-    TIMEOUT = 45
+    TIMEOUT = 300
     Result = Data.define(:outcome, :feedback)
 
     def self.call(...) = new(...).call

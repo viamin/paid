@@ -298,7 +298,7 @@ module PullRequests
       pattern = /^#{Regexp.escape(heading)}\n.*?(?=^##\s|\z)/m
       without_section = markdown.to_s.sub(pattern, "").strip
       return without_section if section.blank?
-      return markdown.sub(pattern, section) if markdown.match?(pattern)
+      return markdown.sub(pattern) { "#{section}\n\n" } if markdown.match?(pattern)
       return section if without_section.blank?
 
       "#{without_section}\n\n#{section}"

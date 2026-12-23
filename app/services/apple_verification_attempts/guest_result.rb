@@ -9,6 +9,7 @@ module AppleVerificationAttempts
   # failure cannot turn a successful required verification into a gate failure.
   # @spec APPLE-ATTEMPT-009
   # @spec APPLE-ATTEMPT-012
+  # @spec APPLE-VERIFY-006
   class GuestResult
     Outcome = Data.define(:status, :failure_classification)
 
@@ -91,6 +92,7 @@ module AppleVerificationAttempts
       return "worker_infrastructure" unless operation.is_a?(Hash)
 
       case operation["type"]
+      when "generate_xcode_project" then "project_generation"
       when "build" then "compile_or_link"
       when "test" then "test_assertion"
       when "capture" then "required_capture"

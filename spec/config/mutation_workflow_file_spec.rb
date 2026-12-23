@@ -141,6 +141,21 @@ RSpec.describe MutationWorkflowFile, :no_db do
     end
   end
 
+  # @spec TOOLCHAIN-PIN-028
+  it "uses resilient PostgreSQL client setup for each mutation database" do
+    %w[incremental full].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      install = steps.find { |step| step["name"] == "Install PostgreSQL client" }.fetch("run")
+
+      expect(install).to include(
+        "command -v psql",
+        "psql --version | grep -Eq '^psql \\(PostgreSQL\\) 16\\.'",
+        "packages.microsoft.com",
+        "apt_with_retry install -y postgresql-client-16"
+      )
+    end
+  end
+
 
   private
 

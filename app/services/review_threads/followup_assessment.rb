@@ -5,6 +5,7 @@ module ReviewThreads
   # @spec FOCUSED-RUN-014
   module FollowupAssessment
     KEY = "review_thread_assessment"
+    RECOVERY_KEY = "review_feedback_recovery"
     MAX_REQUESTS = 2
     TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
       process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
@@ -13,9 +14,37 @@ module ReviewThreads
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     PRESENTATION_STATUSES = %w[pending inconclusive unavailable authorized skipped].freeze
-    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
+    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; changed trusted thread evidence, not merely a new head, releases an inconclusive scope."
 
     module_function
+
+    def recovery_evidence(run)
+      state = run.external_metadata[KEY]
+      return unless no_change_existing_pr_run?(run) && state.is_a?(Hash)
+      return unless state["status"] == "inconclusive" && state["reason"] == "no_supported_resolution"
+
+      head = state["head_sha"]
+      versions = state["thread_versions"]
+      return unless head.present? && versions.is_a?(Hash) && versions.present? &&
+        versions.values.all? { |digest| ContentDigest.valid?(digest) }
+
+      { "source_run_id" => run.id, "head_sha" => head,
+        "scope" => recovery_scope(head, versions) }
+    end
+
+    def recovery_scope(head_sha, thread_versions)
+      Digest::SHA256.hexdigest(JSON.generate([ head_sha, thread_versions.sort ]))
+    end
+
+    def recovery_current?(run, head_sha:, thread_versions:)
+      recovery = run.external_metadata[RECOVERY_KEY]
+      recovery.is_a?(Hash) && head_sha.present? && thread_versions.present? &&
+        recovery["head_sha"] == head_sha && recovery["scope"] == recovery_scope(head_sha, thread_versions)
+    end
+
+    def recovery_attempted?(runs, evidence)
+      runs.where("external_metadata -> ? ->> 'scope' = ?", RECOVERY_KEY, evidence.fetch("scope")).exists?
+    end
 
     def record!(run, status:, reason:, head_sha:, thread_versions:, requests: nil)
       state = { "status" => status, "reason" => reason, "head_sha" => head_sha,
@@ -166,7 +195,11 @@ module ReviewThreads
 
     def blocks?(state, head_sha:, threads:, project:)
       return false unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
-      return false if head_sha.blank? || state["head_sha"] != head_sha || threads.empty?
+      return false if head_sha.blank? || threads.empty?
+      # An inconclusive verdict outlives unrelated pushes: unchanged anchors mean
+      # the new head did not touch the parked threads. Failed or pending
+      # assessments stay head-scoped so a new head can retry them.
+      return false if state["head_sha"] != head_sha && state["status"] != "inconclusive"
 
       versions = state["thread_versions"]
       return false unless versions.is_a?(Hash) && versions.present?

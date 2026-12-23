@@ -159,10 +159,9 @@ module Containers
     end
 
     def managed_subscription_credential_for(runner_key, require_active: true)
-      if runner_key.to_s == "claude"
-        recoverable = Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key:)
-        return recoverable if recoverable
-      end
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account:, runner_key:)
+      return preferred if preferred
+
       scope = account.runner_credentials.for_runner(runner_key)
       scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
       scope = scope.active if require_active
