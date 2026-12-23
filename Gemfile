@@ -39,6 +39,12 @@ gem "json", "~> 2.0"
 # 1.21.2 forwards parser options as keywords, as required by json 3.x.
 gem "multi_json", ">= 1.21.2"
 
+# RDoc is pulled in by irb, but releases before 8.2.0 ship servers that other
+# sites can read (GHSA-f2h7-gh53-jh39) and that traverse paths on Windows
+# (GHSA-r7hm-9qmr-qfh4). Pin the fixed line so a transitive resolution
+# cannot reintroduce a vulnerable release.
+gem "rdoc", ">= 8.2.0", require: false
+
 # Soft-delete for low-volume reference records
 gem "discard"
 
