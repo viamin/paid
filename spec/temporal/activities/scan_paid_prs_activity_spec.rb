@@ -9194,16 +9194,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "uses the pull request base ref instead of the project default branch" do
-        collector = instance_double(
-          Automation::Signals::PullRequestCollector,
-          fetch_head_commit_date: 1.hour.ago,
-          only_base_merge_commits_since?: true
-        )
+        collector = activity.send(:pull_request_collector, project, client: github_client)
+        allow(collector).to receive(:only_base_merge_commits_since?).and_return(true)
         issue = Issue.find_by!(project: project, github_number: 42)
         pr_data = build_review_stale_pr_data(head_sha:, base_ref: "release/2026.08")
         reviews = build_review_stale_reviews(approval_sha:)
-
-        allow(activity).to receive(:pull_request_collector).with(project, client: github_client).and_return(collector)
 
         review_freshness = activity.send(:freshness_for_head, github_client, project, issue, pr_data, reviews)
 
