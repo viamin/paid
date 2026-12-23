@@ -117,10 +117,17 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "does not reserve work from a stale capability heartbeat" do
-      consumer.update!(updated_at: 2.minutes.ago)
+      consumer.update!(updated_at: (GoodJob::Process::EXPIRED_INTERVAL + 1.minute).ago)
 
       expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
       expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    # @spec AUTO-MERGE-015
+    it "reserves work while a busy consumer's heartbeat lags within GoodJob's expiry interval" do
+      consumer.update!(updated_at: 2.minutes.ago)
+
+      expect { schedule }.to have_enqueued_job(ReassessAutomaticConflictScopeJob)
     end
 
     it "requires a scheduler for the recovery queue" do

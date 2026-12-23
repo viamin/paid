@@ -13,7 +13,10 @@ module ConflictRepairs
       "typed_failures" => true,
       "shared_deadline" => true
     }.freeze
-    MAX_AGE = 1.minute
+    # GoodJob renews process heartbeats on a 30-second task that a busy worker
+    # can delay for minutes; a tighter bound silently disabled scope recovery
+    # on loaded hosts. Freshness follows GoodJob's own liveness window.
+    MAX_AGE = GoodJob::Process::EXPIRED_INTERVAL
 
     def self.capability
       components = [ ReassessConflictRepairScopeJob, ReassessAutomaticConflictScopeJob,
