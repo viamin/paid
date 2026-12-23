@@ -50,7 +50,11 @@ durable external VM identity.
 into a typed `AppleVerification::Configuration`: one or more named profiles,
 each with a platform, an optional compatible worker constraint, an Xcode
 project or workspace with scheme, application bundle identifier, and optional test plan, an optional
-dependency bootstrap declaration limited to Swift Package Manager, a tests
+dependency bootstrap declaration limited to Swift Package Manager. The
+`xcodegen` worker capability is reserved for coordinated guest-executor rollout;
+a profile advertising it must reference an image with a pinned XcodeGen version.
+Repository configuration cannot select that capability until the guest
+executor implements and verifies the closed generation operation. A tests
 block, and declarative UI-flow captures built from an allowlisted operation
 vocabulary. An unknown flow operation or an unsupported bootstrap system
 (CocoaPods, Carthage, Bazel, Tuist) raises a deterministic diagnostic before

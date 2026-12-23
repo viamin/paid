@@ -380,7 +380,7 @@ module Automation
           head_sha: run[:head_sha],
           details_url: run[:html_url],
           workflow_run: true
-        }
+        }.merge(run.slice(:run_attempt))
       end
 
       def pull_request_merged?(pr_data)

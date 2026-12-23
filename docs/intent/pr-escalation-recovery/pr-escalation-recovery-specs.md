@@ -77,9 +77,11 @@
   `MarkPrReadyActivity#execute`, `ScanPaidPrsActivity#maybe_restart_draft`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb`.
 
-- [x] **PR-ESCALATION-006** — When an escalation is cleared, the system SHALL
-  set the pull request's review phase to `restarted` if the pull request is a
-  draft and to `ready` otherwise.
+- [x] **PR-ESCALATION-006** — When an escalation is cleared with a live draft
+  observation, the system SHALL set the pull request's review phase to
+  `restarted` if the pull request is a draft and to `ready` otherwise. The
+  owner-initiated unblock carries no such observation and always clears to
+  `restarted` (PR-ESCALATION-014).
   *Code:* `Issue#clear_escalation!`.
   *Test:* `spec/models/issue_spec.rb`.
 
@@ -173,12 +175,15 @@
 - [x] **PR-ESCALATION-014** — When an authorized user unblocks a listed pull
   request, the system SHALL apply the escalation clearing operation under a row
   lock on the pull request and remove `paid-escalated` from the pull request on
-  GitHub, and SHALL NOT enqueue an agent run. The unblock SHALL NOT release the
+  GitHub, and SHALL NOT enqueue an agent run. The unblock SHALL return the pull
+  request to the `restarted` phase, so the next scan advances it to `ready` only
+  when the provider reports it non-draft. The unblock SHALL NOT release the
   operator's per-PR auto-continue pause on a pull request that also holds it.
   *Code:* `PullRequests::Unblock`,
   `Projects::AgentRunsController#unblock_escalation`.
   *Test:* `spec/services/pull_requests/unblock_spec.rb`,
-  `spec/requests/agent_runs_spec.rb`.
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **PR-ESCALATION-015** — If an unblock is requested for a pull request
   that is no longer open, then the system SHALL refuse the unblock, leave the

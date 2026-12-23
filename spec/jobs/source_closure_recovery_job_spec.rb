@@ -7,7 +7,7 @@ RSpec.describe SourceClosureRecoveryJob do
   let(:client) { instance_double(Temporalio::Client) }
   let(:account) { create(:account) }
   let(:operator) { create(:user, :member, account:) }
-  let(:project) { create(:project, account:, created_by: operator, auto_pick_enabled: true) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:, created_by: operator, auto_pick_enabled: true) }
   let(:run) { create(:agent_run, project:, status: "running", branch_name: "paid/4886", result_commit_sha: "a" * 40) }
 
   before do
@@ -94,6 +94,32 @@ RSpec.describe SourceClosureRecoveryJob do
     expect(client).to have_received(:start_workflow).exactly(3).times
     expect(run.reload.reconciliation.dig("source_closure_recovery", "stop_reason"))
       .to eq("automatic_recovery_budget_exhausted")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
+  it "claims a resumed recovery using its persisted retry marker" do
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "stop_reason" => "automatic_recovery_budget_exhausted", "failure_category" => "timeout", "recovery_attempt" => 3
+    } })
+    project.update!(source_closure_automatic_max_attempts: 20)
+    allow(client).to receive(:start_workflow)
+    handle = instance_double(Temporalio::Client::WorkflowHandle)
+    allow(client).to receive(:workflow_handle).with("source-closure-recovery-#{run.id}-3").and_return(handle)
+    allow(handle).to receive(:describe).and_raise(
+      Temporalio::Error::RPCError.new("missing", code: Temporalio::Error::RPCError::Code::NOT_FOUND, raw_grpc_status: nil)
+    )
+
+    PartialCloseouts::SourceClosureRecovery.resume_automatic!(agent_run: run)
+    retry_marker = run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")
+    described_class.perform_now(run.id, expected_retry_at: retry_marker)
+
+    expect(client).to have_received(:start_workflow).with(
+      Workflows::SourceClosureRecoveryWorkflow,
+      hash_including(agent_run_id: run.id, recovery_attempt: 4),
+      id: "source-closure-recovery-#{run.id}-4", task_queue: Paid.agent_task_queue,
+      execution_timeout: Workflows::SourceClosureRecoveryWorkflow::EXECUTION_TIMEOUT
+    )
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")).to be_nil
   end
 
   # @spec PARTIAL-CLOSEOUT-061

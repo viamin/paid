@@ -4,7 +4,9 @@ module PullRequests
   # Clears an escalation on behalf of the owner, without waiting for a scan
   # cycle. Deciding what the pull request needs next is the scanner's job, so
   # this queues no run — clearing the hold returns the PR to the scan, which
-  # picks the work on its next pass.
+  # picks the work on its next pass. The PR returns to "restarted" because
+  # this path has no live draft observation: the scan advances a non-draft PR
+  # to "ready", while a draft cleared straight to "ready" would be stranded.
   #
   # For a `pr_auto_continue_token_limit` escalation, +Issue#clear_escalation!+
   # snapshots the current recorded spend and grants one additional allowance
@@ -25,10 +27,9 @@ module PullRequests
 
     def self.call(...) = new(...).call
 
-    def initialize(pull_request:, actor: nil, draft: false)
+    def initialize(pull_request:, actor: nil)
       @pull_request = pull_request
       @actor = actor
-      @draft = draft
     end
 
     def call
@@ -47,7 +48,8 @@ module PullRequests
         else
           prior_escalation_reason = pull_request.pr_escalation_reason
           token_limit_allowance_granted = prior_escalation_reason == Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT
-          pull_request.clear_escalation!(draft: draft)
+          # This path has no live draft observation, so restart for scan reconciliation.
+          pull_request.clear_escalation!(draft: true)
         end
       end
 
@@ -61,7 +63,7 @@ module PullRequests
 
     private
 
-    attr_reader :pull_request, :actor, :draft
+    attr_reader :pull_request, :actor
 
     def record_audit_trail(prior_escalation_reason:, token_limit_allowance_granted:)
       OrchestrationDecision.record(
@@ -74,8 +76,7 @@ module PullRequests
           prior_escalation_reason: prior_escalation_reason,
           token_limit_allowance_granted: token_limit_allowance_granted,
           actor_user_id: actor&.id,
-          actor_email: actor&.email,
-          draft: draft
+          actor_email: actor&.email
         },
         result: {
           phase: pull_request.pr_review_phase,

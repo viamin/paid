@@ -27,7 +27,11 @@ module Activities
       focus_evidence = input[:focus_evidence].is_a?(Hash) ? input[:focus_evidence].deep_stringify_keys : {}
       technical_followup_requested = focus_evidence.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
       technical_followup = focus_evidence[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+      review_recovery_key = ReviewThreads::FollowupAssessment::RECOVERY_KEY
+      review_recovery = focus_evidence[review_recovery_key]
 
+      activity_info = Temporalio::Activity::Context.current_or_nil&.info
+      admission_key = pr_admission_key(activity_info) if automatic_authorization && source_pull_request_number.present?
       project = Project.find(project_id)
       goal ||= project.account.tenant_setting&.default_goal || "create_pr"
       if trigger_type.nil? && goal == "create_pr" && source_pull_request_number.present?
@@ -39,6 +43,10 @@ module Activities
       end
       trigger_type ||= "automatic"
       issue = issue_id ? Issue.find(issue_id) : nil
+      if issue && issue.project_id != project.id
+        return { queued: false, skipped: true, reason: "issue_project_mismatch" }
+      end
+
       phase_rollout_observed = automatic_authorization && Automation::RolloutGuard.enabled?(project)
 
       # PR follow-up runs (source_pull_request_number present) intentionally do
@@ -120,7 +128,14 @@ module Activities
                 PullRequests::TechnicalMergeBlockers.followup_attempted?(issue, technical_followup))
             return { queued: false, skipped: true, reason: "technical_blocker_changed" }
           end
-          if automatic_enhancement_held?(project, issue, goal, trigger_type)
+          prior = find_prior_pr_admission(project, source_pull_request_number, goal, admission_key) if admission_key && activity_info.attempt > 1
+          if prior
+            [ prior, true, false, false, nil ]
+          elsif focus_evidence.key?(review_recovery_key) &&
+              !(automatic_authorization && goal == "create_pr" && focus == "review_feedback" &&
+                review_recovery_available?(issue, source_pull_request_number, review_recovery))
+            return { queued: false, skipped: true, reason: "review_feedback_recovery_unavailable" }
+          elsif automatic_enhancement_held?(project, issue, goal, trigger_type)
             [ nil, false, false, true, nil ]
           elsif (existing = find_existing_run(project, issue, source_pull_request_number))
             [ existing, true, false, false, nil ]
@@ -134,6 +149,11 @@ module Activities
           elsif enhancement_round_limit_reached?(project, issue, goal, trigger_type)
             [ nil, false, true, false, nil ]
           else
+            if automatic_authorization && goal == "create_pr" && issue&.is_pull_request? &&
+                issue.github_number == source_pull_request_number
+              parked = PullRequests::RepeatedRepairFailure.call(issue:, head_sha: issue.last_scanned_head_sha, focus:)
+              return { queued: false, skipped: true, reason: "repeated_repair_failure" } if parked
+            end
             run = AgentRun.new(
               project: project,
               issue: issue,
@@ -157,7 +177,8 @@ module Activities
                 source_pull_request_number: source_pull_request_number,
                 tdd_approval: focus_evidence["tdd_approval"],
                 ci_validation_context: ci_validation_context
-              ),
+              ).merge(pr_admission_metadata(issue, source_pull_request_number, admission_key))
+                .merge({ review_recovery_key => review_recovery }.compact),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
               expected_draft_review_count: expected_draft_review_count,
@@ -238,7 +259,8 @@ module Activities
         )
         ProcessRunQueueJob.perform_later if agent_run.queued?
         return { agent_run_id: agent_run.id, queued: false, duplicate: true,
-                 cross_goal: agent_run.goal != goal }
+                 cross_goal: agent_run.goal != goal,
+                 same_admission: admission_key.present? && agent_run.external_metadata["pr_queue_admission"] == admission_key }
       end
 
       AgentRuns::RunnerSelectionLogger.call(
@@ -280,6 +302,36 @@ module Activities
         error: error.message
       )
       false
+    end
+
+    def pr_admission_key(info)
+      return unless info&.workflow_run_id.present?
+
+      "#{info.workflow_run_id}:#{info.activity_id}"
+    end
+
+    def find_prior_pr_admission(project, number, goal, admission_key)
+      project.agent_runs.where(source_pull_request_number: number, goal:)
+        .where("external_metadata ->> 'pr_queue_admission' = ?", admission_key).first
+    end
+
+    def pr_admission_metadata(issue, number, admission_key)
+      metadata = { "pr_queue_admission" => admission_key }.compact
+      if issue&.is_pull_request? && issue.github_number == number && issue.last_scanned_head_sha.present?
+        metadata[PullRequests::RepeatedRepairFailure::HEAD_KEY] = issue.last_scanned_head_sha
+      end
+      metadata
+    end
+
+    # @spec FOCUSED-RUN-014
+    def review_recovery_available?(issue, number, evidence)
+      return false unless issue&.is_pull_request? && issue.github_number == number && evidence.is_a?(Hash)
+      return false unless issue.last_scanned_head_sha.present? && evidence["head_sha"] == issue.last_scanned_head_sha
+
+      runs = AgentRun.pr_history_scope(project: issue.project, issue:, pr_number: number)
+      source = runs.find_by(id: evidence["source_run_id"], source_pull_request_number: number)
+      source && ReviewThreads::FollowupAssessment.recovery_evidence(source) == evidence &&
+        !ReviewThreads::FollowupAssessment.recovery_attempted?(runs, evidence)
     end
 
     # @spec AUTO-MERGE-012

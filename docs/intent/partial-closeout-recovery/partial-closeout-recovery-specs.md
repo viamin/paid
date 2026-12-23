@@ -156,8 +156,10 @@
   execution attempt for that same identity through the shared retry mechanism
   (`RetryableAttempts::RetryAttempt` with
   `AgentRuns::AcceptanceAuditRetryPolicy`),
-  after bounded increasing backoff (30, then 60 minutes) and at most three
-  attempts per source revision, counting operator-requested attempts. The
+  after bounded increasing backoff (30 minutes, then capped at 60 minutes)
+  and within the effective project acceptance-audit maximum, defaulting to five
+  total attempts per source revision, counting the initial audit and
+  operator-requested attempts. The
   claim SHALL recheck, under the issue lock, that the failed attempt is still
   the current transient attempt, that terminal evidence has not changed the
   logical identity, that no continuation authorization is open, and that
@@ -189,6 +191,18 @@
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
   `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
   `spec/requests/inbox_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-001** — Where a project has no acceptance-audit attempt override, Paid SHALL resolve `acceptance_audit_max_attempts` to five total attempts for both existing and new projects; when an authorized project updater saves an override, Paid SHALL accept only positive integers and SHALL restore the default when the override is cleared.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-002** — When an authorized user reads or changes a project's acceptance-audit maximum through project settings or Paid's project-settings tool, Paid SHALL expose the same effective value, validation and project-update authorization; unauthorized or cross-tenant requests SHALL NOT change the setting. When a terminal audit stops at the shared limit, the Inbox SHALL link authorized project updaters to that setting, show administrator guidance to other viewers, and SHALL NOT offer an audit request that the exhausted allowance cannot admit; an allocated queued or running audit SHALL NOT prompt a limit-change decision.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/mcp/tools/get_project_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-003** — When a project's acceptance-audit maximum changes, Paid SHALL retain every counted audit for each issue and source-evidence revision, SHALL permit exhausted transient failures to resume through ordinary sweep and admission when the increased limit and existing backoff allow it, and SHALL refuse further admissions at or above a decreased limit without cancelling existing queued or running audits; approved-intent edits SHALL NOT reset the retained count.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`, `spec/services/partial_closeouts/auto_audit_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-004** — When Paid reports or admits an acceptance-audit retry, automatic sweeps, delayed jobs, operator requests and status projections SHALL use the current effective project maximum and the same source-generation attempt count; admission SHALL retain locked deduplication and current trust, dependency, pause, cost and execution-authority guards, SHALL NOT retry a usable semantic verdict to obtain a different result, and SHALL NOT renew acceptance-check mapping or post-push source-closure recovery allowances. Retry diagnostics SHALL preserve a substantive or authentication/configuration stop reason before considering allowance exhaustion, and status reads SHALL fetch only the newest audit independently of the configured attempt maximum.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/services/partial_closeouts/retry_acceptance_audit_spec.rb`, `spec/jobs/acceptance_audit_retry_job_spec.rb`, `spec/services/issues/request_acceptance_audit_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-058** — When a report-only acceptance-audit response
   is transport-successful but fails JSON or strict assessment validation, Paid
@@ -505,7 +519,8 @@
 - [x] **PARTIAL-CLOSEOUT-061** — When recoverable source-closure assessment
   failures re-park the same original run, pushed commit, failed step, and
   lineage across workflow epochs or process restarts, Paid SHALL admit no more
-  than three automatic recovery claims, including the legacy
+  than the current project automatic source-closure recovery limit (five by
+  default) in recovery claims, including the legacy
   `recovery_attempt` claim history recorded before the automatic counter was
   introduced; once the dedicated automatic counter is present, operator claims
   SHALL NOT consume automatic capacity. It SHALL preserve prior claim history,
@@ -525,6 +540,14 @@
   queue delay and retries; expiry SHALL return through the ordinary parked
   recovery and cleanup path without replacing the original record or renewing
   exhausted capacity.
+  The periodic reconciliation sweep SHALL schedule a bounded batch of
+  unscheduled, unclaimed recoveries for recoverable assessment failures when
+  the current limit permits another claim and automatic admission is open.
+  It SHALL reconsider prior automatic allowance and admission denials,
+  preserve terminal stops and consumed claims, and persist the retry marker
+  with the enqueue. A resumed job SHALL claim only the retry marker it was
+  queued for and release that marker if it fails before claiming. The existing
+  recovery job SHALL retain its ownership and locked admission checks.
   *Code:* `app/services/partial_closeouts/source_closure_recovery.rb`,
   `app/services/partial_closeouts/source_closure_recovery_admission.rb`,
   `app/jobs/source_closure_recovery_job.rb`,
@@ -538,14 +561,26 @@
 
 - [x] **PARTIAL-CLOSEOUT-060** — When an authorized operator explicitly
   requests source-closure recovery through the existing run-detail or confirmed
-  MCP boundary, Paid SHALL consume at most one separately recorded operator
-  recovery claim without resetting automatic claims or creating a replacement
+  MCP boundary, Paid SHALL consume separately recorded operator
+  recovery claims up to the current project operator limit (five by default) without resetting automatic claims or creating a replacement
   run. The locked claim SHALL recheck the requesting operator's current run
   permission without requiring automatic picking, and SHALL retain current
   source-trust, pause, and hard-cost-budget guards. A denied request SHALL not
   consume either claim counter. Operator allowance exhaustion SHALL remain
-  visible as `operator_recovery_budget_exhausted`. The recovery SHALL remain
-  assessment-only and retain the original commit, branch, failure evidence,
+  visible as `operator_recovery_budget_exhausted`. Both limits SHALL be
+  independently configurable as nullable positive integers through project
+  settings and authorized agent tools. Claim admission, scheduling and remaining
+  allowance projections SHALL use current persisted values. Raising a limit
+  SHALL preserve consumed claims; lowering it SHALL not revoke an active claim.
+  Changing a limit SHALL leave dispatch to the periodic sweep and SHALL not
+  bypass trust, pause, ownership or cost-budget guards. Status SHALL preserve branch/head mismatch
+  guidance after a limit increase and SHALL report a concurrent admission denial
+  without raising or authorizing recovery from stale displayed allowance.
+  Cost-budget denial SHALL remain distinguishable from claim-count exhaustion.
+  Inbox guidance SHALL use current run state and request-scoped project limits
+  without per-notification settings queries, mutating notification history,
+  resolving notifications or dispatching recovery.
+  The recovery SHALL remain assessment-only and retain the original commit, branch, failure evidence,
   and publication checks. When an operator recovery parks after a recoverable
   assessment failure, the independently-budgeted automatic retry chain SHALL
   remain scheduled while automatic capacity remains; `next_retry_at` SHALL be
@@ -1517,8 +1552,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   timeout that ends the audit before it can record a typed failure, and an
   exhausted runner pool that
   never reached one — and the issue remains eligible for an audit, Paid SHALL
-  retry after bounded increasing delays, with at most three attempts for the
-  current source revision, counting operator-requested attempts and attempts
+  retry after bounded increasing delays within the configured project maximum,
+  defaulting to five total attempts for the current source revision, counting
+  operator-requested attempts and attempts
   made under an earlier approved-intent revision. A changed approved intent MAY
   permit a further attempt against the same source revision, but SHALL NOT
   reset that revision's attempt budget. Paid SHALL NOT automatically repeat a
@@ -1720,6 +1756,33 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/jobs/technical_prerequisite_validation_job_spec.rb`,
   `spec/services/staged_closeout_adoption/mappings_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When an authorized project operator submits a bounded UTF-8 unified patch
+  with a recorded immutable parent revision, digest, reviewed command, and
+  criterion, Paid SHALL retain those identities on one synthetic technical-
+  prerequisite validation run and submit it through the ordinary shared
+  scheduler. Paid SHALL reject cross-project actors or issues, parent
+  revisions that do not resolve through the project's repository credential,
+  digest mismatch,
+  traversal, credential-bearing paths, links, binary patches, unsafe modes,
+  oversized input, hunk bodies that diverge from their declared line counts,
+  and parent/patch races before execution. The isolated
+  execution environment SHALL clone the parent, recheck the patch digest,
+  apply the patch only there, retain the tested paths and command
+  capture/cleanup result, and recheck actor authorization before execution. A
+  local-snapshot pass SHALL remain private validation evidence and SHALL NOT
+  close an issue, publish source, or establish merged or operating adoption.
+  A selected prepared environment SHALL be a registered immutable image with a
+  successful project dependency build whose exact manifest inputs match the
+  submitted parent revision and remain outside the patch; missing capability SHALL
+  be reported as a technical prerequisite without rebuilding or substitution.
+  *Code:* `TechnicalPrerequisites::StartLocalSnapshotValidation`,
+  `Projects::AgentRunsController#validate_local_snapshot`,
+  `TechnicalPrerequisites::ValidateExecution`, `Containers::GitOperations`,
+  `ReviewDependencyImages::Selection`.
+  *Test:* `spec/services/technical_prerequisites/start_local_snapshot_validation_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/services/technical_prerequisites/validate_execution_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
   merged-revision native closeout checks SHALL enter ordinary
