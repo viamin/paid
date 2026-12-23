@@ -192,6 +192,29 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
   end
 
+  # @spec CONTAINER-RUNTIME-077
+  it "measures child environment bytes that are not valid UTF-8" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33,
+        argv_bytes: 36, stdin_bytes: 0, preparation_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+      launcher = <<~PYTHON
+        import os, subprocess, sys
+        os.environb[b"BINARY_VALUE"] = b"\\xff"
+        result = subprocess.run([sys.executable, "-c", sys.argv[1]], input=sys.argv[2] + "\\n", text=True)
+        raise SystemExit(result.returncode)
+      PYTHON
+
+      _stdout, _stderr, status = Open3.capture3(
+        { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+        "python3", "-c", launcher, described_class::MATERIALIZE_COMMAND, header
+      )
+
+      expect(status.exitstatus).to eq(247)
+      expect(JSON.parse(File.read(path)).fetch("environment_bytes")).to be_positive
+    end
+  end
+
   # @spec LLM-ROUTING-014
   it "preserves the original failure when diagnostic collection times out" do
     stub_text_exec do |_selected, command, _options, _stream|

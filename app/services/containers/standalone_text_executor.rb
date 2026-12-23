@@ -76,7 +76,7 @@ module Containers
       limit = int(os.environ["PAID_MAX_OUTPUT_BYTES"])
       for name in ("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES"):
           environment.pop(name, None)
-      environment_bytes = sum(len(name.encode()) + len(value.encode()) + 2 for name, value in environment.items())
+      environment_bytes = sum(len(os.fsencode(name)) + len(os.fsencode(value)) + 2 for name, value in environment.items())
       def memory_value(name):
           try:
               return int(pathlib.Path("/sys/fs/cgroup/" + name).read_text().strip())

@@ -161,7 +161,7 @@ GEM
       adamantium (~> 0.2)
       equalizer (~> 0.0.11)
     ast (2.4.3)
-    avo (4.5.11)
+    avo (4.4.5)
       actionview (>= 6.1)
       active_link_to
       activerecord (>= 6.1)
@@ -861,7 +861,7 @@ PLATFORMS
 
 DEPENDENCIES
   agent-harness (= 0.46.3)!
-  avo (= 4.5.11)
+  avo (= 4.4.5)
   aws-sdk-s3
   bootsnap
   brakeman
@@ -959,7 +959,7 @@ CHECKSUMS
   amazing_print (2.0.0) sha256=2e36aba46ac78d37ed27ca0e2056afe3583183bb5c64f157c246b267355e5d6a
   anima (0.3.2) sha256=467f775e5c7721f1ac19c0efcef2ca56489b9673809371b12514a77e11cbfc00
   ast (2.4.3) sha256=954615157c1d6a382bc27d690d973195e79db7f55e9765ac7c481c60bdb4d383
-  avo (4.5.11) sha256=12e217980e00d6b4d598ba943a33002b8b7f050c56dc94c3780178bca7587f2d
+  avo (4.4.5) sha256=3d5e4097aa4716ca494f3882cf6fbcacb5a8dfcfea1e61cfa46dfd46fad17226
   avo-icons (1.1.0) sha256=9ef06f0e6f27840a8bce6972c4edd78c75b9ea4ec73d91fabb194c887114ec18
   aws-eventstream (1.4.1) sha256=ceb6a99c61df4bb00344e54aed0351574beca24f87a0d1487d1d2ed80929ce96
   aws-partitions (1.1311.0) sha256=de5d8bb04d3f184317e7c02bbf1ee4ee5f5095fe1461b8fbd618ebba607a6f93
