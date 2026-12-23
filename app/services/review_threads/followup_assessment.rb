@@ -14,7 +14,7 @@ module ReviewThreads
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     PRESENTATION_STATUSES = %w[pending inconclusive unavailable authorized skipped].freeze
-    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
+    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; changed trusted thread evidence, not merely a new head, releases an inconclusive scope."
 
     module_function
 

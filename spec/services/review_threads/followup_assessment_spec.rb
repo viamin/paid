@@ -153,7 +153,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
 
     expect(run.reload.external_metadata).to include("other" => "retained")
     record = run.external_metadata.fetch(described_class::KEY)
-    expect(record.fetch("release_condition")).to include("explicit normal retry")
+    expect(record.fetch("release_condition"))
+      .to include("explicit normal retry", "changed trusted thread evidence", "not merely a new head")
     expect(record.to_json).not_to include("Fix input")
     expect(run.status).to eq("no_output")
   end
