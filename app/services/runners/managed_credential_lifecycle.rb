@@ -356,15 +356,25 @@ module Runners
       end
 
       # A successful refresh must yield usable native auth (an access token).
-      # Reject blank/non-native or refresh-token-only payloads before touching
-      # the canonical credential, otherwise an unexpected upstream exchange
-      # overwrites the stored token with garbage (#2962 review).
+      # Reject blank/non-native, account-switching, or API-key-billed payloads
+      # before touching the canonical credential, otherwise an unexpected
+      # upstream exchange overwrites the selected subscription identity.
       def apply_codex_refresh_result!(credential, payload)
         token = payload.is_a?(Hash) ? payload.dig(:token) || JSON.generate(payload) : payload.to_s
         parsed = CodexCredentials::Secret.parse(token.to_s)
         unless parsed.codex_auth? && parsed.access_token.present?
           raise InvalidRefreshResponse.new("Codex refresh response is not a usable auth.json",
             reason: parsed.codex_auth? ? "missing_access_token" : "not_codex_auth")
+        end
+
+        current = CodexCredentials::Secret.parse(credential.token.to_s)
+        unless codex_account_identity_matches?(current, parsed)
+          raise InvalidRefreshResponse.new("Codex refresh response selects a different subscription account",
+            reason: "rotated_credential_identity_mismatch")
+        end
+        if parsed.api_key_billed?
+          raise InvalidRefreshResponse.new("Codex refresh response introduces API-key billing",
+            reason: "rotated_credential_billing_mismatch")
         end
 
         credential.assign_attributes(
@@ -435,8 +445,8 @@ module Runners
         return rejection_result("rotated_credential_missing_access_token") unless parsed.access_token.present?
 
         current = CodexCredentials::Secret.parse(credential.token.to_s)
-        return rejection_result("rotated_credential_identity_mismatch") unless codex_identity_matches?(current, parsed)
-        return rejection_result("rotated_credential_billing_mismatch") if parsed.openai_api_key.present?
+        return rejection_result("rotated_credential_identity_mismatch") unless codex_account_identity_matches?(current, parsed)
+        return rejection_result("rotated_credential_billing_mismatch") if parsed.api_key_billed?
 
         if parsed.tokens == current.tokens
           return Result.new(supported: true, performed: false, reason: "no_rotated_credential")
@@ -521,7 +531,7 @@ module Runners
         Result.new(supported: true, performed: false, reason: reason)
       end
 
-      def codex_identity_matches?(current, rotated)
+      def codex_account_identity_matches?(current, rotated)
         current.account_id.is_a?(String) && current.account_id.present? &&
           rotated.account_id.is_a?(String) && rotated.account_id.present? &&
           current.account_id == rotated.account_id
