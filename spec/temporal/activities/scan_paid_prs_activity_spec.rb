@@ -13604,9 +13604,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
                      body: coverage_review_body, submitted_at: 1.hour.ago, commit_id: "b" * 40 }
       end
       stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40, checks:, reviews:, review_threads:)
-      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "c" * 40, "a" * 40, max_files: 100)
+      max_files = described_class::OWNER_APPROVED_CONTRACT_COMPARE_MAX_FILES
+      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "c" * 40, "a" * 40, max_files:)
         .and_return(files: contract_paths.map { |filename| { filename: } }, merge_base_sha:, status: "behind")
-      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
+      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "a" * 40, "b" * 40, max_files:)
         .and_return(files: changed_files || changed_paths.map { |filename| { filename: } }, merge_base_sha: "a" * 40,
           status: comparison_status)
       return unless capability_stop
@@ -14426,21 +14427,20 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(resolution.metadata.fetch("evidence")).to include("6313449567", "test_contract")
     end
 
-    it "honors an unchanged owner-approved test contract while retaining the later coverage finding" do # @spec TDD-PR-011
+    it "holds an unchanged owner-approved test contract without granting another implementation attempt" do # @spec TDD-PR-011
       blocker = stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ])
       expect(github_client).not_to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
 
       result = activity.execute(project_id: project.id)
 
       trigger = automation_scan_results(result).first.fetch(:triggers).sole
-      expect(trigger).to include(type: "tdd_tests_approved", owner_approved_test_contract: true)
-      expect(trigger.fetch(:review_findings).fetch("reviews").sole).to include("review_id" => 274)
-      expect(decision_types_for(result)).to include("queue_create_pr_run")
-      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(trigger).to include(type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true)
+      expect(trigger.fetch(:contract_identity)).to include(review_id: 273)
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run", "queue_review_run")
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
       resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
       expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
-      expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
+      expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274", "weekend weekday")
     end
 
     it "uses the complete approved comparison to identify the frozen contract" do # @spec TDD-PR-011
@@ -14454,7 +14454,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       )
     end
 
-    it "honors a test-only owner-approved contract when LID is disabled" do # @spec TDD-PR-011
+    it "holds a test-only owner-approved contract when LID is disabled" do # @spec TDD-PR-011
       project.update!(lid_mode: nil)
       stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ],
         contract_paths: [ "spec/models/omnifocus/task_spec.rb" ])
@@ -14462,8 +14462,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       result = activity.execute(project_id: project.id)
 
       expect(automation_scan_results(result).first.fetch(:triggers)).to include(
-        hash_including(type: "tdd_tests_approved", owner_approved_test_contract: true)
+        hash_including(type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true)
       )
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
     end
 
@@ -14473,8 +14474,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       result = activity.execute(project_id: project.id)
 
       expect(automation_scan_results(result).first.fetch(:triggers)).to include(
-        hash_including(type: "tdd_tests_approved", owner_approved_test_contract: true)
+        hash_including(type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true)
       )
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
     end
 
@@ -14626,7 +14628,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
       resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
       expect(resolution.metadata.fetch("evidence")).to include("(+21 more)")
     end
