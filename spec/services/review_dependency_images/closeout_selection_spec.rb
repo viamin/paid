@@ -137,6 +137,14 @@ RSpec.describe ReviewDependencyImages::CloseoutSelection do
   end
 
   # @spec NATIVE-CLOSEOUT-VALIDATION-002
+  it "rejects an issue-paused run before selecting dependencies" do
+    issue.update_column(:paused, true)
+
+    expect { select_image }.to raise_error(ReviewDependencyImages::Selection::UnavailableError, /authority is unavailable/)
+    expect(client).not_to have_received(:file_content)
+  end
+
+  # @spec NATIVE-CLOSEOUT-VALIDATION-002
   it "rejects a changed reviewed recipe before image selection" do
     run
     recipe.update!(command: "bin/another-check")

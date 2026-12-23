@@ -60,7 +60,8 @@ module TechnicalPrerequisites
     rescue ReviewDependencyImages::Selection::UnavailableError => error
       return cancelled_result if cancelled?
 
-      persist_unavailable(error: error.message)
+      # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      persist_unavailable(error: error.message, cleanup: { "attempted" => @environment_provisioned == true })
     rescue Containers::Provision::Error, Containers::GitOperations::Error,
       ExecutionRunners::Error, Containers::McpProvisioner::Error,
       AgentRuns::Verification::Error => error
@@ -181,17 +182,22 @@ module TechnicalPrerequisites
     # bundle. No selection means an ordinary environment and no check.
     # @spec NATIVE-CLOSEOUT-VALIDATION-003
     def verify_prepared_environment
-      return unless agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].is_a?(Hash)
-      unless evidence["checkout"] == agent_run.base_commit_sha
-        raise ReviewDependencyImages::Selection::UnavailableError, "Prepared checkout does not match the immutable native target"
-      end
+      selection = agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
+      return unless selection.is_a?(Hash) && selection["selection_mode"] == "closeout"
+
+      verify_closeout_prepared_environment
+    ensure
+      record_prepared_environment if selection.is_a?(Hash) && selection["selection_mode"] == "closeout"
+    end
+
+    def verify_closeout_prepared_environment
+      raise ReviewDependencyImages::Selection::UnavailableError, "Prepared checkout does not match the immutable native target" unless
+        evidence["checkout"] == agent_run.base_commit_sha
 
       execution_environment = Containers::Provision.reconnect(
         agent_run:, container_id: agent_run.container_id, worktree_path: agent_run.worktree_path
       )
       ReviewDependencyImages::Verify.call(run: agent_run, container_service: execution_environment)
-    ensure
-      record_prepared_environment
     end
 
     # @spec NATIVE-CLOSEOUT-VALIDATION-004
@@ -407,9 +413,10 @@ module TechnicalPrerequisites
       native["exit_code"] == 0 ? "completed" : "failed"
     end
 
-    def persist_unavailable(inspection = nil, error: nil)
+    def persist_unavailable(inspection = nil, error: nil,
+      cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
       persist_terminal("unavailable", error:, inspection: inspection&.to_h, setup_action: inspection&.setup_action,
-        cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
+        cleanup:)
     end
 
     def persist_terminal(status, error: nil, **attributes)

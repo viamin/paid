@@ -68,7 +68,7 @@ class FeatureFlags
       name: :prepared_closeout_dependencies,
       owner: "container-runtime",
       intent: "Select reviewed registered prepared dependency images for native merged-revision closeout verification environments.",
-      rollout_plan: "Default-off. Enable a named project only after an exact-input registered image exists; selections are pinned per run and verified against the merged target before the recipe runs. Disabling restores the ordinary isolated closeout environment.",
+      rollout_plan: "Default-off. Enable a named project only after an exact-input registered image exists; selections are pinned per run and verified against the merged target before the recipe runs. Disabling invalidates a pinned selection while unselected runs retain the ordinary isolated closeout environment.",
       cleanup_criteria: "Remove after prepared native closeout selection is accepted as the supported default."
     ),
     question_exploration: Definition.new(

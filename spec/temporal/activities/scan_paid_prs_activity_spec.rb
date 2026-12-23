@@ -3482,14 +3482,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       # @spec FOCUSED-RUN-014
-      it "admits a new head without clearing old assessment history" do
+      it "keeps unchanged inconclusive feedback parked on a new head without clearing its history" do
         state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
         no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
 
         result = activity.execute(project_id: project.id)
 
-        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+        expect(automation_scan_results(result)).to be_empty
+        expect(decision_types(result)).not_to include("queue_create_pr_run")
         expect(no_change_run.reload.external_metadata.dig(ReviewThreads::FollowupAssessment::KEY, "head_sha")).to eq("older")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits a new head that moved the parked thread's anchor" do
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        review_thread[:comments].first[:line] = nil
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
       end
 
       # @spec FOCUSED-RUN-014

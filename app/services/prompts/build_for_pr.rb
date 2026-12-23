@@ -188,6 +188,19 @@ module Prompts
       Lid::InjectIntoPrompt.call(prompt: with_conventions, project: project, goal: agent_run&.goal)
     end
 
+    # Selection is shared with preparation metadata so the recorded version matches
+    # the rendered shell, including on retries after custom_prompt was populated.
+    def effective_prompt_version
+      return @effective_prompt_version if defined?(@effective_prompt_version)
+
+      assignment = AbTests::AssignIssueCohort.assignment_for(agent_run)
+      @effective_prompt_version = if assignment
+        AbTests::AssignIssueCohort.prompt_version_for(agent_run) || Prompts::Resolve.call(slug: PROMPT_SLUG, project: project)
+      else
+        prompt_version
+      end
+    end
+
     def prompt_assembly?
       prompt_builder == PROMPT_ASSEMBLY_BUILDER
     end
@@ -290,8 +303,9 @@ module Prompts
       }
 
       normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
-      content = if prompt_version.present?
-        prompt_version.render(vars, &normalizer)
+      version = effective_prompt_version
+      content = if version.present?
+        version.render(vars, &normalizer)
       else
         Prompts::Render.call(
           slug: PROMPT_SLUG,

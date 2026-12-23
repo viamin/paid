@@ -182,9 +182,21 @@ RSpec.describe CloseoutVerifications::Execute do
   end
 
   # @spec NATIVE-CLOSEOUT-VALIDATION-004 STAGED-CLOSEOUT-ADOPTION-019
-  it "defers a paused run without pinning a prepared closeout selection" do
+  it "defers a project-paused run without pinning a prepared closeout selection" do
     FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
     project.update!(scheduler_paused_at: Time.current)
+
+    expect_paused_run_to_remain_unselected
+  end
+
+  it "defers an issue-paused run without pinning a prepared closeout selection" do
+    FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
+    issue.update_column(:paused, true)
+
+    expect_paused_run_to_remain_unselected
+  end
+
+  def expect_paused_run_to_remain_unselected
     allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
 
     execute_verification(agent_run:)
