@@ -14474,6 +14474,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     it "retains an LID-enabled contract without an approved intent document" do # @spec TDD-PR-011
       project.update!(lid_mode: "full")
       stub_owner_approved_omnifocus_contract(contract_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+      allow(Rails.logger).to receive(:info)
 
       activity.execute(project_id: project.id)
 
@@ -14566,6 +14567,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011
       stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+      allow(Rails.logger).to receive(:info)
 
       result = activity.execute(project_id: project.id)
 
