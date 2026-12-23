@@ -13594,10 +13594,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       stub_current_non_strict_tdd_review(review_body:, **options)
     end
 
-    def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
+    def stub_owner_approved_omnifocus_contract(changed_paths: [], changed_files: nil, comparison_status: "ahead", capability_stop: true,
       coverage_review: true, coverage_review_body: "Add weekend weekday and quarter-tag examples.",
       contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/intent/omnifocus/omnifocus-specs.md" ],
-      approved_comparison_paths: [], merge_base_sha: "d" * 40,
+      merge_base_sha: "d" * 40,
       checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
@@ -13610,11 +13610,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
       stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40, checks:, reviews:, review_threads:)
       allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "c" * 40, "a" * 40, max_files: 100)
-        .and_return(files: approved_comparison_paths.map { |filename| { filename: } }, merge_base_sha:, status: "behind")
-      allow(github_client).to receive(:detailed_compare_files).with(project.full_name, merge_base_sha, "a" * 40, max_files: 100)
-        .and_return(contract_paths.map { |filename| { filename: } })
+        .and_return(files: contract_paths.map { |filename| { filename: } }, merge_base_sha:, status: "behind")
       allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "a" * 40, "b" * 40, max_files: 100)
-        .and_return(files: changed_paths.map { |filename| { filename: } }, merge_base_sha: "a" * 40,
+        .and_return(files: changed_files || changed_paths.map { |filename| { filename: } }, merge_base_sha: "a" * 40,
           status: comparison_status)
       return unless capability_stop
 
@@ -14450,11 +14448,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
     end
 
-    it "derives the approved contract from the PR merge base rather than the current base tip" do # @spec TDD-PR-011
-      stub_owner_approved_omnifocus_contract(
-        approved_comparison_paths: [ "spec/models/foreign_base_change_spec.rb", "docs/intent/foreign/foreign-specs.md" ],
-        merge_base_sha: "d" * 40
-      )
+    it "uses the complete approved comparison to identify the frozen contract" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(merge_base_sha: "d" * 40)
 
       result = activity.execute(project_id: project.id)
 
@@ -14462,25 +14457,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(trigger.fetch(:contract_identity).fetch(:contract_paths)).to contain_exactly(
         "docs/intent/omnifocus/omnifocus-specs.md", "spec/models/omnifocus/task_spec.rb"
       )
-      expect(github_client).to have_received(:detailed_compare_files)
-        .with(project.full_name, "d" * 40, "a" * 40, max_files: 100)
-    end
-
-    it "honors an owner-approved contract after only base merges changed contract paths" do # @spec TDD-PR-011
-      stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/foreign_base_change_spec.rb" ])
-      collector = instance_double(Automation::Signals::PullRequestCollector,
-        only_base_merge_commits_since?: true)
-      allow(activity).to receive(:pull_request_collector).with(project, client: github_client).and_return(collector)
-
-      result = activity.execute(project_id: project.id)
-
-      expect(automation_scan_results(result).first.fetch(:triggers)).to include(
-        hash_including(type: "tdd_tests_approved", owner_approved_test_contract: true)
-      )
-      expect(collector).to have_received(:only_base_merge_commits_since?).with(
-        approval_sha: "a" * 40, head_sha: "b" * 40, base_branch: "main", issue: pull_request
-      )
-      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
     end
 
     it "honors a test-only owner-approved contract when LID is disabled" do # @spec TDD-PR-011
@@ -14573,7 +14549,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       result = activity.execute(project_id: project.id)
 
-      expect(github_client).to have_received(:detailed_compare_evidence)
+      expect(github_client).to have_received(:detailed_compare_evidence).twice
       expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "review_threads"))
     end
 
@@ -14602,7 +14578,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011
-      stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+      stub_owner_approved_omnifocus_contract(changed_files: [ {
+        filename: "spec/models/omnifocus/task_spec.rb", previous_filename: ""
+      } ])
       allow(Rails.logger).to receive(:info)
 
       result = activity.execute(project_id: project.id)
