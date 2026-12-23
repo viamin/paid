@@ -471,7 +471,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     context "when a dependency was removed in comments" do
-      let(:issue_comments) { [ OpenStruct.new(body: bounded_dependency_fixture("No longer depends on #41")) ] }
+      let(:issue_comments) do
+        [
+          OpenStruct.new(
+            body: bounded_dependency_fixture("No longer depends on #41"),
+            user: OpenStruct.new(login: "viamin")
+          )
+        ]
+      end
 
       it "returns true without checking the removed PR" do
         expect(github_client).not_to receive(:pull_request).with(project.full_name, 41)
