@@ -8,7 +8,10 @@ require "rails_helper"
 RSpec.describe AppleVerification::HostService do
   let(:provider) { instance_double(AppleVerification::TartProvider) }
   let(:service) do
-    described_class.new(provider:, token: "host-token", approved_images: [ "paid-macos-26.0" ])
+    described_class.new(
+      provider:, token: "host-token", approved_images: [ "paid-macos-26.0" ],
+      deployment: AppleVerification::Deployment::Declaration.new(deployment_attributes)
+    )
   end
 
   it "authenticates and dispatches only the versioned lifecycle vocabulary" do
@@ -38,6 +41,41 @@ RSpec.describe AppleVerification::HostService do
     readiness = service.call(version: "v1", operation: "readiness", payload: {}, token: "host-token")
 
     expect(readiness).to include("admission" => "draining", "deployment" => declaration.readiness)
+  end
+
+  # @spec APPLE-WORKER-008
+  it "refuses lifecycle traffic without a deployment declaration" do
+    allow(provider).to receive(:clone)
+    undeployed_service = described_class.new(provider:, token: "host-token", approved_images: [ "paid-macos-26.0" ])
+
+    expect {
+      undeployed_service.call(
+        version: "v1", operation: "clone",
+        payload: { "request_id" => "request-1", "image_id" => "paid-macos-26.0", "ownership_tags" => reconciliation_ownership_tags },
+        token: "host-token"
+      )
+    }.to raise_error(AppleVerification::HostService::DeploymentUnavailableError, /deployment declaration/)
+
+    expect(provider).not_to have_received(:clone)
+  end
+
+  # @spec APPLE-WORKER-008
+  it "refuses new work while admission is draining" do
+    allow(provider).to receive(:clone)
+    deployment = AppleVerification::Deployment::Declaration.new(deployment_attributes)
+    draining_service = described_class.new(
+      provider:, token: "host-token", approved_images: [ "paid-macos-26.0" ], deployment:, admission: "draining"
+    )
+
+    expect {
+      draining_service.call(
+        version: "v1", operation: "clone",
+        payload: { "request_id" => "request-1", "image_id" => "paid-macos-26.0", "ownership_tags" => reconciliation_ownership_tags },
+        token: "host-token"
+      )
+    }.to raise_error(AppleVerification::HostService::AdmissionClosedError, /admission is draining/)
+
+    expect(provider).not_to have_received(:clone)
   end
 
   it "rejects executable text, paths, mounts, and unapproved images before provider work" do
@@ -156,6 +194,16 @@ RSpec.describe AppleVerification::HostService do
       "paid.run_id" => "7",
       "paid.created_at" => "2026-09-20T00:00:00Z",
       "paid.resource" => "apple_vm"
+    }
+  end
+
+  def deployment_attributes
+    {
+      "version" => 1, "service_identity" => "paid-apple-worker", "image_digest" => "sha256:#{'a' * 64}",
+      "guest_executor" => { "endpoint" => "https://guest-executor.internal/v1", "version" => "2026.12.0", "protocol_version" => 1 },
+      "secret_references" => { "host_service_token" => "secret://paid/host", "guest_executor_token" => "secret://paid/guest" },
+      "storage_root" => "/var/lib/paid/apple-worker", "capacity" => { "cpu_cores" => 4, "memory_mib" => 8192, "max_active_vms" => 1 },
+      "network" => { "proxy_relay" => "paid-egress" }
     }
   end
 end

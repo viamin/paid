@@ -6,7 +6,9 @@
   mode, the system SHALL perform only read-only host inspections (no
   host state mutation, no guest execution, no project-code execution) and
   SHALL report, for every check, the precise shell command the operator
-  must run when the check fails.
+  must run when the check fails, except where this checkout ships no executable
+  remediation. In that case it SHALL name the expected proof and canonical
+  operator-guide section without inventing a command.
   *Tests:* `spec/services/apple_verification/setup/preflight_spec.rb`
   *Code:* `AppleVerification::Setup::Preflight`
 - [x] **APPLE-SETUP-002** — When preflight runs, the system SHALL validate
@@ -46,8 +48,9 @@
   `AppleVerification::Setup::Smoke::Manifests`
 - [x] **APPLE-SETUP-005** — `AppleVerification::Setup::Plan` SHALL
   translate every preflight gap into a numbered manual operator action
-  that names the exact shell command(s), the expected proof of success,
-  and the canonical guide section the operator should read first; the
+  that names the exact shell command(s), or explicitly states that no local
+  command is shipped, along with the expected proof of success and the
+  canonical guide section the operator should read first; the
   rendered plan SHALL match the Markdown guide so no independently
   maintained duplicate guide is produced.
   *Tests:* `spec/services/apple_verification/setup/plan_spec.rb`
@@ -95,3 +98,10 @@
   remain a gap and SHALL not register or enable the worker.
   *Tests:* `spec/services/apple_verification/setup/preflight_spec.rb`
   *Code:* `AppleVerification::Setup::Preflight#check_guest_executor_deployment`
+- [x] **APPLE-SETUP-010** — When the setup driver receives a deployment
+  declaration path, it SHALL accept only a readable JSON file within the
+  checkout whose contents satisfy the deployment declaration contract, pass a
+  valid declaration to preflight, and otherwise exit 2 with an operator-facing
+  error.
+  *Tests:* `spec/bin/apple_worker_setup_spec.rb`
+  *Code:* `bin/apple-worker-setup`

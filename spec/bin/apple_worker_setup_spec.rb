@@ -28,6 +28,64 @@ RSpec.describe "bin/apple-worker-setup" do # rubocop:disable RSpec/DescribeClass
       expect(usage.index("--deployment-declaration")).to be < usage.index("Smoke options")
     end
 
+    # @spec APPLE-SETUP-010
+    it "rejects a deployment declaration outside the checkout" do
+      _stdout, stderr, status = run_setup("--preflight", "--deployment-declaration", "../outside.json")
+
+      expect(status.exitstatus).to eq(2), -> { "stderr: #{stderr}" }
+      expect(stderr).to include("--deployment-declaration must name a JSON file inside this checkout.")
+    end
+
+    # @spec APPLE-SETUP-010
+    it "rejects a declaration symlinked from outside the checkout" do
+      Dir.mktmpdir("outside-deployment-declaration") do |dir|
+        outside_path = File.join(dir, "declaration.json")
+        File.write(outside_path, deployment_declaration.to_json)
+        with_deployment_symlink(outside_path) do |path|
+          _stdout, stderr, status = run_setup("--preflight", "--deployment-declaration", path)
+
+          expect(status.exitstatus).to eq(2), -> { "stderr: #{stderr}" }
+          expect(stderr).to include("--deployment-declaration must name a JSON file inside this checkout.")
+        end
+      end
+    end
+
+    # @spec APPLE-SETUP-010
+    it "rejects an unparseable deployment declaration" do
+      with_deployment_file("not json") do |path|
+        _stdout, stderr, status = run_setup("--preflight", "--deployment-declaration", path)
+
+        expect(status.exitstatus).to eq(2), -> { "stderr: #{stderr}" }
+        expect(stderr).to include("Invalid deployment declaration")
+      end
+    end
+
+    # @spec APPLE-SETUP-010
+    it "rejects a schema-invalid deployment declaration" do
+      invalid_declaration = deployment_declaration.merge(
+        "secret_references" => { "host_service_token" => "literal-token", "guest_executor_token" => "secret://paid/guest" }
+      )
+      with_deployment_file(invalid_declaration.to_json) do |path|
+        _stdout, stderr, status = run_setup("--preflight", "--deployment-declaration", path)
+
+        expect(status.exitstatus).to eq(2), -> { "stderr: #{stderr}" }
+        expect(stderr).to include("Invalid deployment declaration")
+      end
+    end
+
+    # @spec APPLE-SETUP-010
+    it "passes a valid deployment declaration to preflight" do
+      with_deployment_file(deployment_declaration.to_json) do |path|
+        stdout, _stderr, status = run_setup(
+          "--preflight", "--image", deployment_declaration.fetch("image_digest"), "--deployment-declaration", path
+        )
+
+        expect(status.exitstatus).to eq(1), -> { "stdout: #{stdout}" }
+        expect(stdout).to include("host service did not return deployment readiness")
+        expect(stdout).not_to include("no reviewed deployment declaration")
+      end
+    end
+
     it "exits 2 when --smoke is used without --project or --image" do
       _stdout, stderr, status = run_setup("--smoke", env: { "APPLE_VERIFICATION_HOST_URL" => "https://macos-worker.example.test/lifecycle", "APPLE_VERIFICATION_HOST_TOKEN" => "host-token" })
       expect(status.exitstatus).to eq(2), -> { "stderr: #{stderr}" }
@@ -79,5 +137,31 @@ RSpec.describe "bin/apple-worker-setup" do # rubocop:disable RSpec/DescribeClass
       base_env["HOME"] = dir
       Open3.capture3(base_env.merge(env), script_path, *args, chdir: dir)
     end
+  end
+
+  def with_deployment_file(contents)
+    path = Rails.root.join("tmp", "apple-worker-setup-#{SecureRandom.hex}.json")
+    File.write(path, contents)
+    yield path.relative_path_from(Rails.root).to_s
+  ensure
+    FileUtils.rm_f(path) if path
+  end
+
+  def with_deployment_symlink(target)
+    path = Rails.root.join("tmp", "apple-worker-setup-#{SecureRandom.hex}.json")
+    File.symlink(target, path)
+    yield path.relative_path_from(Rails.root).to_s
+  ensure
+    FileUtils.rm_f(path) if path
+  end
+
+  def deployment_declaration
+    {
+      "version" => 1, "service_identity" => "paid-apple-worker", "image_digest" => "sha256:#{'a' * 64}",
+      "guest_executor" => { "endpoint" => "https://guest-executor.internal/v1", "version" => "2026.12.0", "protocol_version" => 1 },
+      "secret_references" => { "host_service_token" => "secret://paid/host", "guest_executor_token" => "secret://paid/guest" },
+      "storage_root" => "/var/lib/paid/apple-worker", "capacity" => { "cpu_cores" => 4, "memory_mib" => 8192, "max_active_vms" => 1 },
+      "network" => { "proxy_relay" => "paid-egress" }
+    }
   end
 end

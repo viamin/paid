@@ -23,7 +23,10 @@ guest protocol — exactly the surfaces Paid itself uses.
 
 The preflight runs in a single shell-out per check and is fail-closed: every
 check has an explicit pass, warn, or gap status with the precise command the
-operator should run when the check fails. Preflight covers:
+operator should run when the check fails. When this checkout does not ship an
+executable remediation, the action instead states that no local command is
+available and directs the operator to the expected proof and guide section.
+Preflight covers:
 
 | Check | Source | Failure action |
 |---|---|---|
@@ -127,7 +130,8 @@ RDR-068 acceptance criteria without ever touching the host shell.
 results into a numbered manual action plan. Each action carries:
 
 - the check that surfaced it;
-- the exact shell command(s) the operator should run;
+- the exact shell command(s) the operator should run, or an explicit statement
+  that this checkout ships no local remediation command;
 - the expected output that proves success; and
 - the link in the README the operator should read first.
 

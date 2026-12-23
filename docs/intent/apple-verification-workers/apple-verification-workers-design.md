@@ -26,8 +26,11 @@ The macOS host service is a separate, authenticated execution boundary. The
 control plane submits only fixed lifecycle requests; it never supplies project
 paths, mounts, commands, or executable text. `AppleVerification::HostService`
 authenticates versioned requests and delegates provider-specific Tart and
-Softnet operations to `AppleVerification::TartProvider`. The API uses only
-provider-neutral handles and immutable, allowlisted images.
+Softnet operations to `AppleVerification::TartProvider`. Lifecycle operations
+require the reviewed deployment declaration; clone and start additionally
+require admission to be `accepting`, so a drain can finish owned work without
+creating new guests. The API uses only provider-neutral handles and immutable,
+allowlisted images.
 
 `AppleVerification::Lifecycle` records provisioning intent and an
 external-resource ledger entry before cloning, then persists an opaque handle
