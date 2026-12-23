@@ -66,6 +66,7 @@ module ConfigurationBundles
     def create_runtime_bundle(fingerprint:, definition:)
       ConfigurationBundle.create!(
         account: account,
+        project: runtime_project,
         prompt_version: agent_run.prompt_version,
         name: "Runtime Bundle #{fingerprint.first(12)}",
         version: next_runtime_bundle_version,
@@ -78,8 +79,13 @@ module ConfigurationBundles
       )
     end
 
+    # @spec BUNDLE-OPT-003
+    def runtime_project
+      agent_run.project if agent_run.prompt_version&.prompt&.project_level?
+    end
+
     def next_runtime_bundle_version
-      ConfigurationBundle.where(account: account, project_id: nil).maximum(:version).to_i + 1
+      ConfigurationBundle.where(account: account, project: runtime_project).maximum(:version).to_i + 1
     end
 
     def bundle_scope

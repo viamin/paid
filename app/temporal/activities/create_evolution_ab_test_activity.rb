@@ -27,12 +27,12 @@ module Activities
         return reuse_existing_test(existing, recovery_action_id:)
       end
 
-      if prompt.ab_tests.running.exists?
+      if (existing = prompt.ab_tests.running.first)
+        ensure_run_level_test!(existing)
         logger.info(
           message: "prompt_evolution.ab_test_already_running",
           prompt_id: prompt_id
         )
-        existing = prompt.ab_tests.running.first
         track_recovery_action(recovery_action_id, existing, :already_running)
         return {
           ab_test_id: existing.id,
@@ -75,6 +75,7 @@ module Activities
     # exact variant set. Reuse it: start a draft left behind by a crash that
     # happened after create but before start!, and surface the recovery action.
     def reuse_existing_test(existing, recovery_action_id:)
+      ensure_run_level_test!(existing)
       existing.start! if existing.draft?
 
       status = existing.running? ? :already_running : :created
@@ -94,8 +95,15 @@ module Activities
       }
     end
 
-    # Track evolution generation by counting completed evolution-originated
-    # A/B tests for this prompt.
+    def ensure_run_level_test!(test)
+      return unless test.issue_cohort?
+
+      raise Temporalio::Error::ApplicationError.new(
+        "Automatic quality evolution cannot adopt an issue-cohort experiment",
+        type: "IncompatiblePromptExperiment", non_retryable: true)
+    end
+
+    # Track evolution generation by counting evolution-originated tests.
     def evolution_generation(prompt)
       prompt.ab_tests
         .where("name LIKE ?", "Evolution gen-%")
