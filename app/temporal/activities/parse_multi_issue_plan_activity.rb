@@ -102,7 +102,7 @@ module Activities
           normalized[:dependency_milestones] = milestones if milestones.any?
         end
       end
-    rescue JSON::ParserError
+    rescue JSON::ParserError, ArgumentError
       nil
     end
   end

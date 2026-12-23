@@ -82,7 +82,7 @@ RSpec.describe Activities::ParseMultiIssuePlanActivity do
     end
 
     # @spec DEPENDENCY-DECLARATIONS-015, DEPENDENCY-DECLARATIONS-016
-    it "refuses an unsupported milestone instead of dropping the field" do
+    it "treats an unsupported milestone as an unusable plan" do
       agent_run.log!("stdout", <<~OUTPUT)
         <!-- multi-issue-plan-start -->
         [
@@ -92,7 +92,21 @@ RSpec.describe Activities::ParseMultiIssuePlanActivity do
         <!-- multi-issue-plan-end -->
       OUTPUT
 
-      expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(ArgumentError, /Unsupported dependency milestone/)
+      expect(activity.execute(agent_run_id: agent_run.id).fetch(:plan)).to be_nil
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-015, DEPENDENCY-DECLARATIONS-016
+    it "treats a milestone for an undeclared dependency as an unusable plan" do
+      agent_run.log!("stdout", <<~OUTPUT)
+        <!-- multi-issue-plan-start -->
+        [
+          {"title": "Contract", "dependencies": []},
+          {"title": "Consumer", "dependencies": [0], "dependency_milestones": {"1": "implementation"}}
+        ]
+        <!-- multi-issue-plan-end -->
+      OUTPUT
+
+      expect(activity.execute(agent_run_id: agent_run.id).fetch(:plan)).to be_nil
     end
 
     it "works without parent issue reference" do

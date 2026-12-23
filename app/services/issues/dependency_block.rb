@@ -90,7 +90,7 @@ module Issues
         next if line.strip.empty?
 
         if (match = LIST_ITEM.match(line.chomp))
-          items << match[:text]
+          items << match[:text].strip
           indentation = match[:prefix].each_char.reduce(0) { |column, char| char == "\t" ? column + (4 - column % 4) : column + 1 }
         elsif indentation && line[/\A[ \t]*/].each_char.reduce(0) { |column, char| char == "\t" ? column + (4 - column % 4) : column + 1 } >= indentation
           items[-1] += " #{line.strip}"

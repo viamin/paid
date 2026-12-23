@@ -86,6 +86,11 @@ RSpec.describe Issues::ParseDependencies, :no_db do
     expect(described_class.extract(body: block("- Implementation of #41,\n  #42"))).to eq([ { 41 => false, 42 => false }, {} ])
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-014
+  it "accepts trailing whitespace on a declaration list item" do
+    expect(described_class.extract(body: block("- Acceptance of #41 "))).to eq([ { 41 => false }, {} ])
+  end
+
   # @spec DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-015
   it "keeps deployment requirements until an explicit removal and re-add" do
     comments = [ block("- Acceptance of #41"), block("- Remove dependency #41", "- Implementation of #42") ]

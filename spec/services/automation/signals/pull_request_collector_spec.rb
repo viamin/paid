@@ -78,6 +78,22 @@ RSpec.describe Automation::Signals::PullRequestCollector do
     end
   end
 
+  describe "#dependency_comment_bodies" do
+    # @spec DEPENDENCY-DECLARATIONS-014
+    it "returns dependency declarations only from trusted comment authors" do
+      trusted = Automation::Providers::Data::Comment.new(
+        id: 5, author_login: "trusted", body: "trusted declaration", created_at: Time.current, updated_at: nil, url: nil
+      )
+      untrusted = Automation::Providers::Data::Comment.new(
+        id: 6, author_login: "untrusted", body: "untrusted declaration", created_at: Time.current, updated_at: nil, url: nil
+      )
+      allow(work_item_provider).to receive(:fetch_issue_comments).and_return([ trusted, untrusted ])
+      allow(project).to receive(:trusted_github_user?) { |login| login == "trusted" }
+
+      expect(collector.dependency_comment_bodies(issue:)).to eq([ "trusted declaration" ])
+    end
+  end
+
   describe "#fetch_recent_issue_comments" do
     it "returns the raw comments on success" do
       comments = [ OpenStruct.new(user: OpenStruct.new(login: "reviewer"), created_at: Time.current) ]
