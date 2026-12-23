@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe "Source-closure recovery" do
   let(:user) { create(:user) }
-  let(:project) { create(:project, account: user.account, created_by: user) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account: user.account, created_by: user) }
   let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery") }
 
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-065
@@ -118,7 +118,7 @@ RSpec.describe "Source-closure recovery" do
     sign_in user
     run.update!(reconciliation: { "source_closure_recovery" => {
       "failed_step" => "assess_source_closure", "failure_category" => "timeout",
-      "stop_reason" => "automatic_recovery_budget_exhausted", "next_retry_at" => nil
+      "stop_reason" => "automatic_recovery_budget_exhausted", "automatic_recovery_attempt" => 3, "next_retry_at" => nil
     } })
 
     get project_agent_run_path(project, run)

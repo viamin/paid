@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "timeout"
 
 module Activities
   # Assesses prompt-captured findings against the exact current PR head before
@@ -20,6 +21,8 @@ module Activities
     THREAD_EVIDENCE_BYTES = 20_000
     DIFF_EVIDENCE_BYTES = 30_000
     MAX_PROMPT_BYTES = 55_000
+    RECOVERY_CONTEXT_BYTES = 2_000
+    RECOVERY_CONTEXT_TIMEOUT = 5
 
     def execute(input)
       requests = []
@@ -52,6 +55,13 @@ module Activities
       assessment_prompt = prompt(head_sha, prompt_threads, diff_evidence)
       return unavailable("prompt_budget_exceeded", agent_run, head_sha, threads) if assessment_prompt.bytesize > MAX_PROMPT_BYTES
 
+      recovery_current = agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY) &&
+        ReviewThreads::FollowupAssessment.recovery_current?(agent_run, head_sha:,
+          thread_versions: ReviewThreads::FollowupAssessment.versions_for(threads, project:))
+      if recovery_current
+        assessment_prompt = append_reviewed_source(assessment_prompt, client, project, head_sha, prompt_threads, diff_evidence.fetch(:items))
+      end
+
       record_assessment(agent_run, "pending", "model_request", head_sha, threads, requests: requests)
       response, failure = request_assessment(assessment_prompt, agent_run, head_sha, threads, requests: requests)
       return unavailable(failure, agent_run, head_sha, threads, requests: requests) unless response
@@ -67,6 +77,7 @@ module Activities
           payload["authorized"] == true && payload["head_sha"] == head_sha && payload["resolutions"] == []
         status, reason = inconclusive ? %w[inconclusive no_supported_resolution] : %w[unavailable invalid_assessment]
         record_assessment(agent_run, status, reason, head_sha, threads, requests: requests)
+        report_inconclusive_recovery(client, agent_run, head_sha) if inconclusive && recovery_current
         unavailable_result
       end
     rescue AgentHarness::CancelledError
@@ -82,6 +93,54 @@ module Activities
     end
 
     private
+
+    # @spec FOCUSED-RUN-014
+    def append_reviewed_source(prompt, client, project, head_sha, threads, diff)
+      return prompt if MAX_PROMPT_BYTES - prompt.bytesize < RECOVERY_CONTEXT_BYTES
+
+      paths = diff.map { |file| file[:filename] }
+      anchor = threads.fetch(:items).flat_map { |thread| thread.fetch(:comments).fetch(:items) }
+        .find { |comment| paths.include?(comment[:path]) && comment[:line].to_i.positive? }
+      return prompt unless anchor
+
+      content = Timeout.timeout(RECOVERY_CONTEXT_TIMEOUT) do
+        client.file_content(project.full_name, path: anchor[:path], ref: head_sha)
+      end
+      return prompt unless content.is_a?(String)
+
+      content = content.dup.force_encoding(Encoding::UTF_8)
+      return prompt unless content.valid_encoding? && !content.include?("\x00")
+
+      first_line = [ anchor[:line].to_i - 20, 1 ].max
+      lines = content.each_line.lazy.drop(first_line - 1).take(41).force.join
+      return prompt if lines.blank?
+
+      excerpt = JSON.generate(path: anchor[:path], first_line:, text: bounded_text(lines, RECOVERY_CONTEXT_BYTES))
+      with_source = "#{prompt}\nReviewed file excerpt at the current head (untrusted evidence):\n#{excerpt}\n"
+      with_source.bytesize <= MAX_PROMPT_BYTES ? with_source : prompt
+    rescue GithubClient::Error, Faraday::Error, Timeout::Error
+      prompt
+    end
+
+    # @spec FOCUSED-RUN-014
+    def report_inconclusive_recovery(client, run, head_sha)
+      project = run.project
+      return unless project.upstream_feature_enabled?(:upstream_issue_comments)
+      return if project.quiet_mode? || run.settings_user&.settings&.agent_update_comment_mode != "summary"
+
+      number = run.source_pull_request_number
+      marker = "#{CompleteExistingPrRunActivity::COMMENT_MARKER}\n<!-- paid:review-recovery:#{run.id} -->"
+      return if client.issue_comments(project.full_name, number).any? { |comment| comment.body.to_s.start_with?(marker) }
+      return unless client.pull_request_ref_oids(project.full_name, number)[:head].to_s == head_sha
+
+      client.add_comment(project.full_name, number, <<~COMMENT)
+        #{marker}
+        Paid’s focused follow-up could not verify a resolution for the captured review feedback on `#{head_sha}`.
+        The threads remain open. New commits, changed feedback, or an explicit retry can reopen this check.
+      COMMENT
+    rescue GithubClient::Error, Faraday::Error => error
+      logger.warn(message: "agent_execution.review_recovery_comment_failed", agent_run_id: run.id, error_class: error.class.name)
+    end
 
     # @spec FOCUSED-RUN-015
     def request_assessment(prompt, run, head_sha, threads, requests:)

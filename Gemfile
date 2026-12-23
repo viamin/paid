@@ -214,7 +214,8 @@ gem "good_job", "~> 4.24"
 # Pagination [https://github.com/ddnexus/pagy]
 gem "pagy", "~> 43.8"
 
-# PDF text extraction for knowledge imports
+# PDF text extraction for knowledge imports. Versions before 2.17.0 allow
+# crafted PDFs to exhaust parser resources.
 gem "pdf-reader", ">= 2.17.0"
 
 # Search and filtering [https://github.com/activerecord-hackery/ransack]

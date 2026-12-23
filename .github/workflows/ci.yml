@@ -547,8 +547,12 @@ jobs:
       - name: Prepare workspace cache directories
         run: |
           export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
-          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
-          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
+          {
+            echo "TMPDIR=$TMPDIR"
+            echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/retry-with-process-group bin/install-temporal-build-tools
@@ -596,8 +600,21 @@ jobs:
           # retries failures, and reaps its process-group descendants.
           bin/retry-with-process-group bash -c 'yarn install --frozen-lockfile --prefer-offline --network-concurrency 1 --network-timeout 300000 && bin/yarn-postinstall'
 
+      - name: Restore ast-grep binary cache
+        # A cache-service failure must not stop the shard: the bounded,
+        # checksum-verified release download in the next step remains the
+        # install path (TEST-SUITE-063).
+        # @spec TEST-SUITE-063
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        env:
+          AST_GREP_INSTALLER_HASH: ${{ hashFiles('bin/install-ast-grep') }}
+        with:
+          path: ${{ env.AST_GREP_CACHE_DIR }}
+          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
+
       - name: Install ast-grep
-        # @spec TEST-SUITE-024
+        # @spec TEST-SUITE-024, TEST-SUITE-063
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -969,8 +986,12 @@ jobs:
       - name: Prepare workspace cache directories
         run: |
           export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
-          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
-          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
+          {
+            echo "TMPDIR=$TMPDIR"
+            echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/retry-with-process-group bin/install-temporal-build-tools
@@ -1014,8 +1035,21 @@ jobs:
           # retries failures, and reaps its process-group descendants.
           bin/retry-with-process-group bash -c 'yarn install --frozen-lockfile --prefer-offline --network-concurrency 1 --network-timeout 300000 && bin/yarn-postinstall'
 
+      - name: Restore ast-grep binary cache
+        # A cache-service failure must not stop recovery: the bounded,
+        # checksum-verified release download in the next step remains the
+        # install path (TEST-SUITE-063).
+        # @spec TEST-SUITE-063
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        env:
+          AST_GREP_INSTALLER_HASH: ${{ hashFiles('bin/install-ast-grep') }}
+        with:
+          path: ${{ env.AST_GREP_CACHE_DIR }}
+          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
+
       - name: Install ast-grep
-        # @spec TEST-SUITE-024
+        # @spec TEST-SUITE-024, TEST-SUITE-063
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -1329,6 +1363,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # Keep verification on the immutable merge commit that the preflight
+          # planned and the shards tested, even if GitHub refreshes the PR ref.
+          ref: ${{ github.sha }}
 
       - name: Set up Ruby
         if: always() && !cancelled()
