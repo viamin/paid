@@ -3843,10 +3843,15 @@ module Containers
     # carries this provider's subscription auth, so the run does not need a host
     # bind mount. The provider also needs a remote-safe materializer in the
     # registry (Claude, Gemini, Copilot, Codex).
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-002
     def managed_remote_safe_for?(runner_key)
       return false unless Runners::SubscriptionAuthMaterializers.remote_safe?(runner_key)
 
-      credential = managed_subscription_credential_for(runner_key)
+      credential = if Runners::ManagedCredentialLifecycle.rotating?(runner_key)
+        managed_rotating_runner_credential_for(runner_key)
+      else
+        managed_subscription_credential_for(runner_key)
+      end
       credential&.active? && managed_subscription_materializable_for?(runner_key, credential: credential)
     end
 
