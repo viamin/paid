@@ -105,6 +105,18 @@ RSpec.describe CloseoutVerifications::Evidence do
     receipt
   end
 
+  # @spec PARTIAL-CLOSEOUT-057
+  it "returns evidence for supplied verification runs" do
+    source_pr
+    persist_assessment!
+    mapping = approve_mapping
+    run = create_verification_run(mapping:)
+
+    expect(described_class.records_for(source_issue, runs: [ run ])).to contain_exactly(
+      include("verification_run_id" => run.id, "outcome" => "passed")
+    )
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   context "with reviewed version-bound evidence" do
     let(:prepared_build) do

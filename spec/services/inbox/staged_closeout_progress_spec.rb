@@ -201,7 +201,8 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       base_commit_sha: "a" * 40, closeout_mapping_id: mapping.id, closeout_criterion_key: criterion,
       closeout_recipe_version: mapping.target_version, closeout_recipe_digest: mapping.target_digest)
     record = hosted_progress_record(run, mapping)
-    allow(CloseoutVerifications::Evidence).to receive(:records_for).with(issue).and_return([ record ])
+    allow(CloseoutVerifications::Evidence).to receive(:records_for)
+      .with(issue, runs: array_including(run)).and_return([ record ])
 
     entry = verification.evidence.sole
 
@@ -227,7 +228,8 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       "outcome" => "unavailable", "hosted_ci" => hosted_progress_record(run, mapping).fetch("hosted_ci")
         .merge("provider_outcome" => "unknown", "coverage_outcome" => "unverified", "collection_reason" => "artifact_redirect_not_approved")
         .except("summary"))
-    allow(CloseoutVerifications::Evidence).to receive(:records_for).with(issue).and_return([ record ])
+    allow(CloseoutVerifications::Evidence).to receive(:records_for)
+      .with(issue, runs: array_including(run)).and_return([ record ])
 
     expect(verification.evidence.sole.fetch(:observed_values)).to include("collection_reason" => "artifact_redirect_not_approved")
   end

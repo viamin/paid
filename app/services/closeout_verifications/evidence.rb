@@ -19,10 +19,11 @@ module CloseoutVerifications
       :recipe_version, :recipe_digest, :mapping_id, :completed_at, :verification_result,
       :target_revision, :environment_class, :measurement_attempt_id, :generation, :receipt_digest,
       :expected_head_sha, :provider_request)
-    PLUCK_COLUMNS = [ *%i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
+    ATTRIBUTE_COLUMNS = %i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
       closeout_recipe_version closeout_recipe_digest closeout_mapping_id completed_at verification_result
       closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation
-      closeout_receipt_digest expected_remote_head_sha],
+      closeout_receipt_digest expected_remote_head_sha].freeze
+    PLUCK_COLUMNS = [ *ATTRIBUTE_COLUMNS,
       Arel.sql("external_metadata #> '{closeout_verification,hosted_ci}'") ].freeze
 
     def self.records_for(issue, runs: nil)
@@ -128,7 +129,8 @@ module CloseoutVerifications
     def self.rows_for(runs)
       runs.select { |run| run.status.in?(CloseoutVerifications::Execute::TERMINAL_STATUSES) }
         .sort_by(&:id).map do |run|
-          Row.new(*PLUCK_COLUMNS.map { |column| run.public_send(column) })
+          attributes = ATTRIBUTE_COLUMNS.map { |column| run.public_send(column) }
+          Row.new(*attributes, run.external_metadata.dig("closeout_verification", "hosted_ci"))
         end
     end
     private_class_method :rows_for
