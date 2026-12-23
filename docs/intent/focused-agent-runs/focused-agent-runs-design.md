@@ -321,9 +321,16 @@ assessment with no supported resolution. Normal queue admission records the
 recovery against the PR head and exact trusted thread versions. Prompt
 preparation rechecks that scope before coding. Verification can supplement
 the diff with a bounded source excerpt at the same commit. Further
-thread-only work for that scope waits for an explicit retry, a new head, or
-changed feedback. Pending and unavailable assessments retain their existing
-stop. Recovery spends normal allowances and creates no merge authorization.
+thread-only work for that scope waits for an explicit retry or changed
+feedback. A new head alone does not release an inconclusive scope (pending and
+unavailable assessments stay head-scoped, so a push can retry them): the thread
+versions include
+each comment's current anchor, so a push that touches the commented code moves
+or outdates the anchor and changes the scope, while a push elsewhere (a CI fix,
+other feedback) leaves it identical. Re-admitting on every unrelated push
+repeated the same inconclusive run once per head. Recovery stays bound to the
+head it was assessed on. Pending and unavailable assessments retain their
+existing stop. Recovery spends normal allowances and creates no merge authorization.
 Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.

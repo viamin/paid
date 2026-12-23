@@ -195,7 +195,11 @@ module ReviewThreads
 
     def blocks?(state, head_sha:, threads:, project:)
       return false unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
-      return false if head_sha.blank? || state["head_sha"] != head_sha || threads.empty?
+      return false if head_sha.blank? || threads.empty?
+      # An inconclusive verdict outlives unrelated pushes: unchanged anchors mean
+      # the new head did not touch the parked threads. Failed or pending
+      # assessments stay head-scoped so a new head can retry them.
+      return false if state["head_sha"] != head_sha && state["status"] != "inconclusive"
 
       versions = state["thread_versions"]
       return false unless versions.is_a?(Hash) && versions.present?

@@ -822,7 +822,7 @@ module Activities
 
       state = run.external_metadata[ReviewThreads::FollowupAssessment::KEY]
       head_sha = pr_head_sha(pr_data)
-      return result unless state.is_a?(Hash) && state["head_sha"] == head_sha
+      return result unless state.is_a?(Hash) && (state["head_sha"] == head_sha || state["status"] == "inconclusive")
 
       threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
       return result unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha: head_sha, threads: threads, project: project)
@@ -838,7 +838,8 @@ module Activities
       return result.merge(triggers: retry_triggers) if retry_triggers.any?
 
       evidence = ReviewThreads::FollowupAssessment.recovery_evidence(run)
-      if evidence && !ReviewThreads::FollowupAssessment.recovery_attempted?(pr_run_history_scope(project, issue), evidence)
+      if evidence && evidence["head_sha"] == head_sha &&
+          !ReviewThreads::FollowupAssessment.recovery_attempted?(pr_run_history_scope(project, issue), evidence)
         return result.merge(focus: "review_feedback", triggers: triggers.map do |trigger|
           next trigger unless thread_types.include?(trigger[:type])
 
