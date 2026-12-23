@@ -1284,10 +1284,10 @@ module Activities
           contract_identity: approved_contract.slice(:review_id, :approved_sha, :contract_paths))
       end
 
+      return owner_approved_tdd_contract_hold(issue, approved_contract) if reconciled
+
       pending = tdd_contract_review_pending(project, issue)
       return draft_trigger_payload(issue, pending) if pending.any?
-
-      return owner_approved_tdd_contract_hold(issue, approved_contract) if reconciled
 
       :not_applicable
     end
