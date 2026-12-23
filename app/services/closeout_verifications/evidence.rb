@@ -17,10 +17,11 @@ module CloseoutVerifications
 
     Row = Data.define(:id, :issue_id, :pr_number, :base_sha, :criterion_key,
       :recipe_version, :recipe_digest, :mapping_id, :completed_at, :verification_result,
-      :target_revision, :environment_class, :measurement_attempt_id, :generation)
+      :target_revision, :environment_class, :measurement_attempt_id, :generation, :receipt_digest)
     PLUCK_COLUMNS = %i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
       closeout_recipe_version closeout_recipe_digest closeout_mapping_id completed_at verification_result
-      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation].freeze
+      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation
+      closeout_receipt_digest].freeze
 
     def self.records_for(issue, runs: nil)
       records = runs ? bound(project_records([ issue ], rows: rows_for(runs))) : records_for_issues([ issue ])
@@ -80,6 +81,10 @@ module CloseoutVerifications
     # @spec STAGED-CLOSEOUT-ADOPTION-020
     def self.receipt_digest_for(evidence)
       Digest::SHA256.hexdigest(JSON.generate(canonical_receipt(evidence)))
+    end
+
+    class << self
+      alias_method :receipt_digest, :receipt_digest_for
     end
 
     def self.canonical_receipt(value)
@@ -195,7 +200,7 @@ module CloseoutVerifications
           .transform_values { |value| value.nil? ? nil : bounded(value.to_s, 250) },
         "cleanup_completed" => technical.dig("cleanup", "completed"),
         "evidence_truncated" => native_output_truncated?(native) || strings.values.any? { |value, limit| value.bytesize > limit },
-        "receipt_digest" => Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
+        "receipt_digest" => row.receipt_digest.presence || Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
         "current" => reasons.empty?,
         "stale_reasons" => reasons
       }
@@ -239,6 +244,9 @@ module CloseoutVerifications
       end
       if RetryPolicy.version_bound?(mapping) ||
           (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
+        if row.receipt_digest.present? && row.receipt_digest != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_changed"
+        end
         if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
           reasons << "receipt_integrity_unavailable_or_changed"
         end

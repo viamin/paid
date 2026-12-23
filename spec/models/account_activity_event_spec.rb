@@ -35,6 +35,16 @@ RSpec.describe AccountActivityEvent do
     end
   end
 
+  describe "dependabot enablement audit taxonomy" do
+    # @spec DEPENDABOT-COVERAGE-002
+    it "registers the enablement outcomes as project events" do
+      expect(described_class::ACTION_CATEGORIES).to include(
+        "project.dependabot_alerts_enabled" => "project",
+        "project.dependabot_alerts_enablement_failed" => "project"
+      )
+    end
+  end
+
   describe "posture-selection audit immutability" do
     let(:account) { create(:account) }
     let(:event) do

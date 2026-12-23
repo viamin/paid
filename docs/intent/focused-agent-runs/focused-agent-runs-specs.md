@@ -117,6 +117,32 @@
 
 ## Follow-up loop breaker
 
+- [x] **FOCUSED-RUN-008** — When an existing implementation PR completes after
+  a repair and its current named-base/head comparison has zero files, Paid SHALL
+  re-read the named refs and refuse reconciliation if comparison evidence is
+  unavailable or either ref moved. With no competing active owner, Paid SHALL
+  record `already_represented` only when the current agent-harness
+  source-closure assessment authorizes source acceptance; otherwise it SHALL
+  record `withdrawn`, preserving the original source issue and existing PR for
+  actionable repair. An empty comparison SHALL NOT itself claim source delivery,
+  close the source issue, weaken normal gates, or create replacement work.
+  Paid SHALL publish either result on the existing PR: it SHALL replace stale
+  delivery and technical-outcome claims with the reconciliation outcome,
+  normalize the source association to `Closes` only for `already_represented`
+  (otherwise `Tracks`), and state the next action. For `withdrawn`, Paid SHALL
+  first record a technical merge blocker bound to the compared head, owned by
+  the source issue, with a release condition requiring the missing source
+  acceptance to be completed. This publication SHALL NOT change labels. Paid
+  SHALL re-check for a competing active owner immediately before recording
+  either outcome and refuse reconciliation if one exists. When a later fresh
+  named-base comparison is non-empty, Paid SHALL release a prior `withdrawn`
+  blocker through the observed-head resolution path so the continued repair on
+  that existing PR can proceed.
+  *Code:* `PullRequests::EmptyRepairReconciliation`,
+  `Activities::CompleteExistingPrRunActivity`.
+  *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,
+  `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
+
 - [x] **FOCUSED-RUN-006** — When PR scan lifecycle signals show a
   create-pr follow-up loop is stuck with no meaningful progress, the
   auto-continue strategy SHALL escalate instead of queueing another
@@ -238,8 +264,17 @@
   reconciliation before terminal completion and record its assessment outcome,
   bounded reason, observed head and captured thread versions. Identical
   thread-only feedback at that head SHALL NOT admit another automatic coding
-  run while reconciliation remains pending, inconclusive or unavailable, or
-  an authorized resolution has not completed. Changed heads, changed feedback
+  run while reconciliation remains pending or unavailable, or an authorized
+  resolution has not completed. After `no_supported_resolution`, Paid SHALL
+  admit at most one focused automatic recovery per PR head and set of trusted
+  thread versions, through normal queue and review limits. Prompt preparation
+  SHALL recheck that scope before coding. The recovery SHALL inspect the checkout
+  and relevant tests and report why a finding remains inconclusive. Verification
+  MAY include bounded excerpts of reviewed files pinned to the assessed head
+  within the existing prompt ceiling and SHALL retain the thread resolution checks.
+  An inconclusive recovery SHALL post one status note for that recovery
+  when PR summary comments are enabled and the head is still current.
+  Changed heads, changed feedback
   and independent work SHALL retain normal admission. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.

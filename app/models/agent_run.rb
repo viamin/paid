@@ -55,6 +55,8 @@ class AgentRun < ApplicationRecord
   # its dedicated, feature-gated entry points.
   CYCLE_ANALYSIS_GOAL = "cycle_analysis"
   CLOSEOUT_VERIFICATION_GOAL = "closeout_verification"
+  # Three failed checks and three successful renewals can follow generation zero.
+  MAX_CLOSEOUT_VERIFICATION_GENERATION = 6
   NON_TRIGGERABLE_GOALS = (LAYERED_VERIFICATION_GOALS + [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
     CLOSEOUT_VERIFICATION_GOAL, CYCLE_ANALYSIS_GOAL, MAINTENANCE_GOAL ]).freeze
   TRIGGERABLE_GOALS = (GOALS - NON_TRIGGERABLE_GOALS).freeze
@@ -374,7 +376,10 @@ class AgentRun < ApplicationRecord
   validates :agent_type, presence: true, inclusion: { in: AGENT_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :goal, presence: true, inclusion: { in: GOALS }
-  validates :closeout_verification_generation, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: 3 }
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  validates :closeout_verification_generation, numericality: {
+    only_integer: true, greater_than_or_equal_to: 0
+  }
   validates :originating_audit_run, presence: true, if: :layered_verification_repair?
   validate :originating_audit_run_is_audit, if: :layered_verification_repair?
   # @spec MAINT-011 — scope alone is not an investigation objective.

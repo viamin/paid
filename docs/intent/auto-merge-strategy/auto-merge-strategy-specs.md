@@ -488,3 +488,27 @@
   trigger SHALL remain and no successful-request cooldown SHALL be recorded.
   *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **AUTO-MERGE-019** — When the workflow records an automatic ready-phase
+  coding follow-up, Paid SHALL require admission or a retry of the same
+  admission before consuming the follow-up allowance or removing actionable
+  labels. Refusals and cross-goal duplicates SHALL preserve both.
+  *Code:* `app/services/automation/workflow_decision_executor.rb`.
+  *Test:* `spec/services/automation/workflow_decision_executor_spec.rb`.
+
+- [x] **AUTO-MERGE-020** — When an automatic Actions rerun is requested, Paid
+  SHALL suppress stale failure triggers for the exact head and requested
+  workflow attempts while those attempts are pending or within the bounded
+  observation window. It SHALL allow new terminal failures and unrelated
+  failures to trigger repair and SHALL NOT rerun the same tracked identity
+  repeatedly on the unchanged head.
+  *Code:* `app/services/ci/retry_receipt.rb`.
+  *Test:* `spec/services/ci/retry_receipt_spec.rb`.
+
+- [x] **AUTO-MERGE-021** — When two consecutive automatic coding follow-ups for
+  the same PR revision and focus terminate with the same classified
+  validation or infrastructure failure, Paid SHALL park that focused work
+  until its revision changes, a manual attempt succeeds, or an explicit
+  operational reset supersedes the failures.
+  *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
+  *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.

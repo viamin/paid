@@ -8,7 +8,10 @@ class ExceptionIncident < ApplicationRecord
   end
 
   belongs_to :account
+  # The project being processed remains evidence; filing_project is the
+  # independently authorized repository that owns remediation.
   belongs_to :project, optional: true
+  belongs_to :filing_project, class_name: "Project", optional: true
 
   SUBSYSTEMS = %w[knowledge agent_runs github_sync container_manager secrets_proxy general].freeze
   SEVERITIES = %w[p1 p2].freeze

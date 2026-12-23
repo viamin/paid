@@ -177,6 +177,7 @@ module CloseoutVerifications
         agent_run.update!(closeout_measurement_attempt: attempt,
           status: outcome == "observed" ? "completed" : "failed", completed_at: Time.current,
           error_message: changed_target ? "confirmed environment target changed during collection" : attempt&.failure_reason,
+          closeout_receipt_digest: Evidence.receipt_digest_for(evidence),
           verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence))
       end
       schedule_audit_if_new_evidence(outcome)
@@ -304,6 +305,7 @@ module CloseoutVerifications
         status: outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed"),
         completed_at: now,
         error_message: error || technical_evidence&.dig("error") || (outcome == "passed" ? nil : outcome),
+        closeout_receipt_digest: Evidence.receipt_digest_for(evidence),
         verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence,
           "closeout_verification_digest" => Evidence.receipt_digest_for(evidence))
       )
