@@ -76,27 +76,19 @@ module CloseoutVerifications
     end
 
     def admitted_requirement
-      return stale("run is not an admitted closeout verification") unless agent_run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL && agent_run.synthetic?
+      admission = Admission.call(agent_run:, target_observation: @hosted_target_observation,
+        target_error: @hosted_target_error)
+      return Claim.new(nil, admission.reason, admission.terminal?) unless admission.admitted?
 
-      mapping = StagedCloseoutMapping.find_by(id: agent_run.closeout_mapping_id)
-      return stale("reviewed mapping is unavailable") unless mapping && pinned_mapping?(mapping)
-      return stale("merged target changed or is unavailable") unless merged_target?(mapping)
-      return deferred("project authority is paused") if paused?
-      return stale("automatic release policy is no longer permitted") unless policy_permitted?(mapping)
-      return deferred("budget is unavailable: #{budget[:reason]}") unless budget[:allowed]
-      if mapping.execution_path == "hosted_ci" && @hosted_target_error
-        return deferred(@hosted_target_error)
-      end
-      return claim_for_eligibility unless eligibility.eligible?
-      if mapping.execution_path == "hosted_ci"
+      if admission.mapping.execution_path == "hosted_ci"
         if agent_run.status == "running" && !local_hosted_dispatch?
-          return deferred("hosted_collector_requires_local_capacity")
+          return Claim.new(nil, "hosted_collector_requires_local_capacity", false)
         end
-        return Claim.new(mapping, nil, false)
+        return Claim.new(admission.mapping, nil, false)
       end
 
       requirement = PreCommitRequirement.resolve(project: agent_run.project, user: nil)
-        .find { |candidate| candidate.id.to_s == mapping.target_key }
+        .find { |candidate| candidate.id.to_s == admission.mapping.target_key }
       return stale("reviewed recipe is unavailable") unless requirement&.command.present?
 
       Claim.new(requirement, nil, false)
@@ -120,22 +112,7 @@ module CloseoutVerifications
       raise
     end
 
-    def claim_for_eligibility
-      reason = "reviewed mapping is stale: #{eligibility.reason}"
-      %w[hosted_target_observation_expired].include?(eligibility.reason) || eligibility.reason == "closeout assessment is stale" ? deferred(reason) : stale(reason)
-    end
-
     def stale(reason) = Claim.new(nil, reason, true)
-    def deferred(reason) = Claim.new(nil, reason, false)
-
-    def pinned_mapping?(mapping)
-      mapping.issue_id == agent_run.issue_id && mapping.stage == "merged_revision" &&
-        mapping.execution_path.in?(%w[technical_prerequisite hosted_ci]) &&
-        (mapping.execution_path != "hosted_ci" || hosted_request_valid?) &&
-        mapping.criterion_key == agent_run.closeout_criterion_key &&
-        mapping.target_version == agent_run.closeout_recipe_version &&
-        mapping.target_digest == agent_run.closeout_recipe_digest
-    end
 
     def hosted_target?
       agent_run.project.staged_closeout_mappings.where(id: agent_run.closeout_mapping_id,
@@ -149,16 +126,6 @@ module CloseoutVerifications
 
     def hosted_request
       agent_run.external_metadata.dig("closeout_verification", "hosted_ci")
-    end
-
-    def hosted_request_valid?
-      request = hosted_request
-      request.is_a?(Hash) && request.keys.sort == %w[attempt base_ref expected_head_sha run_id] &&
-        %w[run_id attempt].all? { |key| request[key].is_a?(Integer) && request[key].positive? } &&
-        request["expected_head_sha"].is_a?(String) && request["expected_head_sha"].match?(/\A[0-9a-f]{40}\z/) &&
-        request["expected_head_sha"] == agent_run.expected_remote_head_sha &&
-        request["base_ref"].is_a?(String) && request["base_ref"].bytesize.between?(1, 255) &&
-        agent_run.closeout_environment == "github_actions"
     end
 
     # Provider target resolution and artifact I/O happen outside claim/finish
@@ -181,8 +148,6 @@ module CloseoutVerifications
     end
 
     def prepare_hosted_observation
-      @eligibility = nil
-      @budget = nil
       @hosted_target_observation = nil
       @hosted_target_error = nil
       @hosted_observed_at = nil
@@ -217,8 +182,8 @@ module CloseoutVerifications
           record_terminal!("stale", error: "run is not an admitted closeout verification")
           return
         end
-        return if paused? || !Project.active.where(id: agent_run.project_id).exists?
-        return unless budget[:allowed]
+        return if Admission.paused?(agent_run:) || !Project.active.where(id: agent_run.project_id).exists?
+        return unless Admission.budget(agent_run:)[:allowed]
 
         mapping = StagedCloseoutMapping.find_by(id: agent_run.closeout_mapping_id)
         unless mapping && mapping.stage == "live_environment" && mapping.execution_path == "trusted_measurement" &&
@@ -274,34 +239,6 @@ module CloseoutVerifications
         criterion_key: agent_run.closeout_criterion_key,
         external_issue_number: agent_run.issue.github_number,
         deployed_revision: agent_run.closeout_target_revision)
-    end
-
-    def merged_target?(mapping)
-      source_pr = agent_run.project.issues.find_by(github_number: agent_run.source_pull_request_number, is_pull_request: true)
-      source_pr&.merged_commit_sha == agent_run.base_commit_sha && mapping.issue_id == agent_run.issue_id
-    end
-
-    # @spec STAGED-CLOSEOUT-ADOPTION-016
-    def paused?
-      project = agent_run.project
-      project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused? ||
-        Issue.where(id: agent_run.issue_id, project_id: project.id, paused: true).exists?
-    end
-
-    def policy_permitted?(mapping)
-      Automation::EffectivePolicy.call(project: agent_run.project, phase: mapping.phase,
-        work_item: agent_run.issue, trigger: :automatic).permitted?
-    end
-
-    def budget = @budget ||= CostBudgets::Check.call(agent_run.project, agent_run:)
-
-    def eligibility
-      @eligibility ||= begin
-        mapping = StagedCloseoutMapping.find(agent_run.closeout_mapping_id)
-        options = mapping.execution_path == "hosted_ci" ? { target_observation: @hosted_target_observation } : {}
-        StagedCloseoutAdoption::Mappings.eligible_for(mapping:, project: agent_run.project,
-          issue: agent_run.issue, observed_merge: true, **options)
-      end
     end
 
     def finish!(result, command:)

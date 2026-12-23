@@ -181,6 +181,35 @@ RSpec.describe CloseoutVerifications::Execute do
     end
   end
 
+  # @spec NATIVE-CLOSEOUT-VALIDATION-001 NATIVE-CLOSEOUT-VALIDATION-004
+  it "records the actionable unavailable outcome when the prepared environment is rejected" do
+    FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
+    allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+      .and_return(validation_result("unavailable", { "error" => "No compatible registered image for the merged target inputs" }))
+    allow(PartialCloseouts::AutoAudit).to receive(:call)
+
+    execute_verification(agent_run:)
+
+    expect(agent_run.reload.status).to eq("failed")
+    expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("unavailable")
+    expect(agent_run.reload.error_message).to eq("No compatible registered image for the merged target inputs")
+    expect(PartialCloseouts::AutoAudit).to have_received(:call).with(issue:).once
+  end
+
+  # @spec NATIVE-CLOSEOUT-VALIDATION-004 STAGED-CLOSEOUT-ADOPTION-019
+  it "defers an issue-paused run without pinning a prepared closeout selection" do
+    FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
+    issue.update_column(:paused, true)
+    allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+
+    execute_verification(agent_run:)
+
+    expect(agent_run.reload.status).to eq("queued")
+    expect(agent_run.reload.external_metadata.dig("closeout_capacity", "reason")).to eq("project authority is paused")
+    expect(agent_run.reload.external_metadata).not_to have_key(ReviewDependencyImages::Selection::KEY)
+    expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+  end
+
   def execute_verification(agent_run:, host: "local")
     described_class.call(agent_run:, dispatch_id: native_dispatch_id(agent_run, host:))
   end

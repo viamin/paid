@@ -307,9 +307,12 @@ restrictions and mTLS are both required; neither makes a stolen client key harml
    Verify the pin also applies to text assessments; configured fallbacks and
    explicit overrides must not change a selected-only run’s runner.
 7. Test OpenAI Codex CLI subscription authentication separately **only after its
-   remote credential refresh/rotation acceptance gate passes**. That gate remains
-   disabled today. Do not override it to run this experiment. Verify exclusive
-   leases, refresh, timeout/error harvest, revocation, and recovery before enabling.
+   remote credential refresh/rotation acceptance gate passes**. Remote placement
+   of managed native-file credentials is enabled, while host-forwarded Codex auth
+   remains host-path-bound. Unattended renewal across actual access-token expiry
+   is still unproven, so verify exclusive leases, refresh, timeout/error harvest,
+   revocation, and recovery before relying on it. See the
+   [Codex remote pilot acceptance](../experiments/codex-remote-pilot-acceptance-2026-12-17.md).
 8. Repeat the same setup and acceptance on DigitalOcean. Recheck both hosts after
    reboot, worker restart, and restored client credentials. Start the 30-day clock
    only when both providers meet the same acceptance bar.
@@ -382,8 +385,9 @@ scopes. RDR-083 and #5913 track that change. Do not raise a shared limit to bypa
 local pressure. Verify scheduler adoption and a normal host-specific admission
 result before relying on the new scope.
 
-Track Claude flow acceptance and the remaining Codex remote gate in the
-[subscription acceptance record](../experiments/subscription-runner-acceptance-2026-11-29.md).
+Track Claude flow acceptance and the remaining Codex remote gates in the
+[subscription acceptance record](../experiments/subscription-runner-acceptance-2026-11-29.md)
+and the [Codex remote pilot acceptance](../experiments/codex-remote-pilot-acceptance-2026-12-17.md).
 
 ## 7. Measure for 30 days
 

@@ -653,6 +653,7 @@ RSpec.describe PartialCloseouts::Reconcile do
     it "preserves an independent live local prerequisite with deployment=#{requires_deployment}" do
       create(:project_convention_override, project:, key: "issue_dependency_format",
         value: { "depends_on_prefix" => "Requires", "blocked_by_prefix" => "Awaits", "heading" => "## Blockers" })
+      project.update!(pr_target: "own_repo", upstream_full_name: nil)
       local = create(:issue, project:, github_number: 34, github_state: "open")
       other = create(:project, account: project.account, owner: "other", repo: "dependency")
       tracked = create(:issue, project: other, github_number: 34, github_state: "open")

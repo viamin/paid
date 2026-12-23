@@ -53,7 +53,8 @@ module TechnicalPrerequisites
     rescue ReviewDependencyImages::Selection::UnavailableError => error
       return cancelled_result if cancelled?
 
-      persist_unavailable(error: error.message)
+      # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      persist_unavailable(error: error.message, cleanup: { "attempted" => @environment_provisioned == true })
     rescue Containers::Provision::Error, Containers::GitOperations::Error,
       ExecutionRunners::Error, Containers::McpProvisioner::Error,
       AgentRuns::Verification::Error => error
@@ -93,6 +94,9 @@ module TechnicalPrerequisites
       return cancelled_result if cancelled?
 
       evidence["checkout"] = prepare_checkout
+      return cancelled_result if cancelled?
+
+      verify_prepared_environment
       return cancelled_result if cancelled?
 
       provision_browser
@@ -165,6 +169,45 @@ module TechnicalPrerequisites
       { "parent_revision" => agent_run.base_commit_sha, "patch_sha256" => expected, "tested_files" => recipe.fetch("tested_files") }
     end
 
+    # Verifies the actual prepared environment inside the provisioned
+    # container before any repository command runs: real image identity,
+    # nonroot execution, the checkout's dependency inputs and the frozen
+    # bundle. No selection means an ordinary environment and no check.
+    # @spec NATIVE-CLOSEOUT-VALIDATION-003
+    def verify_prepared_environment
+      selection = agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
+      return unless selection.is_a?(Hash) && selection["selection_mode"] == "closeout"
+
+      verify_closeout_prepared_environment
+    ensure
+      record_prepared_environment if selection.is_a?(Hash) && selection["selection_mode"] == "closeout"
+    end
+
+    def verify_closeout_prepared_environment
+      raise ReviewDependencyImages::Selection::UnavailableError, "Prepared checkout does not match the immutable native target" unless
+        evidence["checkout"] == agent_run.base_commit_sha
+
+      execution_environment = Containers::Provision.reconnect(
+        agent_run:, container_id: agent_run.container_id, worktree_path: agent_run.worktree_path
+      )
+      ReviewDependencyImages::Verify.call(run: agent_run, container_service: execution_environment)
+    end
+
+    # @spec NATIVE-CLOSEOUT-VALIDATION-004
+    def record_prepared_environment
+      snapshot = agent_run.reload.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
+      evidence["prepared_environment"] = snapshot.slice(
+        "agent_image_id", "build_id", "image", "local_image_id", "host", "source_revision", "selection_mode"
+      ) if snapshot.is_a?(Hash)
+      if evidence["prepared_environment"]
+        evidence["prepared_environment"]["selection"] = agent_run.external_metadata.to_h[ReviewDependencyImages::CloseoutSelection::KEY]
+        evidence["prepared_environment"]["capability"] = agent_run.external_metadata.to_h["review_dependency_capability"]
+      end
+    rescue ActiveRecord::RecordNotFound
+      # Cleanup still owns the in-memory execution handle after deletion.
+      nil
+    end
+
     def verify_prepared_checkout(execution_environment)
       return unless agent_run.external_metadata.key?(ReviewDependencyImages::Selection::KEY)
 
@@ -202,7 +245,8 @@ module TechnicalPrerequisites
 
     def command_environment
       endpoints = agent_run.tool_sidecar_endpoints
-      environment = {}
+      selected = agent_run.external_metadata.to_h[ReviewDependencyImages::Selection::KEY]
+      environment = selected.is_a?(Hash) && selected["selection_mode"] == "closeout" ? ReviewDependencyImages::Verify::CLOSEOUT_ENV.dup : {}
       environment["PAID_TOOL_SIDECAR_ENDPOINTS"] = endpoints.to_json if endpoints.present?
       environment["PAID_BROWSER_CDP_URL"] = evidence.dig("browser", "cdp_url") if evidence["browser"]
       environment
@@ -361,9 +405,10 @@ module TechnicalPrerequisites
       native["exit_code"] == 0 ? "completed" : "failed"
     end
 
-    def persist_unavailable(inspection = nil, error: nil)
+    def persist_unavailable(inspection = nil, error: nil,
+      cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
       persist_terminal("unavailable", error:, inspection: inspection&.to_h, setup_action: inspection&.setup_action,
-        cleanup: { "attempted" => false, "reason" => "environment_not_provisioned" })
+        cleanup:)
     end
 
     def persist_terminal(status, error: nil, **attributes)

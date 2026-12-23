@@ -350,6 +350,9 @@ class AgentRun < ApplicationRecord
   after_commit :update_agent_run_counter_caches, on: [ :create, :update, :destroy ]
   after_commit :reload_project_counter_cache_association, on: [ :create, :update, :destroy ]
   after_commit :broadcast_project_updates, on: [ :create, :update ]
+  # Enrollment shares the creation transaction, before any dispatch can observe the run.
+  after_create { AbTests::AssignIssueCohort.call(agent_run: self) }
+
   after_commit :update_project_last_agent_run_at, on: :create, unless: :synthetic_operational_run?
   after_commit :invalidate_runner_options_cache_on_change, on: [ :create, :update ]
   after_commit :invalidate_filter_options_cache_on_change, on: [ :create, :update, :destroy ]
@@ -3365,6 +3368,7 @@ class AgentRun < ApplicationRecord
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
     ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
+    ReviewDependencyImages::CloseoutSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?

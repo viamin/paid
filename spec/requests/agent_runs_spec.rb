@@ -1607,6 +1607,22 @@ RSpec.describe "AgentRuns" do
         expect(labels.first).to eq("Inherit saved placement preference")
       end
 
+      # @spec SUBSCRIPTION-RUNNER-AUTH-006
+      it "keeps remote host options when an older fresh Codex credential is usable" do
+        create_placement_ready_remote_host(project: project, identifier: "remote-host")
+        codex = configure_codex_create_pr_default!(project)
+        token = file_fixture("codex_auth_valid.json").read
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", auth_kind: "oauth_token", token: token)
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", auth_kind: "oauth_token", token: token, expires_at: 1.minute.ago)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(false)
+
+        get docker_host_options_project_agent_runs_path(project, runner: codex.routing_key, format: :json)
+
+        expect(JSON.parse(response.body).fetch("options").map(&:last)).to include("remote-host")
+      end
+
       # @spec CONTAINER-RUNTIME-030
       it "keeps proxy-restricted remote hosts eligible when only the restricted network is ready" do
         create_placement_ready_remote_host(project: project, identifier: "proxy-ready-host",

@@ -274,8 +274,11 @@
   within the existing prompt ceiling and SHALL retain the thread resolution checks.
   An inconclusive recovery SHALL post one status note for that recovery
   when PR summary comments are enabled and the head is still current.
-  Changed heads, changed feedback
-  and independent work SHALL retain normal admission. Explicit normal retries
+  Changed feedback, including a moved or outdated thread anchor, and
+  independent work SHALL retain normal admission. After an inconclusive
+  assessment, a new head alone, with identical trusted thread versions, SHALL
+  NOT re-admit thread-only coding; other assessment outcomes remain bound to
+  their observed head. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.
   *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,
