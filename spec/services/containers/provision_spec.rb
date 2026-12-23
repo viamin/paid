@@ -2373,7 +2373,7 @@ RSpec.describe Containers::Provision do
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
-      it "harvests a native CLI rotation before releasing its execution lease" do
+      it "keeps Claude materialization current after harvesting a native CLI rotation" do
         service.provision
         rotated = JSON.parse(managed_credential.token)
         rotated.fetch("claudeAiOauth")["accessToken"] = "runtime-access"
@@ -2386,6 +2386,9 @@ RSpec.describe Containers::Provision do
         service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { true }
 
         expect(ClaudeCredentials::Secret.parse(managed_credential.reload.token).refresh_token).to eq("runtime-refresh")
+        expect(RunnerAuthMaterialization.find_by!(agent_run:, runner_key: "claude").credential_updated_at)
+          .to eq(managed_credential.updated_at)
+        expect { service.send(:with_codex_auth_lock, [ "claude", "-p", "again" ]) { true } }.not_to raise_error
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-019

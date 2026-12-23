@@ -3224,7 +3224,6 @@ module Containers
       rejections << worktree_mount_rejection if !backend.supports_host_paths? && host_worktree_path.present?
       auth_results = subscription_auth_eligibility_results
       auth_rejections = subscription_auth_rejections(auth_results)
-      auth_rejections = [] if auth_rejections.any? && fallback_auth_eligible?
       rejections.concat(auth_rejections)
       record_eligibility_attempts!(auth_results) if record_telemetry
       return if rejections.empty?
@@ -4223,6 +4222,7 @@ module Containers
         runner_key: runner_key, raw: Array(stdout).join)
       if result.performed?
         reset_managed_caches_for(runner_key)
+        provenance.update!(credential_updated_at: credential.updated_at) if runner_key == "claude"
         log_system("container.#{runner_key}_managed_auth_harvested", credential_id: credential.id)
       end
       record_harvest_attempt_outcome!(runner_key: runner_key, credential: credential,
