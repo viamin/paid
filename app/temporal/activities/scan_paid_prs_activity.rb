@@ -62,7 +62,6 @@ module Activities
     TDD_TEST_CHANGES_REQUESTED_LABEL = Projects::EnsureStandardLabels::LABEL_DEFINITIONS
       .dig(:tdd_test_changes_requested, :name)
       .freeze
-    TDD_INTENT_DOC_PATTERN = %r{\Adocs/.+\.md\z}.freeze
     TRIGGER_TO_FOCUS = {
       "actionable_labels" => "label_action",
       "changes_requested" => "review_feedback",
@@ -1300,13 +1299,25 @@ module Activities
 
       approved_files = client.detailed_compare_files(project.full_name, base_sha, approved_sha, max_files: 100)
       contract_paths = approved_files.filter_map { |file| file[:filename] if tdd_contract_path?(file[:filename]) }
-      return unless contract_paths.any? { |path| PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path) }
-      return unless contract_paths.any? { |path| tdd_intent_path?(path) }
+      unless contract_paths.any? { |path| PullRequests::ReviewSurface::TEST_FILE_PATTERN.match?(path) }
+        log_owner_approved_contract_decline(project, "missing_tests")
+        return
+      end
+      if project.lid_mode.present? && !contract_paths.any? { |path| tdd_intent_path?(path) }
+        log_owner_approved_contract_decline(project, "missing_intent")
+        return
+      end
       comparison = client.detailed_compare_evidence(project.full_name, approved_sha, head_sha, max_files: 100)
-      return unless comparison.fetch(:status).in?(%w[ahead identical])
+      unless comparison.fetch(:status).in?(%w[ahead identical])
+        log_owner_approved_contract_decline(project, "not_ancestor", status: comparison.fetch(:status))
+        return
+      end
 
       changed_paths = comparison.fetch(:files).flat_map { |file| [ file[:filename], file[:previous_filename] ] }.compact
-      return if changed_paths.any? { |path| tdd_contract_path?(path) }
+      if changed_paths.any? { |path| tdd_contract_path?(path) }
+        log_owner_approved_contract_decline(project, "changed", changed_paths: changed_paths.first(5))
+        return
+      end
 
       { review_id: approval[:id], approved_sha:, contract_paths: contract_paths.sort }
     rescue GithubClient::AuthenticationError
@@ -1323,8 +1334,11 @@ module Activities
     end
 
     def tdd_intent_path?(path)
-      TDD_INTENT_DOC_PATTERN.match?(path.to_s) ||
-        PullRequests::ReviewSurface::LID_DOC_PATTERN.match?(path.to_s)
+      PullRequests::ReviewSurface::LID_DOC_PATTERN.match?(path.to_s)
+    end
+
+    def log_owner_approved_contract_decline(project, reason, **metadata)
+      logger.info(message: "tdd_review.owner_approved_contract_#{reason}", project_id: project.id, **metadata)
     end
 
     def reconcile_owner_approved_tdd_review_capability_stop(project, issue, approved_contract:, findings:, pr_data:)

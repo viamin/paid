@@ -13596,7 +13596,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     def stub_owner_approved_omnifocus_contract(changed_paths: [], comparison_status: "ahead", capability_stop: true,
       coverage_review: true, coverage_review_body: "Add weekend weekday and quarter-tag examples.",
-      contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/omnifocus-date-tags.md" ],
+      contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/intent/omnifocus/omnifocus-specs.md" ],
       checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [])
       project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
       project.effective_owner.add_role(:owner, project.account)
@@ -14447,6 +14447,43 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274")
     end
 
+    it "honors a test-only owner-approved contract when LID is disabled" do # @spec TDD-PR-011
+      project.update!(lid_mode: nil)
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ],
+        contract_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to include(
+        hash_including(type: "tdd_tests_approved", owner_approved_test_contract: true)
+      )
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+    end
+
+    it "ignores unrelated documentation changes after owner approval" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "docs/ARCHITECTURE.md" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to include(
+        hash_including(type: "tdd_tests_approved", owner_approved_test_contract: true)
+      )
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+    end
+
+    it "retains an LID-enabled contract without an approved intent document" do # @spec TDD-PR-011
+      project.update!(lid_mode: "full")
+      stub_owner_approved_omnifocus_contract(contract_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "tdd_review.owner_approved_contract_missing_intent", project_id: project.id
+      ))
+    end
+
     it "routes coverage-only feedback without owner approval to test writing" do # @spec TDD-PR-011
       project.update!(tdd_mode: "non_strict")
       pull_request
@@ -14536,6 +14573,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .not_to include(hash_including(type: "tdd_tests_approved"))
       expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
         .to contain_exactly("tdd_review_capability")
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "tdd_review.owner_approved_contract_changed", project_id: project.id,
+        changed_paths: [ "spec/models/omnifocus/task_spec.rb" ]
+      ))
     end
 
     it "retains the test-contract gate for a contract defect after owner approval" do # @spec TDD-PR-011
@@ -14569,7 +14610,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
     it "bounds owner-approved reconciliation evidence for large contracts" do # @spec TDD-PR-011
       contract_paths = Array.new(25) { |index| "spec/models/omnifocus/task_#{index}_spec.rb" }
-      contract_paths << "docs/omnifocus-date-tags.md"
+      contract_paths << "docs/intent/omnifocus/omnifocus-specs.md"
       stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ], contract_paths:)
 
       result = activity.execute(project_id: project.id)

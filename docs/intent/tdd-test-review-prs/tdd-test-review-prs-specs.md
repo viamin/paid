@@ -162,8 +162,9 @@
 
 - [x] **TDD-PR-011** — When a trusted owner approval is bound to an immutable
   red-phase revision, its revision is an ancestor of the current PR head, and
-  complete comparisons prove that both the approved test files and LID intent
-  files are unchanged at the current PR head, the scanner
+  complete comparisons prove that the approved test files and, for an
+  LID-enabled project, the approved LID intent files are unchanged at the
+  current PR head, the scanner
   SHALL reconcile only the matching `tdd_review_capability` blocker. It SHALL
   retain later automated coverage-only findings with review provenance and record
   the owner approval, contract identity, and reconciliation in the blocker

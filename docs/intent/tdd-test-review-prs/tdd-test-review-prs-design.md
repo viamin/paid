@@ -76,8 +76,9 @@ and the run-scoped file boundary checks in
 - Owner-approved contract recovery: a trusted owner's GitHub approval may
   authorize the exact red-phase test contract when the scanner can prove that
   the approved revision is an ancestor of the current head and, from complete
-  immutable comparisons, that the approved tests and LID intent files are
-  unchanged. A later automated coverage-only finding remains
+  immutable comparisons, that the approved tests and, for LID-enabled projects,
+  LID intent files are unchanged. The contract identity excludes unrelated
+  documentation. A later automated coverage-only finding remains
   visible with its review provenance, but cannot by itself retain the obsolete
   `tdd_review_capability` stop or rewrite the frozen contract. A classified
   test-contract defect continues through the normal rejection gate. Missing,
