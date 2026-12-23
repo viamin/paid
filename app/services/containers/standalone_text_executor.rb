@@ -76,6 +76,7 @@ module Containers
       limit = int(os.environ["PAID_MAX_OUTPUT_BYTES"])
       for name in ("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES"):
           environment.pop(name, None)
+      environment_bytes = sum(len(name.encode()) + len(value.encode()) + 2 for name, value in environment.items())
       def memory_value(name):
           try:
               return int(pathlib.Path("/sys/fs/cgroup/" + name).read_text().strip())
@@ -159,7 +160,7 @@ module Containers
               "memory_observed_peak_shmem_bytes": component_peaks["shmem"],
               "command_bytes": header.get("command_bytes"),
               "argv_bytes": header.get("argv_bytes"),
-              "environment_bytes": header.get("environment_bytes"),
+              "environment_bytes": environment_bytes,
               "preparation_bytes": header.get("preparation_bytes"),
               "stdin_bytes": header.get("stdin_bytes"),
           }
@@ -185,7 +186,7 @@ module Containers
       @clock = clock
     end
 
-    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013 LLM-ROUTING-016
+    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec CONTAINER-RUNTIME-077 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013 LLM-ROUTING-016
       @diagnostics = nil
       @diagnostic_path = "/tmp/paid-text-diagnostic-#{SecureRandom.hex(12)}.json"
       validate_input_size!(command, env, preparation, stdin_data)
@@ -206,7 +207,7 @@ module Containers
         raise AgentHarness::TimeoutError, "Isolated text request timed out" unless timeout.positive?
 
         run(materialized_command, timeout: timeout, env: execution_env,
-          input: input_payload(command, preparation, stdin_data, execution_env), output_observer: output_observer)
+          input: input_payload(command, preparation, stdin_data), output_observer: output_observer)
       end
     rescue DeadlineExceeded
       close
@@ -259,7 +260,7 @@ module Containers
 
     # Command, preparation, and stdin travel as one bounded stream.
     # Docker exec requires an upgraded connection to attach stdin reliably.
-    def input_payload(command, preparation, stdin_data, environment)
+    def input_payload(command, preparation, stdin_data)
       input = stdin_data.to_s
       command = Array(command).map(&:to_s)
       preparation = preparation_file_writes(preparation)
@@ -267,7 +268,6 @@ module Containers
       header = { "command" => command, "preparation" => preparation, "stdin_bytes" => input.bytesize,
                  "command_bytes" => command_bytes,
                  "argv_bytes" => command.sum { |argument| argument.bytesize + 1 },
-                 "environment_bytes" => environment.sum { |key, value| key.to_s.bytesize + value.to_s.bytesize + 2 },
                  "preparation_bytes" => preparation.sum { |write| write.fetch("content").to_s.bytesize },
                  "diagnostic_path" => @diagnostic_path }.to_json
       payload = header.dup.force_encoding(Encoding::BINARY)
