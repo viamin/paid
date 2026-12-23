@@ -117,6 +117,30 @@ appended beside it rather than replacing it.
 This is presentation evidence only. It does not alter run status, admission,
 retry, holds, budgets, thread closure, review readiness, or source closure.
 
+## Empty repair reconciliation
+
+An existing implementation PR can become empty when a valid corrective
+follow-up removes its remaining source change. Completion reads the current
+named base and head before and after the immutable comparison. Missing,
+truncated, or moved evidence is not an empty diff. When the range is empty and
+there is no competing active PR owner, Paid records either `already_represented`
+when the existing agent-harness source-closure assessment still authorizes the
+source acceptance, or `withdrawn` when it does not. Neither outcome completes
+the source issue or weakens review, CI, MainCI, intent, allowance, or technical
+gates. The latter remains actionable on the existing PR; it is not a request to
+create a replacement PR.
+
+The completion boundary publishes this evidence through the existing PR body:
+it replaces delivery and technical-outcome claims, normalizes the source
+association to `Closes` only when source acceptance is already represented,
+and gives the applicable next action. It re-checks ownership immediately before
+recording that outcome. A withdrawn outcome records a head-bound technical
+merge blocker owned by the source issue, with completion of the missing source
+acceptance as its release condition. Labels retain their existing authoritative
+lifecycle. When a later fresh named-base comparison is non-empty, the
+completion boundary releases that withdrawn blocker through the observed-head
+resolution path, so continued repair on the same PR can proceed.
+
 ## Focus-scoped quality scoring
 
 Quality weights are selected per focus (`QualityMetric::FOCUS_WEIGHTS`,
