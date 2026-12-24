@@ -2008,7 +2008,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(result).to include("Feature Decomposition")
       expect(result).to include("multi-issue-plan-start")
       expect(result).to include("do NOT create any GitHub issue directly")
-      expect(result).to include("do not add `Depends on #N`")
+      expect(result).to include("paid:dependencies:start")
     end
 
     it "returns empty string when scope analysis does not trigger decomposition" do

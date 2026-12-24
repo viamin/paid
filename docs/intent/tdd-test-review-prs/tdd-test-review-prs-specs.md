@@ -159,3 +159,25 @@
   `app/services/pull_requests/technical_merge_blockers.rb`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
   `spec/services/pull_requests/technical_merge_blockers_spec.rb`.
+
+- [x] **TDD-PR-011** — When a trusted owner approval is bound to an immutable
+  red-phase revision, its revision is an ancestor of the current PR head, and
+  complete comparisons prove that the approved test files and, for an
+  LID-enabled project, the approved LID intent files are unchanged at the
+  current PR head, the scanner
+  SHALL reconcile only the matching `tdd_review_capability` blocker. It SHALL
+  retain later automated coverage-only findings with review provenance and record
+  the owner approval, contract identity, reconciliation, and a bounded excerpt of
+  the finding bodies in the blocker audit. A classified test-contract defect SHALL
+  retain the test-contract gate.
+  Changed, missing, ambiguous, or incomplete authority or comparison
+  evidence SHALL retain the applicable test-contract gate. Automated approvals
+  SHALL continue to require a clean purpose-bound `test_contract` review; this
+  exception SHALL NOT grant another implementation attempt, alter frozen tests,
+  reset budgets, or bypass implementation-defect, CI, independent technical,
+  hold, or merge-authority gates. After reconciling, a retained coverage-only
+  finding SHALL hold the PR without queuing another implementation run. The
+  comparison SHALL run only when an existing capability stop, a reported
+  rejection, or a clean review makes its result actionable.
+  *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.

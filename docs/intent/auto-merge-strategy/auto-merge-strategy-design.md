@@ -257,7 +257,10 @@ Before initial reservation or replacement delivery, scanners verify compatible
 consumer support through GoodJob's existing process heartbeat. Each consumer
 advertises loaded timeout-artifact and replacement-range protocol support only
 for its own process identity. Admission requires fresh compatible advertisements
-from the live cohort and an available scheduler for the recovery queue. Missing,
+from the live cohort and an available scheduler for the recovery queue. Fresh
+means within GoodJob's own process expiry interval: the heartbeat runs on a
+30-second task that a busy worker can delay for minutes, and a one-minute bound
+left recovery refusing on loaded hosts while the consumer was alive. Missing,
 mixed, stale or partial evidence leaves both the request and allowance unchanged.
 Rolling adoption therefore loads compatible consumers before producers can admit
 new work; source presence on disk or a Temporal worker heartbeat is insufficient.

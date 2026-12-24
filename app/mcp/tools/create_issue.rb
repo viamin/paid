@@ -20,7 +20,7 @@ module Tools
 
     def self.description
       "Create a new GitHub issue on a project. Returns the issue number and URL. " \
-        "Use `Depends on owner/repo#N` in the body to declare cross-repo dependencies."
+        "Declare dependencies only inside `<!-- paid:dependencies:start -->` / `<!-- paid:dependencies:end -->` bounds. Use list items `Implementation of owner/repo#N`, `Acceptance of owner/repo#N`, or `Deployment of owner/repo#N`; put related work outside the block."
     end
 
     def self.input_schema
@@ -57,6 +57,7 @@ module Tools
       client = require_github_client!(project)
       repo = project.reload.full_name
       raise DestinationChangedError, repo if confirmed_repository && repo != confirmed_repository
+      Issues::DependencyBlock.call(body) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
 
       validate_labels!(client, repo, labels) if labels.any?
 

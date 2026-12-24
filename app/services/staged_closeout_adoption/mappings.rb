@@ -21,6 +21,9 @@ module StagedCloseoutAdoption
     REQUIRED_ATTRIBUTES = %w[criterion_key stage phase target_shape execution_path target_key freshness_seconds].freeze
 
     def self.approve(...) = new(...).approve
+    def self.approve_batch(project:, actor:, issue:, attributes:)
+      new(project:, actor:, issue:).approve_batch(attributes)
+    end
     def self.revoke(mapping:, project:, actor:, issue:, attributes:)
       new(project:, actor:, issue:, attributes:).revoke(mapping)
     end
@@ -41,23 +44,35 @@ module StagedCloseoutAdoption
 
     # @spec STAGED-CLOSEOUT-ADOPTION-002 STAGED-CLOSEOUT-ADOPTION-003 STAGED-CLOSEOUT-ADOPTION-018
     def approve
+      approve_batch([ attributes ]).sole
+    end
+
+    # Validate the whole review before its own supersessions change evidence.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def approve_batch(entries)
+      original_attributes = @attributes
       authorize!
       raise Error, "issue does not belong to this project" unless issue.project_id == project.id
-      raise Error, "staged closeout adoption is disabled" unless enrollment.enabled?
+      unless entries.is_a?(Array) && entries.any? && entries.all? { |entry| entry.is_a?(Hash) }
+        raise Error, "mappings must be a nonempty array of reviewed entries"
+      end
 
-      validate_required_attributes!
-      unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
-        raise Error, "retry policy must use bounded reviewed allowances between one and three attempts"
-      end
-      validate_criterion!
-      validate_stage!
-      validate_evidence_validity!
-      target = resolve_target!
       project.with_lock do
-        revision = next_revision
-        supersede_current!
-        StagedCloseoutMapping.create!(mapping_attributes(target, revision))
+        @assessment = nil
+        @enrollment = nil
+        raise Error, "staged closeout adoption is disabled" unless enrollment.enabled?
+
+        reviewed = entries.map do |entry|
+          @attributes = entry.stringify_keys
+          mapping_attributes(validate_approval!, next_revision)
+        end
+        keys = reviewed.map { |values| values.fetch(:criterion_key) }
+        raise Error, "duplicate mapping criteria" unless keys.uniq.size == keys.size
+
+        reviewed.map { |values| persist_approval!(values) }
       end
+    ensure
+      @attributes = original_attributes
     end
 
     # @spec STAGED-CLOSEOUT-ADOPTION-002 STAGED-CLOSEOUT-ADOPTION-004
@@ -80,7 +95,8 @@ module StagedCloseoutAdoption
       return Result.new(mapping, "mapping_scope_mismatch") unless mapping.project_id == project.id &&
         mapping.account_id == project.account_id && issue&.project_id == project.id && mapping.issue_id == issue.id &&
         mapping.staged_closeout_enrollment_id == enrollment.id
-      return Result.new(mapping, "project_not_enrolled") unless enrollment.enabled?
+      enabled = (observed_merge || observed_target) ? current_enrollment_enabled? : enrollment.enabled?
+      return Result.new(mapping, "project_not_enrolled") unless enabled
       return Result.new(mapping, "mapping_not_current") unless mapping.current?
       source_state = Issue.where(id: issue.id, project_id: project.id).pick(:github_state, :paused)
       return Result.new(mapping, "source_issue_closed") unless source_state&.first == "open"
@@ -114,8 +130,29 @@ module StagedCloseoutAdoption
 
     attr_reader :actor, :attributes, :issue, :project
 
+    def validate_approval!
+      validate_required_attributes!
+      unless CloseoutVerifications::RetryPolicy.limit(attributes.fetch("retry_policy", {}))
+        raise Error, "retry policy must permit between one and three total attempts"
+      end
+      unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
+        raise Error, "retry policy must use bounded reviewed allowances"
+      end
+      validate_criterion!
+      validate_stage!
+      validate_evidence_validity!
+      resolve_target!
+    end
+
     def enrollment
       @enrollment ||= project.staged_closeout_enrollment || project.build_staged_closeout_enrollment(account: project.account)
+    end
+
+    # Observed targets re-read authority at admission and execution claim.
+    def current_enrollment_enabled?
+      StagedCloseoutEnrollment.uncached do
+        StagedCloseoutEnrollment.where(id: enrollment.id, project_id: project.id, enabled: true).exists?
+      end
     end
 
     def authorize!
@@ -187,9 +224,10 @@ module StagedCloseoutAdoption
 
     def validate_evidence_validity!
       return unless CloseoutVerifications::RetryPolicy.validity(attributes.fetch("retry_policy", {})) == "version_bound"
-      return if attributes.fetch("stage") == "merged_revision" && attributes.fetch("execution_path") == "technical_prerequisite"
-
-      raise Error, "version-bound evidence requires a merged revision technical prerequisite"
+      unless attributes.fetch("stage") == "merged_revision" && attributes.fetch("execution_path") == "technical_prerequisite"
+        raise Error, "version-bound evidence requires a merged revision technical prerequisite"
+      end
+      raise Error, "version-bound evidence requires a reviewed environment identity" if attributes["environment_class"].blank?
     end
 
     def resolve_target!
@@ -232,14 +270,11 @@ module StagedCloseoutAdoption
       }
     end
 
-    def supersede_current!
-      current_mappings.update_all(
+    def persist_approval!(values)
+      project.staged_closeout_mappings.where(issue:, criterion_key: values.fetch(:criterion_key)).approved.update_all(
         status: "superseded", invalidated_by_id: actor.id, invalidated_at: Time.current, invalidation_reason: "replaced_by_review"
       )
-    end
-
-    def current_mappings
-      project.staged_closeout_mappings.where(issue:, criterion_key:).approved
+      StagedCloseoutMapping.create!(values)
     end
 
     def next_revision

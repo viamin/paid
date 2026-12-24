@@ -17,15 +17,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   enable_extension "pg_trgm"
 
   create_table "ab_test_assignments", force: :cascade do |t|
+    t.bigint "ab_test_cohort_id"
     t.bigint "ab_test_id", null: false
     t.bigint "ab_test_variant_id", null: false
     t.bigint "agent_run_id", null: false
     t.datetime "created_at", null: false
     t.decimal "quality_score", precision: 5, scale: 4
     t.datetime "updated_at", null: false
+    t.index ["ab_test_cohort_id"], name: "index_ab_test_assignments_on_ab_test_cohort_id"
     t.index ["ab_test_id", "agent_run_id"], name: "index_ab_test_assignments_unique", unique: true
     t.index ["ab_test_variant_id"], name: "index_ab_test_assignments_on_ab_test_variant_id"
     t.index ["agent_run_id"], name: "index_ab_test_assignments_on_agent_run_id"
+  end
+
+  create_table "ab_test_cohorts", force: :cascade do |t|
+    t.bigint "ab_test_id", null: false
+    t.bigint "ab_test_variant_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "enrolled_at", null: false
+    t.bigint "issue_id", null: false
+    t.datetime "observation_ends_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ab_test_id", "issue_id"], name: "index_ab_test_cohorts_on_ab_test_id_and_issue_id", unique: true
+    t.index ["ab_test_id"], name: "index_ab_test_cohorts_on_ab_test_id"
+    t.index ["ab_test_variant_id"], name: "index_ab_test_cohorts_on_ab_test_variant_id"
+    t.index ["id", "ab_test_id", "ab_test_variant_id"], name: "idx_ab_cohorts_assignment_identity", unique: true
+    t.index ["issue_id"], name: "index_ab_test_cohorts_on_issue_id"
   end
 
   create_table "ab_test_variants", force: :cascade do |t|
@@ -34,17 +51,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.datetime "created_at", null: false
     t.boolean "is_control", default: false, null: false
     t.bigint "prompt_version_id", null: false
+    t.bigint "repair_prompt_version_id"
     t.integer "sample_count", default: 0, null: false
     t.decimal "total_quality_score", precision: 10, scale: 4, default: "0.0", null: false
     t.datetime "updated_at", null: false
     t.index ["ab_test_id", "is_control"], name: "index_ab_test_variants_on_test_and_control"
     t.index ["ab_test_id", "prompt_version_id"], name: "index_ab_test_variants_on_test_and_prompt_version", unique: true
     t.index ["ab_test_id"], name: "index_ab_test_variants_on_control_per_test", unique: true, where: "(is_control = true)"
+    t.index ["id", "ab_test_id"], name: "idx_ab_variants_cohort_identity", unique: true
     t.index ["prompt_version_id"], name: "index_ab_test_variants_on_prompt_version_id"
+    t.index ["repair_prompt_version_id"], name: "index_ab_test_variants_on_repair_prompt_version_id"
   end
 
   create_table "ab_tests", force: :cascade do |t|
     t.string "analysis_samples_key"
+    t.string "assignment_unit", default: "agent_run", null: false
     t.jsonb "cached_analysis"
     t.datetime "completed_at"
     t.decimal "confidence_threshold", precision: 5, scale: 4, default: "0.95", null: false
@@ -54,6 +75,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.string "idempotency_key"
     t.integer "min_samples_per_variant", default: 30, null: false
     t.string "name", limit: 255, null: false
+    t.integer "observation_window_days", default: 14, null: false
     t.bigint "prompt_id", null: false
     t.datetime "started_at"
     t.string "status", limit: 50, default: "draft", null: false
@@ -65,6 +87,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["prompt_id"], name: "index_ab_tests_one_running_per_prompt", unique: true, where: "((status)::text = 'running'::text)"
     t.index ["status"], name: "index_ab_tests_on_status"
     t.index ["winner_variant_id"], name: "index_ab_tests_on_winner_variant_id"
+    t.check_constraint "assignment_unit::text = ANY (ARRAY['agent_run'::character varying::text, 'issue'::character varying::text])", name: "ab_tests_assignment_unit"
+    t.check_constraint "observation_window_days >= 1 AND observation_window_days <= 90", name: "ab_tests_observation_window"
   end
 
   create_table "account_activity_events", force: :cascade do |t|
@@ -2709,6 +2733,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.text "code_scanning_disposition_reason", comment: "Reason GitHub supplied for the latest code-scanning disposition."
     t.string "control_priority", comment: "Local P1/P2/P3 priority used in ignored label mode."
     t.datetime "created_at", null: false
+    t.text "dependency_declaration_error"
     t.datetime "deployed_at"
     t.integer "draft_review_count", default: 0, null: false
     t.integer "enhance_issue_rounds", default: 0, null: false
@@ -5375,10 +5400,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["status"], name: "index_worktrees_on_status"
   end
 
+  add_foreign_key "ab_test_assignments", "ab_test_cohorts"
+  add_foreign_key "ab_test_assignments", "ab_test_cohorts", column: ["ab_test_cohort_id", "ab_test_id", "ab_test_variant_id"], primary_key: ["id", "ab_test_id", "ab_test_variant_id"], name: "fk_ab_assignment_cohort_identity"
   add_foreign_key "ab_test_assignments", "ab_test_variants", on_delete: :cascade
   add_foreign_key "ab_test_assignments", "ab_tests", on_delete: :cascade
   add_foreign_key "ab_test_assignments", "agent_runs", on_delete: :cascade
+  add_foreign_key "ab_test_cohorts", "ab_test_variants"
+  add_foreign_key "ab_test_cohorts", "ab_test_variants", column: ["ab_test_variant_id", "ab_test_id"], primary_key: ["id", "ab_test_id"], name: "fk_ab_cohort_variant_identity"
+  add_foreign_key "ab_test_cohorts", "ab_tests"
+  add_foreign_key "ab_test_cohorts", "issues"
   add_foreign_key "ab_test_variants", "ab_tests", on_delete: :cascade
+  add_foreign_key "ab_test_variants", "prompt_versions", column: "repair_prompt_version_id"
   add_foreign_key "ab_test_variants", "prompt_versions", on_delete: :restrict
   add_foreign_key "ab_tests", "ab_test_variants", column: "winner_variant_id", on_delete: :nullify
   add_foreign_key "ab_tests", "prompt_versions", column: "control_version_id", on_delete: :restrict
@@ -7364,6 +7396,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   SQL
 
   execute <<~SQL
+    ALTER TABLE "public"."ab_test_cohorts" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."ab_test_cohorts" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
     ALTER TABLE "public"."ab_test_variants" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."ab_test_variants" FORCE ROW LEVEL SECURITY;
   SQL
@@ -8483,6 +8520,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
    FROM (agent_runs
      JOIN projects ON ((projects.id = agent_runs.project_id)))
   WHERE ((agent_runs.id = ab_test_assignments.agent_run_id) AND (projects.account_id = paid_current_account_id())))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."ab_test_cohorts"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (EXISTS ( SELECT 1
+   FROM (((issues i
+     JOIN projects p ON ((p.id = i.project_id)))
+     JOIN ab_tests a ON ((a.id = ab_test_cohorts.ab_test_id)))
+     JOIN prompts t ON ((t.id = a.prompt_id)))
+  WHERE ((i.id = ab_test_cohorts.issue_id) AND (t.project_id = p.id) AND (t.account_id = p.account_id) AND (p.account_id = paid_current_account_id()))))))
+      WITH CHECK ((paid_tenant_bypass() OR (EXISTS ( SELECT 1
+   FROM (((issues i
+     JOIN projects p ON ((p.id = i.project_id)))
+     JOIN ab_tests a ON ((a.id = ab_test_cohorts.ab_test_id)))
+     JOIN prompts t ON ((t.id = a.prompt_id)))
+  WHERE ((i.id = ab_test_cohorts.issue_id) AND (t.project_id = p.id) AND (t.account_id = p.account_id) AND (p.account_id = paid_current_account_id()))))));
   SQL
 
   execute <<~SQL

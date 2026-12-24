@@ -42,4 +42,13 @@ RSpec.describe Tdd::ClassifyTestReviewFeedback do
 
     expect(described_class.call(project:, feedback:)).to be_nil
   end
+
+  it "accepts coverage-only feedback without defects" do # @spec TDD-PR-011
+    response = instance_double(AgentHarness::Response, success?: true, output: JSON.generate(
+      outcome: "coverage_only", defects: []
+    ))
+    allow(Llm::Request).to receive(:call).and_return(response)
+
+    expect(described_class.call(project:, feedback:)).to have_attributes(outcome: "coverage_only", feedback: nil)
+  end
 end

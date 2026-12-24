@@ -824,7 +824,7 @@ RSpec.describe PullRequests::BlockedOnlyOnApproval do
 
     context "when the issue declares a same-repo dependency" do
       before do
-        issue.update!(body: "Depends on #4141")
+        issue.update!(body: bounded_dependency_fixture("Depends on #4141"))
       end
 
       # @spec PR-ESCALATION-025

@@ -44,6 +44,14 @@ RSpec.describe Activities::CreateUpstreamIssueActivity do
       }
     end
 
+    # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+    it "rejects a malformed dependency body before creating an upstream issue" do
+      expect(github_client).not_to receive(:create_issue)
+
+      expect { activity.execute(input.merge(body: "<!-- paid:dependencies:start -->")) }
+        .to raise_error(Issues::DependencyBlock::Invalid)
+    end
+
     it "creates an issue in the target repository" do
       expect(github_client).to receive(:create_issue).with(
         "upstream-owner/upstream-repo",

@@ -34,6 +34,13 @@ The selected result records:
 
 Exploration is gated by project/task exploration budgets and bootstrap rules.
 
+## Runtime Snapshot Scope
+
+Runtime configuration bundles that reference a project-scoped prompt version
+belong to the run’s project and account. Inherited account or global prompts
+retain account-scoped snapshots. Version numbering follows the same scope;
+prompt-scope validation remains enforced when creating the snapshot.
+
 ## Surrogate Model
 
 Production does not use the Gaussian Process surrogate originally described in

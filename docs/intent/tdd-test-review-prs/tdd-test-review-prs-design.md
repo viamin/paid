@@ -72,9 +72,32 @@ and the run-scoped file boundary checks in
   or has already been consumed. A dismissed review cannot release the stop.
   A retained capability stop is a technical wait, not generic coding work: the
   scanner may request the bounded purpose-bound review while eligible, but it
-  never dispatches a `create_pr` repair from that stop alone. Independently
-  observed conflicts, failed CI, and trusted human feedback can still route
-  through their existing checks.
+  never dispatches a `create_pr` repair from that stop alone.
+- Owner-approved contract recovery: a trusted owner's GitHub approval may
+  authorize the exact red-phase test contract when the scanner can prove that
+  the approved revision is an ancestor of the current head and, from complete
+  immutable comparisons, that the approved tests and, for LID-enabled projects,
+  LID intent files are unchanged. The contract identity excludes unrelated
+  documentation. A later automated coverage-only finding remains
+  visible with its review provenance, but cannot by itself retain the obsolete
+  `tdd_review_capability` stop or rewrite the frozen contract. A classified
+  test-contract defect continues through the normal rejection gate. Missing,
+  ambiguous, incomplete, or changed comparison evidence retains the normal
+  purpose-bound automated-review gate. This reconciliation records the owner
+  approval, contract paths, retained finding provenance, and a bounded excerpt
+  of the finding bodies in the blocker audit so an operator sees the later
+  coverage findings; it grants neither another implementation attempt nor any
+  CI, technical-blocker, hold, or merge-authority exemption. After reconciling,
+  implementation still requires a clean purpose-bound review: a clean current
+  review starts implementation as usual, while a retained coverage-only finding
+  holds the PR (a review-strategy noop) rather than queuing another create_pr
+  run. The owner-approval comparison runs only when its result can change the
+  outcome — an existing capability stop, a reported rejection, or a clean
+  review — and requests the largest complete file listing GitHub returns; a
+  compared range beyond GitHub's 300-file comparison limit remains a known
+  exclusion that retains the normal gate.
+  Independently observed conflicts, failed CI, and trusted human feedback can
+  still route through their existing checks.
 - Draft-round cap: test-revision follow-ups caused by a persistent rejected
   test verdict are subject to the same `max_draft_review_rounds` hard cap as
   every other automatic draft follow-up, including no-change outcomes. At the
