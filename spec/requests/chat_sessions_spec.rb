@@ -542,7 +542,7 @@ RSpec.describe "ChatSessions" do
         ])
         expect(questions.first["class"]).to include("bg-indigo-600")
         expect(document.at_css("textarea[name=content]")).to be_present
-        expect(response.body).to include("click-&gt;chat#submitStarterQuestion")
+        expect(questions.first["data-action"]).to eq("click->chat#submitStarterQuestion")
       end
 
       # @spec CHAT-API-027
