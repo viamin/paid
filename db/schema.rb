@@ -2733,6 +2733,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.text "code_scanning_disposition_reason", comment: "Reason GitHub supplied for the latest code-scanning disposition."
     t.string "control_priority", comment: "Local P1/P2/P3 priority used in ignored label mode."
     t.datetime "created_at", null: false
+    t.text "dependency_declaration_error"
     t.datetime "deployed_at"
     t.integer "draft_review_count", default: 0, null: false
     t.integer "enhance_issue_rounds", default: 0, null: false

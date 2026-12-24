@@ -64,6 +64,51 @@ RSpec.describe Activities::ParseMultiIssuePlanActivity do
       end
     end
 
+    # @spec DEPENDENCY-DECLARATIONS-015, DEPENDENCY-DECLARATIONS-016
+    it "retains typed dependency choices from the plan through the activity result" do
+      agent_run.log!("stdout", <<~OUTPUT)
+        <!-- multi-issue-plan-start -->
+        [
+          {"title": "Contract", "dependencies": []},
+          {"title": "Consumer", "dependencies": [0], "dependency_milestones": {"0": "implementation"}}
+        ]
+        <!-- multi-issue-plan-end -->
+      OUTPUT
+
+      result = activity.execute(agent_run_id: agent_run.id)
+
+      expect(result.dig(:plan, :tasks, 1, :dependency_milestones)).to eq("0" => "implementation")
+      expect(result.dig(:plan, :tasks, 0)).not_to have_key(:dependency_milestones)
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-015, DEPENDENCY-DECLARATIONS-016
+    it "treats an unsupported milestone as an unusable plan" do
+      agent_run.log!("stdout", <<~OUTPUT)
+        <!-- multi-issue-plan-start -->
+        [
+          {"title": "Contract", "dependencies": []},
+          {"title": "Consumer", "dependencies": [0], "dependency_milestones": {"0": "anything"}}
+        ]
+        <!-- multi-issue-plan-end -->
+      OUTPUT
+
+      expect(activity.execute(agent_run_id: agent_run.id).fetch(:plan)).to be_nil
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-015, DEPENDENCY-DECLARATIONS-016
+    it "treats a milestone for an undeclared dependency as an unusable plan" do
+      agent_run.log!("stdout", <<~OUTPUT)
+        <!-- multi-issue-plan-start -->
+        [
+          {"title": "Contract", "dependencies": []},
+          {"title": "Consumer", "dependencies": [0], "dependency_milestones": {"1": "implementation"}}
+        ]
+        <!-- multi-issue-plan-end -->
+      OUTPUT
+
+      expect(activity.execute(agent_run_id: agent_run.id).fetch(:plan)).to be_nil
+    end
+
     it "works without parent issue reference" do
       agent_run.log!("stdout", <<~OUTPUT)
         <!-- multi-issue-plan-start -->

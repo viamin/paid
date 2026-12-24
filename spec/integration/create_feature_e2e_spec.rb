@@ -603,8 +603,10 @@ RSpec.describe "CreateFeature E2E", type: :model do
       body = <<~BODY
         ## Dependencies
 
-        Depends on #123
-        Blocked by org/repo#456
+        <!-- paid:dependencies:start -->
+        - Acceptance of #123
+        - Acceptance of org/repo#456
+        <!-- paid:dependencies:end -->
       BODY
 
       local_deps, cross_deps = Issues::ParseDependencies.extract(body: body, comments: [])

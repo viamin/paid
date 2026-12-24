@@ -40,6 +40,8 @@ module CycleAnalyses
       result("pending_sync", "awaiting_github_synchronization", [ edge.id ], declaration.slice(:project_id, :issue_number))
     rescue GithubClient::AuthenticationError
       result("needs_operator_action", "github_authorization_failed")
+    rescue Issues::DependencyBlock::Invalid => error
+      result("needs_operator_action", "dependency_declaration_invalid", [], { "error" => error.message })
     rescue GithubClient::Error => error
       result("needs_operator_action", "github_write_failed", [], { "error" => error.message })
     end
@@ -94,7 +96,7 @@ module CycleAnalyses
       return declaration if declaration[:reason]
 
       edited = remove_unique_declaration(declaration.fetch(:source_body), target:, source_project: issue.project,
-        current_issue_number: issue.github_number)
+        current_issue_number: issue.github_number, comment: declaration[:source_type] == "issue_comment")
       return { reason: removal_reason(edited) } unless edited.is_a?(String)
 
       declaration.merge(body: edited, unprovenanced: edge.declaration_source.nil?)
@@ -116,7 +118,7 @@ module CycleAnalyses
       return declaration if body == declaration.fetch(:source_body)
 
       edited = remove_unique_declaration(body, target: declaration.fetch(:target), source_project: declaration.fetch(:project),
-        current_issue_number: declaration.fetch(:issue_number))
+        current_issue_number: declaration.fetch(:issue_number), comment: declaration[:source_type] == "issue_comment")
       return { reason: removal_reason(edited) } unless edited.is_a?(String)
 
       declaration.merge(source_body: body, body: edited, comment_id: source[:comment_id])
@@ -128,7 +130,8 @@ module CycleAnalyses
       return refreshed if refreshed[:reason]
 
       edited = remove_unique_declaration(refreshed.fetch(:source_body), target: declaration.fetch(:target),
-        source_project: declaration.fetch(:project), current_issue_number: declaration.fetch(:issue_number))
+        source_project: declaration.fetch(:project), current_issue_number: declaration.fetch(:issue_number),
+        comment: refreshed[:source_type] == "issue_comment")
       return { reason: removal_reason(edited) } unless edited.is_a?(String)
 
       refreshed.merge(body: edited, unprovenanced: true)
@@ -190,7 +193,7 @@ module CycleAnalyses
       end
       outcomes = ([ body_declaration ] + declarations).map do |candidate|
         [ candidate, remove_unique_declaration(candidate.fetch(:source_body), target:, source_project: issue.project,
-          current_issue_number: issue.github_number) ]
+          current_issue_number: issue.github_number, comment: candidate[:source_type] == "issue_comment") ]
       end
       return { reason: "live_declaration_ambiguous" } if outcomes.any? { |_candidate, outcome| outcome == :ambiguous }
       return { reason: "live_declaration_not_removable" } if outcomes.any? { |_candidate, outcome| outcome == :unremovable }
@@ -234,51 +237,19 @@ module CycleAnalyses
       project.trusted_github_user?(field(user, :login)) if user
     end
 
-    def remove_unique_declaration(body, target:, source_project:, current_issue_number:)
-      dependency_heading = ProjectConventions::IssueDependencies.heading(project: source_project)
-      full_local, full_cross = Issues::ParseDependencies.extract(body:, current_issue_number:, dependency_heading:)
+    def remove_unique_declaration(body, target:, source_project:, current_issue_number:, comment: false)
+      full_local, full_cross = Issues::ParseDependencies.extract(body:, current_issue_number:)
       return :missing unless dependencies_declare_target?(full_local, full_cross, target:, source_project:)
 
-      lines = body.lines
-      carriers = lines.each_index.select do |index|
-        reduced_local, reduced_cross = Issues::ParseDependencies.extract(
-          body: lines.reject.with_index { |_line, position| position == index }.join, current_issue_number:,
-          dependency_heading:
-        )
-        removes_target?(full_local, full_cross, reduced_local, reduced_cross, target:, source_project:) &&
-          line_declares_target?(lines[index], target:, source_project:, current_issue_number:)
-      end
-      return :ambiguous unless carriers.one?
-      return :ambiguous unless target_occurrences(lines.fetch(carriers.first), target:, source_project:) == 1
-      return :unremovable unless standalone_declaration?(lines.fetch(carriers.first), target:, source_project:,
-        current_issue_number:)
+      references = [ "#{target.project.owner}/#{target.project.repo}##{target.github_number}" ]
+      references << "##{target.github_number}" if source_project.id == target.project_id
+      edited, diagnostic = ProjectConventions::IssueDependencies.remove_dependency(body:, references:, comment:)
+      return diagnostic.to_sym if diagnostic
 
-      lines.reject.with_index { |_line, index| index == carriers.first }.join
-    end
+      reduced_local, reduced_cross = Issues::ParseDependencies.extract(body: edited, current_issue_number:)
+      return :unremovable unless removes_target?(full_local, full_cross, reduced_local, reduced_cross, target:, source_project:)
 
-    # GitHub's parser permits a dependency declaration in prose. Removing its
-    # whole line would discard the author's explanation, so only remove a line
-    # whose complete meaningful content is the verified declaration.
-    def standalone_declaration?(line, target:, source_project:, current_issue_number:)
-      content = line.strip.sub(/\A(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s*)?/, "")
-      reference = target_reference_pattern(target, source_project:)
-      subject = "(?:(?:issue|pr|pull request)\\s+\\##{current_issue_number}\\s+)?"
-      content.match?(%r{\A(?:#{reference}|#{subject}(?:depends?\s+on|blocked?\s+by)\s*:?\s*#{reference})\z}i)
-    end
-
-    def target_reference_pattern(target, source_project:)
-      qualified = "#{Regexp.escape(target.project.owner)}/#{Regexp.escape(target.project.repo)}\\##{target.github_number}"
-      return qualified unless source_project.id == target.project_id
-
-      "(?:\\##{target.github_number}|#{qualified})"
-    end
-
-    def target_occurrences(line, target:, source_project:)
-      qualified = /#{Regexp.escape(target.project.owner)}\/#{Regexp.escape(target.project.repo)}\##{target.github_number}\b/i
-      return line.scan(qualified).size unless source_project.id == target.project_id
-
-      local = /(?<![a-zA-Z0-9._\/-])\##{target.github_number}\b/
-      line.scan(local).size + line.scan(qualified).size
+      edited
     end
 
     def removes_target?(full_local, full_cross, reduced_local, reduced_cross, target:, source_project:)
@@ -289,11 +260,6 @@ module CycleAnalyses
 
     def dependencies_declare_target?(local, cross, target:, source_project:)
       (source_project.id == target.project_id && local.key?(target.github_number)) || cross.key?(cross_key(target))
-    end
-
-    def line_declares_target?(line, target:, source_project:, current_issue_number:)
-      local, cross = Issues::ParseDependencies.extract(body: "## Dependencies\n#{line}", current_issue_number:)
-      dependencies_declare_target?(local, cross, target:, source_project:)
     end
 
     def cross_key(target)
