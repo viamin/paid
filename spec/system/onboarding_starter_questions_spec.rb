@@ -21,7 +21,7 @@ RSpec.describe "Onboarding starter questions", type: :system do
     session = create(:chat_session, account:, created_by: user,
       metadata: { "onboarding" => true }, title: "Welcome to Paid — let's set you up")
 
-    visit chat_session_path(session)
+    visit chat_session_path(session, format: :html)
 
     expect(page).to have_button("Help me set up my first project")
     expect(page).to have_button("What can Paid do?")
