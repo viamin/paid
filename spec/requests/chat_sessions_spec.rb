@@ -526,6 +526,25 @@ RSpec.describe "ChatSessions" do
         expect(close_form).to be_nil
       end
 
+      # @spec ONBOARD-CHAT-016
+      it "renders starter questions above the composer for an empty onboarding welcome chat" do
+        chat_session.update!(metadata: { "onboarding" => true }, title: "A renamed welcome chat")
+
+        get chat_session_path(chat_session)
+
+        document = Nokogiri::HTML(response.body)
+        questions = document.css("[data-chat-starter-question]")
+
+        expect(questions.map(&:text).map(&:strip)).to eq([
+          "Help me set up my first project",
+          "What can Paid do?",
+          "What’s left to set up?"
+        ])
+        expect(questions.first["class"]).to include("bg-indigo-600")
+        expect(document.at_css("textarea[name=content]")).to be_present
+        expect(response.body).to include("click-&gt;chat#submitStarterQuestion")
+      end
+
       # @spec CHAT-API-027
       it "defers sidebar history and new-chat setup until after the usable chat response" do
         create(:chat_session, account: account, created_by: user, title: "Deferred sidebar session")

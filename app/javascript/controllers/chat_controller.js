@@ -2,7 +2,7 @@ import { Controller } from "@hotwired/stimulus"
 import consumer from "../channels/consumer"
 
 export default class extends Controller {
-  static targets = ["backToTop", "stickyJumpToLatest", "container", "messages", "input", "status", "progress", "progressText", "typingIndicator", "tokenUsage", "capabilityBadge", "capabilityPanel", "capabilityLabel", "capabilityIcon", "capabilityRepos"]
+  static targets = ["backToTop", "stickyJumpToLatest", "container", "messages", "input", "status", "progress", "progressText", "typingIndicator", "tokenUsage", "capabilityBadge", "capabilityPanel", "capabilityLabel", "capabilityIcon", "capabilityRepos", "starterQuestions"]
   static values = { accountId: Number, sessionId: Number }
 
   connect() {
@@ -167,6 +167,15 @@ export default class extends Controller {
     this.pendingContent = content
     this.setBusy(true)
     this.subscription.perform("send_message", { content })
+  }
+
+  // @spec ONBOARD-CHAT-016
+  submitStarterQuestion(event) {
+    const content = event.currentTarget.dataset.chatStarterQuestionContent
+    if (!content || this.streaming) return
+
+    this.sendMessage({ detail: { content } })
+    this.hideStarterQuestions()
   }
 
   // @spec CHAT-API-025
@@ -479,6 +488,7 @@ export default class extends Controller {
     this.streaming = false
     this.currentStreamId = null
     this.setBusy(false)
+    if (!data.message_id) this.showStarterQuestions()
     this.toggleTyping(false)
     // Only a token-limit rejection (carrying limit_type) happens before
     // persist_user_message — every other error path (provider fallback
@@ -516,6 +526,14 @@ export default class extends Controller {
     } else {
       this.hideProgress()
     }
+  }
+
+  hideStarterQuestions() {
+    if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.add("hidden")
+  }
+
+  showStarterQuestions() {
+    if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.remove("hidden")
   }
 
   // @spec CHAT-TURN-RECOVERY-009
