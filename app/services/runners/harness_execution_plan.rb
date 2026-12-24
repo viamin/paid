@@ -37,7 +37,11 @@ module Runners
       runner_instance = build_harness_provider(harness_key)
       kwargs = options.merge(prompt: prompt)
       kwargs[:provider_runtime] = provider_runtime if provider_runtime
-      Result.new(**runner_instance.plan_execution(**kwargs))
+      normalize_prompt_transport(
+        Result.new(**runner_instance.plan_execution(**kwargs)),
+        runner_key: harness_key,
+        prompt: prompt
+      )
     end
 
     def self.for_provider_key(provider_key:, prompt:, options: {}, provider_runtime: nil)
@@ -48,7 +52,12 @@ module Runners
       kwargs = @options.merge(prompt: @prompt)
       runtime = runner_runtime
       kwargs[:provider_runtime] = runtime if runtime
-      Result.new(**harness_provider.plan_execution(**kwargs))
+      self.class.send(
+        :normalize_prompt_transport,
+        Result.new(**harness_provider.plan_execution(**kwargs)),
+        runner_key: harness_provider_name,
+        prompt: @prompt
+      )
     end
 
     private
@@ -61,6 +70,33 @@ module Runners
       klass.new(config: config)
     end
     private_class_method :build_harness_provider
+
+    # The bounded diagnostics pin predates the harness's stdin transport
+    # update. Keep the established container text boundary until that transport
+    # is part of the released harness contract.
+    # @spec LLM-ROUTING-006
+    def self.normalize_prompt_transport(plan, runner_key:, prompt:)
+      return plan if plan.stdin_data
+
+      case runner_key.to_s
+      when "codex"
+        return plan unless plan.command.last == prompt
+
+        with_stdin_prompt(plan, plan.command[0...-1] + [ "-" ], prompt)
+      when "opencode"
+        return plan unless plan.command.last == prompt && plan.command[-2] == "--"
+
+        with_stdin_prompt(plan, plan.command[0...-2], prompt)
+      else
+        plan
+      end
+    end
+    private_class_method :normalize_prompt_transport
+
+    def self.with_stdin_prompt(plan, command, prompt)
+      Result.new(command:, env: plan.env, preparation: plan.preparation, stdin_data: prompt)
+    end
+    private_class_method :with_stdin_prompt
 
     def harness_provider
       @harness_provider ||= self.class.send(:build_harness_provider, harness_provider_name)
