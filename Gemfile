@@ -30,7 +30,7 @@ gem "devise"
 
 # Authorization [https://github.com/varvet/pundit]
 gem "pundit"
-gem "avo", "4.4.5"
+gem "avo", "4.5.11"
 
 # Temporal SDK releases with safe native slot-permit cleanup require JSON 2.x.
 gem "json", "~> 2.0"
