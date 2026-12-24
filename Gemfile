@@ -97,6 +97,13 @@ gem "aws-sdk-s3", require: false
 # classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex/OpenCode
 # stdin transport (#600/#608) without CLI pin changes.
 # OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
+# #590, #629, and the OpenCode normalized usage telemetry of #634 (fixes
+# #6450) merged 2026-12-20/24 and first ship together in RubyGems release
+# 0.47.1 (published 2026-12-24T22:40:06Z). 0.47.1 is still inside the 72h
+# publish quarantine (TOOLCHAIN-PIN-050) as of this commit. Move this pin to
+# 0.47.1 and drop the git/ref source via normal Bundler tooling once it
+# clears quarantine (>= 2026-12-27T22:40 UTC); do not adopt 0.47.0 alone, it
+# omits #590 and #629.
 gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
   ref: "4cd258ce647ea110f274a03a1c7198fab4bbd30b"
 
