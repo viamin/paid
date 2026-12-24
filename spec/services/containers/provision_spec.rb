@@ -2445,6 +2445,20 @@ RSpec.describe Containers::Provision do
         end.to raise_error(Containers::Provision::ManagedCredentialBusyError)
       end
 
+      [ 2, nil ].each do |exit_status|
+        # @spec SUBSCRIPTION-RUNNER-AUTH-016
+        it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
+          allow(mock_container).to receive(:exec).with(
+            [ "sh", "-lc", satisfy { |cmd| cmd.include?("/home/agent/.claude/.credentials.json") } ],
+            user: "agent"
+          ).and_return([ [], [ "Permission denied" ], exit_status ])
+
+          expect { service.provision }
+            .to raise_error(Containers::Provision::ProvisionError, "Failed to write container file")
+          expect(RunnerAuthAttempt.where(agent_run_id: agent_run.id, result: "materialized")).to be_empty
+        end
+      end
+
       it "treats the managed credentials json as Claude subscription auth without env token injection" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
