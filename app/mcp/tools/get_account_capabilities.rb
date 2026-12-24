@@ -31,10 +31,17 @@ module Tools
     end
 
     def installation_capability(installation)
+      # cached_repositories also refreshes an unsynchronized cache: a
+      # callback-created installation persists no repositories from the REST
+      # /app/installations/:id payload, so a raw read would stay pending
+      # forever. Derive the status after the attempt — a failed or
+      # impossible sync leaves repositories_synced_at nil (pending).
+      repositories = installation.cached_repositories
+
       {
         id: installation.id,
         name: installation.display_name,
-        repositories: installation.accessible_repositories,
+        repositories: repositories,
         repository_access_status: installation.repositories_synced_at.present? ? "available" : "pending"
       }
     end

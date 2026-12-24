@@ -66,6 +66,22 @@ RSpec.describe Tools::CompleteOnboardingStep do
     )
   end
 
+  # @spec ONBOARD-CHAT-016
+  it "refreshes repository access for a callback-created installation whose cache is unsynchronized" do
+    installation = create(:github_installation, account:, accessible_repositories: [], repositories_synced_at: nil)
+    allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+    allow(Github::InstallationRepositories).to receive(:fetch)
+      .with(installation_id: installation.github_installation_id)
+      .and_return([ { "id" => 123, "full_name" => "acme/refreshed" } ])
+
+    capabilities = Tools::GetAccountCapabilities.new(user:, session:).call
+
+    expect(capabilities[:github_installations]).to include(
+      hash_including(id: installation.id, repositories: [ { "id" => 123, "full_name" => "acme/refreshed" } ], repository_access_status: "available")
+    )
+    expect(installation.reload.accessible_repositories).to eq([ { "id" => 123, "full_name" => "acme/refreshed" } ])
+  end
+
   it "requires confirmation before completing an onboarding step" do
     create(:onboarding_step, :in_progress, account:, step: "account_profile")
 
