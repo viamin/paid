@@ -103,6 +103,27 @@
   </div>
   <div class="shrink-0 border-t border-gray-200 bg-white px-4 py-1.5 sm:px-6 sm:py-3">
     <% if can_create_chat_message %>
+      <% if chat_session.onboarding_starter_questions? %>
+        <%# @spec ONBOARD-CHAT-016 %>
+        <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap"
+             data-chat-target="starterQuestions"
+             role="group"
+             aria-label="Get started with Paid">
+          <% [
+            ["Help me set up my first project", true],
+            ["What can Paid do?", false],
+            ["What’s left to set up?", false]
+          ].each do |question, primary| %>
+            <button type="button"
+                    class="rounded-md px-3 py-2 text-left text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-indigo-500 <%= primary ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'border border-gray-300 text-gray-700 hover:bg-gray-50' %>"
+                    data-chat-starter-question
+                    data-chat-starter-question-content="<%= question %>"
+                    data-action="click->chat#submitStarterQuestion">
+              <%= question %>
+            </button>
+          <% end %>
+        </div>
+      <% end %>
       <form data-controller="chat-input"
             data-action="submit->chat-input#send chat-input:send->chat#sendMessage chat:busy->chat-input#disable chat:idle->chat-input#enable"
             class="space-y-2">

@@ -753,6 +753,40 @@ class ChatControllerNodeHarness
       }
     }
 
+    // @spec ONBOARD-CHAT-016 — starter questions are just another entry point
+    // into the normal ActionCable submission, with the existing streaming lock
+    // preventing duplicate turns.
+    function testStarterQuestionSubmitsOnceAndReturnsAfterFailure() {
+      const performed = [];
+      const classNames = new Set();
+      const { controller } = makeController({
+        streaming: false,
+        subscription: { perform: (action, data) => performed.push({ action, data }) },
+        setBusy: (busy) => { controller.streaming = busy; },
+        hasStarterQuestionsTarget: true,
+        starterQuestionsTarget: { classList: {
+          add: (name) => classNames.add(name),
+          remove: (name) => classNames.delete(name)
+        } },
+        toggleTyping: () => {},
+        setStatus: () => {},
+        removePendingAssistantMessage: () => {}
+      });
+      const event = { currentTarget: { dataset: { chatStarterQuestionContent: "Help me set up my first project" } } };
+
+      controller.submitStarterQuestion(event);
+      controller.submitStarterQuestion(event);
+
+      if (performed.length !== 1 || performed[0].action !== "send_message" ||
+          performed[0].data.content !== "Help me set up my first project") {
+        throw new Error("Expected one starter-question submission through send_message");
+      }
+      if (!classNames.has("hidden")) throw new Error("Expected starter questions to hide while submitting");
+
+      controller.handleError({ message: "Submission failed" });
+      if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
+    }
+
     // A rejected send (e.g. a token-limit error) must not silently discard the
     // user's typed text — chat-input#send already cleared the textarea
     // optimistically, so handleError has to put it back. Only the token-limit
@@ -2395,6 +2429,7 @@ class ChatControllerNodeHarness
       testMessageCompleteReleasesFallbackWithoutActiveStreamId();
       testMessageChunksRequireContiguousSequence();
       testSendMessageTracksPendingContentForRestoration();
+      testStarterQuestionSubmitsOnceAndReturnsAfterFailure();
       testHandleErrorRestoresPendingContentIntoInput();
       testHandleErrorNoOpsWithoutPendingContent();
       testHandleErrorDoesNotRestoreWithoutLimitType();
