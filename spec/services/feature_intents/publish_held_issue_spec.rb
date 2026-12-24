@@ -104,7 +104,7 @@ RSpec.describe FeatureIntents::PublishHeldIssue do
     expect(created[:labels]).to eq([ "planning" ])
     expect(created[:body]).to include("Sub-issue of ##{parent.github_number}")
     expect(created[:body]).to include("## Dependencies")
-    expect(created[:body]).to include("- Depends on ##{prerequisite.github_number}")
+    expect(created[:body]).to include("- Acceptance of ##{prerequisite.github_number}")
     expect(created[:body]).to include("<!-- paid:planning-held:#{feature.id}:")
   end
 

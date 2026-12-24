@@ -30,15 +30,25 @@ RSpec.describe Activities::CreateSubIssuesActivity do
       call_count += 1
 
       if call_count == 1
-        expect(payload[:body]).not_to include("Depends on #")
+        expect(payload[:body]).not_to include("Acceptance of #")
         gh_issue_response(number: 101, id: 200_001, title: payload[:title], body: payload[:body])
       elsif call_count == 2
-        expect(payload[:body]).to include("Depends on #101")
+        expect(payload[:body]).to include("Acceptance of #101")
         gh_issue_response(number: 102, id: 200_002, title: payload[:title], body: payload[:body])
       else
         raise "Unexpected create_issue call ##{call_count}"
       end
     end
+  end
+
+  def capture_created_bodies!
+    bodies = []
+    allow(github_client).to receive(:create_issue) do |_full_name, payload|
+      number = 101 + bodies.size
+      bodies << payload[:body]
+      gh_issue_response(number:, id: 200_000 + number, title: payload[:title], body: payload[:body])
+    end
+    bodies
   end
 
   before do
@@ -47,6 +57,16 @@ RSpec.describe Activities::CreateSubIssuesActivity do
       gh_issue_response(number: 101, id: 200_001, title: "Implement authentication", body: "body1"),
       gh_issue_response(number: 102, id: 200_002, title: "Add database migrations", body: "body2")
     )
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+  it "validates malformed dependency bodies across all sub-tasks before any remote issue is created" do
+    invalid_tasks = sub_tasks.map(&:dup)
+    invalid_tasks.last[:body] = "<!-- paid:dependencies:start -->"
+    expect(github_client).not_to receive(:create_issue)
+
+    expect { activity.execute(project_id: project.id, parent_issue_id: parent_issue.id, sub_tasks: invalid_tasks) }
+      .to raise_error(Issues::DependencyBlock::Invalid)
   end
 
   describe "#execute" do
@@ -225,6 +245,25 @@ RSpec.describe Activities::CreateSubIssuesActivity do
       )
 
       expect(result[:created_issues].map { |issue| issue[:index] }).to eq([ 0, 1 ])
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-016
+    it "publishes the requested dependency milestone for orchestration-owned sub-issues" do
+      orchestration_tasks = [
+        { title: "Task A", body: "First task", dependencies: [] },
+        { title: "Task B", body: "Second task", dependencies: [ 0 ], dependency_milestones: { "0" => "implementation" } }
+      ]
+      bodies = capture_created_bodies!
+
+      activity.execute(
+        project_id: project.id,
+        parent_issue_id: parent_issue.id,
+        creation_mode: described_class::ORCHESTRATION_MODE,
+        sub_tasks: orchestration_tasks
+      )
+
+      expect(bodies.last).to include("Implementation of #101")
+      expect(bodies.last).not_to include("Acceptance of #101")
     end
 
     context "with empty sub_tasks" do
