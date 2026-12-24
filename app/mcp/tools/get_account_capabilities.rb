@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Tools
-  # @spec ONBOARD-CHAT-005 ONBOARD-CHAT-012
+  # @spec ONBOARD-CHAT-005 ONBOARD-CHAT-012 ONBOARD-CHAT-016
   class GetAccountCapabilities < BaseTool
     authorize :show?, ->(_args) { current_user.account }, policy_class: ApplicationPolicy
 
@@ -10,11 +10,37 @@ module Tools
 
     def perform
       {
-        github_installations: account.github_installations.active.map { |item| { id: item.id, name: item.display_name, repositories: item.cached_repositories } },
-        github_tokens: account.github_tokens.active.map { |item| item.attributes.slice("id", "name", "validation_status", "expires_at") },
+        github_app: github_app,
+        github_installations: account.github_installations.active.map { |item| installation_capability(item) },
+        github_tokens: account.github_tokens.active.map { |item| token_capability(item) },
         tracker_configurations: policy_scope(TrackerConfiguration).map { |item| item.attributes.slice("id", "tracker_type", "base_url", "enabled", "configurable_type", "configurable_id") },
         docker_hosts: account.docker_hosts.map { |item| item.attributes.slice("id", "display_name", "identifier", "readiness_status", "last_checked_at", "enabled") }
       }
+    end
+
+    private
+
+    def github_app
+      configured = Github::AppRegistry.configured?
+
+      {
+        configured: configured,
+        install_url: configured ? "/github_app/install" : nil,
+        credential_settings_url: "/github_tokens/new"
+      }
+    end
+
+    def installation_capability(installation)
+      {
+        id: installation.id,
+        name: installation.display_name,
+        repositories: installation.accessible_repositories,
+        repository_access_status: installation.repositories_synced_at.present? ? "available" : "pending"
+      }
+    end
+
+    def token_capability(token)
+      token.attributes.slice("id", "name", "validation_status", "expires_at").merge("repositories" => token.accessible_repositories)
     end
   end
 end

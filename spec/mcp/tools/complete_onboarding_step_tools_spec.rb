@@ -20,6 +20,52 @@ RSpec.describe Tools::CompleteOnboardingStep do
     expect(capabilities[:github_tokens].first).not_to have_key("token")
   end
 
+  # @spec ONBOARD-CHAT-016
+  it "reports App readiness and repository coverage without exposing secrets" do
+    installation = create(:github_installation, account:, accessible_repositories: [ { "full_name" => "acme/covered" } ])
+    token = create(:github_token, account:, accessible_repositories: [ { "full_name" => "acme/pat-covered" } ])
+    allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+
+    capabilities = Tools::GetAccountCapabilities.new(user:, session:).call
+
+    expect(capabilities[:github_app]).to eq(
+      configured: true,
+      install_url: "/github_app/install",
+      credential_settings_url: "/github_tokens/new"
+    )
+    expect(capabilities[:github_installations]).to include(
+      hash_including(id: installation.id, repositories: [ { "full_name" => "acme/covered" } ], repository_access_status: "available")
+    )
+    expect(capabilities[:github_tokens]).to include(
+      hash_including("id" => token.id, "repositories" => [ { "full_name" => "acme/pat-covered" } ])
+    )
+    expect(capabilities.to_json).not_to include(token.token)
+  end
+
+  # @spec ONBOARD-CHAT-016
+  it "withholds the App install link when the deployment is unconfigured" do
+    allow(Github::AppRegistry).to receive(:configured?).and_return(false)
+
+    capabilities = Tools::GetAccountCapabilities.new(user:, session:).call
+
+    expect(capabilities[:github_app]).to eq(
+      configured: false,
+      install_url: nil,
+      credential_settings_url: "/github_tokens/new"
+    )
+  end
+
+  # @spec ONBOARD-CHAT-016
+  it "identifies an installation awaiting repository synchronization" do
+    installation = create(:github_installation, account:, accessible_repositories: [], repositories_synced_at: nil)
+
+    capabilities = Tools::GetAccountCapabilities.new(user:, session:).call
+
+    expect(capabilities[:github_installations]).to include(
+      hash_including(id: installation.id, repositories: [], repository_access_status: "pending")
+    )
+  end
+
   it "requires confirmation before completing an onboarding step" do
     create(:onboarding_step, :in_progress, account:, step: "account_profile")
 
@@ -146,6 +192,35 @@ RSpec.describe Tools::CompleteOnboardingStep do
 
     expect(result).to include("owner" => "viamin", "repo" => "paid")
     expect(client).to have_received(:repository).with("viamin/paid")
+  end
+
+  # @spec ONBOARD-CHAT-016
+  it "connects a covered repository with the selected GitHub App installation" do
+    installation = create(:github_installation, account:, account_login: "acme",
+      accessible_repositories: [ { "full_name" => "acme/paid" } ])
+    client = instance_double(GithubClient, repository: OpenStruct.new(
+      id: 1, name: "paid", default_branch: "main", language: "Ruby"
+    ))
+    allow(Github::AppInstallation).to receive(:token_for).and_return("installation-token")
+    allow(GithubClient).to receive(:new).and_return(client)
+
+    Tools::CreateProject.new(user:, session:).call(
+      mode: "connect_existing", repo: "paid", github_installation_id: installation.id, confirmed: true
+    )
+
+    expect(client).to have_received(:repository).with("acme/paid")
+  end
+
+  # @spec ONBOARD-CHAT-016
+  it "does not create a project before the selected App installation covers its repository" do
+    installation = create(:github_installation, account:, account_login: "acme",
+      accessible_repositories: [ { "full_name" => "acme/other" } ])
+
+    expect {
+      Tools::CreateProject.new(user:, session:).call(
+        mode: "connect_existing", repo: "paid", github_installation_id: installation.id, confirmed: true
+      )
+    }.to raise_error(ArgumentError, /does not have access to acme\/paid/)
   end
 
   it "strips confirmation from onboarding write tools advertised to chat" do
