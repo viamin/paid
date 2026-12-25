@@ -151,11 +151,12 @@ module AgentRuns
         )
     end
 
-    # @spec PARTIAL-CLOSEOUT-005 PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-051
+    # @spec PARTIAL-CLOSEOUT-005 PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-057
     def recheck_continuation
       issue.reload
       request = agent_run.continuation_request
       return cancel_continuation("Continuation authorization is no longer open.") unless request&.open?
+      return cancel_continuation("Continuation admission changed.") unless partial_closeout_admission_current?(request)
       if issue.closeout_closing?
         return cancel_continuation("Continuation superseded: GitHub closure is in progress.")
       end
@@ -174,6 +175,40 @@ module AgentRuns
       return cancel_continuation("Continuation is no longer eligible at dequeue.") unless continuation_eligible?(request)
 
       false
+    end
+
+    def partial_closeout_admission_current?(request)
+      admission = request.evidence["partial_closeout_continuation_admission"]
+      return true unless admission.is_a?(Hash)
+
+      admission = admission.stringify_keys
+      return false unless admission_revisions_current?(admission)
+
+      action = admission["action"]
+      return false unless bounded_action_permitted?(action)
+
+      ProjectDelegation::ActionPlan.call(
+        project: agent_run.project.reload,
+        work_item: issue,
+        actor: request.requested_by,
+        action:,
+        evidence: admission["action_plan_evidence"]
+      ).permitted?
+    end
+
+    def admission_revisions_current?(admission)
+      admission["source_revision"] == PartialCloseouts::Assessment.source_revision_for(issue) &&
+        admission["intent_revision"] == PartialCloseouts::Assessment.intent_revision_for(issue)
+    end
+
+    def bounded_action_permitted?(action)
+      Automation::EffectivePolicy.call(
+        project: agent_run.project.reload,
+        phase: Automation::Phases::CODING,
+        work_item: issue,
+        trigger: :automatic,
+        delegated_action: action
+      ).permitted?
     end
 
     def continuation_evidence_digest(request)

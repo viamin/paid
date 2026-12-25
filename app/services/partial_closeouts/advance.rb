@@ -57,9 +57,10 @@ module PartialCloseouts
       )
       return Result.new(agent_run: nil, code: :human_decision_required) if policy.blocked?
 
+      action_plan_evidence = decision_evidence(gap)
       decision = ProjectDelegation::ActionPlan.call(
         project: agent_run.project, work_item: agent_run.issue, actor: agent_run.project.effective_owner,
-        action: "bounded_implementation_choice", evidence: decision_evidence(gap)
+        action: "bounded_implementation_choice", evidence: action_plan_evidence
       )
       return Result.new(agent_run: nil, code: :human_decision_required) if decision.blocked?
 
@@ -68,6 +69,13 @@ module PartialCloseouts
         reason: "Complete the remaining accepted criterion: #{gap.fetch("criterion")}. #{gap["body"].to_s.strip}",
         evidence_context: { "partial_closeout_gap_identity" => identity, "remaining_work" => gap,
           "prior_closeout_evidence" => prior_closeout_evidence,
+          "partial_closeout_continuation_admission" => {
+            "action" => "bounded_implementation_choice",
+            "source_revision" => assessment["source_revision"],
+            "intent_revision" => assessment["intent_revision"],
+            "gap_identity" => identity,
+            "action_plan_evidence" => action_plan_evidence
+          },
           "technical_choice" => { "selected_option" => "implement the focused source-retained gap",
             "audit_event_id" => decision.audit_event.id, "effective_policy" => policy.to_h } }
       )

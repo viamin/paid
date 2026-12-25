@@ -237,14 +237,78 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       )
     end
 
-    it "keeps a validly authorized continuation run queued" do
+    def enable_bounded_implementation_choice
+      FeatureFlags.enable!(:automation_phases, project: project)
+      FeatureFlags.enable!(:project_delegation, project: project)
+      create(:project_delegation_posture, project: project, level: "bounded_delivery", selected_by: user)
+    end
+
+    def delegated_continuation_admission(issue)
+      assessment = PartialCloseouts::Assessment.call(issue)
+      source_revision = assessment.current_source_revision
+      intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+      {
+        "action" => "bounded_implementation_choice",
+        "source_revision" => source_revision,
+        "intent_revision" => intent_revision,
+        "gap_identity" => "retained-gap",
+        "action_plan_evidence" => {
+          "intent_revision" => intent_revision,
+          "acceptance_revision" => Automation::DelegatedActionAdmission.acceptance_revision_for(assessment),
+          "evidence_revision" => source_revision,
+          "policy_signature" => ProjectDelegation::Posture.resolve(project).policy_signature,
+          "lineage" => Automation::DelegatedActionAdmission.lineage_issue_ids(issue),
+          "alternatives" => [ "ask for a new product decision", "implement the focused source-retained gap" ],
+          "selected_option" => "implement the focused source-retained gap",
+          "rationale" => "The current assessment confines the remaining work to dispatch.",
+          "tests" => [ "fresh acceptance audit" ],
+          "review_evidence" => [ source_revision, intent_revision ]
+        }
+      }
+    end
+
+    it "keeps a current delegated implementation continuation queued" do
       issue = create(:issue, project: project, github_state: "open")
       merged_partial_pr(issue: issue, number: 61)
-      request = create(:issue_continuation_request, issue: issue, project: project, requested_by: user)
+      enable_bounded_implementation_choice
+      request = create(:issue_continuation_request, issue: issue, project: project, requested_by: user,
+        evidence: { "partial_closeout_continuation_admission" => delegated_continuation_admission(issue) })
       run = continuation_run(issue: issue, request: request)
 
       expect(described_class.call(run)).to be false
       expect(run.reload.status).to eq("queued")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-057
+    it "supersedes a delegated implementation continuation when its source identity changes" do
+      issue = create(:issue, project: project, github_state: "open")
+      merged_partial_pr(issue: issue, number: 72)
+      enable_bounded_implementation_choice
+      request = create(:issue_continuation_request, issue: issue, project: project, requested_by: user,
+        evidence: { "partial_closeout_continuation_admission" => delegated_continuation_admission(issue) })
+      run = continuation_run(issue: issue, request: request)
+      issue.update!(title: "Updated acceptance intent")
+
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("cancelled")
+      expect(request.reload.status).to eq("superseded")
+      expect(request.closure_reason).to include("admission changed")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-057
+    it "supersedes a delegated implementation continuation when the project opts out" do
+      issue = create(:issue, project: project, github_state: "open")
+      merged_partial_pr(issue: issue, number: 73)
+      enable_bounded_implementation_choice
+      request = create(:issue_continuation_request, issue: issue, project: project, requested_by: user,
+        evidence: { "partial_closeout_continuation_admission" => delegated_continuation_admission(issue) })
+      run = continuation_run(issue: issue, request: request)
+      FeatureFlags.disable!(:project_delegation, project: project)
+
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("cancelled")
+      expect(request.reload.status).to eq("superseded")
+      expect(request.closure_reason).to include("admission changed")
     end
 
     it "keeps a legacy acceptance audit queued without a technical evidence freshness snapshot" do # @spec PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047
@@ -345,7 +409,9 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     it "cancels the run when an explicit pause appeared after the request" do
       issue = create(:issue, project: project, github_state: "open")
       merged_partial_pr(issue: issue, number: 65)
-      request = create(:issue_continuation_request, issue: issue, project: project, requested_by: user)
+      enable_bounded_implementation_choice
+      request = create(:issue_continuation_request, issue: issue, project: project, requested_by: user,
+        evidence: { "partial_closeout_continuation_admission" => delegated_continuation_admission(issue) })
       run = continuation_run(issue: issue, request: request)
 
       issue.update_columns(paused: true)

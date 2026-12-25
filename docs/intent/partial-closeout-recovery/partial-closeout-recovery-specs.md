@@ -9,13 +9,19 @@
   prerequisites permit work, Paid SHALL use the effective bounded-delivery
   policy to record the agent's bounded technical choice and queue at most one
   implementation continuation for that gap's source and intent revision. It
-  SHALL preserve the normal scoped continuation admission and dequeue guards,
+SHALL persist that bounded action, its ActionPlan evidence, and the source and
+intent identity as authoritative admission data, then recheck each at dequeue;
+an unavailable action, changed posture or policy, or changed identity SHALL
+cancel and supersede the queued continuation. It SHALL preserve the normal
+scoped continuation admission and dequeue guards,
   retain the prior evidence and remaining-work scope, and require one focused
   human decision for unavailable delegation or a changed revision. A prior
   closed owner SHALL not satisfy the criterion.
   *Code:* `app/services/partial_closeouts/advance.rb`,
-  `app/services/issues/request_continuation.rb`.
-  *Test:* `spec/services/partial_closeouts/advance_spec.rb`.
+`app/services/issues/request_continuation.rb`,
+`app/services/agent_runs/recheck_issue_eligibility.rb`.
+*Test:* `spec/services/partial_closeouts/advance_spec.rb`,
+`spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-056** — When a report-only acceptance-audit execution
   attempt under one logical audit identity — the issue plus the closeout-evidence
