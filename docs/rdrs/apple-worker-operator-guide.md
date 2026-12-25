@@ -137,44 +137,67 @@ Both binaries live under `/opt/homebrew/bin` on Apple Silicon and
 ## 3. Create and publish the base image
 
 The base image is the immutable macOS guest the host service will
-clone. Operator action:
+clone. It is built from the committed build recipe in
+[`apple/worker/`](../../apple/worker/README.md), not by hand: the recipe
+pins the source image digest, the builder, the disk layout, the
+toolchain artifacts, the resource envelope, the guest account posture,
+the registry, and the sanitizer rules. A hand-configured development VM
+is never published.
 
-1. Clone the immutable source image (downloaded once from the operator's
-   internal mirror):
+Operator action:
+
+1. Validate the committed recipe and the committed Packer template:
    ```bash
-   tart clone ghcr.io/cirruslabs/macos-ventura-base:latest paid-macos-base
+   bin/apple-image-build --validate
    ```
-2. Confirm the local directory digest matches the expected `sha256:`
+   The command exits `3` while the approved Xcode artifact checksum is
+   still unrecorded. Record that checksum in `apple/worker/recipe.yaml`
+   as a reviewed input update, then re-run the command.
+2. Build the golden image on the Apple Silicon macOS that owns the
+   worker:
+   ```bash
+   export APPLE_XCODE_ARTIFACT_PATH="$HOME/Downloads/Xcode_27.2.xip"
+   export APPLE_WORKER_CONSOLE_USER=admin
+   export APPLE_WORKER_CONSOLE_CREDENTIAL='<console credential of the source image>'
+   bin/apple-image-build --build
+   ```
+   The build refuses to start when the host does not have the free disk
+   the recipe requires. It never prunes another image, another cache, or
+   the recovery partition to make room.
+3. Smoke the golden image in a disposable clone:
+   ```bash
+   bin/apple-image-build --smoke --report tmp/apple-image-build-report.json
+   ```
+   The clone is destroyed afterwards, and the report records the golden
+   image digest before and after the smoke so an unchanged image is part
+   of the evidence.
+4. Confirm the local directory digest matches the expected `sha256:`
    value. `tart list` does not emit image digests; the preflight
    recursively SHA-256-hashes every non-hidden file under
-   `<TART_HOME>/vms/paid-macos-base/` and compares it against the
+   `<TART_HOME>/vms/paid-macos-worker/` and compares it against the
    published `AppleVerificationImage#digest`. The same verification can
    be run by hand:
    ```bash
-   find "$TART_HOME/vms/paid-macos-base" -type f ! -name '.*' \
+   find "$TART_HOME/vms/paid-macos-worker" -type f ! -name '.*' \
      -print0 | sort -z \
      | xargs -0 shasum -a 256 \
      | shasum -a 256
    # Must print the same sha256: value published in the worker profile.
    ```
-3. Publish the `AppleVerificationImage` row in the admin UI (or via
-   `bin/rails runner 'AppleVerificationImage.create!(...)'`), filling
-   in:
-   - `digest` — the `sha256:<hex>` reported above;
-   - `toolchain` — `macos_version`, `macos_build`, `xcode_version`,
-     `xcode_build`, `sdk_versions`, `simulator_runtimes`,
-     `executor_version`;
-   - `resources` — `cpu_count`, `memory_gib`, `disk_gib`;
-   - `network_capability` — `mechanism: "softnet"`,
-     `egress_enforced: true`;
-   - `gui_account` — see §4;
-   - `smoke_test` — `{ "passed": true, "ran_at": "<iso8601>" }` after
-     the smoke test below passes;
-   - `provenance.guest_executor_url` — the credential-free HTTPS
-     endpoint the deterministic guest executor answers on.
-4. Promote the image to `active` only after the smoke test passes; the
+5. Push the image to the approved private registry and record it:
+   ```bash
+   bin/apple-image-build --publish \
+     --account <paid-account-id> \
+     --executor-url https://<guest-executor-host>/v1/jobs \
+     --report tmp/apple-image-build-report.json
+   ```
+   The recorded row carries the toolchain facts, the capabilities, and
+   the provenance, including the registry artifact identity under its own
+   digest scheme. The image is recorded as a **candidate**.
+6. Promote the image to `active` only after the smoke test passes; the
    `AppleVerificationImage` model rejects promotion without a passing
-   smoke test.
+   smoke test. Promotion and project rollout stay their own approval
+   gates; the image build never performs them.
 
 ## 4. Install Xcode and Simulator runtimes
 
@@ -338,6 +361,38 @@ Operator responsibilities are limited to:
 - **Recovery and Cleanup** — the future reconciler must use ownership tags and
   destroy only Paid-owned terminal VMs. It must leave foreign and active VMs
   untouched.
+
+### 9.1 Rebuild, rollback, and retirement
+
+**Rebuild.** Re-run the same recipe: `bin/apple-image-build --validate`,
+then `--build`, then `--smoke`, then `--publish`. The pinned source
+digest, artifact digests, and envelope produce a functionally equivalent
+image; bit-identical disk output is not presumed, so a rebuild publishes a
+new digest and a new image record. A changed input is a reviewed change to
+`apple/worker/recipe.yaml` followed by
+`bin/apple-image-build --render-template`.
+
+**Rollback.** The rollback target is the previously published image.
+Deprecate the new image with a future retirement time, keep the previous
+image `active` until the projects that use it move, and republish the
+worker profile against the previous digest.
+
+```ruby
+# bin/rails runner (system-access context)
+image = AppleVerificationImage.find_by!(name: "paid-macos-worker")
+image.deprecate!(reason: "rebuilt image", retirement_at: 2.weeks.from_now)
+```
+
+**Retirement.** After the migration window, retire the deprecated image;
+for a security incident, revoke it immediately.
+
+```ruby
+image.retire!(reason: "migration complete")
+image.revoke!(reason: "security incident")
+```
+
+Retiring or revoking an image does not delete the published artifact in
+the registry; the registry tag stays until the operator removes it.
 
 ## Troubleshooting
 

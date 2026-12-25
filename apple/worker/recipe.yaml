@@ -1,0 +1,157 @@
+# Declarative build inputs for the minimal macOS Apple verification worker
+# image. This file is the single source of truth: the Packer template is
+# rendered from it, the provisioning scripts read their pinned values from it,
+# and a published AppleVerificationImage must record facts that match it.
+#
+# Changing an input is a reviewed change to this file (issue #6354). Every
+# value that identifies an artifact is pinned by content digest so a rebuild
+# resolves the same bytes.
+version: 1
+
+name: paid-macos-worker
+description: Minimal macOS-only verification worker image (Xcode 27.2, no simulator runtimes).
+
+source:
+  # Tart-compatible OCI source image pinned by content digest.
+  image: ghcr.io/cirruslabs/macos-tahoe-vanilla
+  digest: sha256:eeec54bfe1f076e27786c5d92b89187a05b1d109b5071eb2dcdf02d596e34640
+  guest_macos_version: "26.6.2"
+  guest_macos_build: "25G83"
+
+builder:
+  packer_plugin:
+    source: github.com/cirruslabs/tart
+    version: "1.21.0"
+    archive_url: https://github.com/cirruslabs/packer-plugin-tart/releases/download/v1.21.0/packer-plugin-tart_v1.21.0_x5.0_darwin_arm64.zip
+    archive_sha256: "sha256:4a34ca87b5403629da5ca4938e94eea5bf32805faf034a211835625b637d4e76"
+  console:
+    # The console login of the public vanilla source image is supplied by the
+    # operator on the build host. Nothing credential-shaped is committed here.
+    user_env: APPLE_WORKER_CONSOLE_USER
+    credential_env: APPLE_WORKER_CONSOLE_CREDENTIAL
+
+disk:
+  size_gib: 80
+  # "relocate" moves the macOS recovery partition to the end of the disk so
+  # the disk can grow while recovery and macOS updates keep working.
+  # "delete" is rejected: the published worker keeps a recoverable guest.
+  recovery_partition: relocate
+
+toolchain:
+  xcode:
+    version: "27.2"
+    build: "27B52"
+    sdk_version: "27.2"
+    artifact:
+      # Xcode is not redistributable. The operator downloads it with their own
+      # Apple account, points the build at the local file, and records the
+      # approved checksum here. The recipe never carries Apple credentials and
+      # never reads an Xcode installed on a developer's machine.
+      source: operator-provided
+      path_env: APPLE_XCODE_ARTIFACT_PATH
+      sha256: null
+  xcodegen:
+    version: "2.49.1"
+    artifact:
+      url: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+      sha256: "sha256:85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+  guest_executor:
+    name: tart-guest-agent
+    version: "0.16.0"
+    artifact:
+      url: https://github.com/openai/tart-guest-agent/releases/download/v0.16.0/tart-guest-agent-darwin-all.tar.gz
+      sha256: "sha256:eba1075696c9ef92fd9da6a7d66e2fcaf999f12ea313d83630dea994cfbc459d"
+    # The executor speaks the existing closed guest protocol. The image build
+    # never defines a second protocol and never widens the vocabulary.
+    protocol_version: 1
+
+capabilities:
+  # Toolchain capabilities the published image provides.
+  provided:
+    - macos_sdk
+    - xcode_build
+    - xcode_test
+    - macos_app_capture
+    - xcodegen
+    - guest_executor_rpc
+  # Capabilities the published image does not provide. The guest reports them
+  # as unavailable instead of failing opaquely: this image is macOS-only, and
+  # the generated-project operation belongs to the generated-project operation
+  # work and is not admitted by the closed protocol.
+  unavailable:
+    - ios_simulator
+    - tvos_simulator
+    - watchos_simulator
+    - generate_xcode_project
+
+variant:
+  id: macos-only
+  platform: macos
+  # No iOS/tvOS/watchOS simulator runtimes and no unrelated Android tooling.
+  simulator_runtimes:
+    - macOS 26.6.2
+  extra_tools: []
+
+resources:
+  cpu_count: 4
+  memory_gib: 8
+  disk_gib: 80
+  # One worker guest at a time, matching the RDR-068 admission default.
+  max_active_vms: 1
+
+guest_account:
+  name: paidguest
+  uid: 555
+  admin: false
+  apple_id: false
+  personal_data: false
+  host_credentials: false
+  persistent_secret_keychain: false
+  ready_gui_session: true
+  # The guest never shares the host clipboard and never mounts host paths.
+  clipboard_sharing: false
+  host_shares: []
+
+network:
+  mechanism: tart-softnet
+  egress_enforced: true
+  proxy_relay: paid-egress
+
+registry:
+  # Approved private Tart-compatible registry. The image is never published to
+  # a public registry.
+  reference: ghcr.io/viamin/apple-workers
+  tag: macos-worker-27.2
+  public: false
+
+capacity:
+  # Free host disk required before the build starts. The build needs room for
+  # the pulled source image, the Xcode artifact, the provisioned 80 GiB disk,
+  # and the disposable smoke clone. A host that cannot satisfy this is
+  # reported, not pruned.
+  min_free_disk_gib_before_build: 160
+  # Space the pinned downloads occupy before installation.
+  download_gib: 25
+  # Free host disk that must remain after the build; matches the runtime
+  # admission minimum for cloning a worker.
+  min_free_disk_gib_after_build: 60
+
+sanitizer:
+  # Home-relative paths removed from every account in the guest. Project
+  # state, build output, and credentials never enter a published image.
+  forbidden_home_paths:
+    - Library/Developer/Xcode/DerivedData
+    - Library/Developer/Xcode/Archives
+    - Library/Caches/com.apple.dt.Xcode
+    - projects
+    - repos
+    - workspace
+    - .aws
+    - .config/gh
+    - .gitconfig
+    - .netrc
+    - .ssh
+  # Absolute paths removed from the guest.
+  forbidden_paths:
+    - /private/var/log
+    - /private/var/paid

@@ -11,7 +11,7 @@
 # areas may remain unmapped until they are converted. See docs/intent/README.md.
 
 schema_version: 2
-last_updated: 2026-12-06
+last_updated: 2026-12-25
 
 # Taxonomy groups mapped segments by domain cluster. Purely organizational.
 taxonomy:
@@ -298,6 +298,14 @@ arrows:
     taxonomy: runtime
     status: OK
     audited: 2026-09-19
+  apple-image-build:
+    title: Apple Worker Image Build
+    path: docs/intent/apple-image-build/apple-image-build-design.md
+    specs: docs/intent/apple-image-build/apple-image-build-specs.md
+    parent: PAID
+    taxonomy: runtime
+    status: OK
+    audited: 2026-12-25
   apple-verification-workers:
     title: Apple Verification Workers
     path: docs/intent/apple-verification-workers/apple-verification-workers-design.md

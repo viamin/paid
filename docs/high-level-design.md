@@ -461,7 +461,10 @@ for the immutable guest image catalog and guest protocol, and
 `docs/intent/apple-verification-results/` for the attempt execution,
 guest network, and results-and-artifacts contracts those attempts follow. The
 lifecycle API is provider-neutral; its first implementation maps to Tart and
-Softnet. See RDR-068.
+Softnet. The worker image itself is built from committed, reviewable inputs:
+`docs/intent/apple-image-build/` owns the build recipe, the provisioning, the
+smoke checks that qualify a published image, and the binding of the published
+artifact to the image identity contract. See RDR-068.
 
 A native client API layer extends the control plane for the iOS companion
 app: a versioned `/api/v1` namespace of thin controllers over the same

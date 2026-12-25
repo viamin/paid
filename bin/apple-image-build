@@ -1,0 +1,131 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Operator driver for the macOS worker image build (issue #6354 / RDR-068).
+#
+# Modes:
+#   --validate   Validate the committed build recipe and the committed Packer
+#                template, and report the pinned inputs (default; runs anywhere).
+#   --build      Build the golden image with Packer and the pinned Tart plugin.
+#   --smoke      Run the toolchain smoke checks in a disposable clone of the
+#                golden image and write the build report.
+#   --publish    Push the golden image to the approved private registry and
+#                record it as a candidate Apple verification image.
+#
+# The driver never promotes an image and never enables a project: promotion
+# and project rollout stay their own approval gates.
+
+ENV["BUNDLE_GEMFILE"] ||= File.expand_path("../Gemfile", __dir__)
+
+APP_ROOT = File.expand_path("..", __dir__)
+$LOAD_PATH.unshift(APP_ROOT) unless $LOAD_PATH.include?(APP_ROOT)
+Dir.chdir(APP_ROOT)
+
+require "bundler/setup"
+
+require "json"
+require "optparse"
+
+def usage
+  <<~USAGE
+    Usage:
+      bin/apple-image-build [options]
+
+    Modes:
+      --validate             Validate the build recipe and template (default)
+      --render-template      Rewrite the committed Packer template from the recipe
+      --build                Build the golden image with Packer
+      --smoke                Smoke the golden image in a disposable clone
+      --publish              Push the golden image and record the image
+
+    Options:
+      --report PATH          Build report path (default tmp/apple-image-build-report.json)
+      --account ID           Account id that owns the published image (--publish)
+      --executor-url URL     Credential-free HTTPS guest executor endpoint (--publish)
+
+    Environment (build only):
+      APPLE_WORKER_CONSOLE_USER           Console login of the vanilla source image
+      APPLE_WORKER_CONSOLE_CREDENTIAL     Console credential of the vanilla source image
+      APPLE_XCODE_ARTIFACT_PATH           Local path to the approved Xcode artifact
+
+    Exit status:
+      0   The requested step succeeded
+      1   The requested step failed
+      2   Bad arguments or a missing required value
+      3   The build recipe is valid but an operator input is still missing
+  USAGE
+end
+
+options = { mode: :validate }
+parser = OptionParser.new do |opts|
+  opts.banner = usage
+  opts.on("--validate") { options[:mode] = :validate }
+  opts.on("--render-template") { options[:mode] = :render_template }
+  opts.on("--build") { options[:mode] = :build }
+  opts.on("--smoke") { options[:mode] = :smoke }
+  opts.on("--publish") { options[:mode] = :publish }
+  opts.on("--report PATH") { |value| options[:report_path] = value }
+  opts.on("--account ID") { |value| options[:account_id] = value }
+  opts.on("--executor-url URL") { |value| options[:executor_url] = value }
+  opts.on("-h", "--help") { puts usage; exit 0 }
+end.parse!
+
+if options[:mode] == :publish && (options[:account_id].nil? || options[:executor_url].to_s.strip.empty?)
+  warn "--publish requires --account and --executor-url."
+  warn usage
+  exit 2
+end
+
+require_relative "../config/environment"
+
+recipe = AppleVerification::ImageBuild::Recipe.call
+report_path = options[:report_path] || File.join(APP_ROOT, "tmp", "apple-image-build-report.json")
+
+case options[:mode]
+when :render_template
+  committed = File.join(APP_ROOT, AppleVerification::ImageBuild::Template::DEFAULT_PATH)
+  File.write(committed, AppleVerification::ImageBuild::Template.call(recipe: recipe))
+  puts "Rendered #{AppleVerification::ImageBuild::Template::DEFAULT_PATH} from the build recipe."
+when :validate
+  committed = File.join(APP_ROOT, AppleVerification::ImageBuild::Template::DEFAULT_PATH)
+  rendered = AppleVerification::ImageBuild::Template.call(recipe: recipe)
+  if File.read(committed) != rendered
+    warn "The committed Packer template does not match the committed build recipe."
+    warn "Regenerate it with: bin/apple-image-build --render-template"
+    exit 1
+  end
+  puts "Build recipe #{AppleVerification::ImageBuild::Recipe::DEFAULT_PATH} is valid."
+  puts "Source image: #{recipe.source.fetch('image')}@#{recipe.source.fetch('digest')}"
+  puts "Xcode: #{recipe.xcode.fetch('version')} (#{recipe.xcode.fetch('build')}), SDK #{recipe.xcode.fetch('sdk_version')}"
+  puts "XcodeGen: #{recipe.xcodegen.fetch('version')}"
+  puts "Guest executor: #{recipe.guest_executor.fetch('name')} #{recipe.guest_executor.fetch('version')}"
+  puts "Disk: #{recipe.disk.fetch('size_gib')} GiB (#{recipe.disk.fetch('recovery_partition')} recovery)"
+  puts "Registry: #{recipe.registry.fetch('reference')}:#{recipe.registry.fetch('tag')}"
+  unless recipe.complete?
+    warn "The build recipe still needs an operator input:"
+    recipe.gaps.each { |gap| warn "  - #{gap}" }
+    exit 3
+  end
+  puts "The build recipe is complete."
+when :build
+  result = AppleVerification::ImageBuild::Build.call(recipe: recipe)
+  puts result.detail
+  exit(result.status == :built ? 0 : 1)
+when :smoke
+  report = AppleVerification::ImageBuild::Smoke.call(recipe: recipe)
+  File.write(report_path, JSON.pretty_generate(report))
+  puts "Build report written to #{report_path}"
+  exit(report.dig("smoke_test", "passed") ? 0 : 1)
+when :publish
+  report = JSON.parse(File.read(report_path))
+  account = TenantContext.with_system_access { Account.find_by(id: options[:account_id]) }
+  if account.nil?
+    warn "account #{options[:account_id]} not found"
+    exit 1
+  end
+  image = AppleVerification::ImageBuild::Publish.call(
+    account: account, recipe: recipe, report: report, guest_executor_url: options[:executor_url]
+  )
+  puts "Published candidate image #{image.name} (#{image.digest})."
+  puts "Promotion stays an operator approval step: bin/rails runner 'puts AppleVerificationImage.find_by(name: \"#{image.name}\").promote!'"
+end
