@@ -10,12 +10,14 @@ module Workflows
       initial_interval: 15, max_interval: 2.minutes, backoff_coefficient: 2, max_attempts: 3
     )
 
-    def execute(input) # @spec PARTIAL-CLOSEOUT-044 PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060
+    # @spec PARTIAL-CLOSEOUT-044 PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-073
+    def execute(input)
       agent_run_id = input.fetch(:agent_run_id)
       project_id = input.fetch(:project_id)
       goal = input.fetch(:goal, "create_pr")
       run_activity(Activities::ProvisionContainerActivity, { agent_run_id: }, timeout: 60)
-      return { agent_run_id:, waiting: true } unless assess_source_closure_or_park(agent_run_id, input[:operator_authorized])
+      return { agent_run_id:, waiting: true } unless assess_source_closure_or_park(agent_run_id, input[:operator_authorized],
+        source_revision: input[:publication_commit_sha])
 
       pr_input = { agent_run_id: }
       if Temporalio::Workflow.patched("source-closure-recovery-pinned-revision-v1")
@@ -55,10 +57,17 @@ module Workflows
       { agent_run_id:, waiting: true }
     end
 
-    def assess_source_closure_or_park(agent_run_id, operator_authorized)
+    # The authorized publication revision is reassessed before the
+    # expected-head guard runs again, so the verdict describes the head that
+    # will actually be published.
+    # @spec PARTIAL-CLOSEOUT-073
+    def assess_source_closure_or_park(agent_run_id, operator_authorized, source_revision: nil)
       extended_budget = Temporalio::Workflow.patched("source-closure-recovery-cli-budget-v1")
       assessment_input = { agent_run_id: }
       assessment_input[:extended_cli_budget] = true if extended_budget
+      if source_revision.present? && Temporalio::Workflow.patched("source-closure-recovery-revision-reassessment-v1")
+        assessment_input[:source_revision] = source_revision
+      end
       deadline = extended_budget ? { timeout: 540, schedule_to_close_timeout: 1800 } : { timeout: 120, **assessment_schedule_options }
       run_activity(Activities::AssessSourceClosureActivity, assessment_input, **deadline,
         retry_policy: ASSESSMENT_RETRY_POLICY)

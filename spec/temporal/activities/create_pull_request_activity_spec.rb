@@ -170,6 +170,20 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       expect(github_client).not_to have_received(:create_pull_request)
     end
 
+    # @spec PARTIAL-CLOSEOUT-073
+    it "retains an unavailable comparison and raises when the provider cannot answer" do
+      allow(github_client).to receive(:ref).and_raise(GithubClient::ApiError.new("provider unavailable", status: 500))
+
+      expect { activity.execute(agent_run_id: agent_run.id, expected_head_sha: "a" * 40) }
+        .to raise_error(GithubClient::ApiError)
+      expect(agent_run.reload.reconciliation.dig("source_closure_recovery", "revision_observation")).to eq(
+        "expected_head_sha" => "a" * 40,
+        "observed_head_sha" => nil,
+        "comparison" => "unavailable"
+      )
+      expect(github_client).not_to have_received(:create_pull_request)
+    end
+
     # @spec FEATURE-APPROVAL-015
     it "records the GitHub API head SHA when attaching a create-feature design PR" do
       agent_run.update!(goal: "create_feature")

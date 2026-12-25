@@ -497,27 +497,35 @@
   publication guard rejects a recovery, Paid SHALL retain bounded expected and
   observed head identities and classify the comparison as `verified`, `moved`,
   `missing`, or `unavailable`. A missing ref SHALL remain distinct from a moved
-  ref, and a GitHub or transport failure SHALL raise through normal retry
-  handling rather than being represented as either drift or success. The
+  ref, and a GitHub or transport failure SHALL be retained as an `unavailable`
+  comparison and SHALL raise through normal retry handling rather than being
+  represented as either drift or success. The
   original run, branch, result commit, assessment and recovery counters SHALL
   remain authoritative. A confirmed authorized recovery MAY bind a `moved`
   observation as its publication revision under the locked claim, SHALL record
   that disposition without replacing the original result commit, and SHALL
   reassess that selected revision before applying the expected-head publication
-  guard again. A duplicate recovery SHALL NOT replace the claimed revision;
+  guard again. A reassessment SHALL refuse an assessment snapshot decided for
+  another revision and SHALL bind its result to the selected revision. A
+  duplicate recovery SHALL NOT replace the claimed revision;
   concurrent movement SHALL park with its new observation. Missing and
-  unavailable revisions SHALL NOT be selected. The run Inbox and authorized
+  unavailable revisions SHALL NOT be selected, and an automatic claim SHALL NOT
+  select one. The run Inbox and authorized
   run-inspection tool SHALL
   expose the recorded comparison so a later authorized reconciliation can make
   a revision-bound continuation or supersession decision without inferring
   equivalence from commit messages or prior agent prose.
   *Code:* `app/temporal/activities/create_pull_request_activity.rb`,
   `app/temporal/workflows/source_closure_recovery_workflow.rb`,
+  `app/temporal/activities/assess_source_closure_activity.rb`,
+  `app/services/partial_closeouts/assessment.rb`,
   `app/services/partial_closeouts/source_closure_recovery.rb`,
   `app/jobs/source_closure_recovery_job.rb`,
   `app/mcp/tools/get_agent_run.rb`.
   *Test:* `spec/temporal/activities/create_pull_request_activity_spec.rb`,
   `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`,
+  `spec/temporal/activities/assess_source_closure_activity_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_recovery_spec.rb`,
   `spec/jobs/source_closure_recovery_job_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-066** — When an authorized operator requests

@@ -175,7 +175,7 @@ RSpec.describe SourceClosureRecoveryJob do
 
     expect(client).to have_received(:start_workflow).with(
       Workflows::SourceClosureRecoveryWorkflow,
-      hash_including(commit_sha: "b" * 40, operator_authorized: true),
+      hash_including(commit_sha: "b" * 40, publication_commit_sha: "b" * 40, operator_authorized: true),
       id: "source-closure-recovery-#{run.id}-1", task_queue: Paid.agent_task_queue,
       execution_timeout: Workflows::SourceClosureRecoveryWorkflow::EXECUTION_TIMEOUT
     )

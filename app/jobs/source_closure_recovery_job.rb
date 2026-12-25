@@ -24,12 +24,19 @@ queue_as :within_30_seconds
 
     recovery_attempt = agent_run.reload.reconciliation.dig("source_closure_recovery", "recovery_attempt")
     recovery = agent_run.reconciliation.fetch("source_closure_recovery")
-    commit_sha = recovery["publication_commit_sha"] || recovery["commit_sha"]
+    # An operator-selected revision becomes the expected publication head; the
+    # run's own result commit stays authoritative.
+    publication_revision = recovery["publication_commit_sha"]
+    workflow_input = {
+      agent_run_id: agent_run.id, project_id: agent_run.project_id,
+      recovery_attempt: recovery_attempt, goal: agent_run.goal,
+      commit_sha: publication_revision || recovery["commit_sha"],
+      operator_authorized: operator_id.present?
+    }
+    workflow_input[:publication_commit_sha] = publication_revision if publication_revision.present?
     workflow_start_attempted = true
     Paid.temporal_client.start_workflow(Workflows::SourceClosureRecoveryWorkflow,
-      { agent_run_id: agent_run.id, project_id: agent_run.project_id,
-        recovery_attempt: recovery_attempt, goal: agent_run.goal, commit_sha: commit_sha,
-        operator_authorized: operator_id.present? },
+      workflow_input,
       id: "source-closure-recovery-#{agent_run.id}-#{recovery_attempt}", task_queue: Paid.agent_task_queue,
       execution_timeout: Workflows::SourceClosureRecoveryWorkflow::EXECUTION_TIMEOUT)
   rescue Temporalio::Error::WorkflowAlreadyStartedError

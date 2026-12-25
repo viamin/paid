@@ -7,6 +7,9 @@ module PartialCloseouts
     AUTOMATIC_CLAIM = Object.new.freeze
     KEY = "source_closure_recovery"
     RETRY_DELAY = 10.minutes
+    # A comparison names what the guard saw, not what it concluded: an
+    # unavailable provider answer is neither drift nor success.
+    REVISION_COMPARISONS = %w[verified moved missing unavailable].freeze
     RESUMABLE_STOPS = %w[
       automatic_recovery_budget_exhausted automatic_recovery_authorization_withdrawn
       automatic_recovery_paused automatic_recovery_source_untrusted
@@ -100,7 +103,7 @@ module PartialCloseouts
           "stop_reason" => nil,
           "next_retry_at" => nil
         )
-        recovery.merge!(authorized_revision_disposition) if authorized_revision_disposition
+        recovery.merge!(authorized_revision_disposition || {})
         agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => recovery))
         true
       end
@@ -268,16 +271,20 @@ module PartialCloseouts
     def bounded_revision_observation
       return unless @revision_observation.is_a?(Hash)
 
-      comparison = @revision_observation[:comparison] || @revision_observation["comparison"]
-      return unless comparison.in?(%w[verified moved missing])
+      observation = @revision_observation.deep_symbolize_keys
+      comparison = observation[:comparison]
+      return unless comparison.in?(REVISION_COMPARISONS)
 
       {
-        "expected_head_sha" => (@revision_observation[:expected_head_sha] || @revision_observation["expected_head_sha"]).to_s.first(64),
-        "observed_head_sha" => (@revision_observation[:observed_head_sha] || @revision_observation["observed_head_sha"]).presence&.to_s&.first(64),
+        "expected_head_sha" => observation[:expected_head_sha].to_s.first(64),
+        "observed_head_sha" => observation[:observed_head_sha].presence&.to_s&.first(64),
         "comparison" => comparison
       }
     end
 
+    # Only an operator may continue from a moved head, and only the observed
+    # revision it selected becomes the publication revision. Missing and
+    # unavailable comparisons are never selectable.
     def authorized_revision_disposition
       return unless operator_claim?
 

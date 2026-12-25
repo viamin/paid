@@ -155,16 +155,7 @@ module Activities
     def branch_revision(client, project, agent_run, expected_head_sha)
       remote_head_sha = client.ref(project.full_name, "heads/#{agent_run.branch_name}").object.sha.to_s
       if ActiveSupport::SecurityUtils.secure_compare(remote_head_sha, expected_head_sha.to_s)
-        observation = revision_result(agent_run.id, expected_head_sha, remote_head_sha, "verified")
-        PartialCloseouts::SourceClosureRecovery.record_revision_observation!(
-          agent_run:,
-          revision_observation: {
-            expected_head_sha: observation[:expected_head_sha],
-            observed_head_sha: observation[:observed_head_sha],
-            comparison: observation[:revision_comparison]
-          }
-        )
-        return observation
+        return record_verified_revision(agent_run, expected_head_sha, remote_head_sha)
       end
 
       logger.warn(
@@ -172,13 +163,37 @@ module Activities
         agent_run_id: agent_run.id,
         branch: agent_run.branch_name
       )
-      revision_result(agent_run.id, expected_head_sha, remote_head_sha, "moved", mismatch: true)
+      revision_result(agent_run.id, expected_head_sha, remote_head_sha, "moved")
     rescue GithubClient::NotFoundError
-      revision_result(agent_run.id, expected_head_sha, nil, "missing", mismatch: true)
+      revision_result(agent_run.id, expected_head_sha, nil, "missing")
+    rescue GithubClient::Error, Faraday::Error => e
+      # A provider or transport failure is neither drift nor success: it is
+      # retained as an unavailable comparison and raised for the normal retry.
+      logger.warn(
+        message: "agent_execution.source_closure_revision_unavailable",
+        agent_run_id: agent_run.id,
+        branch: agent_run.branch_name,
+        error_class: e.class.name
+      )
+      record_revision_observation(agent_run, expected_head_sha:, observed_head_sha: nil, comparison: "unavailable")
+      raise
     end
 
-    def revision_result(agent_run_id, expected_head_sha, observed_head_sha, comparison, mismatch: false)
-      { agent_run_id:, revision_mismatch: mismatch, expected_head_sha:, observed_head_sha:,
+    def record_verified_revision(agent_run, expected_head_sha, remote_head_sha)
+      record_revision_observation(agent_run, expected_head_sha:, observed_head_sha: remote_head_sha,
+        comparison: "verified")
+      revision_result(agent_run.id, expected_head_sha, remote_head_sha, "verified")
+    end
+
+    def record_revision_observation(agent_run, expected_head_sha:, observed_head_sha:, comparison:)
+      PartialCloseouts::SourceClosureRecovery.record_revision_observation!(
+        agent_run:,
+        revision_observation: { expected_head_sha:, observed_head_sha:, comparison: }
+      )
+    end
+
+    def revision_result(agent_run_id, expected_head_sha, observed_head_sha, comparison)
+      { agent_run_id:, revision_mismatch: comparison != "verified", expected_head_sha:, observed_head_sha:,
         revision_comparison: comparison }
     end
 
