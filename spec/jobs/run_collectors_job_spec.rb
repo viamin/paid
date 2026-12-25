@@ -172,6 +172,27 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # Regression for the "Failed to write database.yml stub" incident: a
+      # Docker fault while seeding the collector workspace surfaces as
+      # ProvisionError, so the bounded collector-job retry policy applies
+      # instead of terminal failure.
+      # @spec KNOWLEDGE-017
+      it "retries a workspace-seeding provisioning failure without notifying" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(
+            Knowledge::ContainerizedRunner::ProvisionError,
+            "Failed to write database.yml stub: Trusted setup exited with 1 stderr: write error"
+          )
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::ProvisionError]" => 0 }
+
+        expect { job.perform_now }.not_to raise_error
+        expect(project.reload.knowledge_status).to eq("collecting")
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
     end
   end
 
