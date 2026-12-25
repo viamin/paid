@@ -13,7 +13,7 @@ module Projects
     before_action :set_project
     before_action :set_agent_run, only: [
       :show, :cancel, :retry, :retry_source_closure, :refresh_auth, :diagnose_error, :resume, :terminate, :provenance,
-      :promote_session_summary, :reassess_conflict_repair_scope
+      :promote_session_summary, :reassess_conflict_repair_scope, :grant_time_limit_recovery
     ]
 
     def index
@@ -844,6 +844,34 @@ module Projects
       end
       audit_event("agent_run.conflict_repair_scope_reassessment_requested", metadata: { agent_run_id: @agent_run.id, project_name: @project.name })
       redirect_to project_agent_run_path(@project, @agent_run), notice: "Conflict-repair scope reassessment was queued without rerunning coding."
+    end
+
+    # Lets a project owner delegate one bounded fresh attempt for this
+    # run's issue after a time-limit stop (#6532). Distinct from the
+    # ordinary #retry action: it is restricted to the owner role and only
+    # succeeds when no recoverable work, active owner, explicit stop, or
+    # exhausted budget blocks it.
+    # @spec TIME-LIMIT-RECOVERY-001
+    def grant_time_limit_recovery
+      authorize @agent_run, :grant_time_limit_recovery?
+
+      unless @agent_run.issue
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Time-limit recovery requires an issue-attached run."
+        return
+      end
+
+      result = AgentRuns::GrantTimeLimitRecovery.call(issue: @agent_run.issue, actor: current_user)
+      if result.granted?
+        audit_event("agent_run.time_limit_recovery_granted",
+          metadata: { agent_run_id: result.grant.agent_run_id, successor_agent_run_id: result.grant.successor_agent_run_id,
+                      project_name: @project.name })
+        redirect_to project_agent_run_path(@project, result.grant.successor_agent_run),
+          notice: "Granted one fresh attempt as a time-limit recovery of run ##{result.grant.agent_run_id}."
+      else
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Time-limit recovery was not granted: #{result.reason.to_s.humanize}."
+      end
     end
 
     def terminate

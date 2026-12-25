@@ -987,6 +987,41 @@ RSpec.describe "AgentRuns" do
         expect(response.body).not_to include("Latest scheduler admission was denied")
       end
 
+      # @spec TIME-LIMIT-RECOVERY-007
+      it "shows the remaining allowance and grant action for a time-limit-stopped run" do
+        issue = create(:issue, project:)
+        agent_run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+          guardrail_violation_type: "time_limit")
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Time-limit recovery allowance: 1 of 1 remaining")
+        expect(response.body).to include("Grant one fresh attempt")
+      end
+
+      # @spec TIME-LIMIT-RECOVERY-007
+      it "shows the exhausted allowance and the recorded decision after a grant" do
+        issue = create(:issue, project:)
+        agent_run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+          guardrail_violation_type: "time_limit")
+        AgentRuns::GrantTimeLimitRecovery.call(issue:, actor: user)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Time-limit recovery allowance: 0 of 1 remaining")
+        expect(response.body).to include("Granted by #{user.email}")
+        expect(response.body).not_to include("Grant one fresh attempt")
+      end
+
+      # @spec TIME-LIMIT-RECOVERY-007
+      it "does not show the time-limit recovery section for a run that did not stop on the guardrail" do
+        agent_run = create(:agent_run, :failed, project:)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).not_to include("Time-limit recovery allowance")
+      end
+
       # @spec LAYERED-VERIFY-015 LAYERED-VERIFY-024
       it "shows a layered-verification audit coverage report" do
         obligation = create(:layered_verification_obligation, project:, external_identity: "PAYMENTS-017")
@@ -4468,6 +4503,77 @@ RSpec.describe "AgentRuns" do
         post refresh_auth_project_agent_run_path(other_project, other_run), params: { auth_code: "abc" }
 
         expect(response).to have_http_status(:not_found)
+      end
+    end
+  end
+
+  describe "POST /projects/:project_id/agent_runs/:id/grant_time_limit_recovery" do
+    # @spec TIME-LIMIT-RECOVERY-001
+    def create_time_limit_stop(issue:)
+      create(:agent_run, :timeout, project:, issue:, goal: "create_pr", trigger_type: "manual",
+        guardrail_violation_type: "time_limit")
+    end
+
+    context "when authenticated as the account owner" do
+      before { sign_in user }
+
+      it "grants one fresh attempt and redirects to the successor" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        successor = TimeLimitRecoveryGrant.granted.sole.successor_agent_run
+        expect(response).to redirect_to(project_agent_run_path(project, successor))
+        expect(run.reload.status).to eq("retried")
+      end
+
+      it "does not grant when the run already pushed a commit" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:).tap { |r| r.update!(result_commit_sha: "a" * 40) }
+
+        expect {
+          post grant_time_limit_recovery_project_agent_run_path(project, run)
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(project_agent_run_path(project, run))
+        expect(flash[:alert]).to include("Recoverable work present")
+      end
+
+      it "requires an issue-attached run" do
+        run = create(:agent_run, :timeout, project:, issue: nil, guardrail_violation_type: "time_limit",
+          custom_prompt: "do the thing")
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        expect(flash[:alert]).to include("requires an issue-attached run")
+      end
+    end
+
+    context "when authenticated as a project member who is not the account owner" do
+      it "refuses without creating a successor" do
+        member = create(:user, :member, account: account)
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+        sign_in member
+
+        expect {
+          post grant_time_limit_recovery_project_agent_run_path(project, run)
+        }.not_to change(AgentRun, :count)
+
+        expect(flash[:alert]).to eq("You are not authorized to perform this action.")
+        expect(TimeLimitRecoveryGrant.where(issue:).count).to eq(0)
+      end
+    end
+
+    context "when not authenticated" do
+      it "redirects to the sign in page" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        expect(response).to redirect_to(new_user_session_path)
       end
     end
   end
