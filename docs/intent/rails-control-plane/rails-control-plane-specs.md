@@ -672,3 +672,14 @@ failures when no tmux socket responds.
   service restart.
   *Tests:* `spec/lib/dev_good_job_worker_spec.rb`.
   *Code:* `bin/dev-good-job-worker`.
+
+- [x] **RAILS-CONTROL-PLANE-055** — When a development launcher cannot query
+  Overmind through its configured Unix control socket, it SHALL treat the
+  control channel as unavailable rather than unlinking the endpoint. It SHALL
+  remove the socket only after an independent direct connection proves the
+  listener refused or the path vanished, no same-workspace Overmind tmux owner
+  remains, and the socket identity is unchanged immediately before cleanup.
+  A live or uncertain endpoint SHALL be retained, diagnosed, and block a
+  duplicate launch or replacement update.
+  *Tests:* `spec/lib/dev_script_spec.rb`, `spec/lib/dev_update_spec.rb`.
+  *Code:* `bin/dev`, `bin/dev-update`, `bin/lib/dev_supervisor.sh`.

@@ -70,6 +70,48 @@ dev_supervisor_overmind_status_output() {
   dev_supervisor_run_overmind overmind status 2>&1
 }
 
+# A failed `overmind status` is an unavailable control channel, not proof that
+# the Unix endpoint is stale. Probe the endpoint directly before considering
+# cleanup: only a refused connection or a vanished path establishes that no
+# listener owns it. Other errors stay unavailable so callers preserve it.
+# @spec RAILS-CONTROL-PLANE-055
+dev_supervisor_overmind_socket_has_no_listener() {
+  dev_supervisor_run_clean ruby -rsocket -e '
+    begin
+      UNIXSocket.new(ARGV.fetch(0)).close
+    rescue Errno::ECONNREFUSED, Errno::ENOENT
+      exit 0
+    rescue SystemCallError
+      exit 1
+    end
+    exit 1
+  ' "${1:-${OVERMIND_SOCKET:-}}"
+}
+
+# Return a durable identity for the directory entry currently named by a
+# socket. Callers compare it immediately before unlinking so a socket replaced
+# during an uncertain control failure is retained for the next investigation.
+dev_supervisor_socket_identity() {
+  stat -Lc '%d:%i:%Z:%s' "$1" 2>/dev/null
+}
+
+# Unlink only an endpoint independently verified to have no listener and no
+# same-workspace tmux owner. A CLI failure alone never reaches this function.
+# The identity check prevents this cleanup path from deleting a replacement.
+# @spec RAILS-CONTROL-PLANE-055
+dev_supervisor_remove_verified_stale_overmind_socket() {
+  local socket="${1:-${OVERMIND_SOCKET:-}}"
+  local identity
+
+  [ -S "$socket" ] || return 1
+  identity="$(dev_supervisor_socket_identity "$socket")" || return 1
+  dev_supervisor_overmind_socket_has_no_listener "$socket" || return 1
+  dev_supervisor_tmux_has_existing_session && return 1
+  [ "$(dev_supervisor_socket_identity "$socket")" = "$identity" ] || return 1
+
+  rm -f -- "$socket"
+}
+
 dev_supervisor_overmind_has_dead_processes() {
   local output="$1"
   printf '%s\n' "$output" | awk 'NR > 1 { print $3 }' | grep -qx 'dead'

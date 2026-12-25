@@ -371,8 +371,13 @@ overmind_healthy() {
 
 remove_stale_overmind_socket() {
   if [ -S "$OVERMIND_SOCKET" ] && ! overmind_running; then
-    log "Removing stale Overmind socket..."
-    rm -f "$OVERMIND_SOCKET"
+    if dev_supervisor_remove_verified_stale_overmind_socket "$OVERMIND_SOCKET"; then
+      log "Removed independently verified stale Overmind socket."
+      return 0
+    fi
+
+    log "Overmind control is unavailable; preserving socket pending operator inspection."
+    return 1
   fi
 }
 
@@ -449,8 +454,11 @@ restart_required_from_pull() {
 stop_overmind_services() {
   if overmind_available && [ -e "$OVERMIND_SOCKET" ]; then
     if ! overmind_running; then
-      log "Detected stale Overmind socket."
-      remove_stale_overmind_socket
+      log "Overmind status is unavailable; verifying whether its socket is stale."
+      if ! remove_stale_overmind_socket; then
+        dev_supervisor_snapshot_state "dev-update-overmind-control-unavailable"
+        fail "Overmind control is unavailable and its socket may still be live. Inspect the supervisor before rerunning bin/dev-update."
+      fi
     else
       log "Stopping Overmind (detached)..."
       # Use setsid to run overmind quit in a new session so that stopping
@@ -485,7 +493,10 @@ stop_overmind_services() {
         sleep "$OVERMIND_POLL_INTERVAL"
       done
 
-      remove_stale_overmind_socket
+      if [ -S "$OVERMIND_SOCKET" ] && ! remove_stale_overmind_socket; then
+        dev_supervisor_snapshot_state "dev-update-overmind-stop-control-unavailable"
+        fail "Overmind stopped responding but its socket may still be live. Inspect the supervisor before rerunning bin/dev-update."
+      fi
       return
     fi
   fi
@@ -802,7 +813,10 @@ start_dev() {
     fi
   fi
   mkdir -p "$(dirname "$START_DEV_LOG")"
-  remove_stale_overmind_socket
+  if [ -S "$OVERMIND_SOCKET" ] && ! remove_stale_overmind_socket; then
+    dev_supervisor_snapshot_state "dev-update-start-control-unavailable"
+    fail "Overmind control is unavailable and its socket may still be live. Inspect the supervisor before starting replacement services."
+  fi
   dev_supervisor_cleanup_stale_tmux_sockets
 
   if overmind_running; then
