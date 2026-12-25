@@ -179,7 +179,11 @@ group :test do
   # Pact permits rack-proxy 0.x, but its pre-1.0 releases have a response
   # smuggling vulnerability. Keep provider verification on the fixed release.
   gem "rack-proxy", ">= 1.0.3", require: false
-  gem "simplecov", require: false
+  # 1.3.2 and earlier have a stored XSS in the HTML report (GHSA-22cm-mw22-5p4v),
+  # a workflow command injection through `--annotate github` output
+  # (GHSA-4cj5-hmwx-r888), and a path traversal that lets resultset filenames
+  # escape SimpleCov.root (GHSA-v34c-wjr3-v6v9). All are fixed in 1.3.3.
+  gem "simplecov", ">= 1.3.3", require: false
   gem "capybara"
   gem "ferrum", path: "vendor/ferrum"
   gem "cuprite"
