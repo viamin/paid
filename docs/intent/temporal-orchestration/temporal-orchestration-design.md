@@ -421,6 +421,13 @@ existing automation decisions and records poll progress after each PR handoff
 and before requesting the next page. Notification inputs accumulate across
 completed pages. Closing or deactivating an earlier PR cannot shift an offset
 and skip later work. Newly synced PRs above the bound wait for the next cycle.
+
+Ready-PR detection reuses signal observations already collected by the same
+activity invocation. Its optional detector inputs distinguish omission (which
+requests a collection) from an explicit unavailable result (which remains
+unknown for the partial-failure guard). This avoids repeating a failed provider
+request within one scan without treating missing evidence as an empty healthy
+collection, weakening review or merge gates, or retaining data across scans.
 Rate-budget exhaustion, including a GitHub rate-limit exception during signal
 collection, ends the pass after handing off already collected work;
 PRs at and after the interruption are omitted from notification coverage.
