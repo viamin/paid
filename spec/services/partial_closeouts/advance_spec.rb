@@ -65,6 +65,25 @@ RSpec.describe PartialCloseouts::Advance do
   end
 
   # @spec PARTIAL-CLOSEOUT-057
+  it "persists the delegated action and revision-bound ActionPlan admission" do
+    FeatureFlags.enable!(:automation_phases, project: project)
+    FeatureFlags.enable!(:project_delegation, project: project)
+    create(:project_delegation_posture, project: project, level: "bounded_delivery", selected_by: owner)
+    assessment = { "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue), "gaps" => [
+        { "criterion" => "dispatch", "kind" => "agent", "retain_on_source" => true }
+      ] }
+
+    request = described_class.call(agent_run: run, assessment:).agent_run.continuation_request
+
+    expect(request.evidence.dig("partial_closeout_continuation_admission", "action")).to eq("bounded_implementation_choice")
+    expect(request.evidence.dig("partial_closeout_continuation_admission", "gap_identity")).to be_present
+    expect(request.evidence.dig("partial_closeout_continuation_admission", "action_plan_evidence")).to include(
+      "intent_revision" => assessment.fetch("intent_revision"), "evidence_revision" => assessment.fetch("source_revision")
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
   it "keeps a stale source or intent revision visible for one focused decision" do
     FeatureFlags.enable!(:automation_phases, project: project)
     FeatureFlags.enable!(:project_delegation, project: project)
