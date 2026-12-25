@@ -24,6 +24,35 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     allow(Llm::Request).to receive(:call).and_return(response)
   end
 
+  context "with a configured assessment fallback" do
+    let(:owner) { project.effective_owner }
+    let(:primary) { owner.runners.find_by!(runner_key: "claude") }
+    let(:fallback) { create(:runner, user: owner, runner_key: "codex") }
+
+    before do
+      owner.settings.update!(fallback_enabled: true, fallback_runners: [ fallback.routing_key ])
+      agent_run.update!(runner: primary)
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "reserves time for an eligible fallback within the assessment deadline" do
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        fallback_runner_identifiers: [ fallback.routing_key ], per_runner_timeout: 60
+      ))
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget for a selected-only run" do
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: anything)
+    end
+  end
+
   # @spec FOCUSED-RUN-015
   it "recovers verification after a failed response without changing the coding outcome" do
     agent_run.update!(status: "no_output", error_message: "no_changes")

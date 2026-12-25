@@ -3566,9 +3566,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           completed_at: 10.minutes.ago)
       end
 
+      let(:draft) { true }
+
       before do
         enable_copilot_review!
-        stub_github_for_pr(draft: true, review_threads: [ review_thread ],
+        stub_github_for_pr(draft: draft, review_threads: [ review_thread ],
           reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
         allow(github_client).to receive(:pull_request_review_comments)
           .with(project.full_name, 42)
@@ -3611,6 +3613,63 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not requeue an unavailable assessment when a clean review leaves the same bot thread open" do
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ])
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY =>
+          state.merge("status" => "unavailable", "reason" => "configuration_error") })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not escalate a draft at the round limit for an already consumed recovery" do
+        project.update!(max_draft_review_rounds: 10)
+        review_pr.update!(pr_review_phase: "restarted", draft_review_count: 10)
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ])
+        create(:agent_run, project:, issue: review_pr, source_pull_request_number: 42,
+          goal: "create_pr", focus: "review_feedback", status: "failed", completed_at: 5.minutes.ago,
+          external_metadata: { ReviewThreads::FollowupAssessment::RECOVERY_KEY =>
+            ReviewThreads::FollowupAssessment.recovery_evidence(no_change_run) })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(review_pr.reload.draft_review_count).to eq(10)
+      end
+
+      context "when the ready follow-up limit is reached" do
+        let(:draft) { false }
+
+        before do
+          project.update!(max_pr_followup_runs: 8)
+          review_pr.update!(pr_review_phase: "ready", pr_followup_count: 8)
+          state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+          no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY =>
+            state.merge("status" => "unavailable", "reason" => "verification_timeout") })
+        end
+
+        # @spec FOCUSED-RUN-014
+        it "does not escalate when only an unavailable assessment remains" do
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result)).to be_empty
+          expect(review_pr.reload.pr_followup_count).to eq(8)
+        end
+
+        # @spec FOCUSED-RUN-014
+        it "still enforces the limit for a new finding" do
+          review_thread[:comments].first[:body] = "Different required repair"
+
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result).first[:triggers]).to include(hash_including(type: "escalate_to_owner"))
+        end
       end
 
       # @spec FOCUSED-RUN-014
