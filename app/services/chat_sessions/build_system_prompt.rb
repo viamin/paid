@@ -58,7 +58,7 @@ module ChatSessions
       # interview surfaced in every chat started against it, so setup can also
       # happen from a plain new chat session.
       sections << { priority: 1, content: project_setup_section } if primary_project&.setup_pending?
-      sections << { priority: 1, content: onboarding_setup_section } if onboarding_incomplete?
+      sections << { priority: -1, content: onboarding_setup_section } if onboarding_incomplete?
       sections << { priority: 2, content: tool_definitions } if mcp_tools.any?
       sections << { priority: 3, content: cross_project_context } if reference_projects.any?
       sections << { priority: 4, content: workspace_context } if chat_session.container_ready?
@@ -185,12 +185,14 @@ module ChatSessions
       "## Project Setup Needed\n\n" + Projects::BuildSetupPrompt.call(project: primary_project)
     end
 
-    # @spec ONBOARD-CHAT-004
+    # @spec ONBOARD-CHAT-004 ONBOARD-CHAT-016
     def onboarding_setup_section
       <<~PROMPT.strip
         ## Onboarding Setup Interview
 
         This account still has setup work. Start by calling `get_onboarding_status`, `list_runners`, and `get_account_capabilities`; use their current state rather than guessing or re-asking completed steps. Adaptively ask what agent runners, GitHub repositories, and issue trackers (such as Linear) the user uses. After each completed action, summarize the remaining checklist. Offer `get_product_docs` whenever the user asks what a setting or feature means; use it as the authoritative product answer source, not memory. Provider choices are listed by `list_runners` and provider API key tools; explain the applicable provider options before recommending one. Always obtain the user's explicit approval before proposing a write tool. Write tools require human confirmation and must never be used to skip onboarding steps.
+
+        For the first GitHub project: Ask which `owner/repository` the user wants to connect before choosing a credential. After the user returns from GitHub, refresh `get_account_capabilities` and verify the repository is covered after installation sync. Prefer an active GitHub App installation that covers that repository, but honor an explicit preference to use an existing PAT. If no installation covers it and the App is configured, recommend installing the paid-agents GitHub App first through its existing Integrations flow and explain that they must select the intended repository. If an existing installation has limited access, guide them to edit it on GitHub and Grant access to that repository. Offer the PAT route through secure GitHub credential settings as an alternative. Never ask for a PAT or any other secret in chat. If the App is unconfigured, explain that a deployment administrator must configure the paid-agents App ID and private key and offer the PAT route; do not offer an install link. Explain pending or missing repository access explicitly, and only resume with the matching installation ID once it is covered. Keep the human confirmation required by `create_project` for project creation.
       PROMPT
     end
 
