@@ -15,7 +15,7 @@ module Issues
   class CloseoutEvidence
     ISSUE_BODY_DIGEST_SQL = Arel.sql("encode(sha256(convert_to(COALESCE(issues.body, ''), 'UTF8')), 'hex')")
     MERGED_PR_BODY_DIGEST_SQL = Arel.sql("encode(sha256(convert_to(COALESCE(merged_prs.body, ''), 'UTF8')), 'hex')")
-    MergedPullRequest = Struct.new(:number, :url, :terminal_at, :run_id, :body_digest, :revision, keyword_init: true)
+    MergedPullRequest = Struct.new(:number, :url, :terminal_at, :run_id, :body_digest, :revision, :reviewed_head_sha, keyword_init: true)
 
     Result = Struct.new(:merged_prs, :no_code_required_at, :terminal_at, :digest, :pr_body_revision, keyword_init: true) do
       def present?
@@ -36,7 +36,8 @@ module Issues
       issue_ids = issues_by_id.keys
       linked = Issue.where(project_id: issues.map(&:project_id).uniq, is_pull_request: true,
         pr_review_phase: "merged", parent_issue_id: issue_ids)
-        .pluck(:parent_issue_id, :github_number, :github_html_url, :created_at, ISSUE_BODY_DIGEST_SQL)
+        .pluck(:parent_issue_id, :github_number, :github_html_url, :created_at, ISSUE_BODY_DIGEST_SQL,
+          :merged_commit_sha, :last_scanned_head_sha)
       shared = shared_linked(issue_ids)
       run_linked = linked_runs(issue_ids)
       merged_prs_by_issue_id = merged_prs_by_issue_id(issues_by_id, linked, run_linked)
@@ -77,7 +78,7 @@ module Issues
         is_pull_request: true,
         pr_review_phase: "merged",
         parent_issue_id: issue.id
-      ).pluck(:github_number, :github_html_url, :created_at, :id, ISSUE_BODY_DIGEST_SQL)
+      ).pluck(:github_number, :github_html_url, :created_at, :id, ISSUE_BODY_DIGEST_SQL, :merged_commit_sha, :last_scanned_head_sha)
 
       run_linked = AgentRun.where(project_id: issue.project_id, goal: "create_pr", issue_id: issue.id)
         .where.not(pull_request_number: nil)
@@ -104,9 +105,10 @@ module Issues
            AND merged_prs.is_pull_request = TRUE
            AND merged_prs.pr_review_phase = 'merged'
         SQL
-        .pluck("agent_runs.id", "agent_runs.pull_request_number", "agent_runs.pull_request_url", "agent_runs.completed_at", "merged_prs.created_at", MERGED_PR_BODY_DIGEST_SQL)
+        .pluck("agent_runs.id", "agent_runs.pull_request_number", "agent_runs.pull_request_url", "agent_runs.completed_at", "merged_prs.created_at", MERGED_PR_BODY_DIGEST_SQL,
+          "merged_prs.merged_commit_sha", "merged_prs.last_scanned_head_sha")
 
-      run_terminal_by_identity = run_linked.each_with_object({}) do |(_run_id, number, url, completed_at, _pr_created_at), map|
+      run_terminal_by_identity = run_linked.each_with_object({}) do |(_run_id, number, url, completed_at, _pr_created_at, *_metadata), map|
         identity = [ number, url.presence || "#{issue.project.github_url}/pull/#{number}" ]
         existing = map[identity]
         map[identity] = completed_at if existing.nil? || (completed_at && completed_at > existing)
@@ -114,18 +116,18 @@ module Issues
 
       by_identity = {}
 
-      linked.each do |number, html_url, pr_created_at, _pr_id, body_digest|
+      linked.each do |number, html_url, pr_created_at, _pr_id, body_digest, revision, reviewed_head_sha|
         url = html_url.presence || "#{issue.project.github_url}/pull/#{number}"
         by_identity[[ number, url ]] ||= MergedPullRequest.new(
           number: number,
           url: url,
           terminal_at: run_terminal_by_identity[[ number, url ]] || pr_created_at,
           run_id: nil,
-          body_digest: body_digest
+          body_digest: body_digest, revision: revision, reviewed_head_sha: reviewed_head_sha
         )
       end
 
-      run_linked.each do |run_id, number, pull_request_url, completed_at, pr_created_at, body_digest|
+      run_linked.each do |run_id, number, pull_request_url, completed_at, pr_created_at, body_digest, revision, reviewed_head_sha|
         # Use the run's recorded URL — the same field the join above
         # correlated — rather than reconstructing from issue.project.github_url,
         # which points at the fork. For pr_target: "upstream" the merged PR
@@ -141,7 +143,7 @@ module Issues
             url: pull_request_url,
             terminal_at: completed_at || pr_created_at,
             run_id: run_id,
-            body_digest: body_digest
+            body_digest: body_digest, revision: revision, reviewed_head_sha: reviewed_head_sha
           )
         else
           pr.run_id = run_id
@@ -181,7 +183,8 @@ module Issues
            AND merged_prs.is_pull_request = TRUE AND merged_prs.pr_review_phase = 'merged'
         SQL
         .pluck("agent_runs.issue_id", "agent_runs.id", "agent_runs.pull_request_number",
-          "agent_runs.pull_request_url", "agent_runs.completed_at", "merged_prs.created_at", MERGED_PR_BODY_DIGEST_SQL)
+          "agent_runs.pull_request_url", "agent_runs.completed_at", "merged_prs.created_at", MERGED_PR_BODY_DIGEST_SQL,
+          "merged_prs.merged_commit_sha", "merged_prs.last_scanned_head_sha")
     end
     private_class_method :linked_runs
 
@@ -217,15 +220,15 @@ module Issues
       run_times = run_linked.group_by { |issue_id, _run_id, number, url, *_rest|
         [ issue_id, number, url.presence || "#{issues_by_id.fetch(issue_id).project.github_url}/pull/#{number}" ] }
         .transform_values { |rows| rows.map { |row| row[4] }.compact.max }
-      linked.each do |issue_id, number, url, created_at, body_digest|
+      linked.each do |issue_id, number, url, created_at, body_digest, revision, reviewed_head_sha|
         issue = issues_by_id.fetch(issue_id)
         url = url.presence || "#{issue.project.github_url}/pull/#{number}"
-        result[issue_id][[ number, url ]] ||= MergedPullRequest.new(number:, url:, terminal_at: run_times[[ issue_id, number, url ]] || created_at, run_id: nil, body_digest:)
+        result[issue_id][[ number, url ]] ||= MergedPullRequest.new(number:, url:, terminal_at: run_times[[ issue_id, number, url ]] || created_at, run_id: nil, body_digest:, revision:, reviewed_head_sha:)
       end
-      run_linked.each do |issue_id, run_id, number, url, completed_at, created_at, body_digest|
+      run_linked.each do |issue_id, run_id, number, url, completed_at, created_at, body_digest, revision, reviewed_head_sha|
         url = url.presence || "#{issues_by_id.fetch(issue_id).project.github_url}/pull/#{number}"
         pr = result[issue_id][[ number, url ]]
-        result[issue_id][[ number, url ]] = MergedPullRequest.new(number:, url:, terminal_at: completed_at || created_at, run_id:, body_digest:) if pr.nil?
+        result[issue_id][[ number, url ]] = MergedPullRequest.new(number:, url:, terminal_at: completed_at || created_at, run_id:, body_digest:, revision:, reviewed_head_sha:) if pr.nil?
         pr.run_id = run_id if pr
       end
       result

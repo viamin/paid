@@ -63,6 +63,34 @@ RSpec.describe PartialCloseouts::AuditEvidence do
     )
   end
 
+  # @spec PARTIAL-CLOSEOUT-074
+  it "supplies the repository-qualified authoritative merge separately from reviewed and producer revisions" do
+    source_pr.update!(last_scanned_head_sha: "b" * 40)
+    producer = create(:agent_run, :completed, project:, issue:, goal: "create_pr",
+      pull_request_number: source_pr.github_number, pull_request_url: source_pr.github_url,
+      result_commit_sha: "c" * 40)
+
+    packet = JSON.parse(described_class.call(issue:, agent_run:))
+    delivery = packet.fetch("merged_prs").sole
+
+    expect(delivery.fetch("authoritative_delivery")).to eq(
+      "status" => "confirmed", "repository" => project.full_name,
+      "pull_request_number" => source_pr.github_number, "merge_commit_sha" => source_pr.merged_commit_sha
+    )
+    expect(delivery).to include("reviewed_head_sha" => "b" * 40,
+      "producer_result_commit_sha" => producer.result_commit_sha)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-074
+  it "keeps a missing normal delivery revision explicitly unknown" do
+    source_pr.update!(merged_commit_sha: nil)
+
+    delivery = JSON.parse(described_class.call(issue:, agent_run:)).fetch("merged_prs").sole
+
+    expect(delivery.fetch("authoritative_delivery")).to include(
+      "status" => "unknown", "reason" => "merged_revision_unavailable")
+  end
+
   # @spec PARTIAL-CLOSEOUT-057
   it "includes matching terminal closeout_verification evidence in the bounded audit packet" do
     persist_assessment!

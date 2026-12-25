@@ -56,14 +56,26 @@ RSpec.describe Issues::CloseoutEvidence do # @spec PARTIAL-CLOSEOUT-001
   end
 
   it "collects a merged PR row linked via parent_issue_id" do
-    pr = merged_pr(project: project, number: 12, parent_issue_id: issue.id)
+    pr = merged_pr(project: project, number: 12, parent_issue_id: issue.id,
+      merged_commit_sha: "b" * 40, last_scanned_head_sha: "c" * 40)
 
     result = described_class.call(issue)
 
     expect(result.present?).to be(true)
     expect(result.merged_prs.map(&:number)).to contain_exactly(12)
     expect(result.merged_prs.first.url).to eq(pr.github_url)
+    expect(result.merged_prs.first.revision).to eq("b" * 40)
+    expect(result.merged_prs.first.reviewed_head_sha).to eq("c" * 40)
     expect(result.terminal_at).to be_present
+  end
+
+  # @spec PARTIAL-CLOSEOUT-074
+  it "retains a missing normal delivery revision as unknown rather than using a run commit" do
+    pr = merged_pr(project:, number: 13, parent_issue_id: issue.id, merged_commit_sha: nil)
+    completed_create_pr_run(project:, issue:, number: pr.github_number, url: pr.github_url,
+      result_commit_sha: "d" * 40)
+
+    expect(described_class.call(issue).merged_prs.first.revision).to be_nil
   end
 
   # @spec PARTIAL-CLOSEOUT-063

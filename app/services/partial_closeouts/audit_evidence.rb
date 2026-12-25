@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
 require "digest"
+require "uri"
 
 module PartialCloseouts
   # Builds the bounded, provenance-labeled inputs for a semantic closeout audit.
-  # @spec PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-057 PARTIAL-CLOSEOUT-074
   class AuditEvidence
     MAX_SOURCE_BODY = 16_000
     MAX_MERGED_PRS = 8
@@ -188,6 +189,8 @@ module PartialCloseouts
       {
         number: pr.number,
         url: pr.url,
+        authoritative_delivery: delivery_identity(pr),
+        reviewed_head_sha: pr.reviewed_head_sha,
         body_digest: pr.body_digest,
         body: body.first(MAX_PR_BODY),
         body_missing: body.empty?,
@@ -195,7 +198,7 @@ module PartialCloseouts
         body_changed_during_audit: Digest::SHA256.hexdigest(body) != pr.body_digest,
         originating_run_id: run&.id,
         run_status: run&.status,
-        commit: run&.result_commit_sha,
+        producer_result_commit_sha: run&.result_commit_sha,
         run_summary: summary.first(MAX_RUN_SUMMARY),
         run_summary_missing: summary.empty?,
         run_summary_truncated: summary.length > MAX_RUN_SUMMARY,
@@ -204,6 +207,25 @@ module PartialCloseouts
         verification_missing: verification.empty?,
         verification_summary_truncated: verification_summary.length > MAX_VERIFICATION_SUMMARY
       }
+    end
+
+    # This identity is supplied as data for semantic assessment and is the only
+    # merge-bound target an assessment may propose for native verification.
+    def delivery_identity(pr)
+      return { status: "unknown", reason: "merged_revision_unavailable" } if pr.revision.blank?
+
+      { status: "confirmed", repository: repository_for(pr.url), pull_request_number: pr.number,
+        merge_commit_sha: pr.revision }
+    end
+
+    def repository_for(url)
+      uri = URI.parse(url)
+      return unless uri.host == "github.com"
+
+      owner, repo, = uri.path.delete_prefix("/").split("/")
+      "#{owner}/#{repo}" if owner.present? && repo.present?
+    rescue URI::InvalidURIError
+      nil
     end
 
     def incomplete_components(delivery)

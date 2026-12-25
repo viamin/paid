@@ -1922,3 +1922,20 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `app/controllers/projects/closeout_requirement_withdrawals_controller.rb`,
   `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
   `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.
+- [x] **PARTIAL-CLOSEOUT-074** — When a closeout audit receives delivery
+  evidence, Paid SHALL provide each normal or shared delivery's repository,
+  pull-request number, and authoritative merged revision as a typed identity,
+  distinct from reviewed head and producer-result revisions. A missing,
+  conflicting, or unavailable merge revision SHALL remain explicitly unknown.
+  An assessment may propose a native verification target only by that typed
+  identity, which Paid SHALL structurally match to a confirmed delivery before
+  persistence; SHA prose, a PR head, a producer result, or default-branch
+  state SHALL NOT be promoted to an executable target.
+  *Code:* `app/services/issues/closeout_evidence.rb`,
+  `app/services/partial_closeouts/audit_evidence.rb`,
+  `app/services/llm/analyze_partial_closeout.rb`.
+  *Test:* `spec/services/issues/closeout_evidence_spec.rb`,
+  `spec/services/partial_closeouts/audit_evidence_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`.
+  *Issue:* #6100.
+
