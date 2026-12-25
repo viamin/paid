@@ -59,7 +59,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
       trace: { attempts: [ { termination_signal: 9, process_exit_code: -9, oom_killed: true,
         memory_peak_bytes: 1_073_741_824, memory_baseline_bytes: 12_345,
         memory_observed_peak_anon_bytes: 900_000, memory_observed_peak_file_bytes: 80_000,
-        memory_observed_peak_shmem_bytes: 7_000, command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+        memory_observed_peak_shmem_bytes: 7_000, command_bytes: 123, argv_bytes: 126,
+        environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
         diagnostic_status: "available", stderr: "private provider output" } ] } } ]
 
     state = described_class.record!(run, status: "unavailable", reason: "provider_unsuccessful",
@@ -68,7 +69,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     attempt = state.fetch("requests").sole.fetch("trace").fetch("attempts").sole
     expect(attempt).to include("termination_signal" => 9, "oom_killed" => true, "process_exit_code" => -9,
       "memory_baseline_bytes" => 12_345, "memory_observed_peak_anon_bytes" => 900_000,
-      "command_bytes" => 123, "preparation_bytes" => 456, "stdin_bytes" => 789)
+      "command_bytes" => 123, "argv_bytes" => 126, "environment_bytes" => 456,
+      "preparation_bytes" => 456, "stdin_bytes" => 789)
     expect(state.to_json).not_to include("private provider output", "stderr")
   end
 
