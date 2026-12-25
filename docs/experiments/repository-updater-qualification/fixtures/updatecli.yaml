@@ -1,0 +1,23 @@
+name: runtime-pin-qualification
+
+sources:
+  ruby:
+    name: Ruby fixture target
+    kind: shell
+    spec:
+      command: echo 3.4.1
+
+targets:
+  ruby:
+    name: Ruby .tool-versions pin
+    kind: file
+    sourceid: ruby
+    spec:
+      file: .tool-versions
+      matchpattern: "ruby [0-9.]+"
+      replacepattern: 'ruby {{ source "ruby" }}'
+
+policies:
+  - name: Update the fixture Ruby pin
+    sourceid: ruby
+    targetid: ruby

@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "issue": "#6285",
+  "rdr": "RDR-087",
+  "executed_at": "2026-12-25",
+  "scope": "Disposable repository fixtures only; no Paid service, repository, pull request, or bot configuration was changed.",
+  "fixture_files": [
+    { "path": "Gemfile", "sha256": "0e941be36e6a813055f3f2b53003c86d61de307d003ff3fd92b91b5152f0783b" },
+    { "path": "package.json", "sha256": "6d1b1f1bea080810f527feeb4674aade32d0e667034a8b01946921b349dda6dc" },
+    { "path": ".tool-versions", "sha256": "630abb2a07f09483135b3d6ec48b07b739475713fbed826fc3e8dd65078c7bad" },
+    { "path": "compose.yaml", "sha256": "2b84905090d518c71db420388073acbf13662df3d844fae6d841e1db26787f43" },
+    { "path": ".github/workflows/ci.yml", "sha256": "c1342b5fc02199612216cfb72d7cd4d66fbb15d788df0c15aa73579161331139" },
+    { "path": "renovate.json", "sha256": "a8062692f1db220f2be3e0d0c5d61f570421ec6be0251e8e42fa7c2f82e641e9" },
+    { "path": "updatecli.yaml", "sha256": "f1aa54bfd9bf27e4c2a0adb680b6d2fb678e1b1f658b15cbcf2cbf8a4c56faeb" }
+  ],
+  "environment": {
+    "ruby": "3.4.13",
+    "node": "24.18.0",
+    "docker": "unavailable"
+  },
+  "candidates": [
+    {
+      "candidate": "paid_agents",
+      "version": "workspace agent run, no updater product version",
+      "command": "No update command was run: a general agent has no bounded, supported dependency-update machine interface to qualify.",
+      "status": "not_qualified",
+      "interface": "none",
+      "coverage": [],
+      "repeatability": "not established",
+      "isolation": "agent workspace only; package scripts were not run",
+      "cost": "unbounded agent and execution cost",
+      "license": "no added third-party updater license",
+      "maintenance": "would require Paid-owned manager parsing and update behavior"
+    },
+    {
+      "candidate": "dependabot_core",
+      "version": "0.409.0",
+      "command": "docker run --rm ghcr.io/dependabot/dependabot-updater-core:0.409.0 ...",
+      "status": "interface_unavailable",
+      "interface": "documented container runner; Docker was unavailable",
+      "coverage": [],
+      "repeatability": "not established",
+      "isolation": "would be a disposable container; unavailable in this qualification environment",
+      "cost": "not measured",
+      "license": "MIT",
+      "maintenance": "container image, job contract, and ecosystem helper lifecycle remain to qualify",
+      "failure": "docker --version returned command-not-found; no internal Dependabot APIs or human logs were used"
+    },
+    {
+      "candidate": "renovate",
+      "version": "41.147.0",
+      "command": "npm_config_cache=/tmp/paid-6285-npm-cache npx --yes renovate@41.147.0 --platform=local --dry-run=full --onboarding=false --require-config=ignored --dependency-dashboard=false /tmp/paid-6285-fixture",
+      "status": "interface_unavailable",
+      "interface": "public CLI local dry-run",
+      "coverage": ["Gemfile", "package.json", ".tool-versions", "compose.yaml", ".github/workflows/ci.yml"],
+      "repeatability": "version command succeeded twice; fixture run failed before extraction",
+      "isolation": "temporary Git fixture; dry-run; no credentials, PRs, or writes to Paid",
+      "cost": "npm installation completed; update execution cost not measured",
+      "license": "AGPL-3.0-only",
+      "maintenance": "self-hosted runtime, cache, configuration, and Node support matrix",
+      "failure": "41.147.0 supports Node ^22.13.0; the available Node 24.18.0 was rejected. The attempted local command also rejects positional repositories for platform=local. No logs were parsed."
+    },
+    {
+      "candidate": "updatecli",
+      "version": "0.127.0",
+      "command": "/tmp/paid-6285-updatecli/updatecli pipeline diff --config updatecli.yaml --disable-version-check --disable-udash-report --relative-paths=workingdirectory",
+      "status": "partially_qualified",
+      "interface": "public CLI pipeline diff",
+      "coverage": [".tool-versions exact Ruby pin"],
+      "repeatability": "one disposable dry-run changed ruby 3.4.0 to 3.4.1",
+      "isolation": "temporary fixture copy; diff mode; no SCM target or publication",
+      "cost": "0.0s reported by the candidate for the target step; download/setup excluded",
+      "license": "Apache-2.0",
+      "maintenance": "one manifest per owned custom pin; source and target contracts must remain pinned",
+      "gap": "The tested CLI result is human-oriented; no supported machine-readable result was retained for a decision. It is not qualified as a repository manifest producer."
+    }
+  ],
+  "grouping_and_ownership": {
+    "tested": "Renovate configuration declares an application-dependencies group across Bundler and npm, but the run did not reach extraction.",
+    "result": "No candidate proved compatibility grouping backed by Paid's pin registry or one-producer-per-manifest enforcement."
+  },
+  "security_inputs": {
+    "status": "not_qualified",
+    "separation": "No updater outcome is security coverage. OSV-Scanner and Syft/Grype were intentionally not executed because their separate fixture, SBOM, advisory provenance, and result interface are not part of this updater comparison."
+  },
+  "selection": {
+    "selected": [],
+    "recommendation": "Select no updater integration from this run. Retain Updatecli only as a future custom-pin candidate after it produces a supported machine-readable receipt; retry Renovate with a supported Node 22 execution environment and corrected local invocation; qualify Dependabot Core in a disposable container. Until then, designate no producer, preserving one producer per manifest by avoiding integration."
+  }
+}
