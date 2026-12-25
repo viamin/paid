@@ -8,11 +8,10 @@ module Runners
   # only).
   #
   # The query filters on subscription runners as a proxy for "users who have
-  # any runners that need quota refresh". This works because
-  # Runner.ensure_default_for guarantees every user receives a default
-  # subscription runner; the subscription filter therefore matches every active
-  # user. RefreshQuotaSnapshots#call then refreshes all kept/enabled runners
-  # for each user, regardless of auth_type.
+  # any runners that need quota refresh". Only users who explicitly created a
+  # subscription runner match here — Paid never auto-provisions one.
+  # RefreshQuotaSnapshots#call then refreshes all kept/enabled runners for
+  # each matched user, regardless of auth_type.
   class RefreshQuotaSnapshotsJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 

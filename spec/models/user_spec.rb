@@ -339,23 +339,13 @@ RSpec.describe User do
     end
   end
 
-  describe "default runner setup" do
-    it "skips default runner creation when the runners table is unavailable" do
-      allow(Runner).to receive(:table_exists?).and_return(false)
+  describe "runner setup" do
+    # @spec RUNNER-PROVISIONING-001
+    it "does not create a runner or credential for a new user" do
+      user = create(:user)
 
-      expect(Runner).not_to receive(:ensure_default_for)
-
-      create(:user)
-    end
-
-    it "ignores missing runners table errors when the schema cache is stale" do
-      error = ActiveRecord::StatementInvalid.new("missing runners table")
-      allow(error).to receive(:cause).and_return(PG::UndefinedTable.new)
-
-      allow(Runner).to receive(:table_exists?).and_return(true)
-      allow(Runner).to receive(:ensure_default_for).and_raise(error)
-
-      expect { create(:user) }.not_to raise_error
+      expect(user.runners.kept_only).to be_empty
+      expect(user.account.runner_credentials).to be_empty
     end
   end
 end

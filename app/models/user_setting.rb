@@ -950,6 +950,10 @@ class UserSetting < ApplicationRecord
     token = default_agent_runner.to_s
     normalized = normalized_default_agent_runner
 
+    # A new user may intentionally have no runners. Keep the preference empty
+    # until an explicit runner setup chooses one.
+    return if token.blank? && allowed.empty?
+
     if token.present? && allowed.include?(token)
       self.default_agent_runner = token
       return
