@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Starts only deferred post-processing; it never re-enters coding.
-# @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060
+# @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-073
 class SourceClosureRecoveryJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
@@ -23,7 +23,8 @@ queue_as :within_30_seconds
     return unless claim_acquired
 
     recovery_attempt = agent_run.reload.reconciliation.dig("source_closure_recovery", "recovery_attempt")
-    commit_sha = agent_run.reconciliation.dig("source_closure_recovery", "commit_sha")
+    recovery = agent_run.reconciliation.fetch("source_closure_recovery")
+    commit_sha = recovery["publication_commit_sha"] || recovery["commit_sha"]
     workflow_start_attempted = true
     Paid.temporal_client.start_workflow(Workflows::SourceClosureRecoveryWorkflow,
       { agent_run_id: agent_run.id, project_id: agent_run.project_id,

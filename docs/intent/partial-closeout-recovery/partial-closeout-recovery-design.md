@@ -303,10 +303,15 @@ is `verified`; a different ref is `moved`; a GitHub not-found response is
 `missing`; and transport or provider errors remain `unavailable` failures that
 retry through their existing path. Observations are bounded identifiers, not
 semantic evidence. The guard continues to reject publication on every outcome
-other than a verified match. The run-detail Inbox and authorized tool expose
-the observation with the retained branch, result commit and recovery counters,
-so a subsequent normal, revision-bound assessment and authority decision can
-either continue the chosen revision or explicitly supersede preserved work.
+other than a verified match. A confirmed operator recovery may select an
+observed moved head under the existing locked admission and finite operator
+budget. Paid keeps the original result commit, records the selected publication
+revision and operator disposition, reassesses that revision, and applies the
+same expected-head guard again before publication. A duplicate request cannot
+replace the claimed revision, and movement during reassessment parks with the
+newer observation. Missing and unavailable heads cannot be selected. The
+run-detail Inbox and authorized tool expose the observation with the retained
+branch, result commit and recovery counters.
 
 ### Recovery visibility
 

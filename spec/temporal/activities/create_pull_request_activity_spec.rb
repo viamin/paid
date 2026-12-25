@@ -111,7 +111,17 @@ allow(GithubClient).to receive(:new).and_return(github_client)
 
       result = activity.execute(agent_run_id: agent_run.id, expected_head_sha: "a" * 40)
 
-      expect(result).to include(pull_request_number: 42)
+      expect(result).to include(
+        pull_request_number: 42,
+        expected_head_sha: "a" * 40,
+        observed_head_sha: "a" * 40,
+        revision_comparison: "verified"
+      )
+      expect(agent_run.reload.reconciliation.dig("source_closure_recovery", "revision_observation")).to eq(
+        "expected_head_sha" => "a" * 40,
+        "observed_head_sha" => "a" * 40,
+        "comparison" => "verified"
+      )
       expect(github_client).to have_received(:create_pull_request)
     end
 

@@ -50,6 +50,21 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
     )
   end
 
+  def moved_revision_result(expected:, observed:)
+    { revision_mismatch: true, expected_head_sha: expected, observed_head_sha: observed,
+      revision_comparison: "moved" }
+  end
+
+  def expect_revision_parked(expected:, observed:)
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::ParkSourceClosureRecoveryActivity,
+      hash_including(revision_observation: hash_including(
+        expected_head_sha: expected, observed_head_sha: observed, comparison: "moved"
+      )),
+      timeout: 30, task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
+    )
+  end
+
   # @spec PARTIAL-CLOSEOUT-044
   it "preserves the original assessment command when replaying an older history" do
     allow(Temporalio::Workflow).to receive(:patched).with("source-closure-recovery-cli-budget-v1").and_return(false)
@@ -110,6 +125,28 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
       timeout: 30, task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
     )
     expect(workflow).not_to have_received(:run_activity).with(Activities::ReconcilePartialCloseoutActivity, any_args)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "parks again when the authorized revision moves during reassessment" do
+    input[:commit_sha] = "b" * 40
+    allow(workflow).to receive(:run_activity) do |activity, _input, **_options|
+      case activity.name
+      when "Activities::CreatePullRequestActivity"
+        moved_revision_result(expected: "b" * 40, observed: "c" * 40)
+      else
+        {}
+      end
+    end
+    allow(workflow).to receive(:run_cleanup_activity)
+
+    expect(workflow.execute(input)).to include(waiting: true)
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::CreatePullRequestActivity,
+      { agent_run_id: 42, expected_head_sha: "b" * 40 },
+      timeout: 120
+    )
+    expect_revision_parked(expected: "b" * 40, observed: "c" * 40)
   end
 
   # @spec PARTIAL-CLOSEOUT-045

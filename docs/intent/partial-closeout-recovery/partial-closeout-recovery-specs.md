@@ -500,16 +500,25 @@
   ref, and a GitHub or transport failure SHALL raise through normal retry
   handling rather than being represented as either drift or success. The
   original run, branch, result commit, assessment and recovery counters SHALL
-  remain authoritative. The run Inbox and authorized run-inspection tool SHALL
+  remain authoritative. A confirmed authorized recovery MAY bind a `moved`
+  observation as its publication revision under the locked claim, SHALL record
+  that disposition without replacing the original result commit, and SHALL
+  reassess that selected revision before applying the expected-head publication
+  guard again. A duplicate recovery SHALL NOT replace the claimed revision;
+  concurrent movement SHALL park with its new observation. Missing and
+  unavailable revisions SHALL NOT be selected. The run Inbox and authorized
+  run-inspection tool SHALL
   expose the recorded comparison so a later authorized reconciliation can make
   a revision-bound continuation or supersession decision without inferring
   equivalence from commit messages or prior agent prose.
   *Code:* `app/temporal/activities/create_pull_request_activity.rb`,
   `app/temporal/workflows/source_closure_recovery_workflow.rb`,
   `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/jobs/source_closure_recovery_job.rb`,
   `app/mcp/tools/get_agent_run.rb`.
   *Test:* `spec/temporal/activities/create_pull_request_activity_spec.rb`,
-  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
+  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`,
+  `spec/jobs/source_closure_recovery_job_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-066** — When an authorized operator requests
   source-closure recovery, Paid SHALL inspect the original waiting run's

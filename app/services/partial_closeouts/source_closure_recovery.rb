@@ -26,6 +26,7 @@ module PartialCloseouts
     def self.claim!(...) = new(...).claim!
     def self.release_claim!(...) = new(...).release_claim!
     def self.record_assessment_request!(...) = new(...).record_assessment_request!
+    def self.record_revision_observation!(...) = new(...).record_revision_observation!
     def self.operator_admission(...) = new(...).operator_admission
     def self.claim_active?(...) = new(...).claim_active?
     def self.resume_automatic!(...) = new(...).resume_automatic!
@@ -91,17 +92,33 @@ module PartialCloseouts
         admission = SourceClosureRecoveryAdmission.call(agent_run:, operator: @operator, operator_claim: operator_claim?)
         next stop!(admission.reason) unless admission.allowed
 
-        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge(
+        recovery = state.merge(
           "claimed_at" => now.iso8601,
           "recovery_attempt" => state.fetch("recovery_attempt", 0).to_i + 1,
           "automatic_recovery_attempt" => automatic_attempts,
           attempt_key => attempts_for_claim + 1,
           "stop_reason" => nil,
           "next_retry_at" => nil
-        )))
+        )
+        recovery.merge!(authorized_revision_disposition) if authorized_revision_disposition
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => recovery))
         true
       end
       claimed
+    end
+
+    # @spec PARTIAL-CLOSEOUT-073
+    def record_revision_observation!
+      observation = bounded_revision_observation
+      return false unless observation
+
+      agent_run.with_lock do
+        agent_run.reload
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+          KEY => state.merge("revision_observation" => observation)
+        ))
+      end
+      true
     end
 
     def record_assessment_request!
@@ -252,12 +269,30 @@ module PartialCloseouts
       return unless @revision_observation.is_a?(Hash)
 
       comparison = @revision_observation[:comparison] || @revision_observation["comparison"]
-      return unless comparison.in?(%w[moved missing])
+      return unless comparison.in?(%w[verified moved missing])
 
       {
         "expected_head_sha" => (@revision_observation[:expected_head_sha] || @revision_observation["expected_head_sha"]).to_s.first(64),
         "observed_head_sha" => (@revision_observation[:observed_head_sha] || @revision_observation["observed_head_sha"]).presence&.to_s&.first(64),
         "comparison" => comparison
+      }
+    end
+
+    def authorized_revision_disposition
+      return unless operator_claim?
+
+      observation = state["revision_observation"].to_h
+      revision = observation["observed_head_sha"]
+      return unless observation["comparison"] == "moved" && revision.present?
+
+      {
+        "publication_commit_sha" => revision,
+        "revision_disposition" => {
+          "action" => "continue_observed",
+          "revision" => revision,
+          "authorized_by_id" => @operator.id,
+          "authorized_at" => now.iso8601
+        }
       }
     end
   end
