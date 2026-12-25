@@ -787,6 +787,64 @@ class ChatControllerNodeHarness
       if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
     }
 
+    // @spec ONBOARD-CHAT-016 — ActionCable's perform returns false when the
+    // socket is closed or the subscription was rejected, so the command never
+    // leaves the browser and no server error event will come back to restore
+    // the choices. The client must recover locally: release the busy lock,
+    // keep the prompts visible, and return the text so the pick is retryable.
+    function testStarterQuestionTransportFailureKeepsRetryAffordance() {
+      withWindowEvent(() => {
+        const classNames = new Set();
+        let restoredValue = null;
+        const { controller } = makeController({
+          streaming: false,
+          subscription: { perform: () => false },
+          setBusy: (busy) => { controller.streaming = busy; },
+          hasStarterQuestionsTarget: true,
+          starterQuestionsTarget: { classList: {
+            add: (name) => classNames.add(name),
+            remove: (name) => classNames.delete(name)
+          } },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { restoredValue = v; },
+            get value() { return restoredValue; },
+            dispatchEvent: () => {}
+          },
+          toggleTyping: () => {},
+          setStatus: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+        const event = { currentTarget: { dataset: { chatStarterQuestionContent: "What can Paid do?" } } };
+
+        controller.submitStarterQuestion(event);
+
+        if (classNames.has("hidden")) {
+          throw new Error("Expected starter questions to stay visible when the send never left the browser");
+        }
+        if (controller.streaming) {
+          throw new Error("Expected the busy lock to release so the undelivered send stays retryable");
+        }
+        if (restoredValue !== "What can Paid do?") {
+          throw new Error("Expected the undelivered content to return to the composer for retry");
+        }
+        if (controller.pendingContent !== null) {
+          throw new Error("Expected pendingContent to clear once restored into the composer");
+        }
+
+        // Once the socket is back, a retry reaches the server exactly once.
+        const performed = [];
+        controller.subscription = { perform: (action, data) => performed.push({ action, data }) };
+        controller.submitStarterQuestion(event);
+        if (performed.length !== 1 || performed[0].action !== "send_message") {
+          throw new Error("Expected the recovered controller to allow a fresh submission");
+        }
+        if (!classNames.has("hidden")) {
+          throw new Error("Expected starter questions to hide once the retry reached the server");
+        }
+      });
+    }
+
     // A rejected send (e.g. a token-limit error) must not silently discard the
     // user's typed text — chat-input#send already cleared the textarea
     // optimistically, so handleError has to put it back. Only the token-limit
@@ -2430,6 +2488,7 @@ class ChatControllerNodeHarness
       testMessageChunksRequireContiguousSequence();
       testSendMessageTracksPendingContentForRestoration();
       testStarterQuestionSubmitsOnceAndReturnsAfterFailure();
+      testStarterQuestionTransportFailureKeepsRetryAffordance();
       testHandleErrorRestoresPendingContentIntoInput();
       testHandleErrorNoOpsWithoutPendingContent();
       testHandleErrorDoesNotRestoreWithoutLimitType();
