@@ -58,6 +58,9 @@ RSpec.describe Tools::CompleteOnboardingStep do
   # @spec ONBOARD-CHAT-016
   it "identifies an installation awaiting repository synchronization" do
     installation = create(:github_installation, account:, accessible_repositories: [], repositories_synced_at: nil)
+    allow(Github::InstallationRepositories).to receive(:fetch)
+      .with(installation_id: installation.github_installation_id)
+      .and_raise(Github::InstallationRepositories::Error, "GitHub unavailable")
 
     capabilities = Tools::GetAccountCapabilities.new(user:, session:).call
 
