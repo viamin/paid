@@ -92,7 +92,7 @@ dev_supervisor_overmind_socket_has_no_listener() {
 # socket. Callers compare it immediately before unlinking so a socket replaced
 # during an uncertain control failure is retained for the next investigation.
 dev_supervisor_socket_identity() {
-  stat -Lc '%d:%i:%Z:%s' "$1" 2>/dev/null
+  stat -Lc '%d:%i:%z:%s' "$1" 2>/dev/null
 }
 
 # Unlink only an endpoint independently verified to have no listener and no
