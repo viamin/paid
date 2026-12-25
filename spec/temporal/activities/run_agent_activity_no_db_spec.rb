@@ -474,4 +474,26 @@ RSpec.describe Activities::RunAgentActivity, :no_db do
       expect(activity.send(:claude_session_limit_error?, "claude", "I hit your session limit in a test fixture.", "")).to be(false)
     end
   end
+
+  describe "#safe_preflight_diagnostics" do
+    let(:activity) { described_class.new }
+
+    # @spec RUNNER-FALLBACK-018
+    it "retains normalized public provider codes and stages without error text" do
+      %w[invalid_credential connection_failed unclassified_provider_error].each do |code|
+        diagnostic = activity.send(:safe_preflight_diagnostics,
+          error_category: "authentication",
+          diagnostics: { code: code, stage: "provider_request", message: "secret-token" })
+
+        expect(diagnostic).to include(code: code, provider_stage: "provider_request")
+        expect(diagnostic.to_json).not_to include("secret-token")
+      end
+
+      diagnostic = activity.send(:safe_preflight_diagnostics,
+        error_category: "invalid_request",
+        diagnostics: { code: "invalid_request", stage: "request_validation" })
+
+      expect(diagnostic).to include(code: "invalid_request", provider_stage: "request_validation")
+    end
+  end
 end

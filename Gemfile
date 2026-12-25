@@ -92,16 +92,8 @@ gem "aws-sdk-s3", require: false
 # metadata (viamin/agent-harness#559) and the OpenRouter privacy routing
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
 # correction (viamin/agent-harness#563).
-# Temporary CLI text corrections; remove after viamin/agent-harness#585
-# and viamin/agent-harness#590 release. Includes merged Claude limit
-# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex/OpenCode
-# stdin transport (#600/#608) without CLI pin changes.
-# OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
-# Native Claude token request correction atop the current OpenCode runtime:
-# viamin/agent-harness#630.
-gem "agent-harness", "0.46.9", git: "https://github.com/viamin/agent-harness.git",
-  ref: "5649b5ed27dd54ec2f9858203f58bf8aa1cda2aa"
-
+# Bundler locks the published release and its CLI contracts in Gemfile.lock.
+gem "agent-harness"
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
 # Lower bound keeps the GHSA-42r3-x6vx-x49x / CVE-2026-67991 ReDoS fix

@@ -1386,12 +1386,16 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
 - [x] **CONTAINER-RUNTIME-077** — Before executing a container command, Paid
   SHALL record argument and exec-environment override counts, total byte sizes
   including string terminators, and largest entry sizes without retaining their
-  values in these diagnostics. Failed command results SHALL retain these sizes
-  for runner-attempt diagnostics. Exec-environment sizes SHALL describe overrides
-  only, without claiming to measure inherited container environment or kernel
-  argument limits.
-  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+  values in these diagnostics. Exec-environment sizes SHALL describe overrides
+  only, without claiming to measure the inherited container environment. The
+  standalone text executor SHALL additionally record argument bytes and the final
+  child-environment byte size after credential materialization and
+  bootstrap-variable removal. Failed command results SHALL retain these sizes for
+  runner-attempt diagnostics without claiming kernel argument-limit usage.
+  *Code:* `Containers::Provision`, `Containers::StandaloneTextExecutor`,
+  `Activities::RunAgentActivity`.
   *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
 
 - [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture

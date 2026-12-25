@@ -10,16 +10,10 @@ RSpec.describe Runners::HarnessExecutionPlan do
     it "carries the public harness permission policy into the container environment" do
       plan = described_class.for_runner_key(
         runner_key: "opencode", prompt: "Inspect the repository",
-        options: { dangerous_mode: true },
-        provider_runtime: AgentHarness::ProviderRuntime.new(
-          model: "openrouter/moonshotai/kimi-k2-0905", api_provider: "openrouter"
-        )
+        options: { dangerous_mode: true }
       )
 
-      expect(plan.env["OPENCODE_PERMISSION"]).to be_nil
-      expect(JSON.parse(plan.preparation.file_writes.first.content).fetch("permission")).to eq(
-        "external_directory" => { "/home/agent/**" => "allow", "/tmp/**" => "allow" }
-      )
+      expect(JSON.parse(plan.env.fetch("OPENCODE_PERMISSION"))).to eq("*" => "allow")
     end
 
     it "keeps text-only tools denied even when unattended mode is requested" do
@@ -211,7 +205,7 @@ RSpec.describe Runners::HarnessExecutionPlan do
 
       plan = described_class.call(runner: runner, prompt: "ping")
 
-      expect(plan.command).to eq(%w[opencode run])
+      expect(plan.command).to eq(%w[opencode run --format json])
       expect(plan.stdin_data).to eq("ping")
       expect(plan.env).to include(
         "OPENROUTER_API_KEY" => "sk-openrouter-secret",

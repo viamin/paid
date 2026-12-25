@@ -31,7 +31,7 @@ module Containers
     DIAGNOSTIC_FIELDS = %i[
       process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes
       memory_baseline_bytes memory_observed_peak_anon_bytes memory_observed_peak_file_bytes
-      memory_observed_peak_shmem_bytes command_bytes preparation_bytes stdin_bytes diagnostic_status
+      memory_observed_peak_shmem_bytes command_bytes argv_bytes environment_bytes preparation_bytes stdin_bytes diagnostic_status
     ].freeze
     READ_DIAGNOSTIC = "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read(4097))".freeze
     OUTPUT_LIMIT_EXIT_CODE = 86
@@ -76,6 +76,7 @@ module Containers
       limit = int(os.environ["PAID_MAX_OUTPUT_BYTES"])
       for name in ("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES"):
           environment.pop(name, None)
+      environment_bytes = sum(len(os.fsencode(name)) + len(os.fsencode(value)) + 2 for name, value in environment.items())
       def memory_value(name):
           try:
               return int(pathlib.Path("/sys/fs/cgroup/" + name).read_text().strip())
@@ -158,6 +159,8 @@ module Containers
               "memory_observed_peak_file_bytes": component_peaks["file"],
               "memory_observed_peak_shmem_bytes": component_peaks["shmem"],
               "command_bytes": header.get("command_bytes"),
+              "argv_bytes": header.get("argv_bytes"),
+              "environment_bytes": environment_bytes,
               "preparation_bytes": header.get("preparation_bytes"),
               "stdin_bytes": header.get("stdin_bytes"),
           }
@@ -183,7 +186,7 @@ module Containers
       @clock = clock
     end
 
-    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013 LLM-ROUTING-016
+    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, output_observer: nil, **) # @spec CONTAINER-RUNTIME-077 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-013 LLM-ROUTING-016
       @diagnostics = nil
       @diagnostic_path = "/tmp/paid-text-diagnostic-#{SecureRandom.hex(12)}.json"
       validate_input_size!(command, env, preparation, stdin_data)
@@ -261,8 +264,10 @@ module Containers
       input = stdin_data.to_s
       command = Array(command).map(&:to_s)
       preparation = preparation_file_writes(preparation)
+      command_bytes = command.sum(&:bytesize)
       header = { "command" => command, "preparation" => preparation, "stdin_bytes" => input.bytesize,
-                 "command_bytes" => command.sum(&:bytesize),
+                 "command_bytes" => command_bytes,
+                 "argv_bytes" => command.sum { |argument| argument.bytesize + 1 },
                  "preparation_bytes" => preparation.sum { |write| write.fetch("content").to_s.bytesize },
                  "diagnostic_path" => @diagnostic_path }.to_json
       payload = header.dup.force_encoding(Encoding::BINARY)
