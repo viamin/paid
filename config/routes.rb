@@ -357,6 +357,7 @@ Rails.application.routes.draw do
       post :resume, on: :member
       post :retry_source_closure, on: :member
       post :reassess_conflict_repair_scope, on: :member
+      post :grant_time_limit_recovery, on: :member
       post :terminate, on: :member
       post :promote_session_summary, on: :member
       get :provenance, on: :member

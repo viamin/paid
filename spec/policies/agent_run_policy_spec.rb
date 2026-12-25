@@ -85,6 +85,29 @@ RSpec.describe AgentRunPolicy do
     end
   end
 
+  describe "#grant_time_limit_recovery?" do
+    it "permits the account owner" do
+      account = create(:account)
+      owner = create(:user, account: account) # first user absorbs the owner role
+      project = create(:project, account: account)
+      agent_run = create(:agent_run, project: project)
+
+      expect(described_class.new(owner, agent_run)).to be_grant_time_limit_recovery
+    end
+
+    it "does not permit an admin or member" do
+      account = create(:account)
+      create(:user, account: account) # absorb owner role
+      admin = create(:user, :admin, account: account)
+      member = create(:user, :member, account: account)
+      project = create(:project, account: account)
+      agent_run = create(:agent_run, project: project)
+
+      expect(described_class.new(admin, agent_run)).not_to be_grant_time_limit_recovery
+      expect(described_class.new(member, agent_run)).not_to be_grant_time_limit_recovery
+    end
+  end
+
   describe "Scope" do
     it "resolves only agent runs whose project belongs to the user's account" do
       account = create(:account)
