@@ -20,7 +20,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
     allow(CostBudgets::Check).to receive(:call).and_return({ allowed: true })
     allow(client).to receive(:pull_request_ref_oids).with(project.full_name, 42)
       .and_return({ head: "result-sha", base: "base-sha" })
-    allow(client).to receive(:compare_summary).and_return({ files: [] })
+    allow(client).to receive_messages(compare_summary: { files: [] }, tree_blobs: {})
   end
 
   context "with uncached range identities" do
@@ -39,7 +39,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
       result = described_class.call(agent_run: run, requested_by: requester)
 
       expect(client).to have_received(:pull_request_ref_oids).with(project.full_name, 42).twice
-      expect(client).to have_received(:compare_summary).with(project.full_name, "pre-sha", "current-base")
+      expect(client).to have_received(:compare_summary).with(project.full_name, "current-base", "result-sha")
       expect(result.evidence).to have_attributes(status: "approved", integration_base_sha: "current-base")
     end
 
@@ -97,8 +97,8 @@ RSpec.describe ConflictRepairs::ReassessScope do
       allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
       allow(client).to receive(:compare_summary) { elapsed += 5; { files: [] } }
       expect(ConflictRepairs::AssessScope).to receive(:call).with(
-        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] },
-        timeout: 67.0, deadline: 77.0, cleanup_deadline: 85.0).and_return(
+        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] }, integration_base_tree: {},
+        timeout: 72.0, deadline: 77.0, cleanup_deadline: 85.0).and_return(
           ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
             base_imported_paths: [], repair_authored_paths: []))
 
@@ -130,6 +130,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
       allow(Process).to receive(:clock_gettime).and_call_original
       allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
       allow(client).to receive(:compare_summary) { elapsed += 43; { files: [] } }
+      allow(client).to receive(:tree_blobs) { elapsed += 15; {} }
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
 
       result = described_class.call(agent_run: run, requested_by: requester)

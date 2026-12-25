@@ -104,16 +104,19 @@ module ConflictRepairs
     def assess(refs)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      base = with_phase("base_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, refs[:base]) }
+      base = with_phase("base_comparison") { project.client.compare_summary(project.full_name, refs[:base], refs[:head]) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      result = with_phase("result_comparison") { project.client.compare_summary(project.full_name, pre_run_sha, refs[:head]) }
+      pre_run_tree = with_phase("pre_run_tree") { project.client.tree_blobs(project.full_name, pre_run_sha) }
+      integration_base_tree = with_phase("integration_base_tree") { project.client.tree_blobs(project.full_name, refs[:base]) }
+      result_tree = with_phase("result_tree") { project.client.tree_blobs(project.full_name, refs[:head]) }
+      result = ConflictRepairs::TreeComparison.call(pre_run_tree:, result_tree:, repair_comparison: base)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
       decision = with_phase("semantic") do
         cleanup_deadline = @deadline - @publication_reserve
         provider_deadline = cleanup_deadline - @cleanup_reserve
-        AssessScope.call(agent_run:, base_comparison: base, result_comparison: result,
+        AssessScope.call(agent_run:, base_comparison: base, result_comparison: result, integration_base_tree:,
           timeout: provider_deadline - monotonic_now, deadline: provider_deadline, cleanup_deadline:)
       end
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
