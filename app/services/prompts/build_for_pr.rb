@@ -652,22 +652,31 @@ module Prompts
       section
     end
 
+    # Signals come from pattern matching over the extracted CI output. They are
+    # leads to confirm against the failing step, never established causes.
+    # @spec CI-DIAGNOSIS-002
     FAILURE_TYPE_HINTS = {
-      database: "This looks like a **database error**. Check that the CI workflow's database " \
+      database: "The extracted CI output contains a signal that commonly accompanies a " \
+                "**database error**. Check that the CI workflow's database " \
                 "setup step creates the correct database for the test environment. Compare " \
                 "`RAILS_ENV` in the setup step vs the test step — a mismatch can cause the " \
                 "database to be created for `development` but tested under `test`.",
-      environment: "This looks like an **environment error**. A command or configuration file " \
+      environment: "The extracted CI output contains a signal that commonly accompanies an " \
+                   "**environment error**. A command or configuration file " \
                    "is missing in CI. Check the CI workflow for missing setup steps or " \
                    "environment variables.",
-      dependency: "This looks like a **dependency error**. A gem, package, or library is missing " \
+      dependency: "The extracted CI output contains a signal that commonly accompanies a " \
+                  "**dependency error**. A gem, package, or library is missing " \
                   "or incompatible. Check the CI workflow's dependency installation step and " \
                   "compare versions with what's expected.",
-      service: "This looks like a **service connectivity error**. A required service (database, " \
+      service: "The extracted CI output contains a signal that commonly accompanies a " \
+               "**service connectivity error**. A required service (database, " \
                "Redis, etc.) is not reachable. Check the CI workflow's service container " \
                "configuration and health checks.",
-      timeout: "This looks like a **timeout error**. A step or network request took too long. " \
-               "Check the CI workflow for appropriate timeout settings."
+      timeout: "The extracted CI output contains a signal that commonly accompanies a " \
+               "**timeout**. Treat it as an unconfirmed lead: the same wording appears in " \
+               "retry warnings and in echoed command definitions. Confirm it against the " \
+               "failing step's own output before changing workflow timeout settings."
     }.freeze
 
     def failure_type_hints
@@ -677,7 +686,9 @@ module Prompts
       hints = types.filter_map { |t| FAILURE_TYPE_HINTS[t] }
       return "" if hints.empty?
 
-      "### Detected failure types: #{types.map(&:to_s).join(', ')}\n\n" + hints.join("\n\n")
+      "### Failure signals in the extracted CI output: #{types.map(&:to_s).join(', ')}\n\n" \
+        "These signals come from pattern matching over the extracted output. Confirm each one " \
+        "against the failing step before acting on it.\n\n" + hints.join("\n\n")
     end
 
     def workflow_content_section

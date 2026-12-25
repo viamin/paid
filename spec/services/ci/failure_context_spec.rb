@@ -139,6 +139,38 @@ RSpec.describe Ci::FailureContext do
 
       expect(context.failure_types).to include(:database, :service)
     end
+
+    # @spec CI-DIAGNOSIS-002
+    it "reports an observed timeout failure" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "Timeout::Error (execution expired)" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context.failure_types).to include(:timeout)
+    end
+
+    # @spec CI-DIAGNOSIS-001 CI-DIAGNOSIS-002
+    it "does not report a timeout for an echoed timeout fragment" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "" }
+      allow(github_client).to receive(:check_run_log).with(repo, check).and_return([
+        "apt_with_retry() {",
+        "  local attempt",
+        "  echo \"::warning::apt-get $* timed out or failed (attempt $attempt/3); retrying\"",
+        "}",
+        "Failures:",
+        "  1) User is active",
+        "     Failure/Error: expect(user.active?).to be(true)",
+        "     expected: true",
+        "          got: false"
+      ].join("\n"))
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context.failure_types).not_to include(:timeout)
+      expect(context.output).to include("Failure/Error")
+      expect(context.output).to include("expected: true")
+      expect(context.output).not_to include("timed out or failed")
+    end
   end
 
   describe "workflow file fetching" do
@@ -211,6 +243,59 @@ RSpec.describe Ci::FailureContext do
       context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
 
       expect(context.workflow_content).to eq("")
+    end
+  end
+
+  # @spec CI-DIAGNOSIS-003
+  describe "workflow content budget" do
+    let(:check) do
+      { id: 1, name: "rspec", conclusion: "failure", output_text: "failed",
+        details_url: "https://github.com/owner/repo/actions/runs/1/job/1" }
+    end
+
+    before do
+      allow(github_client).to receive(:check_run_log).with(repo, check).and_return("")
+    end
+
+    it "bounds an oversized first workflow file within the aggregate budget" do
+      allow(github_client).to receive(:actions_run)
+        .with(repo, "1")
+        .and_return(double(path: ".github/workflows/ci.yml@main"))
+      allow(github_client).to receive(:file_content)
+        .with(repo, path: ".github/workflows/ci.yml", ref: "abc123")
+        .and_return("name: CI\n" + ("# padding\n" * 20_000))
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client, ref: "abc123")
+
+      expect(context.workflow_content.length).to be <= described_class::DEFAULT_MAX_WORKFLOW_CHARS
+      expect(context.workflow_content).to include("### .github/workflows/ci.yml")
+      expect(context.workflow_content).to include("[truncated]")
+      expect(context.workflow_content).to end_with("```")
+    end
+
+    it "bounds multiple workflow files within the aggregate budget" do
+      second_check = check.merge(id: 2, details_url: "https://github.com/owner/repo/actions/runs/2/job/2")
+      allow(github_client).to receive(:check_run_log).with(repo, second_check).and_return("")
+      allow(github_client).to receive(:actions_run)
+        .with(repo, "1")
+        .and_return(double(path: ".github/workflows/one.yml@main"))
+      allow(github_client).to receive(:actions_run)
+        .with(repo, "2")
+        .and_return(double(path: ".github/workflows/two.yml@main"))
+      allow(github_client).to receive(:file_content)
+        .with(repo, path: ".github/workflows/one.yml", ref: "abc123")
+        .and_return("name: One\n" + ("# padding\n" * 500))
+      allow(github_client).to receive(:file_content)
+        .with(repo, path: ".github/workflows/two.yml", ref: "abc123")
+        .and_return("name: Two\n" + ("# padding\n" * 500))
+
+      context = described_class.call(repo: repo, checks: [ check, second_check ], github_client: github_client, ref: "abc123")
+
+      expect(context.workflow_content.length).to be <= described_class::DEFAULT_MAX_WORKFLOW_CHARS
+      expect(context.workflow_content).to include("### .github/workflows/one.yml")
+      expect(context.workflow_content).to include("### .github/workflows/two.yml")
+      expect(context.workflow_content).to include("[truncated]")
+      expect(context.workflow_content).to end_with("```")
     end
   end
 end

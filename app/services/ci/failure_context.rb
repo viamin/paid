@@ -1,17 +1,24 @@
 # frozen_string_literal: true
 
 module Ci
+  # Builds the bounded failure context a CI repair prompt reasons about.
+  # @spec CI-DIAGNOSIS-002 CI-DIAGNOSIS-003 CI-DIAGNOSIS-004
   class FailureContext
     GREEN_CONCLUSIONS = %w[success skipped neutral].freeze
     DEFAULT_MAX_CHARS = LogExtractor::DEFAULT_MAX_CHARS
     DEFAULT_MAX_WORKFLOW_CHARS = 6_000
+    WORKFLOW_SECTION_SEPARATOR = "\n\n"
+    WORKFLOW_TRUNCATION_MARKER = "# ... [truncated]"
 
+    # A signal needs an unambiguous marker of its type. Wording such as "timed
+    # out or failed" also appears in retry warnings and echoed commands, so it
+    # never establishes a timeout.
     FAILURE_TYPE_PATTERNS = {
       database: /NoDatabaseError|database.*does not exist|PG::ConnectionBad|Mysql2::Error::ConnectionError/i,
       environment: /command not found|unknown command|no such file or directory.*config/i,
       dependency: /Gem::(LoadError|MissingSpecError|RequirementNotMetError)|LoadError.*cannot load|npm ERR!.*ENOENT|ModuleNotFoundError/i,
       service: /Connection refused|ECONNREFUSED|service.*unavailable|could not connect/i,
-      timeout: /Timeout::Error|timed?\s*out|deadline exceeded|Net::ReadTimeout/i
+      timeout: /Timeout::Error|Net::(Read|Open)Timeout|execution expired|deadline exceeded|ETIMEDOUT|timed out after|exceeded the maximum execution time/i
     }.freeze
 
     attr_reader :checks, :output, :failure_types, :workflow_content
@@ -71,11 +78,33 @@ module Ci
       sections.join("\n\n")
     end
 
+    # The reported check output and the job log are reduced separately: the
+    # reported failure is GitHub's own account of the check and stays intact,
+    # while the log is reduced to bounded failure evidence.
     def extract_check_output(check, remaining)
-      raw = raw_check_output(check)
-      return "" if raw.blank?
+      reported = reported_output(check, remaining)
+      log = check_log(check)
+      return "" if reported.blank? && log.blank?
 
-      LogExtractor.call(redact(raw), max_chars: remaining)
+      evidence = log_evidence(log, remaining - reported.length)
+      [ reported, evidence ].reject(&:blank?).join("\n\n")
+    end
+
+    def reported_output(check, budget)
+      return "" if budget <= 0
+
+      text = redact(check[:output_text].to_s).strip
+      return "" if text.blank?
+
+      return text if text.length <= budget
+
+      "#{text[0, budget]}\n#{LogExtractor::TRUNCATION_MARKER}"
+    end
+
+    def log_evidence(log, budget)
+      return "" if log.blank? || budget <= 0
+
+      LogExtractor.call(redact(log), max_chars: budget)
     end
 
     def classify_failure_types
@@ -116,33 +145,50 @@ module Ci
       nil
     end
 
+    # One aggregate budget covers everything the rendered excerpt contains:
+    # headings, fences, separators and truncation markers.
     def fetch_and_combine_workflow_files(paths)
-      remaining = DEFAULT_MAX_WORKFLOW_CHARS
       sections = []
+      remaining = DEFAULT_MAX_WORKFLOW_CHARS
 
       paths.each do |path|
         content = github_client.file_content(repo, path: path, ref: ref)
         next if content.blank?
 
-        section = "### #{path}\n\n```yaml\n#{content.strip}\n```"
+        section = workflow_section(path, content, remaining)
+        break if section.blank?
+
         sections << section
-        remaining -= section.length
-        break if remaining <= 0
+        remaining -= section.length + WORKFLOW_SECTION_SEPARATOR.length
+        break unless remaining.positive?
       end
 
-      sections.join("\n\n")
+      sections.join(WORKFLOW_SECTION_SEPARATOR)
+    end
+
+    def workflow_section(path, content, remaining)
+      heading = "### #{path}\n\n```yaml\n"
+      closing = "\n```"
+      body = redact(content).strip
+      return "" if body.blank?
+
+      body_budget = remaining - heading.length - closing.length
+      return "" if body_budget <= 0
+
+      marker = "\n#{WORKFLOW_TRUNCATION_MARKER}"
+      if body.length > body_budget
+        kept = body_budget - marker.length
+        return "" if kept <= 0
+
+        body = "#{body[0, kept]}#{marker}"
+      end
+
+      "#{heading}#{body}#{closing}"
     end
 
     def redact(text)
       normalized = text.to_s.encode("UTF-8", invalid: :replace, undef: :replace, replace: "")
       Knowledge::Redaction::Redactor.call(text: normalized).clean_text
-    end
-
-    def raw_check_output(check)
-      [
-        check[:output_text],
-        check_log(check)
-      ].compact_blank.join("\n\n")
     end
 
     def check_log(check)

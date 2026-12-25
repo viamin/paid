@@ -807,6 +807,17 @@ RSpec.describe Prompts::BuildForPr do
   end
 
   describe "CI failures section" do
+    let(:echoed_timeout_log) do
+      [
+        "apt_with_retry() {",
+        "  echo \"::warning::apt-get $* timed out or failed (attempt $attempt/3); retrying\"",
+        "}",
+        "Failures:",
+        "  1) User is active",
+        "     Failure/Error: expect(user.active?).to be(true)"
+      ].join("\n")
+    end
+
     before do
       allow(github_client).to receive(:check_runs_for_ref)
         .with(project.full_name, "abc123")
@@ -871,7 +882,46 @@ RSpec.describe Prompts::BuildForPr do
         rebase_succeeded: true
       )
 
-      expect(prompt).to include("Detected failure type")
+      expect(prompt).to include("Failure signals in the extracted CI output")
+    end
+
+    # @spec CI-DIAGNOSIS-002
+    it "presents an echoed timeout fragment as neither a failure signal nor a cause" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "" }
+      allow(github_client).to receive(:check_runs_for_ref)
+        .with(project.full_name, "abc123")
+        .and_return([ check ])
+      allow(github_client).to receive(:check_run_log).with(project.full_name, check).and_return(echoed_timeout_log)
+
+      prompt = described_class.call(
+        project: project,
+        pr_number: 42,
+        github_client: github_client,
+        rebase_succeeded: true
+      )
+
+      expect(prompt).to include("Failure/Error")
+      expect(prompt).not_to include("timed out or failed")
+      expect(prompt).not_to include("timeout error")
+    end
+
+    # @spec CI-DIAGNOSIS-002
+    it "presents an observed timeout as an unconfirmed lead" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "Timeout::Error (execution expired)" }
+      allow(github_client).to receive(:check_runs_for_ref)
+        .with(project.full_name, "abc123")
+        .and_return([ check ])
+      allow(github_client).to receive(:check_run_log).with(project.full_name, check).and_return("")
+
+      prompt = described_class.call(
+        project: project,
+        pr_number: 42,
+        github_client: github_client,
+        rebase_succeeded: true
+      )
+
+      expect(prompt).to include("unconfirmed lead")
+      expect(prompt).not_to include("This looks like a **timeout error**")
     end
 
     it "includes workflow content when available" do
