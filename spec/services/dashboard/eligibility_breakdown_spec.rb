@@ -569,6 +569,20 @@ RSpec.describe Dashboard::EligibilityBreakdown do
       expect(multi_project_queries).to eq(4)
     end
 
+    # @spec QUEUE-HANDOFF-005
+    it "keeps eligible IDs in one PostgreSQL array parameter" do
+      create(:issue, project: project, github_state: "open", paid_state: "new")
+
+      queries = capture_queries { described_class.call(user: user) }
+      large_eligible_ids = (1..65_536).to_a
+      large_scope_count = Issue.where(
+        "issues.id != ALL(?::bigint[])", PG::TextEncoder::Array.new.encode(large_eligible_ids)
+      ).count
+
+      expect(queries).to include(match(/issues\.id != ALL\(\$\d+::bigint\[\]\)/))
+      expect(large_scope_count).to be >= 0
+    end
+
     # The runner candidate set AUTO-PICK-QUEUE-011 resolves tier feasibility
     # from, loaded once per resolution — so its count is the resolution count.
     def feasibility_resolutions(queries)

@@ -77,9 +77,11 @@ module Dashboard
       # The dashboard needs this authoritative decision for several independent
       # projections below and again in HeldWorkDetails. Materialize only the
       # project-scoped IDs for this render so those projections do not each
-      # expand the same candidate policy relation.
+      # expand the same candidate policy relation. PostgreSQL receives the IDs
+      # as one array parameter: a normal `where.not(id: eligible_ids)` expands
+      # large arrays into one bind per ID and exceeds its 65,535-bind limit.
       eligible_ids = eligible_scope.pluck(:id)
-      excluded = open.where.not(id: eligible_ids)
+      excluded = open.where("issues.id != ALL(?::bigint[])", postgres_array(eligible_ids))
       row = excluded.pick(
         Arel.sql("COUNT(*)"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'in_progress')"),
@@ -87,6 +89,10 @@ module Dashboard
         Arel.sql("COUNT(*) FILTER (WHERE paid_state IN ('new','planning','failed','analyzed'))")
       ) || [ 0, 0, 0, 0 ]
       { eligible_count: eligible_ids.length, excluded:, row: }
+    end
+
+    def postgres_array(ids)
+      PG::TextEncoder::Array.new.encode(ids)
     end
 
     # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003
