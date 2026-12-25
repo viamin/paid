@@ -274,12 +274,14 @@ RSpec.describe ToolchainPins, :no_db do
     # contract-owned agent CLI.
     #
     # @spec TOOLCHAIN-PIN-032
-    it "locates the agent-harness version pin when the Gemfile also has an immutable git ref" do
-      gemfile = Rails.root.join("Gemfile").read
-      pinned = gemfile[described_class::AGENT_HARNESS_PATTERN, 2]
+    it "locks the published agent-harness release without a Gemfile pin" do
+      lock = Bundler::LockfileParser.new(Rails.root.join("Gemfile.lock").read)
+      dependency = lock.dependencies.fetch("agent-harness")
+      release = lock.specs.find { |spec| spec.name == dependency.name }
 
-      expect(pinned).to match(/\A\d+\.\d+\.\d+\z/)
-      expect(gemfile).to match(described_class::AGENT_HARNESS_PATTERN)
+      expect(dependency.requirement).to eq(Gem::Requirement.default)
+      expect(release.source).to be_a(Bundler::Source::Rubygems)
+      expect(release.version.to_s).to eq(AgentHarness::VERSION)
     end
   end
 

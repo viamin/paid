@@ -91,22 +91,12 @@ gem "aws-sdk-s3", require: false
 # viamin/agent-harness#548). 0.46.1 adds managed Codex refresh exchange
 # metadata (viamin/agent-harness#559) and the OpenRouter privacy routing
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
-# correction (viamin/agent-harness#563).
-# Temporary CLI text corrections; remove after viamin/agent-harness#585
-# and viamin/agent-harness#590 release. Includes merged Claude limit
-# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex/OpenCode
-# stdin transport (#600/#608) without CLI pin changes.
-# OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
-# #590, #629, and the OpenCode normalized usage telemetry of #634 (fixes
-# #6450) merged 2026-12-20/24 and first ship together in RubyGems release
-# 0.47.1 (published 2026-12-24T22:40:06Z). 0.47.1 is still inside the 72h
-# publish quarantine (TOOLCHAIN-PIN-050) as of this commit. Move this pin to
-# 0.47.1 and drop the git/ref source via normal Bundler tooling once it
-# clears quarantine (>= 2026-12-27T22:40 UTC); do not adopt 0.47.0 alone, it
-# omits #590 and #629.
-gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "4cd258ce647ea110f274a03a1c7198fab4bbd30b"
-
+# correction (viamin/agent-harness#563). 0.47.1 is the first release shipping
+# the merged harness failure fixes and OpenCode unattended sandbox permissions
+# (viamin/agent-harness#590, #629) together with the OpenCode normalized
+# usage telemetry of #634 (fixes #6450).
+# Bundler locks the published release and its CLI contracts in Gemfile.lock.
+gem "agent-harness"
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
 # Lower bound keeps the GHSA-42r3-x6vx-x49x / CVE-2026-67991 ReDoS fix

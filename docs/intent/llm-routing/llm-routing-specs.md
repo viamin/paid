@@ -155,8 +155,9 @@
 - [x] **LLM-ROUTING-016** — When a standalone text child fails, Paid SHALL
   retain only bounded, secret-free evidence sufficient to distinguish the
   wrapper's pre-child cgroup baseline, sampled anonymous, file-cache and
-  shared-memory usage during child execution, and command, preparation and
-  stdin byte counts. These observations SHALL remain distinct from the cgroup
+  shared-memory usage during child execution, and byte counts for command,
+  preparation, stdin, argv and materialized environment, never their values.
+  These observations SHALL remain distinct from the cgroup
   total peak and SHALL NOT be represented as process attribution or provider
   output. The existing memory, CPU, PID, input, output and deadline limits,
   routing, fallback and retry policy SHALL remain unchanged. The request trace
