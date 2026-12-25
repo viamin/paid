@@ -16,7 +16,7 @@
 class RetryFailedManualRunJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_30_seconds
 
   RETRY_BASE_DELAY = 30.seconds
   RETRY_MAX_DELAY = 5.minutes

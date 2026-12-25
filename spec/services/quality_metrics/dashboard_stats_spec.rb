@@ -214,6 +214,13 @@ RSpec.describe QualityMetrics::DashboardStats do
       expect(result[:mutation_testing]).to be_nil
     end
 
+    # @spec QUALITY-LOOPS-010
+    it "does not report automatic mutation testing for an acceptance-only recipe" do
+      create(:pre_commit_requirement, :mutation_test, project:, account: project.account, run_before_commit: false)
+
+      expect(described_class.call(project:)[:mutation_testing]).to be_nil
+    end
+
     it "returns current sweep, sparkline data, and histogram when mutation testing is enabled" do
       create(:pre_commit_requirement, :mutation_test, project: project, account: project.account, name: "mutant")
 

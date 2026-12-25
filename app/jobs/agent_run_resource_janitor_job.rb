@@ -10,48 +10,49 @@ require "docker-api"
 # second attempt at container and volume removal, with retries handled by
 # the job's retry policy.
 class AgentRunResourceJanitorJob < ApplicationJob
-  queue_as :maintenance
+  queue_as :within_30_seconds
 
   retry_on Docker::Error::DockerError, wait: :polynomially_longer, attempts: 3
 
   VOLUME_PREFIX = "paid-workspace-"
 
-  def perform(agent_run_id)
+  def perform(agent_run_id, execution_resource_id: nil)
     agent_run = AgentRun.find_by(id: agent_run_id)
     return unless agent_run
-    return unless agent_run.finished?
-    return if agent_run.container_retained?
+    agent_run.with_lock do
+      return unless agent_run.finished?
+      return if agent_run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
+      reserve_existing_workspace(agent_run) unless agent_run.container_retained?
+      return if agent_run.container_retained? && !agent_run.workspace_only_retention?
 
-    resource_snapshot = captured_resource_snapshot(agent_run)
-    tracked_resource = ExecutionResource.environments.find_by(agent_run: agent_run)
-    resource_was_active = tracked_resource&.active?
-    tracked_resource = ExecutionResource.schedule_cleanup_for!(agent_run: agent_run)
-    container_cleaned = cleanup_container(agent_run)
-    volume_cleaned = cleanup_volume(agent_run)
-    cleanup_succeeded = resource_was_active || container_cleaned || volume_cleaned
-    # @spec EXEC-USAGE-009
-    # Always attempt to record usage regardless of cleanup_succeeded: a
-    # transient record_execution_usage failure on a previous pass, or a
-    # teardown that already happened, leaves the resource absent on this
-    # run (container_id nil, volume removed, resource already cleaned),
-    # but the run still needs its terminal usage row backfilled — gating
-    # on cleanup_succeeded here would skip recording forever. The
-    # recorder itself early-returns when provisioning_started_at or
-    # container_host is blank, so this is safe for runs that never
-    # reached provisioning.
-    record_execution_usage(agent_run, resource_snapshot)
-    if cleanup_succeeded
-      ExecutionResource.mark_cleaned_for!(agent_run: agent_run)
+      tracked_resource = ExecutionResource.environments.lock(execution_resource_id.present?).find_by(agent_run: agent_run)
+      if execution_resource_id
+        return unless targeted_resource_ready?(tracked_resource, execution_resource_id, agent_run)
+      end
+      fallback_resource = tracked_resource if execution_resource_id
+      resource_snapshot = captured_resource_snapshot(agent_run, fallback_resource: fallback_resource)
+      resource_was_active = tracked_resource&.active?
+      ExecutionResource.schedule_cleanup_for!(agent_run: agent_run)
+      container_cleaned = cleanup_container(agent_run, fallback_resource: fallback_resource)
+      volume_cleaned = agent_run.container_retained? ? false : cleanup_volume(agent_run)
+      cleanup_succeeded = resource_was_active || container_cleaned || volume_cleaned
+      # @spec EXEC-USAGE-009
+      # Backfill usage even when a previous pass removed resources before its
+      # usage write failed. The recorder ignores runs that never provisioned.
+      record_execution_usage(agent_run, resource_snapshot)
+      if cleanup_succeeded
+        ExecutionResource.mark_cleaned_for!(agent_run: agent_run)
+      end
+
+      Rails.logger.info(
+        message: "container_manager.janitor_complete",
+        agent_run_id: agent_run_id,
+        container_host: agent_run.container_host,
+        workspace_volume_host: agent_run.workspace_volume_host,
+        container_cleaned: container_cleaned,
+        volume_cleaned: volume_cleaned
+      )
     end
-
-    Rails.logger.info(
-      message: "container_manager.janitor_complete",
-      agent_run_id: agent_run_id,
-      container_host: agent_run.container_host,
-      workspace_volume_host: agent_run.workspace_volume_host,
-      container_cleaned: container_cleaned,
-      volume_cleaned: volume_cleaned
-    )
   rescue Docker::Error::DockerError => e
     ExecutionResource.record_cleanup_failure_for!(agent_run: agent_run, error: e) if agent_run
     raise
@@ -59,9 +60,34 @@ class AgentRunResourceJanitorJob < ApplicationJob
 
   private
 
-  def captured_resource_snapshot(agent_run)
+  def targeted_resource_ready?(resource, expected_id, agent_run)
+    resource&.id == expected_id && resource.runner_type == "local_docker" && resource.cleanup_pending? &&
+      (resource.next_cleanup_at.nil? || resource.next_cleanup_at <= Time.current) &&
+      resource.host == agent_run.workspace_volume_host &&
+      (agent_run.container_id.blank? || agent_run.container_id == resource.identifier)
+  end
+
+  def reserve_existing_workspace(agent_run)
+    return unless agent_run.status.in?(Containers::RetainFailedWorkspace::FAILURE_STATUSES)
+    return unless agent_run.started_at.present? && agent_run.create_pr_goal?
+    return if ExecutionRunners::WorkspaceStrategy.from_agent_run(agent_run).bind_mount?
+
+    entries = ContainerPoolEntry.claimed.where(agent_run:, project_id: agent_run.project_id)
+    entry = if agent_run.container_id.present?
+      entries.find_by(container_id: agent_run.container_id)
+    else
+      entries.order(claimed_at: :desc, id: :desc).first
+    end
+    volume_name = entry&.workspace_volume || ExecutionRunners::LocalDockerRunner.workspace_volume_name_for(agent_run.id)
+    backend = Containers.backend_for(entry&.container_host || agent_run.workspace_volume_host)
+    Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run:, volume_name:, backend:)
+  rescue Docker::Error::NotFoundError
+    nil
+  end
+
+  def captured_resource_snapshot(agent_run, fallback_resource: nil)
     {
-      container_id: agent_run.container_id,
+      container_id: agent_run.container_id.presence || fallback_resource&.identifier,
       container_host: agent_run.workspace_volume_host
     }
   end
@@ -73,11 +99,12 @@ class AgentRunResourceJanitorJob < ApplicationJob
     )
   end
 
-  def cleanup_container(agent_run)
-    container_id = agent_run.container_id
+  def cleanup_container(agent_run, fallback_resource: nil)
+    container_id = agent_run.container_id.presence || fallback_resource&.identifier
     return false if container_id.blank?
 
-    backend = Containers.backend_for(agent_run.container_host)
+    host = agent_run.container_host.presence || fallback_resource&.host
+    backend = Containers.backend_for(host)
     begin
       container = backend.get_container(container_id)
       begin
@@ -96,8 +123,8 @@ class AgentRunResourceJanitorJob < ApplicationJob
     Rails.logger.warn(
       message: "container_manager.janitor_container_failed",
       agent_run_id: agent_run.id,
-      container_id: agent_run.container_id,
-      container_host: agent_run.container_host,
+      container_id: container_id,
+      container_host: host,
       error_class: e.class.name,
       error: e.message
     )
@@ -105,7 +132,7 @@ class AgentRunResourceJanitorJob < ApplicationJob
   end
 
   def cleanup_volume(agent_run)
-    return false if agent_run.worktree_path.present?
+    return false if ExecutionRunners::WorkspaceStrategy.from_agent_run(agent_run).bind_mount?
 
     volume_name = "#{VOLUME_PREFIX}#{agent_run.id}"
     # container_host is blank from claim time until a backend records a real

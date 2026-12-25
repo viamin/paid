@@ -13,7 +13,7 @@ class AutoReleaseEvaluationJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
   include CiStatusVerification
 
-  queue_as :default
+queue_as :within_5_minutes
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -162,10 +162,20 @@ class AutoReleaseEvaluationJob < ApplicationJob
       return
     end
 
-    client.merge_pull_request(
-      project.full_name, result.pr_number,
-      merge_method: project.merge_method
-    )
+    # @spec STAGED-CI-003 MAIN-CI-005
+    merge_options = { merge_method: project.merge_method }
+    recovery_policy = MainCi::Policy.current(project)
+    return unless recovery_policy.valid?
+
+    if Ci::StagePolicy.for_merge(project).active? || recovery_policy.enabled?
+      pr_data = client.pull_request(project.full_name, result.pr_number)
+      return unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+      return unless MainCi::MergeGate.allowed?(project: project, number: result.pr_number,
+        head_sha: pr_head_sha(pr_data), client: client)
+
+      merge_options[:expected_head_sha] = pr_head_sha(pr_data)
+    end
+    client.merge_pull_request(project.full_name, result.pr_number, **merge_options)
 
     add_label(client, project, result.pr_number)
     add_comment(client, project, result)

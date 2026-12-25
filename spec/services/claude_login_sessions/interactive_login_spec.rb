@@ -13,12 +13,52 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
     allow(ClaudeLoginSessions::Coordination).to receive(:new).with(session: session_record).and_return(coordination)
   end
 
+  # @spec CONTAINER-RUNTIME-001
+  it "places login-container security options in Docker HostConfig" do
+    container = instance_double(Docker::Container, id: "synthetic-login")
+    allow(backend).to receive_messages(create_container: container, start_container: nil,
+      exec_in_container: [ [], [], 0 ])
+
+    described_class.new(session: session_record, backend: backend).send(:create_container!)
+
+    expect(backend).to have_received(:create_container).with(hash_including(
+      "HostConfig" => hash_including("ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
+        "CapAdd" => [ "CHOWN" ], "SecurityOpt" => [ "no-new-privileges:true" ])
+    ))
+  end
+
   describe "#consume_output" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-012
+    it "captures a complete URL terminated by terminal controls without a newline" do
+      service = described_class.new(session: session_record, backend: backend)
+      service.send(:consume_output, "https://claude.com/cai/oauth/authorize?state=complete\e[?25h")
+      expect(session_record.reload.oauth_url).to eq("https://claude.com/cai/oauth/authorize?state=complete")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-012
+    it "waits for the complete OAuth state across output chunks" do
+      service = described_class.new(session: session_record, backend: backend)
+      service.send(:consume_output, "https://claude.com/cai/oauth/authorize?state=first")
+      expect(session_record.reload.oauth_url).to be_nil
+
+      service.send(:consume_output, "-second&code_challenge=challenge\r\n")
+      expect(session_record.reload.oauth_url).to eq("https://claude.com/cai/oauth/authorize?state=first-second&code_challenge=challenge")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-012
+    it "excludes terminal formatting split across output chunks from the OAuth state" do
+      service = described_class.new(session: session_record, backend: backend)
+      service.send(:consume_output, "\e[32mhttps://claude.com/cai/oauth/authorize?state=complete\e[?")
+      service.send(:consume_output, "25h\e[0m\r\n")
+
+      expect(session_record.reload.oauth_url).to eq("https://claude.com/cai/oauth/authorize?state=complete")
+    end
+
     it "detects an OAuth URL split across PTY chunks" do
       service = described_class.new(session: session_record, backend: backend)
 
       service.send(:consume_output, "Open this URL: https://claude.")
-      service.send(:consume_output, "com/cai/oauth/authorize?code=true")
+      service.send(:consume_output, "com/cai/oauth/authorize?code=true\r\n")
 
       expect(session_record.reload.oauth_url).to eq("https://claude.com/cai/oauth/authorize?code=true")
       expect(session_record.status).to eq("awaiting_code")
@@ -26,6 +66,19 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
   end
 
   describe "#cleanup" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "removes the container even when coordination cleanup fails" do
+      service = described_class.new(session: session_record, backend: backend)
+      container = instance_double(Docker::Container)
+      service.instance_variable_set(:@container, container)
+      allow(backend).to receive(:stop_container)
+      allow(backend).to receive(:delete_container)
+      allow(coordination).to receive(:clear!).and_raise(IOError, "Redis unavailable")
+
+      expect { service.cleanup }.to raise_error(IOError, "Redis unavailable")
+      expect(backend).to have_received(:delete_container).with(container, force: true)
+    end
+
     it "closes any open login IO handles" do
       service = described_class.new(session: session_record, backend: backend)
       input_reader, input_writer = IO.pipe
@@ -48,8 +101,10 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
       expect(context[:observed][:container]).to eq(context[:container])
       expect(context[:observed][:command]).to eq([ "sh", "-lc", "mkdir -p /home/agent/.claude-session && claude auth login" ])
       expect(context[:observed][:options]).to include(
-        user: "agent",
+        "User" => "agent",
         tty: true,
+        wait: a_value > 0,
+        deadline: a_value > 0,
         stdin: context[:input_reader],
         "Env" => [ "HOME=/home/agent", "CLAUDE_CONFIG_DIR=/home/agent/.claude-session" ]
       )
@@ -68,6 +123,66 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
     end
   end
 
+  describe "#finalize_process!" do
+    let(:service) { described_class.new(session: session_record, backend: backend) }
+    let(:container) { instance_double(Docker::Container) }
+    let(:native_auth) { { claudeAiOauth: { accessToken: "synthetic", expiresAt: 1.hour.from_now.to_i * 1000 } }.to_json }
+
+    before do
+      service.instance_variable_set(:@container, container)
+      allow(backend).to receive(:exec_in_container).and_return([ [ native_auth ], [], 0 ])
+      allow(backend).to receive(:stop_container)
+      allow(backend).to receive(:delete_container)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "fails visibly when credential validation raises after finalization cleanup" do
+      allow(backend).to receive(:exec_in_container).and_return([ [ { claudeAiOauth: {} }.to_json ], [], 0 ])
+      service.instance_variable_set(:@running, true)
+
+      thread = service.send(:spawn_worker_thread) { service.send(:finalize_process!, 0) }
+
+      expect(thread.join(3)).to eq(thread)
+      expect(session_record.reload).to be_failed
+      expect(session_record.error_message).to include("ArgumentError")
+      expect(account.runner_credentials).to be_empty
+      expect(account.account_activity_events.where(action: "runner.claude_login_failed").count).to eq(1)
+      expect(backend).to have_received(:delete_container).with(container, force: true).at_least(:once)
+      expect(service.send(:running?)).to be(false)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "preserves a terminal failure when a stopped worker later raises" do
+      session_record.fail!("Login cancelled")
+
+      thread = service.send(:spawn_worker_thread) { raise IOError, "closed login pipe" }
+
+      expect(thread.join(3)).to eq(thread)
+      expect(session_record.reload.error_message).to eq("Login cancelled")
+      expect(account.account_activity_events.where(action: "runner.claude_login_failed")).to be_empty
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "does not capture credentials after the session has failed" do
+      session_record.fail!("Session cancelled")
+      expect { service.send(:finalize_process!, 0) }.not_to change(RunnerCredential, :count)
+      expect(session_record.reload).to be_failed
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-015
+    it "does not capture credentials after the session deadline" do
+      session_record.update!(expires_at: 1.second.ago, status: "authorizing")
+      expect { service.send(:finalize_process!, 0) }.not_to change(RunnerCredential, :count)
+      expect(session_record.reload).to be_failed
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-011
+    it "requires an observed successful exit status before capturing credentials" do
+      expect { service.send(:finalize_process!, nil) }.not_to change(RunnerCredential, :count)
+      expect(session_record.reload).to be_failed
+    end
+  end
+
   describe "#persist_captured_credentials!" do
     let(:service) { described_class.new(session: session_record, backend: backend) }
     let(:credentials_json) do
@@ -80,6 +195,40 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
           "subscriptionType" => "max"
         }
       }.to_json
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-015
+    [ nil, { "unexpected" => "object" } ].each do |invalid_token|
+      it "rejects a #{invalid_token.class} access token without changing the credential" do
+        existing = create(:runner_credential, account: account, created_by: user,
+          runner_key: "claude", name: session_record.credential_name, token: "original")
+        payload = JSON.parse(credentials_json)
+        payload["claudeAiOauth"]["accessToken"] = invalid_token
+
+        expect { service.send(:persist_captured_credentials!, JSON.generate(payload)) }.to raise_error(ArgumentError)
+        expect(existing.reload.token).to eq("original")
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-015
+    [ nil, "invalid-date", "2000-01-01T00:00:00Z" ].each do |invalid_expiry|
+      it "rejects unusable expiry #{invalid_expiry.inspect}" do
+        payload = JSON.parse(credentials_json)
+        payload["claudeAiOauth"]["expiresAt"] = invalid_expiry
+
+        expect { service.send(:persist_captured_credentials!, JSON.generate(payload)) }.to raise_error(ArgumentError)
+        expect(account.runner_credentials).to be_empty
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-015
+    it "rolls back a credential replacement when session persistence fails" do
+      existing = create(:runner_credential, account: account, created_by: user,
+        runner_key: "claude", name: session_record.credential_name, token: "original")
+      allow(session_record).to receive(:update!).and_raise(ActiveRecord::StatementInvalid, "session write failed")
+
+      expect { service.send(:persist_captured_credentials!, credentials_json) }.to raise_error(ActiveRecord::StatementInvalid)
+      expect(existing.reload.token).to eq("original")
     end
 
     it "reactivates a revoked credential with the same name" do
@@ -177,6 +326,47 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
   end
 
   describe "thread worker context" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "fails the session and removes its container when a worker raises" do
+      service = described_class.new(session: session_record, backend: backend)
+      container = instance_double(Docker::Container)
+      service.instance_variable_set(:@container, container)
+      service.instance_variable_set(:@running, true)
+      allow(backend).to receive(:stop_container)
+      allow(backend).to receive(:delete_container)
+
+      thread = service.send(:spawn_worker_thread) { raise IOError, "private native output" }
+      expect(thread.join(3)).to eq(thread)
+      expect(session_record.reload).to be_failed
+      expect(session_record.error_message).to include("IOError")
+      expect(session_record.error_message).not_to include("private native output")
+      expect(backend).to have_received(:delete_container).with(container, force: true)
+      expect(coordination).to have_received(:clear!)
+      expect(service.send(:running?)).to be(false)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-013
+    it "allows a reload while a login worker is waiting for input" do
+      service = described_class.new(session: session_record, backend: backend)
+      interlock = ActiveSupport::Dependencies::Interlock.new
+      executor = Class.new(ActiveSupport::Executor)
+      hook = Object.new
+      hook.define_singleton_method(:run) { interlock.start_running }
+      hook.define_singleton_method(:complete) { |_| interlock.done_running }
+      executor.register_hook(hook)
+      allow(Rails.application).to receive(:executor).and_return(executor)
+      entered, release, reloaded = Queue.new, Queue.new, Queue.new
+      worker = service.send(:spawn_worker_thread) { entered << true; release.pop }
+      entered.pop
+      reloader = Thread.new { interlock.unloading { reloaded << true } }
+
+      expect(reloaded.pop(timeout: 1)).to be(true)
+    ensure
+      release << true if release
+      worker&.join(2)
+      reloader&.join(2)
+    end
+
     it "wraps worker blocks with the Rails executor, an AR connection, and tenant context" do
       service = described_class.new(session: session_record, backend: backend)
       executor = object_double(Rails.application.executor)
@@ -194,7 +384,7 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
       expect(executor).to receive(:wrap).and_yield
 
       executed = Queue.new
-      thread = service.send(:spawn_worker_thread) { executed << :ran }
+      thread = service.send(:spawn_worker_thread) { service.send(:run_in_thread_context) { executed << :ran } }
       thread.join
 
       expect(executed.pop).to eq(:ran)
@@ -214,11 +404,11 @@ RSpec.describe ClaudeLoginSessions::InteractiveLogin do
     service.instance_variable_set(:@reader, input_reader)
     service.instance_variable_set(:@writer, input_writer)
 
-    allow(backend).to receive(:exec_in_container) do |passed_container, command, **options, &block|
+    allow(backend).to receive(:exec_in_container_with_stdin) do |passed_container, command, **options, &block|
       observed[:container] = passed_container
       observed[:command] = command
       observed[:options] = options
-      block.call("Visit https://claude.ai/device")
+      block.call("Visit https://claude.ai/device\r\n")
       [ [], [], 0 ]
     end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "timeout"
 
 module Activities
   # Assesses prompt-captured findings against the exact current PR head before
@@ -10,6 +11,7 @@ module Activities
     include Llm::OutputNormalizer
 
     TIMEOUT = 120
+    PERMANENT_FAILURES = %w[authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     DISPOSITIONS = %w[repaired invalid outdated already_fixed].freeze
     TRUNCATION_MARKER = "[TRUNCATED TO EVIDENCE BUDGET]"
     COMMENT_BYTES = 2_000
@@ -19,11 +21,16 @@ module Activities
     THREAD_EVIDENCE_BYTES = 20_000
     DIFF_EVIDENCE_BYTES = 30_000
     MAX_PROMPT_BYTES = 55_000
+    RECOVERY_CONTEXT_BYTES = 2_000
+    RECOVERY_CONTEXT_TIMEOUT = 5
 
     def execute(input)
+      requests = []
       agent_run = AgentRun.find(input[:agent_run_id])
+      head_sha = nil
+      threads = []
       captured_ids = Array(input[:thread_ids]).filter_map { |id| id.to_s.presence }.uniq
-      return unavailable if captured_ids.empty?
+      return unavailable("no_captured_threads", agent_run, head_sha, threads) if captured_ids.empty?
 
       project = agent_run.project
       client = project.client
@@ -31,7 +38,7 @@ module Activities
       head_sha = refs[:head].to_s
       base_sha = refs[:base].to_s
       threads = unresolved_captured_threads(client, project, agent_run, captured_ids)
-      return unavailable if head_sha.blank? || base_sha.blank? || threads.empty?
+      return unavailable("no_actionable_evidence", agent_run, head_sha, threads) if head_sha.blank? || base_sha.blank? || threads.empty?
 
       # Bind the evidence to the immutable commit range so a concurrent push
       # between reading the head and fetching the diff cannot assess a
@@ -40,26 +47,158 @@ module Activities
       prompt_threads = bounded_threads(threads.map { |thread| thread_with_trusted_comments(project, thread) })
       included_ids = prompt_threads[:items].map { |thread| thread[:id].to_s }
       threads = threads.select { |thread| included_ids.include?(thread[:id].to_s) }
-      return unavailable if threads.empty?
+      return unavailable("thread_budget_exceeded", agent_run, head_sha, threads) if threads.empty?
 
-      diff_evidence = bounded_evidence(evidence)
-      return unavailable unless diff_evidence
+      diff_evidence = bounded_evidence(evidence, threads: threads)
+      return unavailable("diff_budget_exceeded", agent_run, head_sha, threads) unless diff_evidence
 
       assessment_prompt = prompt(head_sha, prompt_threads, diff_evidence)
-      return unavailable if assessment_prompt.bytesize > MAX_PROMPT_BYTES
+      return unavailable("prompt_budget_exceeded", agent_run, head_sha, threads) if assessment_prompt.bytesize > MAX_PROMPT_BYTES
 
-      response = Llm::Request.call(prompt: assessment_prompt, agent_run: agent_run, timeout: TIMEOUT)
-      return unavailable unless response.success?
+      recovery_current = agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY) &&
+        ReviewThreads::FollowupAssessment.recovery_current?(agent_run, head_sha:,
+          thread_versions: ReviewThreads::FollowupAssessment.versions_for(threads, project:))
+      if recovery_current
+        assessment_prompt = append_reviewed_source(assessment_prompt, client, project, head_sha, prompt_threads, diff_evidence.fetch(:items))
+      end
+
+      record_assessment(agent_run, "pending", "model_request", head_sha, threads, requests: requests)
+      response, failure = request_assessment(assessment_prompt, agent_run, head_sha, threads, requests: requests)
+      return unavailable(failure, agent_run, head_sha, threads, requests: requests) unless response
 
       thread_versions = threads.to_h { |thread| [ thread[:id].to_s, ReviewThreads::ContentDigest.call(thread) ] }
       assessment = parse(response.output, head_sha, thread_versions)
-      assessment || unavailable
+      if assessment
+        record_assessment(agent_run, "authorized", "supported_resolution", head_sha, threads, requests: requests)
+        assessment
+      else
+        payload = JSON.parse(strip_markdown_fence(response.output.to_s))
+        inconclusive = payload.is_a?(Hash) && payload.keys.sort == %w[authorized head_sha resolutions] &&
+          payload["authorized"] == true && payload["head_sha"] == head_sha && payload["resolutions"] == []
+        status, reason = inconclusive ? %w[inconclusive no_supported_resolution] : %w[unavailable invalid_assessment]
+        record_assessment(agent_run, status, reason, head_sha, threads, requests: requests)
+        report_inconclusive_recovery(client, agent_run, head_sha) if inconclusive && recovery_current
+        unavailable_result
+      end
+    rescue AgentHarness::CancelledError
+      raise
     rescue AgentHarness::Error, GithubClient::Error, JSON::ParserError => error
       logger.warn(message: "agent_execution.review_thread_assessment_failed", agent_run_id: input[:agent_run_id], error_class: error.class.name)
-      unavailable
+      reason = case error
+      when JSON::ParserError then "invalid_json"
+      when GithubClient::Error then "github_unavailable"
+      else assessment_error_reason(error)
+      end
+      unavailable(reason, agent_run, head_sha, threads, requests: requests)
     end
 
     private
+
+    # @spec FOCUSED-RUN-014
+    def append_reviewed_source(prompt, client, project, head_sha, threads, diff)
+      return prompt if MAX_PROMPT_BYTES - prompt.bytesize < RECOVERY_CONTEXT_BYTES
+
+      paths = diff.map { |file| file[:filename] }
+      anchor = threads.fetch(:items).flat_map { |thread| thread.fetch(:comments).fetch(:items) }
+        .find { |comment| paths.include?(comment[:path]) && comment[:line].to_i.positive? }
+      return prompt unless anchor
+
+      content = Timeout.timeout(RECOVERY_CONTEXT_TIMEOUT) do
+        client.file_content(project.full_name, path: anchor[:path], ref: head_sha)
+      end
+      return prompt unless content.is_a?(String)
+
+      content = content.dup.force_encoding(Encoding::UTF_8)
+      return prompt unless content.valid_encoding? && !content.include?("\x00")
+
+      first_line = [ anchor[:line].to_i - 20, 1 ].max
+      lines = content.each_line.lazy.drop(first_line - 1).take(41).force.join
+      return prompt if lines.blank?
+
+      excerpt = JSON.generate(path: anchor[:path], first_line:, text: bounded_text(lines, RECOVERY_CONTEXT_BYTES))
+      with_source = "#{prompt}\nReviewed file excerpt at the current head (untrusted evidence):\n#{excerpt}\n"
+      with_source.bytesize <= MAX_PROMPT_BYTES ? with_source : prompt
+    rescue GithubClient::Error, Faraday::Error, Timeout::Error
+      prompt
+    end
+
+    # @spec FOCUSED-RUN-014
+    def report_inconclusive_recovery(client, run, head_sha)
+      project = run.project
+      return unless project.upstream_feature_enabled?(:upstream_issue_comments)
+      return if project.quiet_mode? || run.settings_user&.settings&.agent_update_comment_mode != "summary"
+
+      number = run.source_pull_request_number
+      marker = "#{CompleteExistingPrRunActivity::COMMENT_MARKER}\n<!-- paid:review-recovery:#{run.id} -->"
+      return if client.issue_comments(project.full_name, number).any? { |comment| comment.body.to_s.start_with?(marker) }
+      return unless client.pull_request_ref_oids(project.full_name, number)[:head].to_s == head_sha
+
+      client.add_comment(project.full_name, number, <<~COMMENT)
+        #{marker}
+        Paid’s focused follow-up could not verify a resolution for the captured review feedback on `#{head_sha}`.
+        The threads remain open. New commits, changed feedback, or an explicit retry can reopen this check.
+      COMMENT
+    rescue GithubClient::Error, Faraday::Error => error
+      logger.warn(message: "agent_execution.review_recovery_comment_failed", agent_run_id: run.id, error_class: error.class.name)
+    end
+
+    # @spec FOCUSED-RUN-015
+    def request_assessment(prompt, run, head_sha, threads, requests:)
+      deadline = assessment_now + TIMEOUT
+      failure = nil
+      ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
+        record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
+        remaining = deadline - assessment_now
+        if remaining <= 0
+          return [ nil, "verification_timeout" ]
+        end
+        begin
+          response = Llm::Request.call(prompt: prompt, agent_run: run, timeout: remaining)
+          metadata = response.metadata.to_h.symbolize_keys
+          category = response.success? ? "success" : response_failure_reason(metadata)
+          requests << request_diagnostic(response, category, exit_code: response.exit_code, retryable: metadata[:retryable])
+          return [ response, nil ] if response.success?
+
+          failure = category
+          return [ nil, failure ] if PERMANENT_FAILURES.include?(category) || metadata[:retryable] == false
+        rescue AgentHarness::CancelledError
+          raise
+        rescue AgentHarness::Error => error
+          failure = assessment_error_reason(error)
+          requests << request_diagnostic(error, failure)
+          raise if PERMANENT_FAILURES.include?(failure)
+        end
+      end
+      [ nil, failure ]
+    end
+
+    def assessment_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def request_diagnostic(subject, category, exit_code: nil, retryable: nil)
+      { category: category, exit_code: exit_code, retryable: retryable, trace: Llm::Request.attempt_trace_for(subject) }
+    end
+
+    def assessment_error_reason(error)
+      case error
+      when AgentHarness::TimeoutError then "verification_timeout"
+      when AgentHarness::AuthMismatchError, AgentHarness::ConfigurationError then "configuration_error"
+      when AgentHarness::AuthenticationError then "authentication_unavailable"
+      when AgentHarness::RateLimitError
+        error.error_category.to_s == "quota_exceeded" ? "quota_exhausted" : "rate_limited"
+      else "verification_error"
+      end
+    end
+
+    def response_failure_reason(metadata)
+      case (metadata[:error_category] || metadata[:category]).to_s
+      when "auth_expired", "authentication", "authentication_unavailable" then "authentication_unavailable"
+      when "configuration", "configuration_error" then "configuration_error"
+      when "rate_limited" then "rate_limited"
+      when "billing", "billing_unavailable", "credit_exhausted" then "billing_unavailable"
+      when "quota_exhausted" then "quota_exhausted"
+      else "provider_unsuccessful"
+      end
+    end
 
     # Re-applies the prompt-assembly trust boundary on the freshly fetched
     # thread comments. A captured thread ID does not make every current reply
@@ -129,17 +268,35 @@ module Activities
       attributes.merge(body: bounded_text(attributes[:body], COMMENT_BYTES))
     end
 
-    def bounded_evidence(evidence)
+    # @spec FOCUSED-RUN-013
+    def bounded_evidence(evidence, threads: [])
       files = Array(evidence).map { |file| file.to_h.deep_symbolize_keys }
-      patch_bytes = PATCH_BYTES
-      loop do
-        items = files.map { |file| file.merge(patch: bounded_text(file[:patch], patch_bytes)) }
-        complete = { items: items, truncated: false, truncation: nil }
-        return complete if JSON.generate(complete).bytesize <= DIFF_EVIDENCE_BYTES
-        return if patch_bytes == MIN_PATCH_BYTES
+      items = files.map { |file| file.merge(patch: bounded_text(file[:patch], MIN_PATCH_BYTES)) }
+      result = { items: items, truncated: false, truncation: nil }
+      return if JSON.generate(result).bytesize > DIFF_EVIDENCE_BYTES
 
-        patch_bytes = [ patch_bytes / 2, MIN_PATCH_BYTES ].max
+      if files.sum { |file| file[:patch].to_s.bytesize } <= DIFF_EVIDENCE_BYTES
+        complete = result.merge(items: files)
+        return complete if JSON.generate(complete).bytesize <= DIFF_EVIDENCE_BYTES
       end
+
+      paths = threads.flat_map { |thread| Array(thread[:comments]).map { |comment| comment[:path] } }.compact
+      order = files.each_index.sort_by { |index| paths.include?(files[index][:filename]) ? 0 : 1 }
+      order.each do |index|
+        lower = MIN_PATCH_BYTES
+        upper = [ files[index][:patch].to_s.bytesize, DIFF_EVIDENCE_BYTES ].min
+        while lower < upper
+          size = (lower + upper + 1) / 2
+          items[index] = files[index].merge(patch: bounded_text(files[index][:patch], size))
+          if JSON.generate(result).bytesize <= DIFF_EVIDENCE_BYTES
+            lower = size
+          else
+            upper = size - 1
+          end
+        end
+        items[index] = files[index].merge(patch: bounded_text(files[index][:patch], lower))
+      end
+      result
     end
 
     def bounded_collection(items, byte_budget)
@@ -193,6 +350,20 @@ module Activities
       [ thread_id, rationale.strip ]
     end
 
-    def unavailable = { authorized: false, thread_ids: [], rationales: {}, thread_versions: {} }
+    def record_assessment(run, status, reason, head_sha, threads, requests: nil)
+      versions = ReviewThreads::FollowupAssessment.versions_for(threads, project: run.project)
+      previous = run.external_metadata[ReviewThreads::FollowupAssessment::KEY].to_h
+      versions = previous.fetch("thread_versions", {}) if versions.empty?
+      head_sha ||= previous["head_sha"]
+      ReviewThreads::FollowupAssessment.record!(run, status: status, reason: reason,
+        head_sha: head_sha, thread_versions: versions, requests: requests)
+    end
+
+    def unavailable(reason, run, head_sha, threads, requests: nil)
+      record_assessment(run, "unavailable", reason, head_sha, threads, requests: requests)
+      unavailable_result
+    end
+
+    def unavailable_result = { authorized: false, thread_ids: [], rationales: {}, thread_versions: {} }
   end
 end

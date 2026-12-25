@@ -289,10 +289,10 @@ module Knowledge
         "Image" => CONTAINER_DEFAULTS[:image],
         "name" => "paid-analysis-#{project.id}-#{SecureRandom.hex(4)}",
         "User" => "agent",
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => {
+          "ReadonlyRootfs" => true,
+          "CapDrop" => [ "ALL" ],
+          "SecurityOpt" => [ "no-new-privileges:true" ],
           "Memory" => CONTAINER_DEFAULTS[:memory_bytes],
           "MemorySwap" => CONTAINER_DEFAULTS[:memory_bytes],
           "CpuPeriod" => 100_000,

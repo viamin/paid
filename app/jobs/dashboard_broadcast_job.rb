@@ -6,7 +6,7 @@
 class DashboardBroadcastJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :low_priority
+queue_as :within_5_seconds
 
   # Coalesce rapid-fire broadcasts for the same account. Only one broadcast
   # per account needs to run at a time; newer enqueues replace stale ones.

@@ -8,9 +8,10 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   let(:user) { create(:user, account: account) }
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
 
-  def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil)
+  def create_credential(runner_key:, token:, expires_at: nil, revoked_at: nil, metadata: {})
     create(:runner_credential, account: account, created_by: user, runner_key: runner_key,
-      auth_kind: "oauth_token", token: token, expires_at: expires_at, revoked_at: revoked_at)
+      auth_kind: "oauth_token", token: token, expires_at: expires_at, revoked_at: revoked_at,
+      metadata: metadata)
   end
 
   def rotated_codex_auth
@@ -35,6 +36,83 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       payload = JSON.parse(File.read(path))
       payload.fetch("claudeAiOauth")["accessToken"] = "refreshed-#{invocation}"
       File.write(path, JSON.generate(payload))
+    end
+  end
+
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "reuses a Codex refresh completed by another login while waiting for the row lease" do
+    credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 1.minute.ago)
+    waiting_login = RunnerCredential.find(credential.id)
+    credential.update!(expires_at: 1.hour.from_now)
+    allow(described_class).to receive(:exchange_refresh_token!)
+
+    outcome = described_class.refresh_if_near_expiry!(waiting_login, runner_key: "codex", provision: true)
+
+    expect(outcome).to eq(:not_needed)
+    expect(described_class).not_to have_received(:exchange_refresh_token!)
+  end
+
+  describe ".persist_rotation!" do
+    %w[server_refresh container_rotation_harvest].each do |source|
+      # @spec SUBSCRIPTION-RUNNER-AUTH-017
+      it "persists legacy login provenance after a previous #{source}" do
+        credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+          metadata: { "source" => source })
+        session = create(:login_session, account: account, created_by: user, provider: "codex",
+          runner_credential: credential, status: "completed")
+
+        result = described_class.persist_rotation!(credential, runner_key: "codex",
+          raw: Base64.strict_encode64(rotated_codex_auth))
+
+        expect(result).to be_performed
+        expect(credential.reload.metadata["origin"]).to eq("runner_login")
+        session.destroy!
+        expect(RunnerCredential.from_runner_login).to include(credential)
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
+    it "does not let an unchanged session invalidate a concurrent rotation" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+        metadata: { "source" => "device_code_login" })
+      generation = credential.updated_at
+
+      unchanged = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(valid_codex_auth), expected_updated_at: generation)
+      rotated = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(rotated_codex_auth), expected_updated_at: generation)
+
+      expect(unchanged.reason).to eq("no_rotated_credential")
+      expect(rotated).to be_performed
+      expect(credential.reload.token).to eq(rotated_codex_auth)
+      expect(credential.metadata["origin"]).to eq("runner_login")
+      expect(RunnerCredential.from_runner_login).to include(credential)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
+    it "rejects a concurrent session harvest after canonical credentials advance" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      generation = credential.updated_at
+      credential.update!(token: rotated_codex_auth)
+
+      result = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(valid_codex_auth), expected_updated_at: generation)
+
+      expect(result.reason).to eq("materialization_stale")
+      expect(credential.reload.token).to eq(rotated_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009 LLM-ROUTING-005
+    it "does not resurrect a credential revoked during concurrent execution" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth)
+      credential.revoke!
+
+      result = described_class.persist_rotation!(credential, runner_key: "codex",
+        raw: Base64.strict_encode64(rotated_codex_auth))
+
+      expect(result.reason).to eq("materialization_stale")
+      expect(credential.reload).to be_revoked
+      expect(credential.token).to eq(valid_codex_auth)
     end
   end
 
@@ -69,7 +147,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   describe ".refresh_if_near_expiry!" do
     it "refreshes a near-expiry Codex credential through agent-harness" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth,
-        expires_at: 1.minute.from_now)
+        expires_at: 1.minute.from_now,
+        metadata: { "source" => "device_code_login" })
       refreshed = JSON.parse(valid_codex_auth)
       refreshed["tokens"]["access_token"] = fresh_codex_access_token(account_id: refreshed.fetch("tokens").fetch("account_id"))
       stub_codex_harness_exchange(refreshed)
@@ -78,6 +157,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(outcome).to eq(:refreshed)
       expect(JSON.parse(credential.reload.token)["tokens"]["access_token"]).to eq(refreshed.fetch("tokens").fetch("access_token"))
+      expect(credential.metadata["origin"]).to eq("runner_login")
+      expect(RunnerCredential.from_runner_login).to include(credential)
     end
 
     it "skips when the credential is not near expiry" do
@@ -117,6 +198,38 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(JSON.parse(first_credential.reload.token).dig("claudeAiOauth", "accessToken")).to eq("refreshed-1")
       expect(JSON.parse(second_credential.reload.token).dig("claudeAiOauth", "accessToken")).to eq("refreshed-2")
+    end
+  end
+
+  describe ".exchange_refresh_token!" do
+    def stub_codex_refresh_native(native)
+      allow(Runners::RefreshCodexCredential).to receive(:call) do |credential:, &block|
+        block.call(JSON.generate(native))
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a Codex refresh response selecting a different subscription account without persisting it" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 1.minute.ago)
+      substituted = JSON.parse(valid_codex_auth)
+      substituted["tokens"]["account_id"] = "acc_other-account"
+      stub_codex_refresh_native(substituted)
+
+      expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }
+        .to raise_error(described_class::InvalidRefreshResponse, /different subscription account/)
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a Codex refresh response that introduces API-key billing without persisting it" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 1.minute.ago)
+      api_key_billed = JSON.parse(valid_codex_auth)
+      api_key_billed["auth_mode"] = "api_key"
+      stub_codex_refresh_native(api_key_billed)
+
+      expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }
+        .to raise_error(described_class::InvalidRefreshResponse, /API-key billing/)
+      expect(credential.reload.token).to eq(valid_codex_auth)
     end
   end
 
@@ -163,6 +276,56 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 5.minutes.from_now)
 
       expect(described_class.readiness(credential, runner_key: "codex")).to eq(:refreshable)
+    end
+  end
+
+  # Verified against the pinned agent-harness release (#5930 oauth renewal
+  # coverage audit). These pin the real, unstubbed capability facts the audit
+  # found rather than Paid's assumptions about ROTATING_RUNNER_KEYS, so a
+  # silent agent-harness version bump that changes a provider's capability is
+  # noticed here instead of only in production telemetry.
+  # @spec SUBSCRIPTION-RUNNER-AUTH-018
+  describe "pinned agent-harness refresh-exchange capability" do
+    it "does not yet support OpenCode refresh-token exchange (tracked by #5945)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:opencode)).to be(false)
+    end
+
+    it "does not yet support Gemini refresh-token exchange (tracked by #5946, upstream viamin/agent-harness#636)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini)).to be(false)
+    end
+
+    it "does not yet support Copilot refresh-token exchange (tracked by #5947)" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:copilot)).to be(false)
+    end
+
+    it "supports Codex and the Claude exchange used by OMP and host-forwarded credentials" do
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:codex)).to be(true)
+      expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:claude)).to be(true)
+    end
+
+    it "marks OpenCode not rotating-refreshable once its access token is fully expired" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:unsupported_refresh)
+    end
+
+    it "attempts and non-fatally fails a near-expiry OpenCode pre-run refresh (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.from_now)
+
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "opencode", provision: true)
+
+      expect(outcome).to eq(:refresh_failed)
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "requires reconnection for an expired Gemini credential instead of attempting an exchange (#5946)" do
+      gemini_creds = file_fixture("gemini_oauth_creds.json").read
+      credential = create_credential(runner_key: "gemini", token: gemini_creds, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "gemini")).to eq(:unsupported_refresh)
+      expect(described_class.refresh_if_near_expiry!(credential, runner_key: "gemini", provision: true)).to eq(:not_rotating)
+      expect(credential.reload.token).to eq(gemini_creds)
     end
   end
 
@@ -264,6 +427,85 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
         backend: backend, container: container)
 
       expect(result.reason).to eq("rotated_credential_missing_access_token")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a rotation that changes the selected subscription account" do
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["tokens"]["account_id"] = "acc_other-account"
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result.performed?).to be(false)
+      expect(result.reason).to eq("rotated_credential_identity_mismatch")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a rotation that omits the selected subscription account" do
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["tokens"].delete("account_id")
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result.reason).to eq("rotated_credential_identity_mismatch")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a rotation for a canonical credential with no account identity" do
+      identity_less = JSON.parse(valid_codex_auth)
+      identity_less["tokens"].delete("account_id")
+      credential.update!(token: JSON.generate(identity_less))
+      rotated = identity_less.deep_dup
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result).not_to be_performed
+      expect(result.reason).to eq("rotated_credential_identity_mismatch")
+      expect(credential.reload.token).to eq(JSON.generate(identity_less))
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a rotation that substitutes API-key billing" do
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["OPENAI_API_KEY"] = "sk-other-billing-key"
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result.reason).to eq("rotated_credential_billing_mismatch")
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a rotation that switches to auth_mode API-key billing" do
+      rotated = JSON.parse(valid_codex_auth)
+      rotated["auth_mode"] = "api_key"
+      rotated["tokens"]["access_token"] = "eyJrotated-access-token"
+      rotated["tokens"]["refresh_token"] = "v1.rotated-refresh-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotated)))
+
+      result = described_class.harvest(credential: credential, runner_key: "codex",
+        backend: backend, container: container)
+
+      expect(result.reason).to eq("rotated_credential_billing_mismatch")
       expect(credential.reload.token).to eq(valid_codex_auth)
     end
 

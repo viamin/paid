@@ -3,7 +3,7 @@
 require "rails_helper"
 require "tmpdir"
 
-# @spec PROJECT-READINESS-001, PROJECT-READINESS-002, PROJECT-READINESS-003, PROJECT-READINESS-004, PROJECT-READINESS-011, PROJECT-READINESS-013, POLYGLOT-TEST-003
+# @spec PROJECT-READINESS-001, PROJECT-READINESS-002, PROJECT-READINESS-003, PROJECT-READINESS-004, PROJECT-READINESS-011, PROJECT-READINESS-013, PROJECT-READINESS-014, POLYGLOT-TEST-003
 RSpec.describe Projects::Readiness do
   def evaluate(tdd_mode:, language:, repo_profile: {}, fixture: nil, files: [], directories: [], executable_files: [])
     project = build(:project, tdd_mode:, primary_language: language, repo_profile:)
@@ -123,6 +123,16 @@ RSpec.describe Projects::Readiness do
       )
 
       expect(result).to be_satisfied
+    end
+
+    it "reports unavailable detection coverage instead of blank missing-test evidence" do # @spec PROJECT-READINESS-014
+      result = evaluate(tdd_mode: "strict", language: nil)
+
+      expect(result.gaps.map(&:kind)).to contain_exactly("missing_ci", "repository_profile_unavailable")
+      expect(result.gaps.last).to have_attributes(
+        description: include("repository profile"),
+        evidence: include(detection: "unavailable", action: "refresh_repository_profile")
+      )
     end
 
     it "adds no TDD gaps when TDD mode is off" do

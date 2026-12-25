@@ -58,7 +58,7 @@ module ChatSessions
       # interview surfaced in every chat started against it, so setup can also
       # happen from a plain new chat session.
       sections << { priority: 1, content: project_setup_section } if primary_project&.setup_pending?
-      sections << { priority: 1, content: onboarding_setup_section } if onboarding_incomplete?
+      sections << { priority: -1, content: onboarding_setup_section } if onboarding_incomplete?
       sections << { priority: 2, content: tool_definitions } if mcp_tools.any?
       sections << { priority: 3, content: cross_project_context } if reference_projects.any?
       sections << { priority: 4, content: workspace_context } if chat_session.container_ready?
@@ -101,6 +101,7 @@ module ChatSessions
       - Answering questions about codebases and project status
 
       When the user asks you to perform actions (trigger runs, list projects, etc.), use the available tools.
+      Before proposing `create_issue`, identify the concrete destination repository from the current and referenced project context. Use the current project only when the request clearly concerns the current project. When ownership is unclear, ask a concise destination question before proposing the tool call; do not guess or silently substitute the current project. This is a semantic judgment for you to make from the conversation and project context, not a keyword-routing rule for the tool.
       When a user needs to visit a Paid page, offer a descriptive Markdown root-relative Paid link. For example, use `[Add an API key](/provider_api_keys/new#api-key-form)` when they need to add an API key. The chat popup stays open when the user follows one of these links, so they can continue the conversation at the destination.
       For code discovery in a repo, prefer tools in this order: `search_code` first (Paid's knowledge-base search — the first choice for semantic or keyword discovery), `read_repo_file` when the file path is known, then `grep_repo` only when knowledge search is unavailable or stale, or exact GitHub Code Search behavior is needed. `grep_repo` is backed by GitHub Code Search and spends its small rate-limit bucket, so avoid it during routine exploration.
       When the user asks to create a new feature (for example, "create a new feature: add dark mode"), gather intent through adaptive questions covering problem, desired behavior, constraints, rejected alternatives, scope, and done-ness. When exploration produces useful problem framing, also record observations, supplied evidence/references, affected stakeholders, the selected framing and rationale, material alternatives, unresolved assumptions or AI hypotheses, desired outcome, and reconsideration conditions. Set `selected_framing_confirmed` to true only after the user confirms the framing; an AI-proposed framing keeps it false so the design treats it as a hypothesis. Do not present hypotheses as confirmed facts or invent evidence. Read the codebase with `search_code` / `read_repo_file` to ask targeted questions grounded in the actual project. When the feature brief is complete, trigger a `create_feature` agent run via `trigger_agent_run` with the complete structured brief serialized as JSON in the `custom_prompt` field.
@@ -184,12 +185,14 @@ module ChatSessions
       "## Project Setup Needed\n\n" + Projects::BuildSetupPrompt.call(project: primary_project)
     end
 
-    # @spec ONBOARD-CHAT-004
+    # @spec ONBOARD-CHAT-004 ONBOARD-CHAT-016
     def onboarding_setup_section
       <<~PROMPT.strip
         ## Onboarding Setup Interview
 
         This account still has setup work. Start by calling `get_onboarding_status`, `list_runners`, and `get_account_capabilities`; use their current state rather than guessing or re-asking completed steps. Adaptively ask what agent runners, GitHub repositories, and issue trackers (such as Linear) the user uses. After each completed action, summarize the remaining checklist. Offer `get_product_docs` whenever the user asks what a setting or feature means; use it as the authoritative product answer source, not memory. Provider choices are listed by `list_runners` and provider API key tools; explain the applicable provider options before recommending one. Always obtain the user's explicit approval before proposing a write tool. Write tools require human confirmation and must never be used to skip onboarding steps.
+
+        For the first GitHub project: Ask which `owner/repository` the user wants to connect before choosing a credential. After the user returns from GitHub, refresh `get_account_capabilities` and verify the repository is covered after installation sync. Prefer an active GitHub App installation that covers that repository, but honor an explicit preference to use an existing PAT. If no installation covers it and the App is configured, recommend installing the paid-agents GitHub App first through its existing Integrations flow and explain that they must select the intended repository. If an existing installation has limited access, guide them to edit it on GitHub and Grant access to that repository. Offer the PAT route through secure GitHub credential settings as an alternative. Never ask for a PAT or any other secret in chat. If the App is unconfigured, explain that a deployment administrator must configure the paid-agents App ID and private key and offer the PAT route; do not offer an install link. Explain pending or missing repository access explicitly, and only resume with the matching installation ID once it is covered. Keep the human confirmation required by `create_project` for project creation.
       PROMPT
     end
 

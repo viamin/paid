@@ -1,6 +1,6 @@
 """Private process-snapshot contracts, not real worker adoption evidence.
 
-@spec DEVELOPMENT-ENVIRONMENT-UPDATE-006
+@spec DEVELOPMENT-ENVIRONMENT-UPDATE-009
 """
 import os
 from pathlib import Path
@@ -47,6 +47,9 @@ class CohortTest(unittest.TestCase):
         return cohort.discover_cohort(self.workspace, self.status, proc_root=self.proc)
 
     def test_resolves_nested_wrapper_workers_and_ignores_unrelated_status_rows(self):
+        self.process(11, 10, 101, arguments=["bash", "bin/dev-temporal-worker", "--mode=poll"])
+        self.process(12, 11, 102, arguments=["ruby", "--crash-report=log/crashes/temporal-poll-%p.log",
+                                          "bin/temporal_worker", "--mode=poll"], environment_mode="poll")
         self.assertEqual(self.discover(), {"poll": {"pid": 12, "start_ticks": 102},
                                            "agent": {"pid": 21, "start_ticks": 201}})
 
@@ -57,6 +60,20 @@ class CohortTest(unittest.TestCase):
         (self.proc / "21").rmdir()
         self.process(12, 11, 102, arguments=["ruby", "bin/temporal_worker"])
         self.assertEqual(self.discover(), {role: {"pid": 12, "start_ticks": 102} for role in ("poll", "agent")})
+
+    def test_accepts_the_overmind_gem_tmux_preamble(self):
+        self.status = "/usr/bin/tmux\n" + self.status
+        self.assertEqual(self.discover(), {"poll": {"pid": 12, "start_ticks": 102},
+                                           "agent": {"pid": 21, "start_ticks": 201}})
+
+    def test_preamble_does_not_hide_unknown_output_or_dead_workers(self):
+        for prefix in ("warning\n", "/usr/bin/other\n", "/usr/bin/tmux\n/usr/bin/tmux\n"):
+            with self.subTest(prefix=prefix):
+                with self.assertRaises(AdmissionError):
+                    cohort.discover_cohort(self.workspace, prefix + self.status, proc_root=self.proc)
+        self.status = "/usr/bin/tmux\n" + self.status.replace("worker_poll 10 running", "worker_poll 10 dead")
+        with self.assertRaises(AdmissionError):
+            self.discover()
 
     def test_both_mode_readiness_paths_match_the_actual_ruby_producer_for_default_and_explicit_launches(self):
         source = Path(__file__).resolve().parents[2]

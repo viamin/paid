@@ -170,11 +170,12 @@ module ExecutionRunners
 
     # @spec CONTAINER-RUNTIME-019
     def start(handle:, command:, timeout: nil, startup_timeout: nil, idle_timeout: nil,
-              abort_patterns: nil, preparation: nil, heartbeat_path: nil, &block)
+              abort_patterns: nil, preparation: nil, heartbeat_path: nil, stdin_data: nil, &block)
       result = reconnect(handle: handle).execute(
         command, timeout: timeout, startup_timeout: startup_timeout, idle_timeout: idle_timeout,
         env: handle.metadata["environment"] || {}, preparation: preparation,
-        heartbeat_path: heartbeat_path, abort_patterns: abort_patterns, &block
+        heartbeat_path: heartbeat_path, abort_patterns: abort_patterns,
+        **(stdin_data.nil? ? {} : { stdin_data: stdin_data }), &block
       )
       translate_result(result)
     rescue Containers::Provision::StartupTimeoutError => e
@@ -186,7 +187,13 @@ module ExecutionRunners
     rescue Containers::Provision::OutputAbortError => e
       raise OutputAbortError.new(e.message, matched_output: e.matched_output, source: e.source, detail: e.detail)
     rescue Containers::Provision::ExecutionError => e
-      raise ExecutionError.new(e.message, exit_code: e.exit_code, stdout: e.stdout, stderr: e.stderr)
+      raise ExecutionError.new(
+        e.message,
+        exit_code: e.exit_code,
+        stdout: e.stdout,
+        stderr: e.stderr,
+        diagnostics: e.diagnostics
+      )
     rescue Containers::Provision::ProvisionError => e
       raise ProvisionError, e.message
     end
@@ -246,8 +253,10 @@ module ExecutionRunners
 
     def cleanup(handle:, force: false)
       reconnect(handle: handle).cleanup(force: force)
-    rescue Containers::Provision::ProvisionError
-      nil
+    rescue Containers::Provision::ProvisionError => e
+      return true if e.message == "AgentRun not found" || e.message.match?(/\AContainer .* not found\z/)
+
+      raise ProvisionError, e.message
     ensure
       teardown_gateway!(handle: handle)
     end
@@ -613,9 +622,9 @@ module ExecutionRunners
       # Firewall rules are defense-in-depth — they restrict outbound traffic
       # but the container is already on a restricted Docker network. Raising
       # in dev/test/CI would block local development on hosts without iptables
-      # (e.g., macOS Docker Desktop, some CI runners). Production always
-      # raises: a firewall gap on a live deployment is a security incident.
-      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production?
+      # (e.g., macOS Docker Desktop, some CI runners). Remote backends and
+      # production always fail closed.
+      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production? || backend.remote?
     end
 
     # Builds the per-run egress gateway from the snapshot persisted on
@@ -641,7 +650,7 @@ module ExecutionRunners
       return nil unless policy_requires_egress_gateway?(policy)
 
       snapshot = AgentRuns::EgressPolicy::Snapshot.from_record(spec.agent_run)
-      return missing_snapshot_gateway!(agent_run: spec.agent_run) unless snapshot
+      return missing_snapshot_gateway!(agent_run: spec.agent_run, backend: backend) unless snapshot
 
       adapter = self.class.gateway_adapter
       AgentRuns::EgressPolicy::Gateway.new(
@@ -654,15 +663,15 @@ module ExecutionRunners
     # object already exists, so a restricted run that never got a snapshot
     # would otherwise skip fail-closed enforcement entirely. Production
     # raises so the run aborts instead of starting without the gateway path;
-    # non-production logs and returns +nil+ so hosts that never resolved a
+    # local non-production logs and returns +nil+ so hosts that never resolved a
     # snapshot (dev/test/CI) are not blocked, matching {apply_firewall!} and
     # {enforce_gateway!}'s existing relaxation there.
-    def missing_snapshot_gateway!(agent_run:)
+    def missing_snapshot_gateway!(agent_run:, backend:)
       Rails.logger.warn(
         message: "container.egress_gateway.missing_snapshot",
         agent_run_id: agent_run.id
       )
-      if Rails.env.production?
+      if Rails.env.production? || backend.remote?
         raise ProvisionError, "Egress gateway setup failed: no egress policy snapshot persisted for restricted run"
       end
 
@@ -691,7 +700,7 @@ module ExecutionRunners
         error: e.message,
         agent_run_id: gateway.agent_run.id
       )
-      raise ProvisionError, "Egress gateway setup failed: #{e.message}" if Rails.env.production?
+      raise ProvisionError, "Egress gateway setup failed: #{e.message}" if Rails.env.production? || gateway.backend.remote?
 
       false
     end

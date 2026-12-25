@@ -167,8 +167,8 @@ class TenantSetting < ApplicationRecord
     "temporal_activity_slots" => 4,
     "temporal_poll_workflow_slots" => 20,
     "temporal_poll_activity_slots" => 10,
-    "good_job_max_threads" => 12,
-    "good_job_queues" => "default:3;maintenance:2;metrics:2;knowledge:3;low_priority:1;shadow_evaluation:1"
+    "good_job_max_threads" => 7,
+    "good_job_queues" => "within_5_seconds:1;within_30_seconds:2;within_5_minutes:2;within_1_hour:1;shadow_evaluation:1"
   }.freeze
   WORKER_SETTING_INTEGER_KEYS = %w[
     temporal_workflow_slots temporal_activity_slots
@@ -210,6 +210,7 @@ class TenantSetting < ApplicationRecord
   validate :validate_deployment_assurance
   validate :validate_enterprise_operations
   validate :validate_preferred_docker_host_identifier
+  validate :validate_api_runner_docker_host_identifier, if: :will_save_change_to_api_runner_docker_host_identifier?
   validates :self_repo_full_name,
     format: { with: REPO_NAME_FORMAT, message: "must be in owner/repo format" },
     allow_nil: true,
@@ -438,7 +439,12 @@ class TenantSetting < ApplicationRecord
   def self.read_worker_setting_from_db(key)
     return nil unless table_exists?
 
-    setting = (Current.account || Account.order(:id).first)&.tenant_setting
+    # @spec RAILS-CONTROL-PLANE-051
+    setting = if Current.account
+      Current.account.tenant_setting
+    else
+      TenantContext.with_system_access { Account.order(:id).first&.tenant_setting }
+    end
     return nil unless setting
 
     value = setting.worker_settings&.dig(key.to_s)
@@ -463,6 +469,7 @@ class TenantSetting < ApplicationRecord
     self.features = normalize_hash(features)
     apply_guardrail_columns
     self.preferred_docker_host_identifier = preferred_docker_host_identifier.to_s.strip.presence
+    self.api_runner_docker_host_identifier = api_runner_docker_host_identifier.to_s.strip.presence
     self.docker_host_fallback_behavior = docker_host_fallback_behavior.to_s.strip.presence || "disabled"
   end
 
@@ -470,6 +477,17 @@ class TenantSetting < ApplicationRecord
     return if features.is_a?(Hash)
 
     errors.add(:features, "must be a JSON object")
+  end
+
+  def validate_api_runner_docker_host_identifier
+    return if api_runner_docker_host_identifier.blank?
+    unless enabled_docker_host_identifier?(api_runner_docker_host_identifier)
+      errors.add(:api_runner_docker_host_identifier, "must reference an enabled Docker host")
+      return
+    end
+    return if Containers.host_registry.host(api_runner_docker_host_identifier)
+
+    errors.add(:api_runner_docker_host_identifier, "must reference a configured runtime host")
   end
 
   def validate_configuration_namespaces
@@ -523,7 +541,7 @@ class TenantSetting < ApplicationRecord
           errors.add(:worker_settings, "#{key} must be an integer between 1 and 100")
         end
       elsif key.to_s == "good_job_queues"
-        next if value.is_a?(String) && value.match?(/\A([a-z_]+:\d+)(;[a-z_]+:\d+)*\z/)
+        next if value.is_a?(String) && WorkerSettings::GoodJobQueues.parse(value)
         errors.add(:worker_settings, "good_job_queues must match format 'name:count;name:count'")
       end
     end

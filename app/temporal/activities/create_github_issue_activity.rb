@@ -67,6 +67,7 @@ module Activities
         body = append_dependency_text(body, upstream_issue, project: project, resolved: resolved_dependencies) if upstream_issue
         body = append_blocked_by_text(body, agent_run, project: project, resolved: resolved_dependencies) if agent_run.blocked_by_issue_ids.present?
 
+        Issues::DependencyBlock.call(body) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
         issue_labels = project.auto_add_labels_enabled? ? [ project.generated_label_name ] : []
         priority_label = priority_label_for(agent_run)
         issue_labels << priority_label if priority_label.present?
@@ -336,14 +337,7 @@ module Activities
     def append_dependency_lines(body, dep_lines, project:, resolved: nil)
       return body if dep_lines.empty?
 
-      heading = ProjectConventions::IssueDependencies.heading(project: project, resolved:)
-      dep_text = dep_lines.map { |line| "- #{line}" }.join("\n")
-
-      if body.include?(heading)
-        "#{body}\n#{dep_text}"
-      else
-        "#{body}\n\n#{heading}\n\n#{dep_text}"
-      end
+      ProjectConventions::IssueDependencies.append_lines(project:, lines: dep_lines, body:, resolved:)
     end
 
     def reconcile_created_issue(agent_run, project, gh_issue, upstream_issue:, title: nil, llm_generated_title: false)

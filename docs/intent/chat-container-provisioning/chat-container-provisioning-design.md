@@ -52,7 +52,9 @@ provisioned.
 
 Per-account concurrency (`total_limit: 1`, `enqueue_limit: 1`) keeps
 background provisioning off the hot path while preventing one account from
-spinning up multiple chat workspaces concurrently on the low-priority queue.
+spinning up multiple chat workspaces concurrently. Provisioning and its retry
+enqueue use the five-minute start pool, leaving the interactive chat thread
+available while the workspace warms up.
 
 ## Tenant toggle
 

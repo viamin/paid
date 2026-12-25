@@ -17,6 +17,7 @@ RSpec.describe Activities::TriggerDevEnvironmentUpdateActivity do
   def stub_repo_full_name(value)
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("PAID_REPO_FULL_NAME").and_return(value)
+    allow(ENV).to receive(:[]).with("PAID_EXECUTOR_REVISION").and_return(nil)
   end
 
   describe "#execute" do
@@ -49,6 +50,22 @@ RSpec.describe Activities::TriggerDevEnvironmentUpdateActivity do
     context "when project is the self-repo" do
       before do
         stub_repo_full_name("paid-ai/paid")
+      end
+
+      context "when the recovery executor is pinned" do
+        before do
+          allow(ENV).to receive(:[]).with("PAID_EXECUTOR_REVISION").and_return("a" * 40)
+        end
+
+        # @spec MAIN-CI-010
+        it "preserves a pinned recovery executor before fetching files or spawning an updater" do
+          expect(github_client).not_to receive(:pull_request_files)
+          expect(Process).not_to receive(:spawn)
+
+          result = activity.execute(project_id: project.id, pr_number: 42)
+
+          expect(result).to eq(triggered: false, reason: "pinned_recovery_executor")
+        end
       end
 
       context "when only docs and web-autoloaded code changed (lightweight)" do
@@ -342,6 +359,22 @@ RSpec.describe Activities::TriggerDevEnvironmentUpdateActivity do
 
   def dev_update_log_path
     Rails.root.join("log", "dev-update", "dev-update.log").to_s
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "routes updates from immutable generations to the primary workspace without standby settings" do
+    stub_repo_full_name("paid-ai/paid")
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with("PAID_DEV_UPDATE_WORKSPACE", Rails.root.to_s).and_return("/workspaces/paid")
+    allow(github_client).to receive(:pull_request_files).and_return([ "app/services/example.rb" ])
+
+    activity.execute(project_id: project.id, pr_number: 42)
+
+    expect(Process).to have_received(:spawn).with(
+      hash_including("WORKER_READINESS_FILE" => nil, "PAID_WORKER_STANDBY" => nil,
+        "TEMPORAL_WORKER_MODE" => nil, "TEMPORAL_PROMETHEUS_BIND_ADDRESS" => nil),
+      "setsid", "/workspaces/paid/bin/dev-update", "--full", anything
+    )
   end
 
   def expected_spawn_env(mode:, changed_files:, restart_trigger_files:, project_id:)

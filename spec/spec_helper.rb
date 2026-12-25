@@ -1,5 +1,29 @@
 # frozen_string_literal: true
 
+# @spec QUALITY-LOOPS-013
+if ENV["AGENT_RUN_ID"].to_s != ""
+  require_relative "../lib/paid/agent_test_scope"
+  suite_files = Dir.glob(File.expand_path("**/*_spec.rb", __dir__))
+  check_agent_scope = lambda do |**example_counts|
+    Paid::AgentTestScope.check!(agent_run_id: ENV["AGENT_RUN_ID"],
+      selected_files: RSpec.configuration.files_to_run,
+      suite_files: suite_files, **example_counts)
+  end
+
+  # Mutant loads examples before selecting them; CLI example filters likewise
+  # need loaded examples before their execution scope can be checked.
+  unless defined?(::Mutant) || RSpec.configuration.only_failures? || !RSpec.configuration.inclusion_filter.empty?
+    check_agent_scope.call
+  end
+
+  RSpec.configure do |config|
+    config.before(:suite) do
+      check_agent_scope.call(selected_example_count: RSpec.world.example_count,
+        total_example_count: RSpec.world.all_examples.length)
+    end
+  end
+end
+
 unless defined?(SpecRunMode)
   module SpecRunMode
     module_function
@@ -20,6 +44,25 @@ end
 require_relative "support/spec_coverage_decision"
 
 coverage_enabled = SpecCoverageDecision.call(env: ENV, mutant_defined: defined?(::Mutant))
+
+# Keep framework code outside collection's coverage session. Application startup
+# must remain under SimpleCov.
+# @spec TEST-SUITE-040
+if SpecCoverageDecision.preload_frameworks?(env: ENV, coverage_enabled: coverage_enabled)
+  ENV["RAILS_ENV"] ||= "test"
+  require "rails"
+  {
+    "active_record" => "ActiveRecord::Base",
+    "action_controller" => "ActionController::Base",
+    "action_view" => "ActionView::Base",
+    "active_job" => "ActiveJob::Base",
+    "action_mailer" => "ActionMailer::Base",
+    "action_cable" => "ActionCable::Connection::Base"
+  }.each do |library, base_class|
+    require library
+    Object.const_get(base_class)
+  end
+end
 
 if coverage_enabled
   require "simplecov"

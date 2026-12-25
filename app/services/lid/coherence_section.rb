@@ -8,7 +8,7 @@ module Lid
   class CoherenceSection
     MAX_DETAIL_LINES = 12
 
-    # @spec LID-RUNS-011
+    # @spec LID-RUNS-018
     def self.render(agent_run, closing_note:)
       coherence = agent_run.external_metadata["lid_coherence"]
       return if coherence.blank? || coherence["status"] != "failed"

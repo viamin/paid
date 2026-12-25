@@ -163,6 +163,19 @@ RSpec.describe ToolchainPins, :no_db do
   describe "the postgresql group" do
     subject(:postgres) { described_class.group("postgresql") }
 
+    # bin/update rebuilds each matched line from the three captures, so the
+    # registry prefix must stay inside the first one. A pattern that stops
+    # carrying it would rewrite the cache-routed workflow references back to
+    # bare Docker Hub names while every version comparison stays green.
+    it "retains the workflow registry prefix around the replaceable version" do
+      entry = postgres.version_entries.find { |candidate| candidate.path == ".github/workflows/ci.yml" }
+      reference = "    image: mirror.gcr.io/library/postgres:16.15\n"
+
+      expect(entry.pattern.match(reference)&.captures).to eq(
+        [ "    image: mirror.gcr.io/library/postgres:", "16.15", "\n" ]
+      )
+    end
+
     it "covers every compose file and workflow service block that pins the server image" do
       image_paths = postgres.entries.select { |entry| entry.kind == :version }.map(&:path)
 
@@ -261,12 +274,14 @@ RSpec.describe ToolchainPins, :no_db do
     # contract-owned agent CLI.
     #
     # @spec TOOLCHAIN-PIN-032
-    it "locates the agent-harness version pin when the Gemfile also has an immutable git ref" do
-      gemfile = Rails.root.join("Gemfile").read
-      pinned = gemfile[described_class::AGENT_HARNESS_PATTERN, 2]
+    it "locks the published agent-harness release without a Gemfile pin" do
+      lock = Bundler::LockfileParser.new(Rails.root.join("Gemfile.lock").read)
+      dependency = lock.dependencies.fetch("agent-harness")
+      release = lock.specs.find { |spec| spec.name == dependency.name }
 
-      expect(pinned).to match(/\A\d+\.\d+\.\d+\z/)
-      expect(gemfile).to match(described_class::AGENT_HARNESS_PATTERN)
+      expect(dependency.requirement).to eq(Gem::Requirement.default)
+      expect(release.source).to be_a(Bundler::Source::Rubygems)
+      expect(release.version.to_s).to eq(AgentHarness::VERSION)
     end
   end
 

@@ -6,6 +6,20 @@ RSpec.describe Activities::AssessSourceClosureActivity do
   let(:project) { create(:project) }
   let(:run) { create(:agent_run, project:, issue: create(:issue, project:)) }
 
+  # @spec PARTIAL-CLOSEOUT-044
+  it "allows a measured slow CLI assessment without widening legacy activity attempts" do
+    failure = Llm::AnalyzePartialCloseout::AssessmentFailure.new("assessment failed", category: "timeout")
+    allow(Llm::AnalyzePartialCloseout).to receive(:call).and_raise(failure)
+    allow(Llm::AnalyzePartialCloseout).to receive(:fallback_runner_identifiers_for).and_return([])
+
+    expect { described_class.new.execute(agent_run_id: run.id, extended_cli_budget: true) }
+      .to raise_error(Temporalio::Error::ApplicationError)
+    expect(Llm::AnalyzePartialCloseout).to have_received(:call).with(
+      agent_run: run, fallback_runner_identifiers: [], timeout: 480, per_runner_timeout: 420
+    )
+    expect(run.reload.reconciliation).not_to have_key("assessment")
+  end
+
   # @spec PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-044
   it "retains bounded rejection diagnostics while preserving the Temporal failure contract" do
     failure = oversized_assessment_failure

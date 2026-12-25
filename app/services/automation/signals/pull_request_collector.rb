@@ -62,7 +62,13 @@ module Automation
         sha = pr_data.head.sha
         checks = client.check_runs_for_ref(providers.repo, sha)
         workflow_runs = client.workflow_runs_for_sha(providers.repo, sha)
+        checks = Ci::CheckRuns.current(checks: checks, workflow_runs: workflow_runs, head_sha: sha)
 
+        # @spec STAGED-CI-001
+        policy = Ci::StagePolicy.new(providers.project.review_settings)
+        if pr_data.draft != true && !policy.ready?(checks: checks, head_sha: sha, workflow_runs: workflow_runs)
+          checks = checks + [ { name: "Ready CI validation required", status: "pending", conclusion: nil, ci_stage_policy: true } ]
+        end
         checks + workflow_runs.map { |run| workflow_run_check(run) }
       rescue GithubClient::AuthenticationError
         raise
@@ -162,8 +168,10 @@ module Automation
         nil
       end
 
-      def dependency_comment_bodies(issue:)
-        fetch_issue_comments(issue:).filter_map(&:body)
+      def dependency_comment_bodies(issue:) # @spec DEPENDENCY-DECLARATIONS-014
+        fetch_issue_comments(issue:)
+          .select { |comment| providers.project.trusted_github_user?(comment.author_login) }
+          .filter_map(&:body)
       end
 
       # A "Depends on #N" ref can point to either a PR or an issue. Treat
@@ -371,9 +379,10 @@ module Automation
           name: "#{prefix}: #{run[:name]}",
           status: run[:status],
           conclusion: run[:conclusion],
+          head_sha: run[:head_sha],
           details_url: run[:html_url],
           workflow_run: true
-        }
+        }.merge(run.slice(:run_attempt))
       end
 
       def pull_request_merged?(pr_data)

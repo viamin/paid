@@ -84,7 +84,11 @@ module Workflows
     # instead of staying permanently failed.
     PRE_RUNNER_INFRA_PATTERNS = AgentRun::PRE_RUNNER_INFRA_KEYWORDS
 
+    # @spec TEMPORAL-ORCHESTRATION-030
     def execute(input)
+      preserve_replaced_execution = false
+      inherited_error = $!
+      cleanup_after_outcome = Temporalio::Workflow.patched("cleanup-after-workflow-outcome-v1")
       project_id = input[:project_id]
       issue_id = input[:issue_id]
       agent_type = input[:agent_type]
@@ -119,6 +123,7 @@ module Workflows
         focus: input[:focus],
         parent_workflow_id: parent_workflow_id,
         workflow_id: current_workflow_id,
+        container_host: planned_container_host,
         count_toward_draft_review_round: input[:count_toward_draft_review_round],
         expected_draft_review_count: input[:expected_draft_review_count],
         plan_docs: input[:plan_docs] }.compact
@@ -159,6 +164,8 @@ module Workflows
           return { success: false, paused: true, agent_run_id: agent_run_id }
         end
 
+        # @spec TEMPORAL-ORCHESTRATION-033
+        Temporalio::Workflow.deprecate_patch("agent-execution-quality-gate-v1")
         gate_result = check_quality_gate(
           project_id: project_id,
           issue_id: issue_id,
@@ -245,6 +252,8 @@ module Workflows
         # Always run unconditionally — returns empty lists when no MCP servers
         # are configured. Must run before container provisioning so sidecar
         # URLs are available when the agent starts.
+        # @spec TEMPORAL-ORCHESTRATION-033
+        Temporalio::Workflow.deprecate_patch("provision_mcp_servers_v1")
         run_activity(Activities::ProvisionMcpServersActivity,
           { agent_run_id: agent_run_id }, timeout: 120)
 
@@ -286,6 +295,8 @@ module Workflows
         # effectively pausing the workflow until credentials are available.
         skip_clone = goal.in?(%w[create_issue analyze_issue]) && source_pull_request_number.blank?
         unless skip_clone
+          # @spec TEMPORAL-ORCHESTRATION-033
+          Temporalio::Workflow.deprecate_patch("check_proxy_health_before_clone")
           ensure_proxy_healthy(agent_run_id)
         end
 
@@ -634,9 +645,16 @@ module Workflows
           elsif issue_id.present? && !source_pull_request_number
             # Issue-based run with no code changes / no PR: classify as
             # needs_input or recommend_close and post an actionable GitHub comment.
-            run_activity(Activities::HandleNoOutputIssueRunActivity, # @spec NO-OUTPUT-ISSUE-010
+            ownership_guard = Temporalio::Workflow.patched("no-output-execution-ownership-v1")
+            no_output_result = run_activity(Activities::HandleNoOutputIssueRunActivity, # @spec NO-OUTPUT-ISSUE-010
               { agent_run_id: agent_run_id,
                 output_present: agent_result.fetch(:output_present, false) }, timeout: 120)
+            # @spec NO-OUTPUT-ISSUE-013
+            if ownership_guard && no_output_result.is_a?(Hash) && no_output_result[:skipped] &&
+                %w[execution_changed run_state_changed].include?(no_output_result[:outcome])
+              preserve_replaced_execution = no_output_result[:outcome] == "execution_changed"
+              return { success: true, agent_run_id: agent_run_id }.merge(no_output_result)
+            end
           else
             # Non-issue run or existing-PR run: mark completed
             complete_result = run_activity(Activities::MarkAgentRunCompleteActivity,
@@ -699,6 +717,11 @@ module Workflows
         raise
 
       ensure
+        # SDK task interruptions must fail the activation without yielding cleanup commands.
+        pending_error = $!
+        task_interrupted = pending_error && !pending_error.is_a?(StandardError) && !pending_error.equal?(inherited_error)
+        cleanup_permitted = (!cleanup_after_outcome || !task_interrupted) && !preserve_replaced_execution
+        cleanup_ownership = {}
         # Cleanup container (including workspace directory) and worktree DB records.
         # Each cleanup retries transient Docker failures (up to 5 attempts with exponential
         # backoff). Per-attempt timeout is 120s; schedule_to_close_timeout caps total wall
@@ -715,7 +738,7 @@ module Workflows
         #
         # Skip cleanup activities when agent_run_id is not present — calling
         # AgentRun.find(nil) would raise and waste retry budget on a known no-op.
-        if agent_run_id.present?
+        if agent_run_id.present? && cleanup_permitted
           cleanup_ownership = resolve_cleanup_ownership(agent_run_id)
           retain = should_retain_container?(agent_step_succeeded, workflow_error)
 
@@ -832,7 +855,7 @@ module Workflows
         # failures) instead of leaving the run permanently failed. Containers
         # have already been cleaned up at this point, so the re-queued run will
         # provision fresh infrastructure on retry.
-        if agent_run_id.present? && workflow_error && !runner_step_reached
+        if cleanup_permitted && agent_run_id.present? && workflow_error && !runner_step_reached
           error_msg = unwrap_error_message(workflow_error)
           if pre_runner_infra_error?(error_msg)
             begin
@@ -905,7 +928,11 @@ module Workflows
 
     # @spec PARTIAL-CLOSEOUT-044
     def assess_source_closure_or_park(agent_run_id)
-      run_activity(Activities::AssessSourceClosureActivity, { agent_run_id: agent_run_id }, timeout: 120,
+      extended_budget = Temporalio::Workflow.patched("source-closure-cli-budget-v1")
+      assessment_input = { agent_run_id: agent_run_id }
+      assessment_input[:extended_cli_budget] = true if extended_budget
+      deadline = extended_budget ? { timeout: 540, schedule_to_close_timeout: 1800 } : { timeout: 120 }
+      run_activity(Activities::AssessSourceClosureActivity, assessment_input, **deadline,
         retry_policy: SOURCE_CLOSURE_RETRY_POLICY)
       { waiting: false }
     rescue => e

@@ -24,17 +24,94 @@ The provider-neutral contract lives in `Runners::SubscriptionAuthProviders` and
 credentials, describe how each provider materializes runtime auth, and expose
 whether that managed materialization is remote-safe.
 
+Claude native expiry values use Unix milliseconds. A shared credential parser
+normalizes those values, Unix seconds, and ISO dates for managed classification,
+host refresh scheduling, and auth health. Malformed expiry remains unknown.
+
 Claude remains remote-safe through managed env/native-file materialization with
 server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
-lease-through-run refresh/harvest lifecycle, and intentionally remains
-`remote_safe: false` until the broader hardening bar is met. Gemini and
+login-scoped refresh/materialization lease with concurrent command execution,
+and supports remote placement through its managed native-file materializer.
+Host-forwarded Codex auth remains local to host-path-capable backends. Remote
+acceptance requires an actual selected-credential run and successful cleanup;
+registry eligibility alone does not establish operating acceptance. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
-remote-safe for the shipped acceptance scope, while their provider-owned login
-flows and harvest behavior remain deferred follow-on work.
+remote-safe for the shipped acceptance scope. Gemini's refresh/harvest is
+blocked on the `agent-harness` release that adds the Google OAuth2
+refresh-token exchange, and Copilot's provider-owned login flows and harvest
+behavior remain deferred follow-on work.
+
+Codex acquires its credential lease only for login preparation: canonical refresh
+and native credential materialization. The lease is released before CLI preflight
+or command execution, allowing concurrent sessions sharing one credential.
+Canonical writeback uses a short row lock and rejects stale or revoked provenance.
+Standalone Codex request identities bind the selected credential and its captured
+generation. The endpoint signs a separate materialization receipt with that
+record's post-refresh generation and the execution nonce. The transport commits
+the receipt after writing the credential files. Harvest verifies that receipt
+for the captured record and execution, then retains the generation guard against
+later canonical updates. The receipt cannot authenticate a credential request.
+Post-command harvest runs even when execution raises and preserves that failure.
+Host-forwarded Codex likewise limits its file lease to credential setup and
+writeback. A source digest bound to the container lifecycle survives activity
+reconnection and prevents an older host-backed session overwriting a newer login.
+Other rotating runners retain their execution lease.
+
+Provisioning initializes the private Claude config tmpfs for the non-root agent.
+Native credential writes use private file permissions and must succeed before
+materialization success is recorded; a failed or indeterminate write stops
+provisioning without exposing credential content.
 
 Provisioning records managed-versus-host-forwarded auth telemetry and preserves
 the legacy host-path fallback when managed rollout is disabled or when no
 managed credential exists.
+
+Claude browser login runs in a fresh isolated container, using an upgraded
+Docker exec connection with a pseudo-terminal for browser-code input. A finite
+session deadline bounds the stream; process exit releases the input-copy thread
+before final status and credential capture. Host login state is not required.
+OAuth URL capture waits for a delimiter across stream chunks and removes terminal
+formatting before persisting query values. A terminal control sequence is also
+a URL boundary; a newline is not required. The login page offers a sign-in link
+with opener/referrer protection and a copy control with accessible feedback.
+Login I/O and timers run outside Rails execution and database leases. Short
+callbacks re-enter the executor and tenant context and reload the session record.
+Blocking code-queue reads use their own Redis connection so they cannot delay
+heartbeats or submissions. Worker failure marks the session failed and cleans up
+the native process instead of leaving the session running, even when finalization
+cleanup has already stopped the worker. Capture requires a
+nonempty native access token with a known future expiry. The session row lock
+protects the final deadline/state check; canonical credential persistence and
+session completion share one database transaction. Docker security
+options are applied through HostConfig. Root setup retains CHOWN to initialize
+the private tmpfs; the non-root CLI has no effective capabilities.
+
+The start form uses Turbo’s submission state for an immediate busy label and
+status indicator, with controls restored after the request ends. After code
+submission, an automatically refreshed confirmation screen replaces the form.
+Only starting and authorizing states refresh. Completed sessions redirect to a
+safe return path or credential management; failed sessions retain their error.
+Provider credential-management views distinguish integration API-key/OAuth
+credentials from the canonical account-scoped runner OAuth connections used by
+subscription CLIs. They show each authorized runner connection's provider,
+secret-free status, and expiry, with reconnect and available management
+navigation, including revoked and expired records. They never copy native OAuth
+payloads into `IntegrationCredential` or expose their contents. This keeps a
+safe return to the provider settings page from implying that a completed runner
+login did not persist. Runner Settings shows the most recent managed OAuth
+connection separately from setup tokens. It uses the shared runtime selector,
+which prefers a fresh credential over a newer refreshable credential, and shows
+the selected Runner Login when available rather than misclassifying an older
+login as a setup token. A selected expired connection explains its required
+refresh without performing an exchange during rendering. The page links reconnect recovery to Runner
+Logins. It also explains that host-forwarded credentials are a separate fallback
+source used only when no eligible managed credential exists: neither a host
+refresh nor a managed login updates the other.
+
+Legacy refreshed or rotation-harvested OAuth records may lack the stable login
+origin. A completed login session belonging to the credential's account supplies
+that provenance; incomplete sessions and non-OAuth credentials do not. Credential
+writes preserve the origin so later session retention does not change its meaning.
 
 The runner login UI is now registry-driven. A single Connect Runner surface
 enumerates only the registered flows, then delegates to the existing Claude
@@ -66,9 +143,18 @@ rotation-by-relogin under the same name keeps working without a revoke step.
 
 Managed materialization now includes `opencode` and `omp`. OpenCode reuses the
 managed OpenAI `auth.json` payload at its native credentials path and, like
-Codex, keeps that rotating credential on a per-credential lease with pre-run
-refresh and post-run harvest/writeback into the canonical `RunnerCredential`.
-OMP materializes a broker-import JSON derived from the canonical Claude
+Codex, keeps that rotating credential on a per-credential lease with post-run
+harvest/writeback into the canonical `RunnerCredential`. Pre-run refresh for
+OpenCode is coded but not yet reachable: the pinned `agent-harness` release
+registers `opencode` as its own `auth_type: :api_key` provider, not a `codex`
+alias, so `exchange_refresh_token_supported?(:opencode)` is `false` and every
+attempt is a caught, logged no-op (`runners.managed_credential_lifecycle.refresh_failed`)
+until the token fully expires, at which point readiness correctly reports
+`:unsupported_refresh` and the credential requires reconnection (audited in
+[`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md),
+tracked by #5945). Only in-container CLI self-refresh followed by harvest
+keeps an OpenCode credential alive across expiry today. OMP materializes a
+broker-import JSON derived from the canonical Claude
 credential, refreshes that canonical Claude credential before materialization
 when it is near expiry, installs it through `omp auth-broker import`, and
 harvests the broker's rotated OAuth state back into the canonical
@@ -82,7 +168,12 @@ logging token contents. An expired Codex or OpenCode credential is selected
 only while its canonical unrevoked auth state can reach the configured
 provider-owned OpenAI OAuth client; OMP uses the agent-harness Claude exchange.
 The same row and lease serialize refresh and later rotation harvest. If that
-exchange cannot make the record fresh, no expired native file is materialized.
+exchange cannot make the record fresh, no expired native file is materialized,
+and a run that already selected the managed credential is rejected with
+`credential_refresh_failed` materialization telemetry rather than falling
+through to host-forwarded or API-key/proxy auth — silently switching a
+selected managed subscription run's billing or account identity after host
+admission is not an acceptable fallback.
 When concurrent records exist, a usable fresh credential takes precedence over
 a newer expired credential that cannot reach refresh; the latter cannot shadow
 the former at routing, readiness, materialization, or harvest boundaries.
@@ -96,9 +187,9 @@ Each rotating managed materialization persists non-secret, trusted provenance
 for the specific agent run and container lifecycle: runner key, source,
 canonical credential identity, and its generation timestamp. Harvest resolves
 that provenance first rather than re-selecting the account's current credential.
-Execution resolves its lease and writeback source from the same provenance, so
-a later account selection cannot move an older container onto another managed
-credential's lease or the host-forwarded synchronization path.
+Login preparation and writeback resolve their source from the same provenance,
+so a later account selection cannot move an older container onto another
+managed credential or the host-forwarded synchronization path.
 It writes only when the recorded managed credential remains unrevoked and at
 the same generation. Missing provenance, host-forwarded provenance, a
 replacement container, and changed generation are explicit skipped harvests;
@@ -140,10 +231,48 @@ OpenCode and OMP retain their separate existing exchange contracts. Release
 adoption and actual selected-credential operating acceptance remain separate
 gates from this adapter (#5280, #5262 and #5208).
 
+## Host-forwarded Claude maintenance
+
+Legacy keep-warm maintenance runs without a project or agent run. Diagnostic
+logging permits absent correlation IDs and skips account-scoped telemetry when
+there is no owning project or run. Project-bound execution retains its normal
+correlation IDs and per-run logs.
+
+Host-forwarded exchanges require the exclusive source-file lease; contention
+defers the exchange. Refresh success reflects the provider exchange outcome,
+independently of telemetry. Failure logs retain the exception class without its
+potentially sensitive message. The existing six-hour renewal window is unchanged.
+
 ## Exceptions Preserved
 
-- **Codex remote placement is still gated off.** The managed materializer is
-  shipped, but remote-safe scheduling remains intentionally disabled.
-- **Gemini and Copilot refresh/harvest remain deferred.** Their shipped scope
-  is managed materialization plus fallback preservation, not full provider-owned
-  lifecycle management.
+- **Codex host-forwarded credentials remain host-path-bound.** Remote Codex
+  uses explicitly selected managed credentials, never a copy of the host auth
+  directory. Canonical materialization and rotation writeback must retain the
+  selected subscription account and reject missing or changed identity,
+  API-key billing, and stale canonical generations.
+- **Gemini refresh/harvest is blocked on an upstream `agent-harness` release,
+  verified against the pinned release rather than assumed.** Gemini's credential
+  shape carries a real Google OAuth2 refresh token, but the pinned harness
+  exposes no exchange for it (`exchange_refresh_token_supported?(:gemini)` is
+  `false`), so Paid does not implement a Google OAuth2 token exchange itself.
+  The capability request is
+  [viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636);
+  until a published release advertises the exchange, an expired Gemini managed
+  credential requires reconnection.
+- **Copilot refresh/harvest remains unsupported pending authorized-session
+  evidence and an `agent-harness` exchange capability.** Copilot's authorized
+  plaintext-session shape remains unverified (#5947): [current GitHub CLI
+  documentation](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+  says the CLI stores OAuth credentials in the system keychain by default and
+  uses `~/.copilot/config.json` only as a no-keychain fallback. The available
+  local config was unauthenticated and contained only initialization state, so
+  it cannot establish a refresh-token field or token-expiration setting. Its
+  parser's accepted legacy payload shapes do not establish a provider refresh
+  contract. The pinned harness exposes no Copilot exchange. The shipped scope
+  is managed materialization plus fallback preservation, not full
+  provider-owned lifecycle management.
+- **OpenCode's pre-run refresh is coded but not yet reachable at the pinned
+  agent-harness release** (#5945); harvest-after-run is unaffected.
+- **The full cross-flow renewal-coverage matrix, including non-subscription
+  credential flows, lives in**
+  [`oauth-renewal-coverage-audit-2026-12-01.md`](oauth-renewal-coverage-audit-2026-12-01.md).

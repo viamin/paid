@@ -54,6 +54,31 @@ RSpec.describe Paid::RspecCoverageShards do
     expect { described_class.validate(files: [ first, second ], count: 2) }.to raise_error(ArgumentError)
   end
 
+  # @spec TEST-SUITE-048
+  it "validates only the explicitly selected coverage identities" do
+    files = [ report(2) ]
+    expect(described_class.validate(files: files, count: 2, indices: [ 1 ])).to eq(files)
+    expect { described_class.validate(files: [ report(1) ], count: 2, indices: [ 1 ]) }.to raise_error(ArgumentError)
+    expect { described_class.validate(files: files, count: 2, indices: [ 1, 1 ]) }.to raise_error(ArgumentError)
+    expect { described_class.validate(files: files, count: 2, indices: [ 2 ]) }.to raise_error(ArgumentError)
+    expect { described_class.validate(files: files, count: 2, indices: false) }.to raise_error(ArgumentError)
+  end
+
+  # @spec TEST-SUITE-048
+  it "accepts an empty selected scope without accepting missing full coverage" do
+    expect(described_class.validate(files: [], count: 2, indices: [])).to eq([])
+    expect { described_class.validate(files: [], count: 2) }.to raise_error(ArgumentError)
+  end
+
+  # @spec TEST-SUITE-048
+  it "reports selected coverage without claiming the full-suite threshold" do
+    script = File.expand_path("../../bin/rspec-coverage", __dir__)
+    env = { "RSPEC_SHARD_COUNT" => "2", "RSPEC_COVERAGE_INDICES" => "[1]",
+      "BUNDLE_GEMFILE" => File.expand_path("../../Gemfile", __dir__) }
+    _stdout, stderr, status = Open3.capture3(env, script, report(2, [ 1, 0 ]), chdir: root)
+    expect(status.success?).to be(true), stderr
+  end
+
   # @spec TEST-SUITE-005
   it "passes complementary partial reports and fails inadequate combined coverage" do
     first = report(1, [ 1, 0 ])

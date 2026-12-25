@@ -1867,6 +1867,7 @@ class Runner < ApplicationRecord
     direct_outbound_llm_model_provider
   end
 
+  # @spec AGENT-HARNESS-007
   def opencode_runner_runtime(project: nil, required_zdr: nil)
     model_id = opencode_qualified_model
     raise ArgumentError, "Missing OpenCode model id for runner #{id || runner_key}" if model_id.blank?
@@ -1913,13 +1914,23 @@ class Runner < ApplicationRecord
       env["OPENAI_BASE_URL"] = api_config[:base_url]
     end
 
+    preflight = case opencode_api_provider
+    when "minimax"
+      { api_provider: "minimax", chat_base_url: api_config[:messages_base_url], chat_model: opencode_model_id }
+    when "zai", "zai_coding"
+      { api_provider: api_config.fetch(:opencode_model_provider), chat_base_url: api_config.fetch(:base_url),
+        chat_model: opencode_model_id, chat_api_key: env.fetch(env_var) }
+    when "openrouter"
+      { api_provider: "openrouter" }
+    else
+      {}
+    end
+
     AgentHarness::ProviderRuntime.new(
       model: model_id,
-      api_provider: (opencode_api_provider if %w[minimax openrouter].include?(opencode_api_provider)),
+      **preflight,
       env: env,
       unset_env: opencode_direct_outbound_unset_env(env),
-      chat_base_url: (api_config[:base_url] if opencode_api_provider == "minimax"),
-      chat_model: (opencode_model_id if opencode_api_provider == "minimax"),
       privacy_routing: (provider_routing if provider_routing&.fetch(:zdr, false)),
       metadata: {
         config: opencode_runtime_metadata_config(api_config, provider_config, provider_routing)

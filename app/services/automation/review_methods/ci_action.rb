@@ -22,6 +22,9 @@ module Automation
       end
 
       def evaluate
+        # @spec STAGED-CI-002
+        return outcome_not_applicable(message: "CI review deferred until ready for review") if deferred_for_draft?
+
         pending = signals.trigger(TRIGGER_TYPE)
         if pending
           return outcome_pending(
@@ -40,9 +43,17 @@ module Automation
       end
 
       def decision
+        return nil if deferred_for_draft?
+
         return nil unless signals.trigger(TRIGGER_TYPE)&.dig(:dispatch_required)
 
         Automation::Decision.dispatch_claude_review(pr_number: signals.pr_number)
+      end
+
+      private
+
+      def deferred_for_draft?
+        signals.draft && config.method_enabled?(:ci_action) && config.ci_check_deferred?(method.action_name)
       end
     end
   end

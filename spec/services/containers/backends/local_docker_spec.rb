@@ -5,11 +5,36 @@ require "rails_helper"
 RSpec.describe Containers::Backends::LocalDocker, :no_db do
   subject(:backend) { described_class.new }
 
-  let(:container) { instance_double(Docker::Container) }
+  let(:container) { instance_double(Docker::Container, info: {}) }
   let(:network) { instance_double(Docker::Network) }
   let(:volume) { instance_double(Docker::Volume) }
 
   # @spec CONTAINER-RUNTIME-049
+  # @spec CONTAINER-RUNTIME-082
+  it_behaves_like "bounded Docker HTTP transport" do
+    it "commits an image using the admitted HTTP budget and restores the connection" do
+      actual_container = backend.get_container(transport_fixture_id)
+      connection = actual_container.connection
+      before = connection.options.dup
+      image_id = "sha256:#{'a' * 64}"
+      mock_docker_response(:post, "/commit") do
+        { status: 201, body: JSON.generate("Id" => image_id) }
+      end
+
+      image = backend.commit_container(actual_container, deadline: 500)
+
+      expect(image.id).to eq(image_id)
+      expect(scoped_connection_options).to include(
+        timeout: 500, connect_timeout: 500, read_timeout: 500,
+        write_timeout: 500, retry_limit: 0
+      )
+      expect(actual_container.connection).to equal(connection)
+      expect(connection.options).to eq(before)
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-049
+
   describe "local host memory evidence" do
     before do
       allow(Docker).to receive_messages(info: { "MemTotal" => 16_384 }, url: "unix:///var/run/docker.sock")
@@ -89,10 +114,10 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
         info = { "Id" => "a" * 64, "Config" => { "Hostname" => hostname }, "Mounts" => [
           { "Type" => "bind", "Source" => "/var/lib/docker/.paid-capacity-probe", "Destination" => probe_path, "RW" => false }
         ] }
-        allow(Docker::Container).to receive(:get).with(hostname)
-          .and_return(instance_double(Docker::Container, info:))
+        container = instance_double(Docker::Container, id: "a" * 64, info: info)
+        allow(Docker::Container).to receive(:get).with(hostname).and_return(container)
 
-        yield info
+        yield info, container
       end
     end
 
@@ -104,13 +129,28 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
       end
     end
 
+    # @spec CONTAINER-RUNTIME-055
+    it "uses the container ID accessor when the SDK exposes no Id info key" do
+      with_namespace_mapped_probe do |info|
+        info.delete("Id")
+        expect(backend.backing_storage_observation).to include(available_bytes: 90 * 1024)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "rejects another container ID accessor" do
+      with_namespace_mapped_probe do |_info, container|
+        allow(container).to receive(:id).and_return("b" * 64)
+        expect(backend.backing_storage_observation).to eq(reason: "backing_storage_probe_unverified")
+      end
+    end
+
     {
       "an unrelated bind source" => ->(info) { info["Mounts"].first["Source"] = "/unrelated/.paid-capacity-probe" },
       "a different bind target" => ->(info) { info["Mounts"].first["Destination"] = "/elsewhere" },
       "a writable bind" => ->(info) { info["Mounts"].first["RW"] = true },
       "a volume instead of a bind" => ->(info) { info["Mounts"].first["Type"] = "volume" },
       "malformed mount metadata" => ->(info) { info["Mounts"] = [ nil ] },
-      "another container ID" => ->(info) { info["Id"] = "b" * 64 },
       "another container hostname" => ->(info) { info["Config"]["Hostname"] = "b" * 12 }
     }.each do |description, corrupt|
       # @spec CONTAINER-RUNTIME-055
@@ -307,7 +347,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Container).to receive(:create).and_return(container)
 
@@ -316,13 +356,29 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     expect(Docker::Container).to have_received(:create).with({ "Image" => "paid-agent:latest" }, timed_connection)
   end
 
+  # @spec CONTAINER-RUNTIME-060
+  it "uses a scoped Docker transport deadline when inspecting a container" do
+    connection = instance_double(Docker::Connection, url: "unix:///var/run/docker.sock", options: { read_timeout: 60 })
+    timed_connection = instance_double(Docker::Connection)
+    allow(Docker).to receive(:connection).and_return(connection)
+    allow(Docker::Connection).to receive(:new)
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
+      .and_return(timed_connection)
+    allow(Docker::Container).to receive(:get).and_return(container)
+
+    backend.get_container("abc123", deadline: 0.1)
+
+    expect(Docker::Container).to have_received(:get).with("abc123", {}, timed_connection)
+  end
+
   # @spec LLM-ROUTING-013
   it "does not require a mutable connection when stopping without a deadline" do
-    allow(container).to receive(:stop).with(timeout: 0)
+    allow(container).to receive(:stop)
+    expect(container).not_to receive(:connection)
 
     backend.stop_container(container, timeout: 0)
 
-    expect(container).to have_received(:stop).with(timeout: 0)
+    expect(container).to have_received(:stop).once
   end
 
   it "routes upgraded stdin exec to the selected container" do
@@ -353,7 +409,7 @@ RSpec.describe Containers::Backends::LocalDocker, :no_db do
     timed_connection = instance_double(Docker::Connection)
     allow(Docker).to receive(:connection).and_return(connection)
     allow(Docker::Connection).to receive(:new)
-      .with("unix:///var/run/docker.sock", { read_timeout: 60, timeout: 0.1, retry_limit: 0 })
+      .with("unix:///var/run/docker.sock", { timeout: 0.1, connect_timeout: 0.1, read_timeout: 0.1, write_timeout: 0.1, retry_limit: 0 })
       .and_return(timed_connection)
     allow(Docker::Network).to receive_messages(get: network, create: network)
 

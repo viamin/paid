@@ -332,18 +332,7 @@ module Runners
     end
 
     def parse_expiry(value)
-      return nil if value.blank?
-
-      case value
-      when Time
-        value
-      when Integer, Float
-        Time.at(value)
-      when String
-        Time.parse(value)
-      end
-    rescue ArgumentError
-      nil
+      ClaudeCredentials::Secret.parse_expiry(value)
     end
 
     def spawn_io_reader(io, output)

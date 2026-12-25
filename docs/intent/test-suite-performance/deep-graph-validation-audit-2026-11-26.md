@@ -56,3 +56,39 @@ All 13 examples in that caller's spec pass (CONFIDENCE-DELIVERY-011).
 
 A complete passing local comparison proving the requested 50% suite-runtime
 reduction remains outstanding. No production deployment exists.
+
+## Hosted recurrence: 2026-11-29
+
+PR #5904 CI run `46246154746`, head
+`fc2d157825fadd81fb3398d5598015883d0705ea`, passes all five shards. Its
+maximum-depth example takes 1,880.17 seconds of shard 0's 2,639.39-second
+RSpec run (6,212 examples, zero failures, five pending). Collection is disabled
+on this pull-request run, so collector snapshots do not explain this result.
+The downloaded shard artifact's SHA-256 is
+`9e4644e788d90b7a8a2108bd8640ecf949074a725e43b2a06d3db7e68a7f626b`.
+
+Two bounded devcontainer checks retain all 500 issue factories, 499 validated
+edges, and both original assertions. They use source
+`0219442e67e918bc55a421688a12ef7a2a43ce19`, whose ranking service, cycle
+service, dependency model, ranking spec and schema match the hosted head.
+The existing private database uses `paid_runtime`, with neither superuser nor
+RLS bypass-role privileges. No schema reset or application worker restart occurs.
+
+| Scope and seed | Issue setup | Edge setup | Ranking | Result |
+| --- | ---: | ---: | ---: | --- |
+| Maximum-depth example, 24680 | 19.04 s | 26.55 s | 1.08 s | 1 example, zero failures; 46.92 s total |
+| Entire ranking file, hosted seed 17385 | 23.70 s | 21.46 s | 0.41 s | 26 examples, zero failures; 66.82 s total |
+
+Both checks finish within their 180-second single-attempt bound. These stage
+times diagnose the local runs, not the uninstrumented hosted outlier.
+
+Paid subsequently rebases the PR onto main's manual-review identity fix:
+head `eaa5389fd157a4ad3b476f15faa676528a37814f`, CI run `46250561026`.
+All five shards and the coverage aggregate pass again. The same example now
+takes 16.89 seconds; shard 0 reports 710.77 seconds with the same 6,212 examples,
+zero failures and five pending. Its artifact SHA-256 is
+`403043ce87829626fb50aed50978ca50fc150423b74af5254d198e593bb453bc`.
+The rebase does not change this graph code or test. It is not evidence of a
+graph-performance fix. The intermittent hosted slowdown remains unexplained;
+neither bulk fixture insertion nor weakened graph coverage is justified by
+these measurements.

@@ -76,7 +76,18 @@
   *Test:* `spec/services/lid/planning_contract_spec.rb`,
   `spec/temporal/activities/create_pull_request_activity_spec.rb`.
 
-- [x] **LID-RUNS-008** — When a coherence check runs with a resolvable target
+- [x] **LID-RUNS-014** — When producing a coherence report, the checker SHALL
+  discover annotations, intent definitions and drift candidates in the current
+  checkout, excluding nested checkouts with a `.git` file or directory while
+  preserving each discovery scope's generated-directory behavior. It SHALL
+  retain eligible tracked, untracked and ignored
+  local source and current missing-reference findings, preserve binary and
+  symlink exclusions, and support standalone reporting without requiring Git.
+  *Code:* `bin/coherence-check.mjs`.
+  *Tests:* `spec/services/lid/coherence_check_cli_spec.rb`,
+  `spec/support/coherence_check_cases.mjs`.
+
+- [x] **LID-RUNS-015** — When a coherence check runs with a resolvable target
   ref and integration base, it SHALL compare the set of spec IDs newly declared
   in the proposed head (including uncommitted working-tree changes) since the
   base against the set of IDs newly declared on the target tip since the same
@@ -89,7 +100,7 @@
   *Test:* `spec/lib/coherence_check_script_spec.rb`,
   `spec/services/lid/coherence_check_spec.rb`.
 
-- [x] **LID-RUNS-009** — The collision rule SHALL be structural: an ID
+- [x] **LID-RUNS-016** — The collision rule SHALL be structural: an ID
   declared at the common base SHALL NOT be reported as a collision when the
   head amends or leaves unchanged that existing claim, and a head declaration
   byte-identical to the target's declaration of the same ID, or a target tip
@@ -102,7 +113,7 @@
   *Code:* `bin/coherence-check.mjs`.
   *Test:* `spec/lib/coherence_check_script_spec.rb`.
 
-- [x] **LID-RUNS-010** — When the textual integration of the proposed head
+- [x] **LID-RUNS-017** — When the textual integration of the proposed head
   with the target tip (computed via `git merge-tree`, with uncommitted
   working-tree state captured through a temporary index so the real index and
   working tree are not modified) would leave an ID declared at more than one
@@ -114,7 +125,7 @@
   *Code:* `bin/coherence-check.mjs`.
   *Test:* `spec/lib/coherence_check_script_spec.rb`.
 
-- [x] **LID-RUNS-011** — Collision and duplicate-declaration findings SHALL
+- [x] **LID-RUNS-018** — Collision and duplicate-declaration findings SHALL
   surface through the existing coherence soft-block contract — persisted on
   the agent run, summarized in the report status, and rendered with their
   detail evidence in the PR body — and SHALL NOT introduce a new merge
@@ -123,3 +134,34 @@
   `app/services/lid/coherence_section.rb`.
   *Test:* `spec/services/lid/coherence_report_spec.rb`,
   `spec/services/lid/coherence_section_spec.rb`.
+
+## Proposed planning approval policy
+
+The following unchecked claims are proposed under RDR-085 and tracked by
+[#6158](https://github.com/viamin/paid/issues/6158). They do not assert shipped
+behavior or authorize implementation before Final handoff.
+
+- [ ] **LID-RUNS-008** — When a project configures planning approvals, the system
+  SHALL keep the approval policy independent from Full/Scoped/disabled coverage,
+  preserve existing coverage values, and default absent policy to stage approvals.
+- [ ] **LID-RUNS-009** — While consolidated planning approval is effective, the
+  agent SHALL draft linked HLD/LLD/EARS artifacts, edge audits, provisional
+  decisions and verification strategy without routine intermediate approval stops,
+  and SHALL request essential missing information or resolve contradictory
+  constraints before relying on an invented answer.
+- [ ] **LID-RUNS-010** — Before implementation under consolidated planning
+  approval, the system SHALL require authorized approval of the presented plan's
+  exact artifact revision and scope, including its decision summary and links;
+  pending, rejected or stale decisions SHALL NOT authorize continuation.
+- [ ] **LID-RUNS-011** — When approved intent materially changes under consolidated
+  planning approval, the system SHALL require approval of the changed plan revision
+  before implementation continues and SHALL preserve prior decision history.
+- [ ] **LID-RUNS-012** — When exposing a project's planning approval policy, native
+  UI and external-agent API/MCP contracts SHALL expose equivalent effective policy
+  and decision state, distinguish coverage from approval timing, and honor
+  reconciled repository instructions and existing authorization controls.
+- [ ] **LID-RUNS-013** — While consolidated planning approval is effective, the
+  system SHALL preserve authored/inferred provenance, proposed/approved decision
+  distinction, test-first execution, @spec linkage and coherence reporting, and
+  SHALL NOT treat plan approval as RDR acceptance, expanded execution authority,
+  merge approval or deployment approval.

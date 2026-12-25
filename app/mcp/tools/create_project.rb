@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Tools
-  # @spec ONBOARD-CHAT-006 ONBOARD-CHAT-011
+  # @spec ONBOARD-CHAT-006 ONBOARD-CHAT-011 ONBOARD-CHAT-016
   class CreateProject < BaseTool
     authorize :create?, ->(_args) { Project.new(account: current_user.account) }, policy_class: ProjectPolicy
 
@@ -42,6 +42,7 @@ module Tools
       end
 
       resolved_owner = owner.presence || credential_owner(github_token:, github_installation:)
+      ensure_installation_covers_repository!(github_installation, "#{resolved_owner}/#{repo}")
       project = account.projects.build(owner: resolved_owner, repo:, name:, github_token:, github_installation:, created_by: user, allowed_github_usernames: [ resolved_owner ])
       data = project.client.repository("#{resolved_owner}/#{repo}")
       project.assign_attributes(github_id: data.id, name: name.presence || data.name, default_branch: data.default_branch, primary_language: data.language, creation_origin: "connected")
@@ -54,6 +55,12 @@ module Tools
       raise ArgumentError, "could not determine the owner for the selected GitHub credential" if owner.blank?
 
       owner
+    end
+
+    def ensure_installation_covers_repository!(github_installation, repository)
+      return unless github_installation && !github_installation.covers_repository?(repository)
+
+      raise ArgumentError, "GitHub App installation does not have access to #{repository}; grant access and refresh capabilities before creating the project"
     end
 
     def token(id)

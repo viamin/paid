@@ -25,7 +25,7 @@ module Automation
       )
         EVENTS = %i[
           labeled unlabeled commented assigned unassigned
-          reopened closed merged referenced other
+          reopened closed merged referenced converted_to_draft ready_for_review other
         ].freeze
       end
     end

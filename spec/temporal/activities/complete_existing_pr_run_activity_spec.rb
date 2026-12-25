@@ -8,10 +8,13 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
   include_context "with stable project"
 
   before { configure_llm_routing(project: project)
-allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(GithubClient).to receive(:new).and_return(github_client)
     allow(github_client).to receive(:pull_request)
       .with(project.full_name, 42)
       .and_return(pr_data)
+    allow(github_client).to receive(:pull_request_ref_oids) do
+      { base: "base-branch-sha", head: agent_run.result_commit_sha }
+    end
     allow(github_client).to receive(:add_comment)
     allow(github_client).to receive(:add_labels_to_issue)
     allow(github_client).to receive(:remove_label_from_issue)
@@ -67,6 +70,18 @@ allow(GithubClient).to receive(:new).and_return(github_client)
   end
   let(:summary_base_sha) { agent_run.external_metadata["pre_run_head_sha"] }
 
+  def stub_empty_repair(source, disposition:)
+    allow(github_client).to receive(:pull_request_ref_oids)
+      .with(project.full_name, issue.github_number, named_base: true)
+      .and_return({ base: "a" * 40, head: "b" * 40 })
+    allow(github_client).to receive(:detailed_pull_request_files)
+      .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
+      .and_return([])
+    allow(PartialCloseouts::Assessment).to receive(:call).with(source)
+      .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
+    allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => disposition)
+  end
+
 
   describe "#execute" do
     it "marks the agent run as completed with existing PR details" do
@@ -76,6 +91,89 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       expect(agent_run.status).to eq("completed")
       expect(agent_run.pull_request_url).to eq("https://github.com/#{project.full_name}/pull/42")
       expect(agent_run.pull_request_number).to eq(42)
+    end
+
+    it "publishes a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      project.effective_owner.add_role(:owner, project.account)
+      stub_empty_repair(source, disposition: "track")
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(agent_run.reload.reconciliation.fetch("empty_repair_reconciliation")).to include(
+        "outcome" => "withdrawn", "base_sha" => "a" * 40, "head_sha" => "b" * 40
+      )
+      expect(source.reload.paid_state).not_to eq("completed")
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to contain_exactly(
+        hash_including(
+          "key" => "empty_repair_withdrawn", "head_sha" => "b" * 40,
+          "owner_issue_id" => source.id, "owner_issue_number" => source.github_number,
+          "release_condition" => "Complete and verify the source issue acceptance criteria on this PR head."
+        )
+      )
+      expect(github_client).to have_received(:update_pull_request).with(
+        project.full_name, pr_data.number,
+        **{ body: a_string_including("## Delivery closeout", "Repair withdrawn", "Tracks ##{source.github_number}") }
+      )
+    end
+
+    it "publishes represented source acceptance after reconciling an empty repair" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      stub_empty_repair(source, disposition: "close")
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(github_client).to have_received(:update_pull_request).with(
+        project.full_name, pr_data.number,
+        **{ body: a_string_including("## Delivery closeout", "already represented", "Closes ##{source.github_number}") }
+      )
+    end
+
+    it "releases a withdrawn repair blocker after a later repair restores the diff" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      project.effective_owner.add_role(:owner, project.account)
+      PullRequests::TechnicalMergeBlockers.record!(
+        issue:, actor: project.effective_owner, key: "empty_repair_withdrawn", head_sha: "a" * 40,
+        reason: "The repair is empty while source acceptance remains unmet.", owner_issue_id: source.id,
+        release_condition: "Complete and verify the source issue acceptance criteria on this PR head."
+      )
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
+        .and_return([ { filename: "app/services/repair.rb" } ])
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to be_empty
+      expect(project.account.account_activity_events.last.metadata).to include("head_sha" => "b" * 40)
+    end
+
+    it "skips empty-repair reconciliation when its remaining budget is too small" do # @spec FOCUSED-RUN-008
+      allow(activity).to receive(:bounded_request_budget).and_return(0)
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(github_client).not_to have_received(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+    end
+
+    it "continues post-completion work when empty-repair reconciliation fails" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files).and_raise(StandardError, "unexpected failure")
+
+      expect { activity.execute(agent_run_id: agent_run.id) }
+        .to have_enqueued_job(ProcessRunQueueJob)
+      expect(agent_run.reload.status).to eq("completed")
+      expect(agent_run.reconciliation).not_to have_key("empty_repair_reconciliation")
     end
 
     it "does not add an update comment by default" do
@@ -183,9 +281,54 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       allow(github_client).to receive(:compare_summary).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
 
       expect { activity.execute(agent_run_id: agent_run.id) }
-        .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        .to raise_error(Temporalio::Error::ApplicationError, /awaits scope evidence/)
 
       expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+    end
+
+    describe "current conflict repair refs", :fresh_conflict_refs do
+      before do
+        agent_run.update!(focus: "merge_conflict", external_metadata: { "pre_run_head_sha" => "pre-run-sha" })
+        allow_conflict_repair_comparisons(base_files: [ "docs/base.md" ], result_files: [ "docs/base.md", "app/models/provider.rb" ])
+        allow_scope_assessment(approved: true, base_paths: [ "docs/base.md" ], repair_paths: [ "app/models/provider.rb" ])
+      end
+
+      # @spec AUTO-MERGE-011
+      it "compares against the uncached base instead of stale REST metadata" do
+        allow(github_client).to receive(:pull_request_ref_oids)
+          .and_return(base: "fresh-base", head: agent_run.result_commit_sha)
+        allow(github_client).to receive(:compare_summary)
+          .with(project.full_name, "pre-run-sha", "fresh-base").and_return(files_payload([ "docs/base.md" ]))
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(github_client).to have_received(:compare_summary).with(project.full_name, "pre-run-sha", "fresh-base")
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "integration_base_sha")).to eq("fresh-base")
+      end
+
+      [ { base: "fresh-base", head: "another-head" }, { base: nil, head: nil } ].each do |refs|
+        # @spec AUTO-MERGE-011
+        it "fails unavailable without assessment when current refs are #{refs.inspect}" do
+          allow(github_client).to receive(:pull_request_ref_oids).and_return(refs)
+          expect(github_client).not_to receive(:compare_summary)
+          expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+          expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+        end
+      end
+
+      # @spec AUTO-MERGE-011
+      it "fails unavailable when the uncached ref read fails" do
+        allow(github_client).to receive(:pull_request_ref_oids).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
+        expect(github_client).not_to receive(:compare_summary)
+        expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+      end
     end
 
     describe "conflict-repair completion envelope" do # @spec AUTO-MERGE-011

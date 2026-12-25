@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "time"
 require "tmpdir"
+require "tempfile"
 
 module Paid
   # File-based readiness signaling for background worker processes.
@@ -72,10 +73,11 @@ module Paid
     end
 
     # Write the ready flag. Safe to call repeatedly (overwrites).
+    # @spec RAILS-CONTROL-PLANE-041
     def mark_ready!(env = ENV)
       path = file_path(env)
       profile = @admission_profiles[path]
-      revision = profile ? profile.fetch("revision") : boot_revision(env)
+      revision = @boot_revisions.fetch(path) { profile ? profile.fetch("revision") : boot_revision(env) }
       FileUtils.mkdir_p(File.dirname(path))
       @activity_count_lock.synchronize do
         @boot_revisions[path] = revision
@@ -216,11 +218,11 @@ module Paid
     end
 
     def write_payload(path, payload)
-      temporary_path = "#{path}.#{Process.pid}.tmp"
-      File.write(temporary_path, payload)
-      File.rename(temporary_path, path)
-    ensure
-      File.delete(temporary_path) if defined?(temporary_path) && File.exist?(temporary_path)
+      Tempfile.create([ ".paid-worker-ready-", ".tmp" ], File.dirname(path)) do |file|
+        file.write(payload)
+        file.close
+        File.rename(file.path, path)
+      end
     end
   end
 end

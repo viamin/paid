@@ -6,21 +6,23 @@ require Rails.root.join("db/migrate/20260508120219_create_failure_classification
 RSpec.describe CreateFailureClassifications, :aggregate_failures do
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
+  let(:migration) { described_class.new("CreateFailureClassifications", 20260508120219) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    table_existed = connection.table_exists?(:failure_classifications)
-    migration.down if table_existed
+    connection.transaction(requires_new: true) do
+      migration.migrate(:down) if connection.table_exists?(:failure_classifications)
 
-    example.run
+      example.run
+      raise ActiveRecord::Rollback
+    end
   ensure
-    migration.down if connection.table_exists?(:failure_classifications)
-    migration.up if table_existed
+    connection.schema_cache.clear!
   end
 
   it "creates the table with indexes, comments, and tenant RLS" do
-    migration.up
+    migration.migrate(:up)
 
     expect(connection.table_exists?(:failure_classifications)).to be(true)
     expect_schema

@@ -28,6 +28,13 @@
   *Tests:* `spec/config/toolchain_pins_spec.rb`.
   *Code:* `scripts/lib/toolchain_pins.rb`.
 
+- [x] **TOOLCHAIN-PIN-004** — When PR verification checks Ruby lockfile
+  metadata, it SHALL require `BUNDLED WITH`, reject a differing Bundler checksum
+  version when present, and accept an absent optional checksum entry without
+  failing before that case is evaluated.
+  *Tests:* `spec/config/pr_artifact_workflow_spec.rb`.
+  *Code:* `.github/workflows/pr-artifact-check.yml`.
+
 ## Paid-Owned Binary Pins
 
 - [x] **TOOLCHAIN-PIN-010** — When `bin/update` runs, it SHALL resolve the
@@ -56,7 +63,8 @@
 
 - [x] **TOOLCHAIN-PIN-020** — When a newer PostgreSQL patch release exists
   within the pinned major version, `bin/update` SHALL update the server image
-  pin in every Compose file and workflow service block that carries it.
+  pin in every Compose file and workflow service block that carries it,
+  preserving each image reference's registry prefix.
   *Tests:* `spec/config/toolchain_pins_spec.rb`,
   `spec/lib/upstream_registries_spec.rb`.
   *Code:* `bin/update`, `scripts/lib/toolchain_pins.rb`.
@@ -125,10 +133,11 @@
   is unusable, so a transient network failure cannot fail the job before its
   tests run.
   *Tests:* `spec/config/system_workflow_file_spec.rb`,
-  `spec/config/ci_database_workflow_file_spec.rb`.
+  `spec/config/ci_database_workflow_file_spec.rb`,
+  `spec/config/mutation_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`, `.github/workflows/ci.yml`,
   `.github/workflows/test_prof.yml`, `.github/workflows/pr-screenshots.yml`,
-  `.github/workflows/ephemeral_tests.yml`.
+  `.github/workflows/ephemeral_tests.yml`, `.github/workflows/mutation.yml`.
 
 - [x] **TOOLCHAIN-PIN-029** — When the system-test job installs the browser
   runtime libraries required by Chrome, it SHALL install GLib and GTK from the
@@ -137,6 +146,14 @@
   an unguarded duplicate `apt-get update` or an unbounded package download.
   *Tests:* `spec/config/system_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`.
+
+- [x] **TOOLCHAIN-PIN-036** — When required CI and system-test jobs start
+  PostgreSQL or Qdrant services, they SHALL pull the pinned images through
+  Google's public Docker Hub cache. An unavailable image SHALL remain a failed
+  setup prerequisite and SHALL NOT establish a passing test result.
+  *Tests:* `spec/config/ci_workflow_file_spec.rb`,
+  `spec/config/system_workflow_file_spec.rb`.
+  *Code:* `.github/workflows/ci.yml`, `.github/workflows/system_tests.yml`.
 
 ## Contract-Owned Agent CLI Versions
 
@@ -155,16 +172,13 @@
   *Tests:* `spec/lib/agent_contract_versions_spec.rb`.
   *Code:* `scripts/lib/agent_contract_versions.rb`, `bin/update`.
 
-- [x] **TOOLCHAIN-PIN-032** — When a newer `agent-harness` release exists,
-  `bin/update` SHALL update the gem's version pin, because the gem dependency
-  is the only lever Paid controls over contract-owned versions. The version pin
-  MAY carry an immutable upstream git ref for a verified unreleased correction;
-  the pin parser SHALL still recognize its release version. Because a version
-  pin cannot be moved by a plain `bundle update`, a run that already owns
-  the lockfile SHALL reinstall so `Gemfile.lock` does not trail the rewritten
-  pin; a run that does not SHALL report that reinstall as the next step.
+- [x] **TOOLCHAIN-PIN-032** — Paid SHALL declare `agent-harness` without a
+  version constraint or Git source in `Gemfile` and record its exact published
+  version in `Gemfile.lock`. When `bin/update --lockfiles` runs, Bundler SHALL
+  resolve the gem through the normal update and package age checks. Other
+  `bin/update` runs SHALL report the installed release and any newer version.
   *Tests:* `spec/config/toolchain_pins_spec.rb`.
-  *Code:* `bin/update`, `scripts/lib/toolchain_pins.rb`.
+  *Code:* `Gemfile`, `Gemfile.lock`, `bin/update`.
 
 - [x] **TOOLCHAIN-PIN-033** — When the agent CLI contracts cannot be read,
   `bin/update` SHALL report that the check was skipped and SHALL complete its
@@ -258,3 +272,14 @@
   that repository.
   *Tests:* `spec/config/agent_image_build_script_spec.rb`.
   *Code:* `docker/agent/Dockerfile`.
+
+- [x] **TOOLCHAIN-PIN-055** — When CI caches the installed ast-grep binary for
+  test shards or dropped-shard recovery, the cache key and entry validation
+  SHALL derive from `bin/install-ast-grep`, the file the pin registry and
+  `bin/update` rewrite for ast-grep version and checksum updates, so a normal
+  pin change invalidates the cache instead of serving the superseded version,
+  and no workflow or cache configuration SHALL declare a second ast-grep
+  version or checksum pin.
+  *Tests:* `spec/config/ci_workflow_file_spec.rb`,
+  `spec/config/ast_grep_installer_spec.rb`.
+  *Code:* `.github/workflows/ci.yml`, `bin/install-ast-grep`.

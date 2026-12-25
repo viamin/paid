@@ -7,7 +7,7 @@
 class DependencyCycleReconciliationJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   ACCOUNT_PAGE_SIZE = 2
   UNAVAILABLE_RETRY_BASE_DELAY = 1.minute

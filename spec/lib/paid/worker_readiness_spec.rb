@@ -53,6 +53,17 @@ RSpec.describe Paid::WorkerReadiness do
   end
 
   describe ".mark_ready!" do
+    # @spec RAILS-CONTROL-PLANE-041
+    it "retains the actual boot revision when readiness returns after degradation" do
+      env = { "WORKER_READINESS_FILE" => file_path, "PAID_DEPLOYED_REVISION" => "a" * 40 }
+      described_class.mark_ready!(env)
+      described_class.mark_not_ready!(env)
+      env["PAID_DEPLOYED_REVISION"] = "b" * 40
+      described_class.mark_ready!(env)
+
+      expect(JSON.parse(File.read(file_path)).fetch("revision")).to eq("a" * 40)
+    end
+
     it "retains one admission boot identity through observations and changed checkout signals" do # @spec TEMPORAL-ORCHESTRATION-021
       fields = %w[activity_slots activity_task_polls local_activity_slots workflow_slots workflow_task_polls]
       identity = Paid::WorkerAdmission.boot_identity(
@@ -156,11 +167,18 @@ RSpec.describe Paid::WorkerReadiness do
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-003
     it "writes JSON with the booted checkout revision" do
+      checkout = File.join(tmpdir, "checkout")
+      expect(system("git", "init", "--initial-branch=fixture", checkout, out: File::NULL, err: File::NULL)).to be(true)
+      expect(system("git", "-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+        "commit", "--allow-empty", "--message", "test: fixture revision", out: File::NULL, err: File::NULL)).to be(true)
+      revision, status = Open3.capture2("git", "-C", checkout, "rev-parse", "HEAD")
+      expect(status.success?).to be(true)
+      allow(described_class).to receive(:default_revision_root).and_return(checkout)
       env = { "WORKER_READINESS_FILE" => file_path }
       described_class.mark_ready!(env)
 
       payload = JSON.parse(File.read(file_path))
-      expect(payload["revision"]).to eq(`git -C #{Rails.root} rev-parse HEAD`.strip)
+      expect(payload["revision"]).to eq(revision.strip)
     end
 
     it "prefers PAID_DEPLOYED_REVISION for the payload revision when set" do
@@ -207,7 +225,7 @@ RSpec.describe Paid::WorkerReadiness do
     it "does not raise when the file cannot be written" do
       env = { "WORKER_READINESS_FILE" => file_path }
       allow(File).to receive(:rename).and_call_original
-      allow(File).to receive(:rename).with(/#{Regexp.escape(file_path)}\.#{Process.pid}\.tmp/, file_path)
+      allow(File).to receive(:rename).with(anything, file_path)
         .and_raise(Errno::EACCES, file_path)
 
       expect { described_class.mark_ready!(env) }

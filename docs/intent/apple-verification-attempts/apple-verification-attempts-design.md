@@ -138,6 +138,7 @@ Every terminal attempt carries a failure classification from a closed
 taxonomy:
 
 - `project_configuration`
+- `project_generation`
 - `compile_or_link`
 - `test_assertion`
 - `launch_or_ui_flow`

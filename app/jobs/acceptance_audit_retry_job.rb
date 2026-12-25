@@ -10,7 +10,7 @@
 class AcceptanceAuditRetryJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :default
+queue_as :within_5_minutes
 
   RETRY_BASE_DELAY = 30.minutes
   RETRY_MAX_DELAY = 60.minutes
@@ -21,7 +21,9 @@ class AcceptanceAuditRetryJob < ApplicationJob
   )
 
   def self.retry_delay(attempt)
-    [ RETRY_BASE_DELAY * (2**(attempt - 2)), RETRY_MAX_DELAY ].min
+    return RETRY_MAX_DELAY if attempt >= 3
+
+    RETRY_BASE_DELAY
   end
 
   def perform(agent_run_id, attempt)

@@ -9,9 +9,9 @@ require_relative "../support/exec_tmpdir"
 # Exercises the vendored LID coherence checker against fixture git
 # repositories, covering the independently allocated spec-ID collisions
 # observed during the PR drain (#5383).
-# @spec LID-RUNS-008
-# @spec LID-RUNS-009
-# @spec LID-RUNS-010
+# @spec LID-RUNS-015
+# @spec LID-RUNS-016
+# @spec LID-RUNS-017
 RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClass
   include ExecTmpdir
 

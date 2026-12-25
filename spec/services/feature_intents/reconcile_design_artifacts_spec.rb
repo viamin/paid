@@ -64,6 +64,38 @@ RSpec.describe FeatureIntents::ReconcileDesignArtifacts do
     )
   end
 
+  it "records unavailable semantic coverage instead of claiming a missing tree" do
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::Error, "provider timeout")
+
+    result = described_class.call(
+      project:, revision: "a" * 40,
+      artifacts: [ { path: "docs/rdrs/RDR-083-host-scoped-hardware-concurrency.md", body: "Implementation prerequisite: #5913" } ],
+      issues:
+    )
+
+    expect(result.findings.sole).to have_attributes(
+      state: "unverifiable",
+      evidence: [ "No explicit qualified issue links were found", "Semantic assessment was unavailable" ]
+    )
+    expect(result.associations).to be_empty
+  end
+
+  it "records a missing tree only after a completed semantic no-match" do
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    response = instance_double(AgentHarness::Response, success?: true,
+      output: '{"issue_identity":null,"explanation":"No candidate implements this revision."}')
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
+
+    result = described_class.call(
+      project:, revision: "a" * 40,
+      artifacts: [ { path: "docs/rdrs/RDR-100.md", body: "Traceability requirements" } ],
+      issues:
+    )
+
+    expect(result.findings.sole).to have_attributes(state: "missing_tree")
+  end
+
   it "treats an explicitly historical decision as deliberately deferred" do
     result = described_class.call(
       project:,

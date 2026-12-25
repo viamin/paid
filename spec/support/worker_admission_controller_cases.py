@@ -86,6 +86,35 @@ class ControllerTest(unittest.TestCase):
     def requests(self):
         return [Path(str(path) + ".admission.request") for path in set(self.paths.values())]
 
+    def test_drain_can_acknowledge_after_a_thirty_minute_activity(self):
+        drain = self.drain()
+        clock = [0.0]
+        acquire = drain.acquire_locks
+
+        def finish_activity(deadline):
+            acquire(deadline)
+            clock[0] = 1801.0
+
+        with patch.object(worker_admission.time, "monotonic", lambda: clock[0]), \
+                patch.object(drain, "acquire_locks", finish_activity):
+            self.assertTrue(drain.acquire(2700)["acknowledged"])
+
+    def test_recovery_accepts_the_same_long_grace_period(self):
+        drain = self.drain()
+        drain.acquire(1)
+        drain.close()
+        recovered = self.drain()
+        self.assertTrue(recovered.recover(2700)["acknowledged"])
+        recovered.abort()
+        self.assertFalse(any(path.exists() for path in self.requests()))
+
+    def test_invalid_or_over_hour_drain_budgets_create_no_requests(self):
+        for timeout in (0, -1, float("nan"), float("inf"), 3600.01):
+            with self.subTest(timeout=timeout):
+                with self.assertRaises(AdmissionError):
+                    self.drain().acquire(timeout)
+                self.assertFalse(any(path.exists() for path in self.requests()))
+
     def test_ack_waits_for_both_issued_permits_after_publishing_all_requests(self):
         permits = [self.reserve(role) for role in self.paths]
         drain = self.drain()

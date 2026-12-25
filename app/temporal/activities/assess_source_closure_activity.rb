@@ -15,8 +15,11 @@ module Activities
           PartialCloseouts::SourceClosureRecovery.record_assessment_request!(agent_run: agent_run)
           fallbacks = Llm::AnalyzePartialCloseout.fallback_runner_identifiers_for(agent_run)
           timeout = fallbacks.any? ? MAX_ASSESSMENT_TIMEOUT_WITH_FALLBACK : Llm::AnalyzePartialCloseout::TIMEOUT
+          # A measured GLM assessment took 345s. The workflow grants 540s,
+          # leaving time after this shared request budget for cleanup/persistence.
+          budget = input[:extended_cli_budget] ? { timeout: 480, per_runner_timeout: 420 } : { timeout: timeout }
           result = Llm::AnalyzePartialCloseout.call(agent_run: agent_run,
-            fallback_runner_identifiers: fallbacks, timeout: timeout)
+            fallback_runner_identifiers: fallbacks, **budget)
           PartialCloseouts::Assessment.snapshot(agent_run, result)
         end
         agent_run.update!(reconciliation: agent_run.reconciliation.merge("assessment" => assessment))

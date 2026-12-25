@@ -7,8 +7,14 @@
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-001** — The managed subscription-auth
   registry SHALL expose canonical provider facts for materialization mode,
-  rotation risk, and remote-safety, including the shipped exception that Codex
-  remains not remote-safe while Gemini and Copilot are remote-safe.
+  rotation risk, and remote-safety, including remote-safe managed Codex
+  native-file credentials. Host-forwarded Codex credentials SHALL remain
+  restricted to host-path-capable backends. Remote eligibility SHALL reject
+  expired, revoked or refresh-failed credentials; managed Codex
+  materialization SHALL reject canonical auth state without the selected
+  subscription account or with API-key billing; materialization and
+  generation-checked harvest SHALL preserve the selected canonical identity
+  without copying host credential directories.
   *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
   `spec/services/runners/subscription_auth_materializers_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`,
@@ -16,13 +22,38 @@
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-002** — When Paid provisions Codex with a
   managed credential, the system SHALL materialize native `auth.json`, SHALL
-  keep the canonical credential state in Paid through harvest/writeback, and
+  keep the canonical credential state and selected subscription account in Paid
+  through harvest/writeback, SHALL reject missing or changed account identity
+  and API-key billing substitution in harvested state, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
+  When a run's selected auth source is the managed credential and its pre-run
+  materialization fails — including a near-expiry credential whose serialized
+  refresh fails — provisioning SHALL reject that run with
+  `credential_refresh_failed` materialization telemetry instead of falling
+  through to host-forwarded or API-key/proxy auth.
+  Codex credential leases SHALL cover only login preparation (refresh and native
+  materialization), and SHALL be released before preflight or command execution.
+  Coding and standalone text sessions sharing a Codex credential SHALL execute
+  concurrently. Host-forwarded Codex file leases SHALL cover only setup and
+  writeback. Harvest SHALL be attempted after execution even when it raises.
+  Standalone Codex materialization SHALL bind the selected credential and its
+  captured generation in the signed identity. Materialization and harvest
+  SHALL NOT reselect a newer credential for that execution.
+  A separate signed receipt SHALL bind the post-refresh materialization
+  generation and execution nonce. Harvest SHALL require that receipt and SHALL
+  preserve a legitimate CLI rotation after the endpoint refreshes the record,
+  while rejecting later canonical updates and receipts from other executions.
+  A secondary harvest error SHALL NOT replace the original execution failure.
+  When execution succeeds, a raised harvest error SHALL remain visible even
+  when the caller is handling an unrelated exception.
   *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
-  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`,
-  `Containers::Provision`.
+  `Containers::Provision`, `Containers::StandaloneTextCredential`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-003** — When Gemini or Copilot managed
   subscription auth is enabled, the system SHALL materialize the minimal native
@@ -126,13 +157,17 @@
 - [x] **SUBSCRIPTION-RUNNER-AUTH-009** — When a rotating managed credential is
   materialized, Paid SHALL persist trusted provenance binding its runner key,
   canonical credential identity and generation, agent run, and container lifecycle.
-  Execution SHALL resolve its lease and writeback source from that provenance,
-  and harvest SHALL write only to that still-current, unrevoked materialized record.
+  Login preparation and writeback SHALL resolve their credential source from
+  that provenance, and harvest SHALL write only to that still-current,
+  unrevoked materialized record.
   Missing, host-forwarded, replacement-container, changed-selection, or stale
   provenance SHALL be explicitly skipped and SHALL NOT establish managed readiness
   or import native auth into a canonical credential.
-  *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`.
-  *Code:* `Containers::Provision`, `RunnerAuthMaterialization`.
+  *Tests:* `spec/services/containers/provision_codex_managed_auth_2962_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/requests/api/standalone_text_credentials_spec.rb`.
+  *Code:* `Containers::Provision`, `RunnerAuthMaterialization`,
+  `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **RUNNER-LOGIN-NAV-001** — The application-wide Operations menu
   (desktop and mobile) SHALL expose a single provider-neutral "Runner
@@ -149,3 +184,163 @@
   `spec/requests/codex_login_sessions_spec.rb`.
   *Code:* `app/views/layouts/application.html.erb`,
   `app/views/runners/index.html.erb`, `app/views/runners/_form.html.erb`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-010** — Claude credential expiry SHALL interpret
+  native Unix milliseconds, Unix seconds, and ISO 8601 dates consistently across
+  managed credential classification, host refresh scheduling, and auth health.
+  Expired native credentials SHALL NOT appear fresh because their expiry unit
+  was ignored or misread. Unknown or malformed expiry SHALL remain unknown.
+  *Tests:* `spec/services/claude_credentials/secret_spec.rb`,
+  `spec/services/runners/auth_health_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ClaudeCredentials::Secret`, `Runners::AuthHealth`, `Containers::Provision`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-011** — Claude browser login SHALL use a
+  bidirectional upgraded Docker exec stream with a pseudo-terminal, deliver the
+  submitted code to the same live process, and wait for its final exit status
+  before capturing credentials. The stream SHALL have a finite session deadline
+  and release its input-copy thread when the remote process exits, even while
+  the caller's input pipe remains open. No host login SHALL be required.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
+  `spec/services/containers/docker_exec_with_stdin_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`, `Containers::DockerExecWithStdin`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-012** — Claude browser login SHALL capture only
+  a complete HTTPS OAuth URL on claude.com or claude.ai, preserving query values
+  across output chunks and excluding terminal control sequences. The login page
+  SHALL offer an external sign-in link without opener/referrer access and a copy
+  control with accessible success/failure feedback. Starting login SHALL immediately
+  show a busy submit label and visible status, prevent repeat submission while
+  pending, and restore the form controls when the request ends.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
+  `spec/requests/claude_login_sessions_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`, `claude_login_sessions/show`,
+  `clipboard_controller.js`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-013** — Browser-login network waits, code-queue
+  waits, and periodic sleeps SHALL NOT hold Rails execution/reload protection or
+  database connections. Application callbacks SHALL enter short executor and
+  tenant contexts using current records. Blocking code reads SHALL use a separate
+  Redis connection from heartbeat and submission commands. A worker failure SHALL
+  fail the session visibly and clean up the native process and coordination state,
+  including credential-validation failures raised after finalization cleanup.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`,
+  `spec/services/claude_login_sessions/coordination_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`, `ClaudeLoginSessions::Coordination`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-014** — Successful browser-code submission
+  SHALL lead to a confirmation-in-progress screen without another code form.
+  Starting and authorizing states SHALL refresh automatically; awaiting-code and
+  terminal states SHALL NOT poll. After credential capture, the session route
+  SHALL redirect to its safe return path or provider credential management with
+  a success message. Failed authorization SHALL show its failure without a
+  success redirect. Expired sessions SHALL show expiration and a restart action
+  without continuing to poll.
+  *Tests:* `spec/requests/claude_login_sessions_spec.rb`.
+  *Code:* `ClaudeLoginSessionsController`, `claude_login_sessions/show`,
+  `login_status_controller.js`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-015** — Native browser capture SHALL reject a
+  missing/non-string access token, unknown expiry, or expired credential without
+  replacing the canonical credential. Credential persistence and session completion
+  SHALL be atomic. Finalization SHALL recheck terminal state and the session
+  deadline under its row lock before capturing credentials.
+  *Tests:* `spec/services/claude_login_sessions/interactive_login_spec.rb`.
+  *Code:* `ClaudeLoginSessions::InteractiveLogin`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-016** — When provisioning Claude native
+  credentials, Paid SHALL make the private config tmpfs writable by the non-root
+  agent, create credential files with private permissions, and reject failed or
+  indeterminate writes before recording materialization success. Error messages
+  SHALL NOT include credential contents or raw command output.
+  *Tests:* `spec/services/containers/provision_spec.rb`.
+  *Code:* `Containers::Provision`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-017** — Provider credential-management views
+  SHALL separately list policy-scoped canonical runner OAuth connections for
+  the selected runner or LLM-provider category. Each connection SHALL identify
+  its runner/provider, secret-free state, and expiry, and offer reconnect plus
+  available management navigation. The integration/API-key empty state SHALL
+  explain that it does not mean a runner OAuth connection is absent. Revoked,
+  expired, and another account's credentials SHALL remain accurately scoped;
+  no token, refresh material, or native JSON SHALL be rendered or duplicated.
+  An existing OAuth credential linked to a completed login session in the same
+  account SHALL retain Runner Login classification after legacy refresh or
+  rotation, even when its metadata predates the stable origin field. Later
+  credential writes SHALL retain that origin independently of session retention.
+  Failed or unfinished sessions and non-OAuth keys SHALL NOT supply that origin.
+  A completed runner login SHALL redirect to this truthful default,
+  while a validated return path remains unchanged. Runner Settings SHALL also
+  use the shared runtime credential selector, including fresh-before-refreshable
+  precedence. They SHALL show the selected Runner Login connection when present,
+  otherwise the most recent managed OAuth connection and its state, and identify
+  whether that connection or a setup token is selected for runs. A selected
+  expired but recoverable connection SHALL explain that refresh is required
+  before use; rendering SHALL NOT perform a provider refresh. They SHALL direct
+  expired or revoked connections to Runner Logins, and explain that
+  host-forwarded credentials are a separate fallback used only when no eligible
+  managed credential exists and neither reads nor updates the managed record.
+  *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
+  `spec/requests/codex_login_sessions_spec.rb`,
+  `spec/requests/integration_credentials_spec.rb`,
+  `spec/requests/runners_spec.rb`, `spec/system/runner_oauth_connections_spec.rb`.
+  *Code:* `ClaudeLoginSessionsController`, `CodexLoginSessionsController`,
+  `IntegrationCredentialsController`, `RunnersController`, `RunnerCredential`,
+  `integration_credentials/index`, `runners/edit`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-018** — The pinned `agent-harness` release's
+  `AgentHarness::Authentication.exchange_refresh_token_supported?` SHALL be the
+  single source of truth for whether a rotating runner key can reach
+  `:refreshable` readiness; Paid's own `ManagedCredentialLifecycle::ROTATING_RUNNER_KEYS`
+  listing a runner key SHALL NOT by itself imply the harness can exchange its
+  refresh token. The cross-flow renewal-coverage matrix (every OAuth entry
+  point, subscription or integration, and its verified renewal mechanism)
+  SHALL be kept current in `oauth-renewal-coverage-audit-2026-12-01.md` and
+  revised whenever a provider's verified harness capability changes.
+  *Tests:* `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::ManagedCredentialLifecycle`, `AgentHarness::Authentication`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-019** — Scheduled host-forwarded Claude
+  maintenance SHALL support an absent project and agent run without aborting
+  diagnostic logging. Project-bound execution SHALL retain its correlation IDs
+  and per-run logs. Projectless maintenance SHALL NOT attempt account-scoped
+  auth telemetry writes. Refresh success SHALL reflect the provider exchange
+  outcome independently of telemetry. Exchange SHALL require exclusive source
+  lease ownership; contention SHALL defer it. Provider exception contents SHALL
+  NOT appear in refresh failure logs.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — When a Gemini managed credential's
+  access token is expired, Paid SHALL renew it through the provider-owned
+  exchange and SHALL report the credential as refreshable. That capability is
+  blocked on the `agent-harness` release that adds the Google OAuth2
+  refresh-token exchange for the `gemini` provider
+  ([viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636));
+  the pinned release advertises
+  `exchange_refresh_token_supported?(:gemini) == false`, and Paid SHALL NOT
+  implement a Google OAuth2 token exchange itself. Until that release ships,
+  the Gemini adapter SHALL report refresh and harvest as unsupported, an expired
+  Gemini managed credential SHALL require reconnection rather than an exchange
+  attempt, and managed Gemini materialization SHALL stay remote-safe and
+  unchanged.
+  *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-021** — Before Paid scopes a Copilot managed
+  credential renewal flow, the system SHALL retain inspectable external
+  evidence from an authorized Copilot CLI session that identifies whether the
+  actual captured credential is a long-lived token or an expiring,
+  refreshable token under its owning organization's GitHub token-expiration
+  setting. Until that evidence and an agent-harness exchange capability are
+  available, Copilot refresh and harvest SHALL remain unsupported; parser
+  compatibility with previously stored JSON shapes SHALL NOT be treated as
+  evidence of a provider refresh-token contract.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation
+  (#5947).
+  *Tests:* `spec/services/copilot_credentials/secret_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `CopilotCredentials::Secret`,
+  `Runners::SubscriptionAuthProviders`.

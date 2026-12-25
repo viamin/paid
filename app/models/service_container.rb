@@ -5,6 +5,9 @@ class ServiceContainer < ApplicationRecord
   STATUSES = %w[stopped starting running error].freeze
 
   belongs_to :account
+  belongs_to :source_service_container, class_name: "ServiceContainer", optional: true, inverse_of: :host_runtimes
+  has_many :host_runtimes, class_name: "ServiceContainer", foreign_key: :source_service_container_id,
+    inverse_of: :source_service_container, dependent: :restrict_with_error
   has_many :project_service_containers, dependent: :destroy
   has_many :projects, through: :project_service_containers
   has_many :service_container_metrics, dependent: :delete_all
@@ -18,6 +21,12 @@ class ServiceContainer < ApplicationRecord
   validates :container_metrics_count, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validate :image_in_allowlist, if: :validate_image?
   validate :env_json_valid
+  validates :source_service_container, presence: true, if: -> { source_service_container_id.present? }
+  validates :runtime_host, presence: true, length: { maximum: 64 }, if: -> { source_service_container_id.present? }
+  validates :runtime_host, absence: true, unless: -> { source_service_container_id.present? }
+  validate :runtime_source_is_compatible
+
+  scope :configured_services, -> { where(source_service_container_id: nil) }
 
   scope :running, -> { where(status: "running") }
   scope :stopped, -> { where(status: "stopped") }
@@ -43,14 +52,14 @@ class ServiceContainer < ApplicationRecord
   end
 
   def docker_host
-    container_host.presence
+    container_host.presence || runtime_host.presence
   end
 
   def docker_backend
     Containers.backend_for(docker_host)
   end
 
-  # Counts in-flight capacity runs across all associated projects that reference this container.
+  # Counts in-flight capacity runs within the account that reference this container.
   # Includes running runs and claimed queued runs that are still provisioning.
   #
   # @param excluding [AgentRun, nil] a run to omit from the count, e.g. the
@@ -58,13 +67,27 @@ class ServiceContainer < ApplicationRecord
   #   indicate another run depends on it yet).
   def capacity_inflight_agent_run_count(excluding: nil)
     scope = AgentRun.capacity_inflight
-      .where(project_id: project_ids)
+      .joins(:project).where(projects: { account_id: account_id })
       .where("service_container_ids @> ?", [ id ].to_json)
     scope = scope.where.not(id: excluding.id) if excluding
     scope.count
   end
 
   private
+
+  def runtime_source_is_compatible
+    source = source_service_container
+    return unless source
+
+    if source.account_id != account_id
+      errors.add(:source_service_container, "must belong to the same account")
+    elsif source.source_service_container_id.present?
+      errors.add(:source_service_container, "must be a configured service")
+    end
+    if container_host.present? && container_host != runtime_host
+      errors.add(:container_host, "must match the runtime host")
+    end
+  end
 
   def enqueue_project_readiness_evaluations
     project_ids.each { |id| EvaluateProjectReadinessJob.perform_later(id) }

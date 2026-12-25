@@ -25,6 +25,10 @@ module Activities
     STOP_RESERVE_SECONDS = 5
     MINIMUM_REQUEST_SECONDS = 1
     DEFAULT_ACTIVITY_DEADLINE_SECONDS = 60
+    EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS = 10
+    EMPTY_REPAIR_BLOCKER_KEY = "empty_repair_withdrawn"
+    EMPTY_REPAIR_BLOCKER_REASON = "The repair is empty while source acceptance remains unmet."
+    EMPTY_REPAIR_BLOCKER_RELEASE = "Complete and verify the source issue acceptance criteria on this PR head."
 
     # Raised only by the bounded stop-path publication wrapper so the typed
     # ConflictRepairScopeRejected stop survives slow or hung publication.
@@ -65,6 +69,7 @@ module Activities
       return result(agent_run) if agent_run.finished?
 
       @phase_metadata = {}
+      @conflict_repair_ref_oids = nil
       @activity_deadline = activity_deadline
       track_phase(agent_run_id: agent_run_id, phase_key: "complete_existing_pr_run", phase_group: "post", agent_run: agent_run, metadata: @phase_metadata) do
         project = agent_run.project
@@ -107,7 +112,8 @@ module Activities
 
         record_draft_review_round_if_needed(agent_run)
         capture_session_summary_if_needed(agent_run)
-        refresh_pull_request_body(client, project, pr, agent_run)
+        empty_repair_outcome = record_empty_repair_reconciliation(agent_run, client)
+        refresh_pull_request_body(client, project, pr, agent_run, empty_repair_outcome:)
         publish_tdd_test_revision(agent_run, pr.number)
         post_update_comment(client, project, pr.number, agent_run)
 
@@ -177,7 +183,9 @@ module Activities
         nil
       else
         Timeout.timeout(budget, PullRequestMetadataDeadlineExceeded) do
-          client.pull_request(project.full_name, agent_run.source_pull_request_number)
+          pr = client.pull_request(project.full_name, agent_run.source_pull_request_number)
+          @conflict_repair_ref_oids = client.pull_request_ref_oids(project.full_name, agent_run.source_pull_request_number)
+          pr
         end
       end
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
@@ -190,7 +198,7 @@ module Activities
         error_class: e.class.name
       )
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
-      nil
+      pr
     end
 
     def result(agent_run)
@@ -269,8 +277,9 @@ module Activities
     end
 
     # @spec TDD-PR-001
-    def refresh_pull_request_body(client, project, pr, agent_run)
+    def refresh_pull_request_body(client, project, pr, agent_run, empty_repair_outcome: nil)
       updated_body = PullRequests::ReviewSurface.call(body: pr.body.to_s, agent_run: agent_run)
+      updated_body = empty_repair_closeout_body(updated_body, agent_run, empty_repair_outcome)
       return if updated_body == pr.body.to_s
 
       client.update_pull_request(project.full_name, pr.number, body: updated_body)
@@ -286,6 +295,86 @@ module Activities
         pr_number: pr.number,
         error_class: e.class.name,
         error: e.message
+      )
+    end
+
+    # @spec FOCUSED-RUN-008 PARTIAL-CLOSEOUT-029 AUTO-MERGE-012
+    def record_empty_repair_reconciliation(agent_run, client)
+      budget = bounded_request_budget(cap: EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS)
+      return if budget < MINIMUM_REQUEST_SECONDS
+
+      outcome = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
+        PullRequests::EmptyRepairReconciliation.record!(
+          pull_request: agent_run.issue, agent_run:, client:
+        )
+      end
+      if outcome.outcome == :not_applicable
+        release_restored_repair_blocker(agent_run, outcome)
+        return
+      end
+
+      record_withdrawn_repair_blocker(agent_run, outcome) if outcome.outcome == :withdrawn
+      outcome.outcome
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue => e
+      logger.warn(
+        message: "agent_execution.empty_repair_reconciliation_failed",
+        agent_run_id: agent_run.id,
+        error_class: e.class.name,
+        error: e.message
+      )
+      nil
+    end
+
+    def release_restored_repair_blocker(agent_run, outcome)
+      return unless outcome.outcome == :not_applicable && outcome.head_sha.present?
+
+      pull_request = agent_run.issue
+      blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request)
+        .find { |entry| entry["key"] == EMPTY_REPAIR_BLOCKER_KEY }
+      return unless blocker
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(
+        issue: pull_request, actor: agent_run.project.effective_owner,
+        key: blocker.fetch("key"), version: blocker.fetch("version"), head_sha: outcome.head_sha,
+        evidence: "Current named-base comparison contains repair changes on this PR head."
+      )
+    rescue ArgumentError => e
+      logger.warn(
+        message: "agent_execution.empty_repair_blocker_release_failed",
+        agent_run_id: agent_run.id,
+        error_class: e.class.name,
+        error: e.message
+      )
+    end
+
+    def record_withdrawn_repair_blocker(agent_run, outcome)
+      pull_request = agent_run.issue
+      source_issue = pull_request.parent_issue
+      return if withdrawn_repair_blocker_current?(pull_request, source_issue, outcome.head_sha)
+
+      PullRequests::TechnicalMergeBlockers.record!(
+        issue: pull_request, actor: agent_run.project.effective_owner,
+        key: EMPTY_REPAIR_BLOCKER_KEY, head_sha: outcome.head_sha,
+        reason: EMPTY_REPAIR_BLOCKER_REASON, owner_issue_id: source_issue.id,
+        release_condition: EMPTY_REPAIR_BLOCKER_RELEASE
+      )
+    end
+
+    def withdrawn_repair_blocker_current?(pull_request, source_issue, head_sha)
+      PullRequests::TechnicalMergeBlockers.entries(pull_request).any? do |entry|
+        entry["key"] == EMPTY_REPAIR_BLOCKER_KEY && entry["head_sha"] == head_sha &&
+          entry["owner_issue_id"] == source_issue.id && entry["reason"] == EMPTY_REPAIR_BLOCKER_REASON &&
+          entry["release_condition"] == EMPTY_REPAIR_BLOCKER_RELEASE
+      end
+    end
+
+    def empty_repair_closeout_body(body, agent_run, outcome)
+      return body unless %i[already_represented withdrawn].include?(outcome)
+
+      PullRequests::EmptyRepairCloseoutBody.call(
+        body:, issue: agent_run.issue.parent_issue, project: agent_run.project, outcome:
       )
     end
 
@@ -348,14 +437,15 @@ module Activities
       return unless agent_run.focus == "merge_conflict"
 
       pre_run_sha = summary_base_sha(agent_run)
-      base_sha = pr&.base&.sha
+      refs = @conflict_repair_ref_oids.is_a?(Hash) ? @conflict_repair_ref_oids : {}
+      base_sha = refs[:base]
       head_sha = agent_run.result_commit_sha
-      assessment = assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:)
+      assessment = assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:, provider_head_sha: refs[:head])
       return if assessment["status"] == "approved"
 
       publish_conflict_repair_rejection(client, agent_run, pr)
       raise Temporalio::Error::ApplicationError.new(
-        "Automatic conflict repair requires human review: #{assessment.fetch("explanation")}",
+        "Automatic conflict repair #{assessment["status"] == "rejected" ? "requires human review" : "awaits scope evidence"}: #{assessment.fetch("explanation")}",
         type: "ConflictRepairScopeRejected",
         non_retryable: true
       )
@@ -365,14 +455,18 @@ module Activities
     # pre-run, integration-base, and pushed head SHAs instead of issuing
     # another harness request, so retries add no LLM spend (#5310).
     # @spec AUTO-MERGE-011
-    def assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:)
-      reusable = reusable_conflict_repair_assessment(agent_run, pre_run_sha:, base_sha:, head_sha:)
-      return reusable if reusable
+    def assess_conflict_repair_scope(client, agent_run, pre_run_sha:, base_sha:, head_sha:, provider_head_sha:)
+      if pre_run_sha.present? && base_sha.present? && head_sha.present? && provider_head_sha == head_sha
+        reusable = reusable_conflict_repair_assessment(agent_run, pre_run_sha:, base_sha:, head_sha:)
+        return reusable if reusable
+      end
 
       started = monotonic_now
       budget = assessment_budget_seconds
       assessment = if pre_run_sha.blank? || base_sha.blank? || head_sha.blank?
         ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "Repair comparison commits were unavailable", base_imported_paths: [], repair_authored_paths: [])
+      elsif provider_head_sha != head_sha
+        ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "Current PR head does not match the repair artifact", base_imported_paths: [], repair_authored_paths: [])
       elsif budget < MINIMUM_REQUEST_SECONDS
         ConflictRepairs::AssessScope::Result.new(status: "unavailable", explanation: "Scope assessment exceeded the enclosing activity deadline", base_imported_paths: [], repair_authored_paths: [])
       else

@@ -57,7 +57,7 @@ module Lid
     # analysis: the integration target branch and the base the run's branch
     # grew from. The checker degrades to an advisory skip when either is
     # unresolvable in the container checkout.
-    # @spec LID-RUNS-008
+    # @spec LID-RUNS-015
     def check_env
       {
         "LID_TARGET_BRANCH" => target_branch,

@@ -50,7 +50,7 @@ module Lid
       @output = output.to_s
     end
 
-    # @spec LID-RUNS-011
+    # @spec LID-RUNS-018
     def parse
       counts = {
         reverse_orphans: capture_count(/Reverse orphans \((\d+)\)/),

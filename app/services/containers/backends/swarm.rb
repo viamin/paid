@@ -140,7 +140,9 @@ module Containers
         node_hostname(node_for(container)) || identifier
       end
 
-      def get_container(id)
+      def get_container(id, deadline: nil)
+        return get_container_with_deadline(id, operation_deadline(deadline)) if deadline
+
         ServiceHandle.new(backend: self, service: inspect_service(id), task: primary_task_for(id))
       end
 

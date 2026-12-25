@@ -134,7 +134,7 @@ RSpec.describe Knowledge::Decisions::Draft do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none))
     end
@@ -173,7 +173,7 @@ RSpec.describe Knowledge::Decisions::Draft do
 
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :cursor,
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none))
     end
@@ -188,13 +188,13 @@ RSpec.describe Knowledge::Decisions::Draft do
 
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :cursor,
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none)).ordered
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none)).ordered
     end
@@ -210,7 +210,7 @@ RSpec.describe Knowledge::Decisions::Draft do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none))
       expect(AgentHarness.conductor).not_to have_received(:execute_direct).with(

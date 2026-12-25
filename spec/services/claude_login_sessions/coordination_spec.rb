@@ -9,6 +9,22 @@ require "redis"
 # silently defer the failure to the first interactive-login call instead of
 # surfacing it at boot.
 RSpec.describe ClaudeLoginSessions::Coordination do
+  # @spec SUBSCRIPTION-RUNNER-AUTH-013
+  it "does not use the heartbeat connection for blocking code reads" do
+    session = instance_double(ClaudeLoginSession, external_id: "synthetic-session")
+    command_redis = instance_double(Redis)
+    blocking_redis = instance_double(Redis)
+    allow(Redis).to receive(:new).and_return(blocking_redis)
+    allow(command_redis).to receive(:blpop).and_return(nil)
+    allow(blocking_redis).to receive(:blpop).and_return(nil)
+    service = described_class.new(session: session, redis: command_redis)
+
+    service.pop_code
+
+    expect(blocking_redis).to have_received(:blpop).with("claude_login_sessions:synthetic-session:codes", timeout: 1)
+    expect(command_redis).not_to have_received(:blpop)
+  end
+
   describe ".redis" do
     around do |example|
       original = ENV["REDIS_URL"]

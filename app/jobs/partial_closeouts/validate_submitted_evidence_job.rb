@@ -2,7 +2,7 @@
 
 module PartialCloseouts
   class ValidateSubmittedEvidenceJob < ApplicationJob
-    queue_as :low_priority
+queue_as :within_5_minutes
     self.perform_timeout = 2.minutes
 
     discard_on ActiveRecord::RecordNotFound

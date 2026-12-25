@@ -14,7 +14,6 @@ require_relative "../scripts/lib/toolchain_pins"
 require_relative "../scripts/lib/upstream_registries"
 
 PACKAGE_JSON_PATH = APP_ROOT.join("package.json")
-GEMFILE_PATH = APP_ROOT.join("Gemfile")
 GEMFILE_LOCK_PATH = APP_ROOT.join("Gemfile.lock")
 YARN_LOCK_PATH = APP_ROOT.join("yarn.lock")
 CLAUDE_MD_PATH = APP_ROOT.join("CLAUDE.md")
@@ -489,49 +488,14 @@ rescue StandardError
   nil
 end
 
-# The gem is pinned to an exact version, so `bundle update` cannot move it —
-# only rewriting the pin can. That means the rewrite leaves Gemfile.lock behind
-# until something reinstalls, which is why a run that already owns the lockfile
-# reconciles it here instead of leaving a broken bundle for the next command.
-#
 # @spec TOOLCHAIN-PIN-032
-def update_agent_harness_pin(reconcile_lockfile:)
-  release = UpstreamRegistries.rubygems(ToolchainPins::AGENT_HARNESS_GEM)
-  pinned = GEMFILE_PATH.read[ToolchainPins::AGENT_HARNESS_PATTERN, 2]
-
-  if pinned.nil?
-    REPORT.notice("Could not read the agent-harness version pin from Gemfile; skipped.")
-    return false
-  end
-
-  if pinned == release.version
-    puts "  agent-harness #{pinned} — gem pin is up to date"
-    return false
-  end
-
-  puts "  agent-harness #{pinned} -> #{release.version} available"
-  return false if quarantined?("agent-harness", release.version, release.published_at)
-
-  planned = [ plan_file_replacements(
-    GEMFILE_PATH,
-    [ {
-      pattern: ToolchainPins::AGENT_HARNESS_PATTERN,
-      value: release.version,
-      label: "Gemfile -> agent-harness #{release.version}"
-    } ]
-  ) ]
-
-  applied = apply_planned_updates(planned)
-  return false if applied.empty?
-
-  REPORT.updated(applied)
-  if reconcile_lockfile
-    puts "  Reconciling Gemfile.lock with agent-harness #{release.version}"
-    system! "bundle", "install", *bundler_cooldown_args
-  else
-    REPORT.notice("agent-harness pin moved — run `bundle install` to update Gemfile.lock.")
-  end
-  true
+def report_agent_harness_release
+  name = ToolchainPins::AGENT_HARNESS_GEM
+  locked = parse_gemfile_lock_versions.fetch(name)
+  latest = UpstreamRegistries.rubygems(name).version
+  puts "  #{name} #{locked} (latest #{latest})"
+rescue StandardError => error
+  REPORT.notice("Could not check the agent-harness release: #{error.message}")
 end
 
 # The devcontainer installer runs before bundler is available, so it carries
@@ -777,7 +741,7 @@ Dir.chdir(APP_ROOT) do
 
   puts "\n== Checking agent CLI versions (owned by agent-harness) =="
   report_agent_contract_versions
-  update_agent_harness_pin(reconcile_lockfile: update_lockfiles)
+  report_agent_harness_release
   sync_oh_my_pi_defaults
 
   puts "\n== Checking language runtimes (report only) =="

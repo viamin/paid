@@ -4,7 +4,7 @@ module Issues
   class ReenqueueEligibleJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :default
+queue_as :within_30_seconds
 
     NO_RUNNER_RETRY_BASE_DELAY = 30.seconds
     NO_RUNNER_RETRY_MAX_DELAY = 1.minute

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class EnqueueKnowledgeCollectionJob < ApplicationJob
-  queue_as :knowledge
+queue_as :within_5_minutes
 
   self.notification_subsystem = "knowledge"
 

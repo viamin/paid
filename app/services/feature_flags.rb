@@ -29,12 +29,47 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
-    operational_supervisor: Definition.new(
-      name: :operational_supervisor,
-      owner: "operational-supervisor",
-      intent: "Gate default-off, shadow-only delivery-health observation for an individual project.",
-      rollout_plan: "Default-off; enable only selected projects after snapshot, incident, authorization, dashboard projection, and supervisor-health checks are verified.",
-      cleanup_criteria: "Remove only after the final supervisor audit accepts a default posture and any separately approved mitigation path."
+    outcome_feedback: Definition.new(
+      name: :outcome_feedback,
+      owner: "outcome-feedback",
+      intent: "Collect revision-bound human outcome feedback without changing execution, merge, release, or quality-metric authority.",
+      rollout_plan: "Default-off; enable only for an authorized pilot project after persistence, tenant isolation, API/agent parity, and rollback preservation are verified. Disabling stops new collection and preserves feedback history.",
+      cleanup_criteria: "Remove only after pilot closeout verifies the feedback workflow, rollback, attribution, and separate-evidence reporting boundaries."
+    ),
+    central_execution_admission: Definition.new(
+      name: :central_execution_admission,
+      owner: "execution-admission",
+      intent: "Route approved execution requests through scheduler-owned reservations and fenced provisioning.",
+      rollout_plan: "Default-off. Enable only verified adapters after shared accounting, failure recovery and ownership checks pass. Strict activation requires the complete producer inventory; rollback stops new converted work and preserves existing ownership and cleanup.",
+      cleanup_criteria: "Remove only after central admission and protected interactive capacity are accepted for every supported producer."
+    ),
+    prepared_review_dependency_builds: Definition.new(
+      name: :prepared_review_dependency_builds,
+      owner: "container-runtime",
+      intent: "Authorize confirmed isolated dependency preparation and artifact registration without enabling review selection.",
+      rollout_plan: "Default-off. Enable for a named project and finite build approval; keep prepared_review_dependencies off until build, native/boot and publication preflight passes.",
+      cleanup_criteria: "Remove after preparation and review selection have completed their separate operating gates."
+    ),
+    automatic_prepared_review_dependencies: Definition.new(
+      name: :automatic_prepared_review_dependencies,
+      owner: "container-runtime",
+      intent: "Select compatible registered dependency images for ordinary automatic PR reviews.",
+      rollout_plan: "Default-off. Enable per project after exact-input selection, fresh checkout verification and recorded environment-stop acceptance; explicit TIA pilot and build flags remain independent.",
+      cleanup_criteria: "Remove after automatic prepared review admission is accepted as the supported default."
+    ),
+    prepared_review_dependencies: Definition.new(
+      name: :prepared_review_dependencies,
+      owner: "container-runtime",
+      intent: "Opt individual Paid PR reviews into prepared locked dependency images.",
+      rollout_plan: "Default-off. Enable a named pilot review only after successful build, fresh native/boot checks, cleanup and exact artifact publication; broader use requires its current-head review result.",
+      cleanup_criteria: "Remove after the prepared-image pilot is accepted as a supported default."
+    ),
+    prepared_closeout_dependencies: Definition.new(
+      name: :prepared_closeout_dependencies,
+      owner: "container-runtime",
+      intent: "Select reviewed registered prepared dependency images for native merged-revision closeout verification environments.",
+      rollout_plan: "Default-off. Enable a named project only after an exact-input registered image exists; selections are pinned per run and verified against the merged target before the recipe runs. Disabling invalidates a pinned selection while unselected runs retain the ordinary isolated closeout environment.",
+      cleanup_criteria: "Remove after prepared native closeout selection is accepted as the supported default."
     ),
     question_exploration: Definition.new(
       name: :question_exploration,

@@ -44,7 +44,20 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
   def expect_assessment_activity_deadline
     expect(workflow).to have_received(:run_activity).with(
       Activities::AssessSourceClosureActivity,
-      { agent_run_id: 42 }, timeout: 120,
+      { agent_run_id: 42, extended_cli_budget: true }, timeout: 540,
+      schedule_to_close_timeout: 1800,
+      retry_policy: described_class::ASSESSMENT_RETRY_POLICY
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-044
+  it "preserves the original assessment command when replaying an older history" do
+    allow(Temporalio::Workflow).to receive(:patched).with("source-closure-recovery-cli-budget-v1").and_return(false)
+    allow(workflow).to receive(:run_activity).and_return({})
+
+    expect(workflow.send(:assess_source_closure_or_park, 42, false)).to be true
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::AssessSourceClosureActivity, { agent_run_id: 42 }, timeout: 120,
       schedule_to_close_timeout: described_class::ASSESSMENT_SCHEDULE_TO_CLOSE_TIMEOUT,
       retry_policy: described_class::ASSESSMENT_RETRY_POLICY
     )

@@ -1,0 +1,61 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "digest"
+require "find"
+require "open3"
+require "rbconfig"
+require "tmpdir"
+
+# @spec TEST-SUITE-045
+root = File.realpath(Dir.pwd)
+scratch = File.realpath(ENV.fetch("RUNNER_TEMP"))
+abort "Runner temporary directory must be outside the checkout" if scratch == root || scratch.start_with?(root + "/")
+lock = File.join(root, "Gemfile.lock")
+lock_hash = Digest::SHA256.file(lock).hexdigest
+installed, _error, status = Open3.capture3(RbConfig.ruby, "-rbundler", "-e", "puts Bundler.bundle_path")
+abort "Cannot locate the installed bundle" unless status.success? && !installed.strip.empty?
+installed = File.expand_path(installed.strip, root)
+if installed == root || installed.start_with?(root + "/")
+  source = File.join(root, "vendor/bundle")
+  abort "Unsupported checkout-local bundle path" unless installed == source || installed.start_with?(source + "/")
+  abort "Expected an installed bundle directory" unless File.directory?(source) && !File.symlink?(source)
+  tracked, status = Open3.capture2e("git", "ls-files", "-z", "--", "vendor/bundle")
+  abort "Refusing to relocate tracked vendored source" unless status.success? && tracked.empty?
+  abort "Bundle relocation requires the same filesystem" unless File.stat(source).dev == File.stat(scratch).dev
+  destination = File.join(Dir.mktmpdir("paid-test-bundle-", scratch), "bundle")
+  File.rename(source, destination)
+  redirect = lambda do |path|
+    expanded = File.expand_path(path)
+    expanded == source || expanded.start_with?(source + "/") ? destination + expanded.delete_prefix(source) : path
+  end
+  Find.find(destination) do |path|
+    if File.symlink?(path)
+      target = File.readlink(path)
+      next unless target.start_with?("/")
+
+      replacement = redirect.call(target)
+      next if replacement == target
+
+      File.unlink(path)
+      File.symlink(replacement, path)
+    elsif path.end_with?("/objects/info/alternates") && File.file?(path)
+      value = File.read(path)
+      replacement = value.lines.map { |line| redirect.call(line.chomp) + "\n" }.join
+      File.write(path, replacement) unless replacement == value
+    elsif File.basename(path) == ".git" && File.file?(path)
+      value = File.read(path)
+      next unless value.start_with?("gitdir: ")
+
+      replacement = "gitdir: #{redirect.call(value.delete_prefix('gitdir: ').chomp)}\n"
+      File.write(path, replacement) unless replacement == value
+    end
+  end
+  puts "Prepared cached bundle outside checkout: #{destination}"
+  abort "Cannot configure relocated bundle" unless system("bundle", "config", "set", "--local", "path", destination)
+else
+  puts "Installed bundle is already outside the checkout"
+end
+abort "Relocated bundle is incomplete; installation is not permitted here" unless system("bundle", "check")
+abort "Relocated native libraries do not load" unless system("bundle", "exec", RbConfig.ruby, "-rpg", "-rtemporalio", "-e", "puts 'Native libraries loaded'")
+abort "Dependency lock changed" unless Digest::SHA256.file(lock).hexdigest == lock_hash

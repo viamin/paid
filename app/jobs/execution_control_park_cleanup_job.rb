@@ -18,7 +18,7 @@ require "temporalio/error"
 # so the network teardown gets GoodJob retry semantics (parity with the
 # emergency path's AgentRunCancellationJob).
 class ExecutionControlParkCleanupJob < ApplicationJob
-  queue_as :default
+queue_as :within_30_seconds
 
   retry_on Temporalio::Error::RPCError, wait: :polynomially_longer, attempts: 5
   retry_on Docker::Error::DockerError, wait: :polynomially_longer, attempts: 3
@@ -62,8 +62,6 @@ class ExecutionControlParkCleanupJob < ApplicationJob
     redispatched = AgentRun.where(id: agent_run.id)
       .where.not(container_id: [ nil, container_id ]).exists?
 
-    agent_run.container_id = container_id
-
     # Runner-backed environments need @current_handle reconstructed so
     # cleanup_container takes the runner cleanup path instead of falling
     # through to Docker. The handle comes from the job argument --
@@ -77,6 +75,10 @@ class ExecutionControlParkCleanupJob < ApplicationJob
       agent_run.instance_variable_set(:@current_handle, runner_handle)
     end
 
-    agent_run.cleanup_execution_environment(force: true, preserve_workspace_volume: redispatched)
+    agent_run.cleanup_execution_environment(
+      force: true,
+      preserve_workspace_volume: redispatched,
+      target_container_id: container_id
+    )
   end
 end

@@ -10,7 +10,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
     TenantContext.with_system_access { create(:user, account:) }
   end
   let_it_be(:project, refind: true) do
-    TenantContext.with_system_access { create(:project, account:, created_by: owner, auto_pick_enabled: true) }
+    TenantContext.with_system_access { create(:project, acceptance_audit_max_attempts: 3, account:, created_by: owner, auto_pick_enabled: true) }
   end
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "completed") }
 
@@ -26,6 +26,59 @@ RSpec.describe PartialCloseouts::AutoAudit do
     create(:notification, :error, account:, subject: issue,
       source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
       title: "Record the independent acceptance decision")
+  end
+
+  def recorded_inventory
+    revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    names = [ "Retain native evidence", "Retain release evidence" ]
+    inventory = names.map do |name|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+    end
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", reconciliation: { "assessment" => {
+      "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => inventory,
+      "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+    } })
+    [ revision, names, inventory ]
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes an incomplete recorded scope within the existing evidence-generation allowance" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    expect(first).to be_scheduled
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory.first(1),
+        "criteria" => [ { "criterion" => names.first, "state" => "satisfied" } ], "gaps" => []
+      }) })
+
+    second = described_class.call(issue:)
+
+    expect(second).to be_scheduled
+    expect(second.agent_run.goal).to eq("analyze_issue")
+    expect(described_class.attempt_count(issue, first.agent_run.continuation_request.evidence.fetch("source_revision"))).to eq(2)
+    expect(described_class.maximum_attempts(issue)).to eq(project.acceptance_audit_max_attempts)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "shares one recorded-scope lookup across a current automatic sweep" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory,
+        "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }, "gaps" => []
+      }) })
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+    result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      described_class.call(issue:)
+    end
+
+    expect(result.code).to eq(:assessment_current)
+    expect(queries.grep(/jsonb_path_query_array/).size).to eq(1)
   end
 
   # @spec PARTIAL-CLOSEOUT-037
@@ -85,13 +138,28 @@ RSpec.describe PartialCloseouts::AutoAudit do
     request = first.agent_run.continuation_request
     old_intent = request.evidence.fetch("intent_revision")
     request.update!(evidence: request.evidence.except("intent_revision"))
+    inventory = [ { "id" => "delivery", "criterion" => "Delivered the source scope" } ]
     first.agent_run.update!(status: "completed", completed_at: Time.current,
       reconciliation: { "assessment" => { "source_revision" => request.evidence.fetch("source_revision"),
-        "intent_revision" => old_intent, "gaps" => [] } })
+        "intent_revision" => old_intent, "criterion_inventory" => inventory,
+        "criterion_inventory_source_revision" => old_intent,
+        "criteria" => [ { "criterion" => "Delivered the source scope", "state" => "unknown" } ], "gaps" => [] } })
 
     expect(described_class.call(issue:).code).to eq(:assessment_current)
 
     issue.update!(body: "Changed acceptance criteria")
+    expect(described_class.call(issue:)).to be_scheduled
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes a current assessment whose inventory lacks revision provenance" do
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory" => [ { "id" => "delivery", "criterion" => "Delivered the source scope" } ],
+        "criteria" => [ { "criterion" => "Delivered the source scope", "state" => "satisfied" } ], "gaps" => []
+      }) })
+
     expect(described_class.call(issue:)).to be_scheduled
   end
 
@@ -364,6 +432,222 @@ RSpec.describe PartialCloseouts::AutoAudit do
     expect(state.max_attempts).to eq(3)
   end
 
+  # @spec PARTIAL-CLOSEOUT-070
+  describe "pre-start authorization deferrals" do
+    before do
+      FeatureFlags.enable!(:automation_phases, project:)
+      configure_audit_phases(preparation: true)
+    end
+
+    def configure_audit_phases(preparation:)
+      project.update!(Automation::PhaseSettings::SETTINGS_KEY => {
+        Automation::PhaseSettings::PHASES_KEY => {
+          "issue_preparation" => preparation, "coding" => true, "merge" => true
+        }
+      })
+    end
+
+    def delegate_closure
+      FeatureFlags.enable!(:project_delegation, project:)
+      create(:project_delegation_posture, project:, selected_by: owner)
+    end
+
+    def cancelled_audit(system_deferral: true, started: false)
+      run = Issues::RequestAcceptanceAudit.call(issue:, actor: owner, origin: :automatic).agent_run
+      metadata = system_deferral ? { AgentRun::AUTHORIZATION_WITHDRAWN_METADATA_KEY => true } : {}
+      run.update!(status: "cancelled", completed_at: 1.hour.ago,
+        started_at: started ? 2.hours.ago : nil, external_metadata: metadata)
+      run
+    end
+
+    # @spec PARTIAL-CLOSEOUT-070
+    def legacy_phase_deferral(started: false)
+      old = cancelled_audit(system_deferral: false, started:)
+      old.update!(error_message: "Authorization for analyze_issue was withdrawn before the run started " \
+        "(phase_disabled); it will be re-seeded when the phase permits it again")
+      old
+    end
+
+    it "recovers the pre-marker system cancellation under current delegated authority" do
+      delegate_closure
+      configure_audit_phases(preparation: false)
+      old = legacy_phase_deferral
+      historical = old.attributes
+      request = old.continuation_request
+      expect(described_class.retry_state(issue)).to be_nil
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.id).not_to eq(old.id)
+      expect(result.agent_run.continuation_request.evidence.fetch("closeout_policy_signature"))
+        .to eq(Issues::AutoResolveCloseout.authority_signature(issue))
+      expect(old.reload.attributes).to eq(historical)
+      expect(request.reload.status).to eq("consumed")
+    end
+
+    it "does not recover a pre-marker cancellation after execution started" do
+      legacy_phase_deferral(started: true)
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "does not recover a manual cancellation even with the historical system message" do
+      old = legacy_phase_deferral
+      old.update!(trigger_type: "manual")
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "does not infer a system deferral from similar cancellation prose" do
+      old = legacy_phase_deferral
+      old.update!(error_message: old.error_message + " (operator cancelled)")
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "keeps legacy deferrals inside the same source-generation attempt budget" do
+      3.times { legacy_phase_deferral }
+
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(described_class.retry_state(issue).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(3)
+    end
+
+    it "does not recover a legacy delegated cancellation after closure authority is revoked" do
+      delegate_closure
+      legacy_phase_deferral
+      project.delegation_posture.update!(level: "conservative", revision: 2, enabled_action_classes: [])
+
+      expect(described_class.call(issue:).code).to eq(:closure_authority_withdrawn)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "recovers a delegated deferral without enabling issue preparation or reviving history" do
+      delegate_closure
+      configure_audit_phases(preparation: false)
+      old = cancelled_audit
+      request = old.continuation_request
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run).to have_attributes(goal: "analyze_issue", trigger_type: "automatic")
+      expect(result.agent_run.continuation_request.evidence).to include(request.evidence)
+      expect(old.reload.status).to eq("cancelled")
+      expect(request.reload.status).to eq("consumed")
+      expect(Automation::PhaseSettings.call(project).phase_enabled?("issue_preparation")).to be(false)
+    end
+
+    it "recovers a nondelegated deferral under its enabled issue-preparation policy" do
+      old = cancelled_audit
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.id).not_to eq(old.id)
+      expect(result.agent_run.continuation_request.evidence["closeout_policy_signature"]).to be_nil
+      expect(old.reload.status).to eq("cancelled")
+    end
+
+    it "keeps a recoverable deferral out of the terminal retry state" do
+      cancelled_audit
+
+      expect(described_class.retry_state(issue)).to be_nil
+    end
+
+    it "reports a disabled preparation phase rather than a nonexistent closure withdrawal" do
+      cancelled_audit
+      configure_audit_phases(preparation: false)
+
+      expect(described_class.call(issue:).code).to eq(:phase_disabled)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "keeps a revoked captured closure authority blocked" do
+      delegate_closure
+      old = cancelled_audit
+      project.delegation_posture.update!(level: "conservative", revision: 2, enabled_action_classes: [])
+
+      expect(described_class.call(issue:).code).to eq(:closure_authority_withdrawn)
+      expect(issue.agent_runs.count).to eq(1)
+      expect(old.reload.status).to eq("cancelled")
+    end
+
+    it "captures restored delegation in a fresh audit without reviving the cancelled request" do
+      delegate_closure
+      old = cancelled_audit
+      posture = project.delegation_posture
+      selected = posture.attributes.slice("level", "enabled_action_classes")
+      posture.update!(level: "conservative", revision: 2, enabled_action_classes: [])
+      expect(described_class.call(issue:).code).to eq(:closure_authority_withdrawn)
+      posture.update!(selected.merge("revision" => 3))
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      signature = result.agent_run.continuation_request.evidence.fetch("closeout_policy_signature")
+      expect(signature).to eq(Issues::AutoResolveCloseout.authority_signature(issue))
+      expect(signature).not_to eq(old.continuation_request.evidence.fetch("closeout_policy_signature"))
+      expect(old.reload.status).to eq("cancelled")
+      expect(old.continuation_request.reload.status).to eq("consumed")
+    end
+
+    it "does not revive an operator cancellation without the system marker" do
+      cancelled_audit(system_deferral: false)
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "does not revive a marked cancellation after execution started" do
+      cancelled_audit(started: true)
+
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "keeps pre-start deferrals inside the existing source-generation attempt budget" do
+      3.times { cancelled_audit }
+
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(described_class.retry_state(issue).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(3)
+      expect(issue.agent_runs.pluck(:status)).to all(eq("cancelled"))
+    end
+
+    it "does not admit another successor while the recovered audit remains queued" do
+      delegate_closure
+      cancelled_audit
+      first = described_class.call(issue:)
+
+      second = described_class.call(issue:)
+
+      expect(first).to be_scheduled
+      expect(second).not_to be_scheduled
+      expect(issue.agent_runs.where(status: "queued").count).to eq(1)
+      expect(IssueContinuationRequest.where(issue:, status: "queued").count).to eq(1)
+    end
+
+    it "captures newly delegated authority instead of upgrading the old nondelegated request" do
+      old = cancelled_audit
+      delegate_closure
+      configure_audit_phases(preparation: false)
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.continuation_request.evidence.fetch("closeout_policy_signature"))
+        .to eq(Issues::AutoResolveCloseout.authority_signature(issue))
+      expect(old.continuation_request.evidence.fetch("closeout_policy_signature")).to be_nil
+      expect(old.reload.status).to eq("cancelled")
+      expect(old.continuation_request.reload.status).to eq("consumed")
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-056
   it "reports a deterministic failure as the retry state's reason" do
     first = described_class.call(issue:)
@@ -373,5 +657,83 @@ RSpec.describe PartialCloseouts::AutoAudit do
       completed_at: 2.hours.ago)
 
     expect(described_class.retry_state(issue).code).to eq(:authentication_or_configuration)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-071
+  describe "a recovered bounded audit input" do
+    let(:merged_pr) { Issue.find_by(project_id: project.id, github_number: 12, is_pull_request: true) }
+
+    before { merged_pr.update!(body: "a" * 6_357) }
+
+    def record_incomplete_input!
+      record_incomplete_input_assessment!(project:, issue:)
+    end
+
+    it "admits one bounded assessment for the recovered input" do
+      record_incomplete_input!
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.goal).to eq("analyze_issue")
+      expect(result.agent_run.continuation_request.evidence["recovered_input"]).to include(
+        "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "previous_reasons" => [ "merged_pr_body_truncated" ],
+        "pr_numbers" => [ 12 ]
+      )
+    end
+
+    it "does not admit another assessment once the recovered audit reported a complete input" do
+      record_incomplete_input!
+      first = described_class.call(issue:)
+      first.agent_run.update!(status: "completed", completed_at: Time.current)
+      record_complete_input_assessment!(project:, issue:)
+
+      expect(described_class.call(issue:).code).to eq(:assessment_current)
+      expect(issue.agent_runs.count).to eq(3)
+    end
+
+    it "does not admit a recovery while the description is still truncated" do
+      merged_pr.update!(body: "a" * 72_001)
+      record_incomplete_input!
+
+      expect(described_class.call(issue:).code).to eq(:assessment_current)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+
+    it "admits an ordinary audit when a stale source remains incomplete" do
+      record_incomplete_input!
+      merged_pr.update!(body: "a" * 72_001)
+
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.continuation_request.evidence).not_to have_key("recovered_input")
+    end
+
+    it "keeps one recovery when an operator request and the sweep race" do
+      record_incomplete_input!
+      operator = Issues::RequestAcceptanceAudit.call(issue:, actor: owner)
+
+      result = described_class.call(issue:)
+
+      expect(operator).to be_success
+      expect(result).not_to be_scheduled
+      expect(issue.agent_runs.count).to eq(2)
+      expect(IssueContinuationRequest.where(issue:, status: "queued").count).to eq(1)
+    end
+
+    it "stops with an exhausted attempt budget instead of a new recovery" do
+      3.times do
+        attempt = Issues::RequestAcceptanceAudit.call(issue:, actor: owner)
+        attempt.agent_run.update!(status: "failed", error_message: "Partial closeout assessment transport failed.",
+          completed_at: 2.hours.ago)
+      end
+      record_incomplete_input!
+
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(4)
+    end
   end
 end

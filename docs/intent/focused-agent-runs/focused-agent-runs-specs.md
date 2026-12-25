@@ -70,6 +70,27 @@
 
 ## Conversation feedback consumption
 
+- [x] **FOCUSED-RUN-016** — When an actor authorized to manage a project
+  explicitly records a trusted, non-Paid-status PR comment as an operator
+  acceptance report, Paid SHALL fetch and bind the project/PR, actor, exact
+  comment identity and body digest, current head revision, environment,
+  results, and unrun capabilities in the existing account activity audit trail
+  without creating an `AgentRun`, changing a feedback watermark, or consuming
+  a repair allowance. The normal PR scanner SHALL suppress only that exact
+  current receipt; a stale revision, replay with changed body, untrusted or
+  status comment, and adjacent later actionable comment SHALL retain normal
+  admission. The recorder SHALL select report-only purpose explicitly and
+  SHALL NOT infer it from prose. Unavailable current revision data SHALL prevent
+  receipt creation and defer automatic conversation admission without acknowledging
+  the comments. Prepared prompts SHALL NOT present matching reports as coding
+  instructions; retained report context SHALL be identified as evidence while
+  preserving genuine requests and normal queue deduplication.
+  *Code:* `PullRequests::RecordOperatorAcceptanceReport`,
+  `Tools::RecordOperatorAcceptanceReport`,
+  `ScanPaidPrsActivity`, `Prompts::BuildForPr`.
+  *Test:* `spec/services/pull_requests/record_operator_acceptance_report_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_conversation_feedback_spec.rb`.
+
 - [x] **FOCUSED-RUN-010** — When a `create_pr` run on an existing PR
   completes or terminates `no_output` with the `no_changes` reason, the PR
   scanner SHALL use a cutoff immediately before the start second of the newest
@@ -95,6 +116,32 @@
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_conversation_feedback_spec.rb`.
 
 ## Follow-up loop breaker
+
+- [x] **FOCUSED-RUN-008** — When an existing implementation PR completes after
+  a repair and its current named-base/head comparison has zero files, Paid SHALL
+  re-read the named refs and refuse reconciliation if comparison evidence is
+  unavailable or either ref moved. With no competing active owner, Paid SHALL
+  record `already_represented` only when the current agent-harness
+  source-closure assessment authorizes source acceptance; otherwise it SHALL
+  record `withdrawn`, preserving the original source issue and existing PR for
+  actionable repair. An empty comparison SHALL NOT itself claim source delivery,
+  close the source issue, weaken normal gates, or create replacement work.
+  Paid SHALL publish either result on the existing PR: it SHALL replace stale
+  delivery and technical-outcome claims with the reconciliation outcome,
+  normalize the source association to `Closes` only for `already_represented`
+  (otherwise `Tracks`), and state the next action. For `withdrawn`, Paid SHALL
+  first record a technical merge blocker bound to the compared head, owned by
+  the source issue, with a release condition requiring the missing source
+  acceptance to be completed. This publication SHALL NOT change labels. Paid
+  SHALL re-check for a competing active owner immediately before recording
+  either outcome and refuse reconciliation if one exists. When a later fresh
+  named-base comparison is non-empty, Paid SHALL release a prior `withdrawn`
+  blocker through the observed-head resolution path so the continued repair on
+  that existing PR can proceed.
+  *Code:* `PullRequests::EmptyRepairReconciliation`,
+  `Activities::CompleteExistingPrRunActivity`.
+  *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,
+  `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
 - [x] **FOCUSED-RUN-006** — When PR scan lifecycle signals show a
   create-pr follow-up loop is stuck with no meaningful progress, the
@@ -204,3 +251,101 @@
   *Code:* `ScanPaidPrsActivity#check_review_bot_status`,
   `Automation::Signals::PullRequestCollector#review_inline_comment_state`.
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-013** — When review evidence fits the aggregate budget,
+  Paid SHALL retain complete patches, including fixes beyond a per-file prefix.
+  Otherwise Paid SHALL preserve every file's metadata and marked excerpts,
+  allocating spare patch bytes first to paths named by captured findings.
+  No evidence or prompt ceiling SHALL be increased or bypassed.
+  *Code:* `AssessFollowupReviewThreadsActivity`.
+  *Test:* `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-014** — A no-change PR follow-up SHALL persist pending
+  reconciliation before terminal completion and record its assessment outcome,
+  bounded reason, observed head and captured thread versions. Identical
+  thread-only feedback at that head SHALL NOT admit another automatic coding
+  run while reconciliation remains pending or unavailable, or an authorized
+  resolution has not completed. After `no_supported_resolution`, Paid SHALL
+  admit at most one focused automatic recovery per PR head and set of trusted
+  thread versions, through normal queue and review limits. Prompt preparation
+  SHALL recheck that scope before coding. The recovery SHALL inspect the checkout
+  and relevant tests and report why a finding remains inconclusive. Verification
+  MAY include bounded excerpts of reviewed files pinned to the assessed head
+  within the existing prompt ceiling and SHALL retain the thread resolution checks.
+  An inconclusive recovery SHALL post one status note for that recovery
+  when PR summary comments are enabled and the head is still current.
+  Changed feedback, including a moved or outdated thread anchor, and
+  independent work SHALL retain normal admission. After an inconclusive
+  assessment, a new head alone, with identical trusted thread versions, SHALL
+  NOT re-admit thread-only coding; other assessment outcomes remain bound to
+  their observed head. Explicit normal retries
+  SHALL remain available without changing round, spend or allowance history.
+  No assessment failure SHALL resolve a thread or waive a review gate.
+  *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,
+  `MarkAgentRunCompleteActivity`, `AssessFollowupReviewThreadsActivity`,
+  `ScanPaidPrsActivity`.
+  *Tests:* `spec/services/review_threads/followup_assessment_spec.rb`,
+  `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-015** — When a follow-up assessment encounters an
+  unsuccessful response without a permanent failure signal or a transient
+  harness failure, Paid SHALL allow at most two text requests sharing the
+  existing120-second budget. Each request SHALL receive only the remaining
+  allowance, retaining fractional seconds without rounding down or extending
+  the shared deadline. Paid SHALL
+  persist bounded request categories, exit codes and allowlisted attempt traces,
+  including failures preceding success, without raw error or provider content.
+  Typed authentication, configuration, rate-limit, billing and quota failures,
+  explicit nonretryability, cancellation, invalid and inconclusive outcomes
+  SHALL NOT retry. Unknown unsuccessful responses SHALL retain their unknown
+  classification. Cancellation SHALL propagate.
+  Exhausted recovery SHALL retain the head/thread-bound technical stop;
+  recovery SHALL NOT repeat coding, renew historical allowances or change
+  workflow commands. Resolution SHALL retain its current-head evidence checks.
+  *Code:* `AssessFollowupReviewThreadsActivity`, `ReviewThreads::FollowupAssessment`.
+  *Tests:* `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`.
+
+- [x] **FOCUSED-RUN-017** — When a no-change existing-PR coding run has review
+  reconciliation evidence, run lists and details SHALL display its outcome
+  beside the recorded execution status. Only confirmed GitHub resolution
+  receipts SHALL display resolved thread counts; assessment authorization alone
+  SHALL NOT imply resolution. Receipt comparison SHALL use the same trusted-comment
+  projection as assessment state; GitHub mutation freshness SHALL continue to use
+  the complete raw thread versions. Same-head repeated calls SHALL retain confirmed
+  resolutions. Pending, unavailable, inconclusive, partial and unconfirmed
+  authorization SHALL remain distinguishable. Agent inspection SHALL expose the
+  same outcome. Display SHALL NOT change run status, retry or merge authority.
+  List queries SHALL retain that outcome without loading unrelated external
+  metadata or execution payloads, and SHALL omit the assessment for runs that
+  cannot display a reconciliation outcome.
+  *Code:* `AgentRun`, `ReviewThreads::FollowupAssessment`, `ResolveReviewThreadsActivity`,
+  `ApplicationHelper`, `Tools::GetAgentRun`.
+  *Tests:* `spec/helpers/application_helper_agent_run_status_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/models/agent_run_list_payload_spec.rb`,
+  `spec/temporal/activities/resolve_review_threads_activity_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`.
+
+- [x] **FOCUSED-RUN-018** — When an existing-PR coding run records
+  `no_changes`, run detail, list, and authorized API projections SHALL present
+  no Git changes separately from a recorded or missing agent answer and the
+  existing review-thread verification state. A recorded answer SHALL derive
+  from output preserved by any main-agent attempt, including a timed-out
+  attempt; runs with no main-agent attempt SHALL remain unknown. The persisted
+  status label SHALL remain visible beside the no-change fact. Confirmed
+  follow-up resolution
+  receipts MAY report their observed counts; authorization alone SHALL NOT
+  imply a resolution. Missing assessment SHALL remain visible as not run, and
+  unavailable, skipped, inconclusive, and unknown assessment state SHALL remain
+  distinguishable. The projection SHALL reuse persisted runner-attempt and
+  review-thread evidence only, without parsing agent prose or changing status,
+  retry, admission, budget, hold, closure, or approval authority.
+  *Code:* `ReviewThreads::FollowupAssessment`, `ApplicationHelper`,
+  `Tools::GetAgentRun`, `Tools::ListAgentRuns`.
+  *Tests:* `spec/services/review_threads/followup_assessment_spec.rb`,
+  `spec/helpers/application_helper_agent_run_status_spec.rb`,
+  `spec/views/agent_runs/review_reconciliation_display_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`, `spec/mcp/tools/list_agent_runs_spec.rb`.

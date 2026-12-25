@@ -27,15 +27,27 @@ module PullRequests
       local_deps, cross_deps = Issues::ParseDependencies.extract(
         body: @issue.body,
         comments: @collector.dependency_comment_bodies(issue: @issue),
-        current_issue_number: @issue.github_number
+        current_issue_number: @issue.github_number,
+        dependency_heading: ProjectConventions::IssueDependencies.heading(project: @project)
       )
+
+      unless Issues::DependencyBlock.call(@issue.body).present
+        existing = if @issue.respond_to?(:issue_dependencies)
+          @issue.issue_dependencies.exists?
+        elsif @project.respond_to?(:issues)
+          @project.issues.where(github_number: @issue.github_number, is_pull_request: true).joins(:issue_dependencies).exists?
+        else
+          false
+        end
+        return false if existing
+      end
 
       return true if local_deps.empty? && cross_deps.empty?
 
       return false unless cross_deps.all? { |(owner, repo, number), _| cross_dependency_resolved?(owner:, repo:, number:) }
 
       local_deps.keys.all? { |number| @collector.dependency_resolved?(number:) }
-    rescue GithubClient::Error => e
+    rescue GithubClient::Error, Issues::DependencyBlock::Invalid => e
       @logger.warn(
         message: "pr_review.dependency_check_failed",
         project_id: @project.id,

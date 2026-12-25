@@ -20,6 +20,10 @@ class Issue < ApplicationRecord
     "Issue was reopened after closure. An operator must validate its current intent before it can be completed again."
   NON_BLOCKING_OPEN_DEPENDENCY_STATES = %w[recommend_close completed].freeze
   PR_REVIEW_PHASES = %w[draft restarted ready merged escalated].freeze
+  # Both phases are unreviewed draft work: an owner can convert a ready or
+  # escalated PR back to draft, which the scanner records as "restarted" and
+  # every draft-phase signal treats as a fresh draft.
+  DRAFT_PHASES = %w[draft restarted].freeze
   CONTROL_PRIORITIES = %w[P1 P2 P3].freeze
   TDD_REVIEW_STATES = %w[ready_for_review approved changes_requested].freeze
   # @spec LABEL-CONTROL-007. The Paid-local per-item activation state used in
@@ -94,6 +98,12 @@ class Issue < ApplicationRecord
 
   belongs_to :project
   belongs_to :parent_issue, class_name: "Issue", optional: true
+  has_many :implementation_links, class_name: "PullRequestImplementationLink", foreign_key: :pull_request_id,
+    dependent: :destroy, inverse_of: :pull_request
+  has_many :implementation_issues, through: :implementation_links, source: :issue
+  has_many :implemented_by_links, class_name: "PullRequestImplementationLink", foreign_key: :issue_id,
+    dependent: :destroy, inverse_of: :issue
+  has_many :implementation_pull_requests, through: :implemented_by_links, source: :pull_request
   # @spec UNIFIED-WORK-ITEMS-007
   has_one :migrated_work_item, class_name: "WorkItem", foreign_key: :legacy_issue_id,
     dependent: :restrict_with_exception, inverse_of: :legacy_issue
@@ -101,6 +111,7 @@ class Issue < ApplicationRecord
   has_many :sub_issues, class_name: "Issue", foreign_key: :parent_issue_id,
                         inverse_of: :parent_issue, dependent: :nullify
   has_many :agent_runs, dependent: :nullify
+  has_many :ab_test_cohorts, dependent: :destroy
   has_many :bounded_delegated_actions, dependent: :destroy
   has_many :trusted_measurement_attempts, dependent: :destroy
   has_many :agent_planning_holds, dependent: :destroy
@@ -186,6 +197,7 @@ class Issue < ApplicationRecord
   after_update_commit :enqueue_self_if_became_auto_pick_eligible, if: :auto_pick_recheck_needed?
   after_update_commit :cancel_orphaned_queued_runs, if: :work_no_longer_needed?
   after_update_commit :complete_continuation_grants, if: :continuation_endpoint_reached?
+  after_update_commit :reconcile_manual_review_recovery, if: :draft_recovery_endpoint_reached?
   after_update_commit :record_project_delegation_pilot_transition
   after_commit :update_project_last_github_activity_at, on: [ :create, :update ]
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ]
@@ -292,7 +304,7 @@ class Issue < ApplicationRecord
       .where(issues: { project_id: project.id })
       .select(:issue_id)
 
-    where(project: project, github_state: "open", is_pull_request: false, paused: false)
+    where(project: project, github_state: "open", is_pull_request: false, paused: false, dependency_declaration_error: nil)
       .where.not(id: blocked_by_local_open)
       .where.not(id: blocked_by_local_deployment_pending)
       .where.not(id: blocked_by_external)
@@ -411,7 +423,7 @@ class Issue < ApplicationRecord
   end
 
   def closing_referenced_issue_numbers
-    @closing_referenced_issue_numbers ||= parse_closing_references
+    parse_closing_references
   end
 
   def closed_issue(referenced_issues_by_number = {})
@@ -521,7 +533,7 @@ class Issue < ApplicationRecord
   end
 
   def draft_phase?
-    pr_review_phase.in?(%w[draft restarted])
+    pr_review_phase.in?(DRAFT_PHASES)
   end
 
   def ready_phase?
@@ -609,6 +621,21 @@ class Issue < ApplicationRecord
     update!(tdd_review_state: "changes_requested", tdd_review_head_sha: head_sha)
   end
 
+  # @spec PR-ESCALATION-033
+  def mark_pr_ready!(head_sha:, expected_phase:)
+    with_lock do
+      return false unless pr_review_phase == expected_phase
+
+      attrs = { pr_review_phase: "ready" }
+      if head_sha.blank?
+        attrs.merge!(pr_ready_cycle_started_at: nil, pr_ready_cycle_head_sha: nil)
+      elsif pr_ready_cycle_head_sha != head_sha || pr_ready_cycle_started_at.blank?
+        attrs.merge!(pr_ready_cycle_started_at: Time.current, pr_ready_cycle_head_sha: head_sha)
+      end
+      update!(attrs)
+    end
+  end
+
   # Releases the escalation hold and returns the PR to an automation-managed
   # phase. Owner-initiated clearings also restart the attempt counters: they
   # measure attempts since the owner last looked, and escalation is the moment
@@ -623,6 +650,8 @@ class Issue < ApplicationRecord
     attrs = {
       labels: labels - [ ESCALATED_LABEL, DISMISS_ESCALATION_LABEL ],
       pr_review_phase: draft ? "restarted" : "ready",
+      pr_ready_cycle_started_at: nil,
+      pr_ready_cycle_head_sha: nil,
       pr_escalation_reason: nil,
       awaiting_approval_since: nil,
       ci_retry_requested_at: nil
@@ -647,8 +676,8 @@ class Issue < ApplicationRecord
       pr_auto_continue_token_limit_override_allowance.to_i
   end
 
-  def ready_to_work?
-    blocking_issues.none? &&
+  def ready_to_work? # @spec DEPENDENCY-DECLARATIONS-014
+    dependency_declaration_error.nil? && blocking_issues.none? &&
       blocking_deployment_dependencies.none? &&
       blocking_external_dependencies.none?
   end
@@ -710,7 +739,7 @@ class Issue < ApplicationRecord
 
   # Compute lifecycle statuses for a collection of issues.
   # Returns a Hash of issue_id => :blocked | :in_progress | :eligible
-  def self.lifecycle_statuses(issues) # @spec AUTO-PICK-QUEUE-005
+  def self.lifecycle_statuses(issues) # @spec AUTO-PICK-QUEUE-005, DEPENDENCY-DECLARATIONS-014
     issues = issues.to_a
     return {} if issues.empty?
 
@@ -767,7 +796,8 @@ class Issue < ApplicationRecord
       .pluck(:parent_issue_id)
       .to_set
 
-    blocked_ids = blocked_by_local | blocked_by_deployment_pending | blocked_by_external | blocked_by_open_subissues
+    blocked_by_declaration_error = issues.filter_map { |issue| issue.id unless issue.dependency_declaration_error.nil? }.to_set
+    blocked_ids = blocked_by_local | blocked_by_deployment_pending | blocked_by_external | blocked_by_open_subissues | blocked_by_declaration_error
 
     active_run_ids = AgentRun
       .where(issue_id: issue_ids, status: AgentRun::UNFINISHED_STATUSES)
@@ -835,8 +865,12 @@ class Issue < ApplicationRecord
   # #42 in the same project — same fork/upstream number-collision hazard
   # that Issue.paid_generated_pull_request_source_issue_ids
   # (app/models/issue.rb:685) explicitly guards against.
+  # Bound source runs before goal filtering to avoid repeated broad bitmap scans.
+  # @spec PARTIAL-CLOSEOUT-068
   AUTO_PICK_MERGED_PR_CORRELATED_SUBQUERY = <<~SQL.squish.freeze
-    SELECT 1 FROM agent_runs merged_evidence_runs
+    SELECT 1 FROM (
+      SELECT * FROM agent_runs WHERE issue_id = issues.id OFFSET 0
+    ) merged_evidence_runs
     INNER JOIN issues merged_prs
       ON merged_prs.project_id = merged_evidence_runs.project_id
      AND merged_prs.github_number = merged_evidence_runs.pull_request_number
@@ -1283,6 +1317,19 @@ class Issue < ApplicationRecord
   # @spec AUTOMATION-PHASES-008
   def continuation_endpoint_reached?
     is_pull_request? && saved_change_to_pr_review_phase? && pr_review_phase.in?(%w[ready merged])
+  end
+
+  # @spec OPERATOR-INBOX-002M
+  def draft_recovery_endpoint_reached?
+    return false unless is_pull_request?
+
+    phase_left_draft = saved_change_to_pr_review_phase? && pr_review_phase_before_last_save.in?(DRAFT_PHASES) && !draft_phase?
+    closed_while_draft = saved_change_to_github_state? && github_state == "closed" && draft_phase?
+    phase_left_draft || closed_while_draft
+  end
+
+  def reconcile_manual_review_recovery
+    Inbox::ReconcileManualReviewRecovery.call(pull_request: self)
   end
 
   def complete_continuation_grants

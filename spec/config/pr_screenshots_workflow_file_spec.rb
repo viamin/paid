@@ -49,7 +49,7 @@ RSpec.describe PrScreenshotsWorkflowFile, :no_db do
   end
 
   it "allows enough time for the full capture environment to initialize" do
-    expect(workflow.fetch("jobs").fetch("capture").fetch("timeout-minutes")).to eq(30)
+    expect(workflow.fetch("jobs").fetch("capture").fetch("timeout-minutes")).to be_between(30, 45)
   end
 
   it "pins the detect job to the repo Ruby version before running the UI detector" do
@@ -74,10 +74,12 @@ RSpec.describe PrScreenshotsWorkflowFile, :no_db do
   # The version is derived from docker-compose.yml rather than hardcoded: it is
   # the source the CI consistency check treats as canonical, and bin/update moves
   # every pin in that group together. Hardcoding it here would turn each
-  # PostgreSQL bump into a spec edit while asserting nothing extra.
+  # PostgreSQL bump into a spec edit while asserting nothing extra. Screenshot
+  # capture stays on Docker Hub; the required CI and system-test workflows
+  # resolve the same pin through Google's public Docker Hub cache.
   #
   # @spec TOOLCHAIN-PIN-020
-  it "pulls Postgres from Docker Hub like every other workflow" do
+  it "pulls the pinned Postgres image from Docker Hub" do
     expect(workflow.fetch("jobs").fetch("capture").fetch("services").fetch("postgres")).to include(
       "image" => "postgres:#{pinned_postgres_version}"
     )

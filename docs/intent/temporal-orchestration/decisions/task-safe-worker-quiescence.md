@@ -13,12 +13,23 @@ activity slot suppliers. It does not call private bridge methods or invent a
 worker lifecycle API. A request to drain is distinct from acknowledgement.
 
 The supported worker registers Paid's workflow classes, whose activity calls
-use the remote `BaseWorkflow#run_activity` boundary. The fixed local-activity
-supplier and all existing slot counts remain unchanged. This protocol does
+use the remote `BaseWorkflow#run_activity` boundary. Local-activity suppliers
+retain their shared execution budget without owning the workflow/remote-activity
+admission gate. The admitted parent workflow task retains that gate until SDK
+release, allowing local completion during drain. All existing slot counts remain
+unchanged. This protocol does
 not claim to fence arbitrary applications using local activities, Nexus, or
 additional worker registrations. Such a configuration requires its own
 ownership protocol before it can advertise this capability. This constraint
 covers Paid's actual registered workflow scope, not a general SDK guarantee.
+
+Default pool storage is scoped to the workspace, kernel boot ID and PID-namespace
+init start time. All worker generations in one container boot share it; a fresh
+host or container boot cannot reuse inode metadata from the prior boot. Missing
+or malformed boot identity refuses startup. An explicit shared-directory override
+keeps its existing semantics, including fail-closed inode and capacity checks.
+Changing default-directory layout requires a drained update or an unchanged
+explicit override during overlap; it must not create independent live budgets.
 
 A capability is not accepted from a source audit or a file-lock test alone.
 TEMPORAL-ORCHESTRATION-021 remains an open implementation claim until the real
@@ -80,8 +91,13 @@ The updater consumer in `bin/dev-update` supplies the expected workspace,
 role identities, target revision, and its existing finite drain budget. The
 acknowledgement deadline includes cohort discovery and controller startup and
 uses `DEV_UPDATE_WORKER_DRAIN_POLL_COUNT` times
-`DEV_UPDATE_OVERMIND_POLL_INTERVAL` (defaults 120 and 1 second). Invalid or
-nonpositive budgets fail before requesting admission. The
+`DEV_UPDATE_OVERMIND_POLL_INTERVAL` (defaults 2700 and 1 second). The normal
+45-minute grace accommodates agent activities that run for 20–30 minutes.
+Configured drain and recovery budgets must be finite, positive, and at most
+one hour; invalid budgets fail before requesting admission. This waiting
+budget does not extend stop/start health checks, force cancellation, or the
+separate 120-second historical-generation retirement bound. A timeout before
+acknowledgement aborts the owned request and leaves current work running. The
 default `both` worker mode has two SDK workers in one process: their distinct
 slot capacities share one boot identity and admission inode. The controller
 coalesces that physical path while acknowledging both logical roles; it must

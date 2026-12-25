@@ -50,6 +50,17 @@ RSpec.describe "UserPreCommitRequirements" do
         sign_in member
       end
 
+      # @spec QUALITY-LOOPS-010
+      it "preserves the explicit acceptance-only choice at user scope" do
+        post user_pre_commit_requirements_path, params: {
+          pre_commit_requirement: valid_params.fetch(:pre_commit_requirement).merge(run_before_commit: false)
+        }
+
+        get user_pre_commit_requirement_path(PreCommitRequirement.last)
+
+        expect(response.parsed_body.fetch("run_before_commit")).to be(false)
+      end
+
       it "creates a user-level pre-commit requirement" do
         expect {
           post user_pre_commit_requirements_path, params: valid_params

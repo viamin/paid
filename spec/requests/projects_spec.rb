@@ -27,6 +27,15 @@ RSpec.describe "Projects" do
     Projects::Screenshots::RepoConfig::Result.new(config: config, content: content, error: error)
   end
 
+  def publish_dependabot_ingestion_notification(project, reason:)
+    Notifications::Publish.call(
+      account: project.account, source: "dependabot_alert_coverage_ingestion", subject: project,
+      severity: :error, blocking: true, nav_section: "projects",
+      title: "Dependabot alerts are disabled for this repository", description: "Disabled",
+      metadata: { project_id: project.id, reason: reason }
+    )
+  end
+
   # Asserts every pr_target-gated wrapper carries opacity-50 when upstream is
   # selected. The matchers tolerate either order for class= and data-attribute=.
   def assert_gated_sections_greyed_out(body)
@@ -2183,6 +2192,7 @@ RSpec.describe "Projects" do
 
       # @spec GITHUB-SYNC-020
       it "explains unavailable code scanning and offers a refresh in settings" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
         project = create(:project, account: account, github_token: github_token,
           security_alert_types: [ "dependabot" ],
           code_scanning_scan_error_kind: "unavailable",
@@ -2192,8 +2202,8 @@ RSpec.describe "Projects" do
 
         expect(response.body).to include("Code scanning is not enabled for this repository.")
         expect(response.body).to include("Refresh code-scanning availability")
-        expect(response.body).to include("formaction=\"#{refresh_code_scanning_availability_project_path(project)}\"")
-        expect(response.body).to include("formmethod=\"post\"")
+        expect(response.body).to include("form=\"code-scanning-refresh-form\"")
+        expect(response.body).to include(%(action="#{refresh_code_scanning_availability_project_path(project)}"))
       end
 
       it "shows the repository name (not editable)" do
@@ -2343,6 +2353,24 @@ RSpec.describe "Projects" do
         expect(doc.css("option[value='thorough']")).not_to be_empty
       end
 
+      # @spec MAIN-CI-007
+      it "renders main CI recovery controls with the configured policy" do
+        project = create(:project, account: account, github_token: github_token, review_settings: {
+          "main_ci_recovery" => {
+            "enabled" => true,
+            "required_workflows" => [ ".github/workflows/ci.yml" ],
+            "executor_revision" => "e" * 40
+          }
+        })
+
+        get edit_project_path(project)
+
+        doc = Nokogiri::HTML(response.body)
+        expect(doc.at_css("#project_main_ci_recovery_enabled")["checked"]).to eq("checked")
+        expect(doc.at_css("#project_main_ci_recovery_required_workflows").text).to include(".github/workflows/ci.yml")
+        expect(doc.at_css("#project_main_ci_recovery_executor_revision")["value"]).to eq("e" * 40)
+      end
+
       it "shows screenshot settings preview and repo conflicts" do
         project = create(:project, account: account, github_token: github_token, screenshot_settings: {
           "enabled" => true,
@@ -2440,6 +2468,20 @@ RSpec.describe "Projects" do
         input = Nokogiri::HTML(response.body).at_css("input[name='project[pr_escalation_limits_suspended_until]']")
         expect(input["value"]).to eq("tomorrow")
         expect(project.reload.pr_escalation_limits_suspended_until).to eq(deadline)
+      end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "keeps the Dependabot warning and enable action when a settings save fails validation" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+        project = create(:project, account: account, github_token: github_token)
+        publish_dependabot_ingestion_notification(project, reason: "disabled_repository_configuration")
+
+        patch project_path(project), params: { project: { pr_escalation_limits_suspended_until: "tomorrow" } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("Dependabot alerts are disabled for")
+        expect(response.body).to include("<code>#{project.full_name}</code>")
+        expect(response.body).to include("Enable Dependabot alerts")
       end
 
       # @spec PR-ESCALATION-030
@@ -3282,6 +3324,23 @@ RSpec.describe "Projects" do
                                                  quality_threshold: "", timeout_minutes: "" } } } }
         end
 
+        # @spec STAGED-CI-006
+        it "accepts explicit staged CI settings through the project settings endpoint" do
+          policy = { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] }
+          patch project_path(project), params: { project: { review_settings: valid_review_params.merge(ci_stages: policy) } }
+          expect(response).to redirect_to(project)
+          expect(project.reload.review_settings["ci_stages"]).to eq(policy)
+        end
+
+        # @spec STAGED-CI-006
+        it "preserves staged CI policy when editing ordinary review settings" do
+          policy = { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] }
+          project.update!(review_settings: { "ci_stages" => policy })
+          patch project_path(project), params: { project: { review_settings: valid_review_params } }
+          expect(response).to redirect_to(project)
+          expect(project.reload.review_settings["ci_stages"]).to eq(policy)
+        end
+
         it "persists review_settings with correct JSON types" do
           patch project_path(project), params: { project: { review_settings: valid_review_params } }
 
@@ -3361,6 +3420,56 @@ RSpec.describe "Projects" do
           expect(response).to redirect_to(project_path(project))
           expect(project.reload.review_settings).to include("address_all_bot_reviews" => true)
         end
+
+        # @spec MAIN-CI-007
+        it "allows an owner to enable main CI recovery with required workflow paths" do
+          params = {
+            enabled: "0",
+            main_ci_recovery: {
+              enabled: "1",
+              required_workflows_text: ".github/workflows/ci.yml\n.github/workflows/security.yaml",
+              executor_revision: "e" * 40
+            }
+          }
+
+          patch project_path(project), params: { project: { review_settings: params } }
+
+          expect(response).to redirect_to(project_path(project))
+          expect(project.reload.review_settings.fetch("main_ci_recovery")).to eq(
+            "enabled" => true,
+            "required_workflows" => [ ".github/workflows/ci.yml", ".github/workflows/security.yaml" ],
+            "executor_revision" => "e" * 40
+          )
+        end
+
+        # @spec MAIN-CI-007
+        it "rejects an enabled main CI recovery policy without required workflow paths" do
+          params = {
+            enabled: "0",
+            main_ci_recovery: { enabled: "1", required_workflows_text: "", executor_revision: "e" * 40 }
+          }
+
+          patch project_path(project), params: { project: { review_settings: params } }
+
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(project.reload.review_settings).to eq({})
+          expect(response.body).to include("has invalid main CI recovery policy")
+        end
+
+        # @spec MAIN-CI-007
+        it "preserves main CI recovery when other review settings are updated" do
+          recovery = {
+            "enabled" => true,
+            "required_workflows" => [ ".github/workflows/ci.yml" ],
+            "executor_revision" => "e" * 40
+          }
+          project.update!(review_settings: { "main_ci_recovery" => recovery })
+
+          patch project_path(project), params: { project: { review_settings: { enabled: "0" } } }
+
+          expect(response).to redirect_to(project_path(project))
+          expect(project.reload.review_settings.fetch("main_ci_recovery")).to eq(recovery)
+        end
       end
 
       describe "review_depth persistence" do # @spec REVIEW-DEPTH-003, REVIEW-DEPTH-004
@@ -3402,6 +3511,76 @@ RSpec.describe "Projects" do
           expect(response).to have_http_status(:unprocessable_content)
           expect(project.reload.review_settings).to eq({})
         end
+      end
+    end
+  end
+
+  describe "POST /projects/:id/enable_dependabot_alerts" do
+    context "when not authenticated" do
+      it "redirects to the sign in page" do
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+        project = create(:project, account: account, github_token: github_token)
+        post enable_dependabot_alerts_project_path(project)
+        expect(response).to redirect_to(new_user_session_path)
+      end
+    end
+
+    context "when authenticated" do
+      before do
+        sign_in user
+        allow(ProjectWorkflowManager).to receive(:start_polling)
+      end
+
+      it "does not allow users from another account to enable alerts" do
+        project = create(:project, account: account, github_token: github_token)
+        other_user = create(:user)
+        sign_out user
+        sign_in other_user
+
+        post enable_dependabot_alerts_project_path(project)
+
+        expect(response).to have_http_status(:not_found)
+      end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "enables alerts, records the actor and repository, and resolves the ingestion warning" do
+        project = create(:project, account: account, github_token: github_token,
+          security_alert_types: [ "dependabot" ])
+        client = instance_double(GithubClient)
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name).and_return(false, true)
+        allow(client).to receive(:enable_dependabot_alerts).with(project.full_name).and_return(true)
+        allow(client).to receive(:dependabot_alerts).with(project.full_name).and_return([])
+        publish_dependabot_ingestion_notification(project, reason: "disabled_repository_configuration")
+
+        post enable_dependabot_alerts_project_path(project)
+
+        expect(response).to redirect_to(edit_project_path(project))
+        expect(flash[:notice]).to include("alert discovery was verified")
+        event = account.account_activity_events.where(action: "project.dependabot_alerts_enabled", subject: project).last
+        expect(event).to be_present
+        expect(event.actor).to eq(user)
+        expect(event.metadata["repository"]).to eq(project.full_name)
+        expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_nil
+      end
+
+      # @spec DEPENDABOT-COVERAGE-002
+      it "retains the warning and shows the GitHub settings route when enablement is denied" do
+        project = create(:project, account: account, github_token: github_token,
+          security_alert_types: [ "dependabot" ])
+        client = instance_double(GithubClient)
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(client).to receive(:dependabot_alerts_enabled?).with(project.full_name).and_return(false)
+        allow(client).to receive(:enable_dependabot_alerts).with(project.full_name)
+          .and_raise(GithubClient::ApiError.new("Resource not accessible by integration", status: 403))
+        publish_dependabot_ingestion_notification(project, reason: "disabled_repository_configuration")
+
+        post enable_dependabot_alerts_project_path(project)
+
+        expect(response).to redirect_to(edit_project_path(project))
+        expect(flash[:alert]).to include(project.github_security_settings_url)
+        expect(account.account_activity_events.where(action: "project.dependabot_alerts_enablement_failed", subject: project)).to be_present
+        expect(Notification.active.find_by(source: "dependabot_alert_coverage_ingestion", subject: project)).to be_present
       end
     end
   end

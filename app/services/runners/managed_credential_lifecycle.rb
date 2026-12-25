@@ -15,8 +15,8 @@ module Runners
   #   row lease (RunnerCredential#with_lock) before materialization.
   # - A CLI rotation written to the native auth file inside a container is
   #   harvested back into the canonical RunnerCredential after the run, under
-  #   the same per-credential lockfile lease the provisioner uses, so runs
-  #   sharing one credential serialize against each other.
+  #   a short persistence lease. Codex commands run concurrently; OpenCode and
+  #   OMP retain their execution leases.
   #
   # Size note: the three rotating runners' lifecycles are deliberately
   # co-located in one service because their storage formats differ while the
@@ -136,19 +136,19 @@ module Runners
       end
 
       # Refreshes the canonical credential under a per-credential row lease when
-      # its access token is near expiry. With +provision:+ true (materialization
-      # follows immediately) the post-lock re-check is bypassed so the
-      # materialized auth reflects the token current at window entry, matching
-      # Containers::Provision#refresh_codex_managed_credential_with_lease!.
-      # Exchange failures are non-fatal and reported as :refresh_failed; the
-      # caller proceeds with the existing token, as the provisioner does.
+      # its access token is near expiry. Codex rechecks expiry after acquiring
+      # the row lease so simultaneous logins do not repeat a completed refresh.
+      # Exchange failures are non-fatal and reported as :refresh_failed. The
+      # provisioner rejects a run whose selected credential is still not fresh
+      # after the failed exchange; other callers may proceed with the existing
+      # token while it remains valid.
       def refresh_if_near_expiry!(credential, runner_key:, provision: false)
         return :no_credential unless credential
         return :not_rotating unless rotating?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
 
         credential.with_lock do
-          if provision || near_expiry?(credential.reload, runner_key: runner_key)
+          if (provision && runner_key.to_s != "codex") || near_expiry?(credential.reload, runner_key: runner_key)
             exchange_refresh_token!(credential, runner_key: runner_key) ? :refreshed : :refresh_failed
           else
             :not_needed
@@ -215,14 +215,20 @@ module Runners
       # Processes raw harvest exec output and persists a valid rotation.
       # Returns the provider Result contract (reasons match the provisioner's
       # telemetry codes) instead of raising for known bad rotations.
-      def persist_rotation!(credential, runner_key:, raw:, timeout: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
+      def persist_rotation!(credential, runner_key:, raw:, timeout: nil, expected_updated_at: nil) # @spec LLM-ROUTING-005 LLM-ROUTING-013
         with_persistence_timeout(credential, timeout) do
-          case runner_key.to_s
-          when "codex" then persist_codex_rotation!(credential, raw)
-          when "opencode" then persist_opencode_rotation!(credential, raw)
-          when "omp" then persist_omp_rotation!(credential, raw)
-          else
-            raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
+          credential.with_lock do
+            if credential.revoked? || (expected_updated_at && credential.updated_at != expected_updated_at)
+              return Result.new(supported: true, performed: false, reason: "materialization_stale")
+            end
+
+            case runner_key.to_s
+            when "codex" then persist_codex_rotation!(credential, raw)
+            when "opencode" then persist_opencode_rotation!(credential, raw)
+            when "omp" then persist_omp_rotation!(credential, raw)
+            else
+              raise ArgumentError, "Unsupported managed harvest runner: #{runner_key}"
+            end
           end
         end
       rescue ArgumentError, JSON::ParserError => e
@@ -329,10 +335,13 @@ module Runners
         end
       end
 
-      # A successful refresh must yield usable native auth (an access token).
-      # Reject blank/non-native or refresh-token-only payloads before touching
-      # the canonical credential, otherwise an unexpected upstream exchange
-      # overwrites the stored token with garbage (#2962 review).
+      # A successful refresh must yield usable native auth (an access token)
+      # that still selects the same subscription account with subscription
+      # billing. Reject blank/non-native, refresh-token-only, substituted-
+      # account, or API-key-billed payloads before touching the canonical
+      # credential — otherwise an unexpected upstream exchange overwrites the
+      # selected subscription identity the provisioner already validated
+      # (#2962 review, #6420 review).
       def apply_codex_refresh_result!(credential, payload)
         token = payload.is_a?(Hash) ? payload.dig(:token) || JSON.generate(payload) : payload.to_s
         parsed = CodexCredentials::Secret.parse(token.to_s)
@@ -341,11 +350,21 @@ module Runners
             reason: parsed.codex_auth? ? "missing_access_token" : "not_codex_auth")
         end
 
+        current = CodexCredentials::Secret.parse(credential.token.to_s)
+        unless codex_account_identity_matches?(current, parsed)
+          raise InvalidRefreshResponse.new("Codex refresh response selects a different subscription account",
+            reason: "rotated_credential_identity_mismatch")
+        end
+        if parsed.api_key_billed?
+          raise InvalidRefreshResponse.new("Codex refresh response introduces API-key billing",
+            reason: "rotated_credential_billing_mismatch")
+        end
+
         credential.assign_attributes(
           token: token.to_s,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "server_refresh",
             "storage_format" => "codex_auth_json",
             "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601
@@ -367,7 +386,7 @@ module Runners
           token: canonical_auth,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "server_refresh",
             "storage_format" => "codex_auth_json",
             "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601
@@ -385,7 +404,7 @@ module Runners
           token: parsed.credentials_json,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "server_refresh",
             "storage_format" => "claude_credentials_json",
             "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601,
@@ -407,6 +426,15 @@ module Runners
         return rejection_result("malformed_rotated_credential") unless parsed.codex_auth?
 
         return rejection_result("rotated_credential_missing_access_token") unless parsed.access_token.present?
+
+        current = CodexCredentials::Secret.parse(credential.token.to_s)
+        return rejection_result("rotated_credential_identity_mismatch") unless codex_account_identity_matches?(current, parsed)
+
+        return rejection_result("rotated_credential_billing_mismatch") if parsed.api_key_billed?
+
+        if parsed.tokens == current.tokens
+          return Result.new(supported: true, performed: false, reason: "no_rotated_credential")
+        end
 
         update_credential_from_rotation!(credential, token: rotated,
           expires_at: parsed.expires_at || credential.expires_at, storage_format: "codex_auth_json")
@@ -455,7 +483,7 @@ module Runners
           expires_at: expires_at,
           last_used_at: Time.current,
           revoked_at: nil,
-          metadata: credential.metadata.to_h.merge(
+          metadata: metadata_with_stable_origin(credential).merge(
             "source" => "container_rotation_harvest",
             "storage_format" => storage_format,
             "access_token_expires_at" => expires_at&.iso8601
@@ -467,6 +495,20 @@ module Runners
 
       def rejection_result(reason)
         Result.new(supported: true, performed: false, reason: reason)
+      end
+
+      def codex_account_identity_matches?(current, rotated)
+        current.account_id.is_a?(String) && current.account_id.present? &&
+          rotated.account_id.is_a?(String) && rotated.account_id.present? &&
+          current.account_id == rotated.account_id
+      end
+
+      def metadata_with_stable_origin(credential)
+        metadata = credential.metadata.to_h
+        if RunnerCredential.from_runner_login.where(account_id: credential.account_id).exists?(id: credential.id)
+          metadata["origin"] = RunnerCredential::RUNNER_LOGIN_ORIGIN
+        end
+        metadata
       end
 
       def parse_omp_rotation_expiry(raw)

@@ -1,9 +1,7 @@
 # frozen_string_literal: true
 
-# Pure coverage-on/off decision extracted from spec_helper.rb so it can be
-# unit-tested in-process instead of via a `bundle exec ruby` subprocess per
-# matrix case. spec_helper.rb applies it; one subprocess spec still asserts the
-# wiring (that requiring spec_helper actually respects it).
+# Pure coverage and collector-startup decisions. The spec helper performs I/O;
+# policy cases can run without a subprocess each.
 module SpecCoverageDecision
   module_function
 
@@ -21,5 +19,11 @@ module SpecCoverageDecision
     # DB-less verification runs intentionally execute a small subset of the
     # suite, so the global coverage floor creates false failures there.
     env["ALLOW_DBLESS_SPECS"] != "true"
+  end
+
+  # @spec TEST-SUITE-040
+  def preload_frameworks?(env:, coverage_enabled:)
+    coverage_enabled && env["RSPEC_IMPACT_COLLECT"] == "true" &&
+      env["RSPEC_IMPACT_DISABLED"] != "1" && env["PAID_TIA_DISABLED"] != "true"
   end
 end

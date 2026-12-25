@@ -379,6 +379,29 @@ RSpec.describe ExecutionRunners do
   end
 
   describe ".from_agent_run" do
+    # @spec CONTAINER-RUNTIME-001 CONTAINER-RUNTIME-043
+    it "keeps the container working directory on a named volume after cloning" do
+      run = create(:agent_run, worktree_path: "/workspace")
+
+      spec = ExecutionRunners::RunSpec.from_agent_run(run)
+      requirements = ExecutionRunners::CapabilityRequirements.from_agent_run(run)
+
+      expect(spec.workspace).to be_named_volume
+      expect(spec.capability_requirements.to_a).not_to include(:host_paths)
+      expect(requirements.to_a).not_to include(:host_paths)
+    end
+
+    # @spec CONTAINER-RUNTIME-001 CONTAINER-RUNTIME-043
+    it "still requires host paths for an explicit host worktree" do
+      run = create(:agent_run, worktree_path: "/srv/paid/worktree")
+
+      spec = ExecutionRunners::RunSpec.from_agent_run(run)
+
+      expect(spec.workspace).to be_bind_mount
+      expect(spec.capability_requirements.to_a).to include(:host_paths)
+      expect(ExecutionRunners::CapabilityRequirements.from_agent_run(run).to_a).to include(:host_paths)
+    end
+
     def runtime_image_selection_metadata(digest: "1" * 64)
       {
         "requested_image" => "paid-agent:latest",

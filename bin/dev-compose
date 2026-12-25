@@ -1,0 +1,110 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "English"
+require "digest"
+
+# Guarded entry point for the root docker-compose.yml dev/test stack.
+#
+# The devcontainer's own Compose project (.devcontainer/compose.yaml) is
+# Paid's operating environment: project name "paid", with an implicit
+# "paid-rails-app" build image for its rails-app service. docker-compose.yml
+# builds the same .devcontainer/Dockerfile for its own "web"/"worker"
+# services, so running it under that same project name -- via an ambient
+# COMPOSE_PROJECT_NAME, a stale .env, or a copy/pasted `-p paid` -- lets a
+# dev/test build/tag/recreate/cleanup action target the operating
+# devcontainer's project, containers, and volumes instead of its own.
+#
+# @spec CONTAINER-RUNTIME-072
+root = File.expand_path("..", __dir__)
+
+RESERVED_PROJECT_NAMES = %w[paid paid-rails-app].freeze
+PROJECT_NAME_PREFIX = "paid-dev-compose"
+GLOBAL_OPTIONS_WITH_VALUE = %w[
+  -f --file --ansi --env-file --parallel --profile --progress --project-directory
+].freeze
+GLOBAL_OPTIONS = %w[--all-resources --compatibility --dry-run].freeze
+
+def compose_options(argv)
+  project_name = nil
+  env_files = []
+  index = 0
+
+  while (arg = argv[index])
+    case arg
+    when "-p", "--project-name"
+      project_name = argv[index + 1]
+      index += 2
+    when /\A--project-name=/
+      project_name = arg.split("=", 2).last
+      index += 1
+    when /\A-p=?./
+      project_name = arg.delete_prefix("-p").delete_prefix("=")
+      index += 1
+    when "--env-file"
+      env_files << argv[index + 1]
+      index += 2
+    when /\A--env-file=/
+      env_files << arg.split("=", 2).last
+      index += 1
+    when *GLOBAL_OPTIONS_WITH_VALUE
+      index += 2
+    when /\A(?:--file|--ansi|--parallel|--profile|--progress|--project-directory)=/, /\A-f./
+      index += 1
+    when *GLOBAL_OPTIONS
+      index += 1
+    else
+      break
+    end
+  end
+
+  [ project_name, env_files ]
+end
+
+def default_project_name(root)
+  "#{PROJECT_NAME_PREFIX}-#{Digest::SHA256.hexdigest(root)[0, 12]}"
+end
+
+def compose_project_name_from_env_files(root, env_files)
+  paths = env_files.empty? ? [ File.join(root, ".env") ] : env_files
+  paths.filter_map { |path| compose_project_name_from_env_file(path) }.last
+end
+
+def compose_project_name_from_env_file(path)
+  return unless File.file?(path)
+
+  values = File.foreach(path).filter_map do |line|
+    match = line.match(/\A\s*(?:export\s+)?COMPOSE_PROJECT_NAME\s*=\s*(?<value>"[^"]*"|'[^']*'|[^#\s]*)\s*(?:#.*)?\z/)
+    match&.[](:value)
+  end
+  unquote_compose_project_name(values.last)
+end
+
+def unquote_compose_project_name(value)
+  return value unless value&.start_with?('"', "'")
+
+  value[1..-2]
+end
+
+explicit_name, env_files = compose_options(ARGV)
+environment_name = ENV["COMPOSE_PROJECT_NAME"] || compose_project_name_from_env_files(root, env_files)
+requested_name = explicit_name || environment_name || default_project_name(root)
+
+if RESERVED_PROJECT_NAMES.include?(requested_name)
+  warn "bin/dev-compose: refusing Compose project name #{requested_name.inspect} -- " \
+       "it matches Paid's operating devcontainer (.devcontainer/compose.yaml). " \
+       "Unset COMPOSE_PROJECT_NAME, drop -p/--project-name, or pick a different name."
+  exit 1
+end
+
+project_name_args = explicit_name ? [] : [ "--project-name", requested_name ]
+command = [
+  "docker", "compose",
+  *project_name_args,
+  "--project-directory", root,
+  "-f", File.join(root, "docker-compose.yml"),
+  *ARGV
+]
+
+success = system(*command)
+exit(success.nil? ? 127 : (success ? 0 : $CHILD_STATUS.exitstatus))

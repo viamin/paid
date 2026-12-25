@@ -7,7 +7,7 @@ module FeatureIntents
   class DesignArtifactReconciliationSweepJob < ApplicationJob
     BATCH_SIZE = 100
 
-    queue_as :maintenance
+queue_as :within_1_hour
 
     def perform(after_id: nil)
       scope = Project.order(:id)

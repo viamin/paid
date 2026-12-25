@@ -3,6 +3,7 @@
 require "rails_helper"
 require "psych"
 require "open3"
+require "tmpdir"
 
 class CiWorkflowFile < Pathname
 end
@@ -28,11 +29,27 @@ RSpec.describe CiWorkflowFile, :no_db do
       .find { |step| step["name"] == "Verify Postgres image pins and client install sources are in sync" }
   end
 
+  # Docker Hub rejects the anonymous pulls these required jobs make, so every
+  # service image resolves through Google's public Docker Hub cache instead.
+  # The version each reference carries stays governed by the shared PostgreSQL
+  # pin registry, which preserves the prefix on rewrite.
+  #
+  # @spec TOOLCHAIN-PIN-036
+  { "postgres" => "mirror.gcr.io/library/postgres:", "qdrant" => "mirror.gcr.io/qdrant/qdrant:" }.each do |service, prefix|
+    it "routes every #{service} service image through the public cache" do
+      images = workflow.fetch("jobs").values.filter_map { |job| job.dig("services", service, "image") }
+
+      expect(images).not_to be_empty
+      expect(images).to all(start_with(prefix))
+    end
+  end
+
   # @spec TEST-SUITE-003
   it "assigns every shard index an isolated set of test services" do
     job = workflow.fetch("jobs").fetch("test-shards")
-    count = Integer(job.fetch("env").fetch("RSPEC_SHARD_COUNT"))
-    expect(job.fetch("strategy").fetch("matrix").fetch("shard")).to eq((0...count).to_a)
+    expect(job.fetch("env").fetch("RSPEC_SHARD_COUNT")).to eq("${{ needs.mcp-write-tool-inventory.outputs.shard_count }}")
+    expect(job.fetch("strategy").fetch("matrix").fetch("shard"))
+      .to eq("${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}")
     expect(job.fetch("strategy").fetch("fail-fast")).to be(false)
     expect(job.fetch("env").fetch("RSPEC_SHARD_INDEX")).to eq("${{ matrix.shard }}")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
@@ -61,6 +78,29 @@ RSpec.describe CiWorkflowFile, :no_db do
     shards = workflow.fetch("jobs").fetch("test-shards")
     expect(shards.fetch("needs")).to include("mcp-write-tool-inventory")
     expect(shards.fetch("if")).not_to include("always()")
+  end
+
+  # @spec TEST-SUITE-050
+  it "runs the full queue inventory in the required preflight before impact planning" do
+    steps = workflow.fetch("jobs").fetch("mcp-write-tool-inventory").fetch("steps")
+    inventory = steps.find { |step| step["name"] == "Check ApplicationJob queue assignments" }
+
+    expect(inventory).not_to be_nil
+    expect(inventory.fetch("run")).to include("bin/rspec spec/config/application_job_queue_priority_spec.rb")
+    expect(steps.index(inventory)).to be < steps.index { |step| step["name"] == "Plan test impact" }
+    expect(workflow.fetch("jobs").fetch("test-shards").fetch("needs")).to include("mcp-write-tool-inventory")
+  end
+
+  # @spec TEST-SUITE-050
+  it "records queue preflight duration without losing the command exit status" do
+    steps = workflow.fetch("jobs").fetch("mcp-write-tool-inventory").fetch("steps")
+    script = steps.find { |step| step["name"] == "Check ApplicationJob queue assignments" }.fetch("run")
+
+    [ 0, 42 ].each do |exit_code|
+      status, summary = run_queue_inventory(script, exit_code)
+      expect(status.exitstatus).to eq(exit_code)
+      expect(summary).to match(/ApplicationJob queue inventory elapsed: \d+s/)
+    end
   end
 
   # @spec TEST-SUITE-020
@@ -132,7 +172,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     job = workflow.fetch("jobs").fetch("shard-status")
     classify = job.fetch("steps").first
 
-    expect(job.fetch("needs")).to eq("test-shards")
+    expect(job.fetch("needs")).to eq([ "test-shards", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("always()")
     expect(job.fetch("if")).to include("needs.test-shards.result != 'success'")
     expect(job.fetch("permissions")).to eq("actions" => "read")
@@ -163,7 +203,7 @@ RSpec.describe CiWorkflowFile, :no_db do
   it "gates shard recovery on a completed classification with recoverable legs" do
     job = workflow.fetch("jobs").fetch("shard-recovery")
 
-    expect(job.fetch("needs")).to eq("shard-status")
+    expect(job.fetch("needs")).to eq([ "shard-status", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("needs.shard-status.result == 'success'")
     expect(job.fetch("if")).to include("needs.shard-status.outputs.recoverable != ''")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
@@ -183,6 +223,13 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(recovery_condition).to include("!cancelled()")
     expect(artifact_steps).not_to be_empty
     expect(artifact_steps).to all(include("if" => a_string_including("always()")))
+  end
+
+  # @spec TEST-SUITE-025 TEST-SUITE-026
+  it "does not start the stable test aggregate after its preflight is cancelled" do
+    condition = workflow.fetch("jobs").fetch("test").fetch("if")
+
+    expect(condition).to include("needs.mcp-write-tool-inventory.result != 'cancelled'")
   end
 
   # @spec TEST-SUITE-018 @spec POSTGRESQL-PERSISTENCE-002
@@ -265,8 +312,21 @@ RSpec.describe CiWorkflowFile, :no_db do
       "POSTGRES_USER" => "postgres",
       "POSTGRES_PASSWORD" => "postgres"
     )
-    expect(postgres.fetch("options")).to include('--health-cmd="pg_isready -U postgres"')
     expect(docker_step).to include("run" => "docker info")
+  end
+
+  # @spec TEST-SUITE-003
+  it "polls PostgreSQL health quickly only during startup" do
+    options = workflow.fetch("jobs").fetch("test-shards").fetch("services").fetch("postgres").fetch("options")
+
+    expect(options).to include(
+      '--health-cmd="pg_isready -h localhost -U postgres"',
+      "--health-interval=10s",
+      "--health-start-period=30s",
+      "--health-start-interval=1s",
+      "--health-timeout=5s",
+      "--health-retries=5"
+    )
   end
 
   it "provisions CI prerequisites before schema setup" do
@@ -353,6 +413,45 @@ RSpec.describe CiWorkflowFile, :no_db do
     end
   end
 
+  # @spec TEST-SUITE-063
+  it "restores a pin-derived ast-grep binary cache in every shard path" do
+    %w[test-shards shard-recovery].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      cache_step = steps.find { |step| step["name"] == "Restore ast-grep binary cache" }
+      install_step = steps.find { |step| step["name"] == "Install ast-grep" }
+
+      expect(steps.index(cache_step)).to be < steps.index(install_step)
+      expect(cache_step.fetch("uses")).to eq("actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      # A cache-service failure leaves the bounded release download in force.
+      expect(cache_step.fetch("continue-on-error")).to be(true)
+      expect(cache_step.fetch("env")).to include(
+        "AST_GREP_INSTALLER_HASH" => "${{ hashFiles('bin/install-ast-grep') }}"
+      )
+      with = cache_step.fetch("with")
+      expect(with.fetch("path")).to eq("${{ env.AST_GREP_CACHE_DIR }}")
+      expect(with.fetch("key")).to eq(
+        "ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}"
+      )
+
+      prepare_step = steps.find { |step| step["name"] == "Prepare workspace cache directories" }
+      expect(prepare_step.fetch("run")).to include('echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"')
+      expect(install_step.fetch("run")).not_to include("AST_GREP_CACHE_DIR=")
+    end
+  end
+
+  # @spec TOOLCHAIN-PIN-055
+  it "derives the ast-grep cache from the installer pin instead of a second version declaration" do
+    %w[test-shards shard-recovery].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      cache_step = steps.find { |step| step["name"] == "Restore ast-grep binary cache" }
+      install_run = steps.find { |step| step["name"] == "Install ast-grep" }.fetch("run")
+
+      expect(cache_step.fetch("with").fetch("key")).to include("${{ env.AST_GREP_INSTALLER_HASH }}")
+      expect(install_run).not_to include("AST_GREP_VERSION=")
+      expect(cache_step.fetch("with").fetch("key")).not_to match(/\d+\.\d+\.\d+/)
+    end
+  end
+
   # @spec TEST-SUITE-024
   it "sets bounded ast-grep download timeouts" do
     installer = Rails.root.join("bin/install-ast-grep").read
@@ -392,16 +491,16 @@ RSpec.describe CiWorkflowFile, :no_db do
   end
 
   # @spec TOOLCHAIN-PIN-028
-  it "keeps PostgreSQL client fallback retries within a shard setup budget" do
+  it "keeps PostgreSQL client installation retries within a shard setup budget" do
     %w[test-shards shard-recovery].each do |job_name|
       install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
         .find { |step| step["name"] == "Install PostgreSQL client" }
       run = install_step.fetch("run")
 
       expect(run).to include("curl -fsSL --connect-timeout 10 --max-time 20")
-      expect(run).to include("sudo timeout 90s apt-get")
+      expect(run).to include("sudo timeout 5m apt-get")
       expect(run).not_to include("curl -fsSL --retry")
-      expect(run).not_to include("timeout 5m apt-get")
+      expect(run).not_to include("sudo timeout 90s apt-get")
     end
   end
 
@@ -470,6 +569,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(fuzz_command).to include(
       "for attempt in 1 2 3", "Schemathesis contract fuzzing failed",
       "schemathesis==4.6.0", "--constraint .github/schemathesis-constraints.txt",
+      "--retries 5", "--timeout 60",
       "--include-path /inbox/entries/{entry_id}",
       "--include-path /inbox/entries/{entry_id}/chat",
       "--phases examples,fuzzing", "--mode positive",
@@ -549,5 +649,19 @@ RSpec.describe CiWorkflowFile, :no_db do
 
   def step_run(job, name)
     job.fetch("steps").find { |step| step["name"] == name }.fetch("run")
+  end
+  def run_queue_inventory(script, exit_code)
+    Dir.mktmpdir do |directory|
+      command = File.join(directory, "bin/rspec")
+      FileUtils.mkdir_p(File.dirname(command))
+      File.write(command, "#!/bin/sh\nexit #{exit_code}\n")
+      File.chmod(0o755, command)
+      summary = File.join(directory, "summary")
+      File.write(summary, "")
+      _output, _error, status = Open3.capture3(
+        { "GITHUB_STEP_SUMMARY" => summary }, "bash", "-e", "-c", script, chdir: directory
+      )
+      [ status, File.read(summary) ]
+    end
   end
 end

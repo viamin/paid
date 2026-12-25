@@ -25,7 +25,105 @@ adoption graph. Deleting a measurement first nullifies optional run links, retai
 A reviewed mapping is an append-only revision for one source issue and stable
 criterion string. It pins its stage, target shape, existing execution-path
 key, version and digest, optional environment class, freshness, retry policy,
-reviewer, and review time. Replacing or revoking a mapping retires the old
+reviewer, review time, and bounded evidence policy. A policy may make an
+immutable merged-revision technical claim version-bound: the source revision,
+reviewed criterion, recipe version and digest, environment identity, and
+retained receipt integrity must all still match, but elapsed wall time alone
+does not invalidate it. Approval requires a recorded environment identity.
+Native terminal persistence retains a canonical digest beside the receipt;
+missing or changed receipt integrity prevents version-bound currentness. A
+terminal envelope without a retained native result and numeric exit status is
+not a version-bound artifact. This
+checksum detects changes to retained content, not an independent provider
+attestation. Version-bound claims also require a trusted immutable-input record:
+the actual runtime image, toolchain/dependency manifest, verified native
+capability, source/run/mapping lineage, and tenant/project-owned build provenance.
+The existing prepared dependency manifest/verifier supplies that protocol;
+an environment label or a self-consistent checksum alone cannot supply it.
+The verifier explicitly records tool identities, endpoints and container IDs,
+plus MCP declaration identities and actual MCP sidecar IDs. MCP declaration
+records exclude command arguments, URLs and environment values; they establish
+that auxiliary inputs exist without retaining credentials. Nonempty MCP
+declarations or sidecars require a separate verified input contract and remain
+unavailable for version-bound evidence under this protocol.
+Its empty arrays/hashes represent absence of auxiliary inputs. Terminal
+capture and later projection require all five typed empty collections;
+missing fields, malformed scalars and unrecorded nonempty inputs remain
+unavailable, including old records without explicit MCP input fields. Existing
+receipts are not rewritten. A cross-boundary test follows the real producer through terminal
+capture, cleanup and aged projection; isolated Docker/Git adapter responses
+do not establish operating execution or acceptance.
+Missing inputs, changed manifest/image identity, revoked provenance, or another
+project's build leave the claim unavailable. Projection revalidates retained
+provenance without running a container or provider call. Required service,
+browser, tool, or other mutable inputs must also be recorded and verified;
+an unsupported input remains unavailable rather than becoming an implicit
+immutable input. This is not authorization to activate a prepared environment.
+Current project service requirements and enabled MCP definitions are re-read
+outside the query cache at terminal capture and evidence projection. Adding
+an unsupported auxiliary requirement invalidates an earlier auxiliary-free
+observation without rewriting its receipt. Disabled MCP definitions and other
+projects do not alter that claim. Batch projections share two identity-only
+configuration queries across all retained observations; records without
+prepared provenance do not need those queries. Removing the requirement can
+restore currentness when the recorded and current inputs match again; it does
+not renew an expired live observation or restore any spent allowance.
+Live observations remain time-bound. A policy may also
+separately bound successful-observation renewals and failed-check attempts;
+failed renewals consume only the failed-check allowance. Existing mappings
+retain their original combined attempt allowance until explicitly replaced.
+New failure recovery is explicitly reviewed separately from successful
+renewal. Its bounded retryable-outcome list defaults to empty and admits only
+typed setup, unavailable-environment, timeout or read-only-measurement failures.
+A nonzero native command result requires diagnosis rather than semantic
+classification from its text or exit code. A recorded setup action requires
+responsible repair and verified release before further work; remaining budget
+alone does not release that stop. Version-bound and explicitly declared
+failure-recovery policies use the separate counters even without renewals.
+Legacy policies with only a total attempt limit keep their existing behavior.
+Native admission may release a reviewed setup retry only after the existing
+capability inspector confirms current readiness. It records that observation
+on the new generation, preserves the failed receipt, and still uses ordinary
+queue/capacity/authority gates. The policy/progress projection itself performs
+no backend probe. A trusted pre-provision failure with no container/worktree
+needs no invented cleanup verdict; unknown or actually owned resources remain
+blocked until cleanup is verified.
+The existing three-generation admission ceiling remains required: separate
+failure and renewal allowances must fit within it, and a policy exceeding
+that capacity is rejected. Terminal timeouts count as failed checks. Unknown
+native cleanup prevents renewal. Trusted read-only measurements have no native
+container cleanup; their recorded terminal measurement-attempt binding is
+required instead, and an explicit cleanup failure still prevents renewal.
+Only elapsed freshness can renew a successful observation: missing, mutated,
+truncated or otherwise stale bindings stop renewal with responsible repair;
+renewal is not a way to repair provenance by silently replacing evidence.
+New separate-policy native receipts retain and revalidate their terminal
+checksum, while legacy mapping revisions keep their original behavior.
+A partial receipt history cannot erase a
+persisted generation. This change grants no renewal to an existing mapping.
+An authorized reviewer may explicitly replace several mappings for one issue
+in a single atomic review. Each proposed criterion, recipe, policy and scope
+is validated against the actual current assessment before any old mapping is
+retired. The project lock covers validation and persistence. The batch rejects
+duplicate criteria, and any invalid entry rolls the entire review back. This
+does not cache or fabricate assessment currentness: the resulting evidence
+change may make the old report stale, and subsequent work requires normal
+reassessment. Existing receipts and consumed attempts are never modified.
+The authenticated mapping POST accepts either the existing single `mapping`
+or an explicit `mappings` array, preserving the same project authorization.
+Before rolling software back to a version that does not enforce the reviewed
+policy, an authorized operator disables acceptance enrollment for affected
+projects and waits for claimed work and cleanup to reach terminal states.
+Queued checks revalidate enrollment before native execution; new renewals
+cannot be admitted while it is withdrawn. History and reviewed allowances
+remain intact. Native and live observation admission/claim boundaries read
+the current persisted enrollment even when the caller retains an older
+project association from before another request's withdrawal.
+Enrollment must stay disabled on incompatible code; restoring
+compatible, qualified code may restore the existing enrollment without
+resetting attempts, mapping revisions or receipts. This procedure does not
+authorize a runtime change or cancel work by itself.
+Replacing or revoking a mapping retires the old
 revision; future admission must select only the latest approved, current
 revision. Review never creates a run. After an authoritative source-PR merge
 observation, closeout verification admission selects each current
@@ -106,10 +204,19 @@ closure.
 
 Mapping admission validates the criterion against the current persisted
 closeout assessment, project/account scope, stage-to-phase pairing, and the
-existing permitted registry. Checkout validations resolve an enabled effective
+existing permitted registry. Historical criteria synthesized as unknown for display
+do not authorize approval or execution: the latest persisted report must
+actually assess the exact criterion key. Omission safety still retains those
+historical identities for the next complete audit. Checkout validations resolve an enabled effective
 `PreCommitRequirement`; live observations resolve only
 `TrustedMeasurements::ALLOWLIST`. The stored immutable digest is recomputed at
 admission, so a changed recipe/check makes the mapping ineligible.
+
+An enabled recipe may opt out of ordinary pre-commit execution while remaining
+available for reviewed postmerge acceptance. Such a recipe cannot back a
+`pre_merge` mapping: approval and current-target checks require that pre-merge
+recipes still run before commits. Mapping approval remains separate from recipe
+registration and never starts execution.
 
 The project closeout adoption surface and its JSON representation use the same
 service and `ProjectPolicy#update?` authorization as any API/agent caller.
@@ -147,6 +254,7 @@ enrollment change as skipped and applies every other profile target.
 | Registry references only | Prevents this feature from becoming a command or deployment executor. | Accepting arbitrary commands or targets would bypass existing authorization. |
 | Merge identity stored on the source PR and run | Lets a bounded sweep recover missed delivery without treating merge as deployment, while preserving exact evidence provenance. | Re-fetching GitHub for every sweep would make recovery depend on a live provider read and obscure the observed target. |
 | Explicit profile target for Fully Automatic | Enrollment flows through the reviewed planner/applier with the same per-level authorization and rollback as every other posture lever. | Deriving enrollment silently from merge/release settings would hide the adoption decision. |
+| Separate renewal and failure budgets | A successful observation awaiting report-only assessment is not a failed check, while both paths remain finite and reviewed. | Reusing one generation count would exhaust renewal after success or hide failed reruns. |
 
 ### Required-stage closure boundary
 
@@ -211,7 +319,15 @@ may admit a fresh generation after at least one minute, subject to the same
 current target, mapping, enrollment, phase, pause and budget guards. Cancellation
 never automatically retries the same identity. Each generation has its own run
 and immutable terminal receipt; webhook replay cannot execute or renew an old
-receipt. A bounded periodic retry sweep recovers missed retry observations.
+receipt. A bounded periodic retry sweep recovers missed retry observations. It
+reconciles each observed run's mapping identity rather than re-admitting every
+mapping of its source PR once per candidate. A queued live-target identity has
+at most one unfinished delivery; a finished or lost delivery may be replaced
+without creating a generation or changing its attempt allowance.
+Waiting, claimed and performing deliveries count toward the same unfinished
+limit, including both advisory and persisted process ownership. A concurrent
+sweep cannot append a waiting delivery behind a currently performing one.
+Native queued identities continue through the shared queue wake-up and claim path.
 Closed source issues cannot admit checks, retries or automatic acceptance audits.
 An explicit source-issue pause also blocks new admissions and defers queued
 verification claims without collecting evidence or consuming the attempt. The
@@ -228,3 +344,15 @@ The original request and report remain immutable; the same unchanged intent and
 closure-policy signature may request a fresh normal audit for that new source
 revision, retaining the existing per-source audit retry limit. Revoked policy or
 changed intent cannot use this refresh path.
+
+## Native execution capacity
+
+A queued verification is not a hardware reservation. Its native claim must use
+the ordinary scheduler advisory lock and shared run admission before changing
+the existing AgentRun to running. Claim clears the default container host and
+records the planned host and provisioning start, so shared host and rate limits
+include the reservation before provisioning. The admitted host remains pinned
+through execution. A denied or busy claim stays queued with a bounded factual reason;
+the periodic retry sweep reobserves queued identities without creating another
+attempt or renewing its allowance. Read-only live measurements do not provision
+an agent container and keep their existing collection guards.

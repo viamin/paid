@@ -88,6 +88,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       ])
   end
 
+  def stub_owner_draft_conversion!(issue, head_sha: "abc123", actor_login: "viamin")
+    boundary = 1.minute.ago
+    cycle_attributes = if issue.escalated_phase?
+      { pr_escalation_started_at: boundary, pr_escalation_head_sha: head_sha }
+    else
+      { pr_ready_cycle_started_at: boundary, pr_ready_cycle_head_sha: head_sha }
+    end
+    issue.update!(cycle_attributes)
+    project.update!(allowed_github_usernames: (project.allowed_github_usernames + [ actor_login ]).uniq)
+    allow(github_client).to receive(:issue_events)
+      .with(project.full_name, issue.github_number)
+      .and_return([
+        OpenStruct.new(
+          event: "convert_to_draft",
+          actor: OpenStruct.new(login: actor_login),
+          created_at: Time.current
+        )
+      ])
+  end
+
   def create_stale_review_runs!(issue, statuses:, trigger_type: "automatic")
     Array(statuses).each_with_index do |status, index|
       timestamp = (4.hours + ((Array(statuses).size - index + 1) * 5).minutes).ago
@@ -122,6 +142,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       workflow_runs_for_sha: [],
       issue_events: []
     )
+    allow(github_client).to receive(:recent_issue_events) { |repo, number| github_client.issue_events(repo, number) }
+    allow(github_client).to receive(:recent_repository_label_events).and_return({})
     allow(github_client).to receive(:remove_label_from_issue)
     # Default: no label history. Escalation dismissal is driven by a trusted
     # user's removal *event* (PR-ESCALATION-009/019), so any escalated PR whose
@@ -424,7 +446,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       create(:issue, :pull_request,
         project: project,
         github_number: 42,
-        body: body)
+        body: bounded_dependency_fixture(body))
     end
     let(:body) { "Depends on #41" }
 
@@ -449,7 +471,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
 
     context "when a dependency was removed in comments" do
-      let(:issue_comments) { [ OpenStruct.new(body: "No longer depends on #41") ] }
+      let(:issue_comments) do
+        [
+          OpenStruct.new(
+            body: bounded_dependency_fixture("No longer depends on #41"),
+            user: OpenStruct.new(login: "viamin")
+          )
+        ]
+      end
 
       it "returns true without checking the removed PR" do
         expect(github_client).not_to receive(:pull_request).with(project.full_name, 41)
@@ -469,6 +498,269 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   end
 
   describe "#execute" do
+    context "with paged PR scanning" do
+      let!(:pull_requests) do
+        [ 42, 43, 44 ].map do |number|
+          create(:issue, :pull_request, project:, github_number: number,
+            labels: [ "paid-generated", "paid-automation" ], paid_state: "completed")
+        end
+      end
+
+      before do
+        stub_const("Activities::ScanPaidPrsActivity::PR_PAGE_SIZE", 2)
+        pull_requests.each do |issue|
+          stub_github_for_pr(pr_number: issue.github_number, checks: [ { name: "ci", conclusion: "failure" } ])
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "returns actionable decisions before scanning the entire project" do
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:pr_issue_ids]).to eq(pull_requests.first(2).map(&:id))
+        expect(result[:automation_results].size).to eq(2)
+        expect(result[:next_cursor]).to eq(after_issue_id: pull_requests.second.id, through_issue_id: pull_requests.last.id)
+        expect(pull_requests.last.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "hands off collected work and ends the pass when the rate budget runs out" do
+        allow(github_client).to receive(:rate_limit_remaining!).and_return(100, 0)
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(1)
+        expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
+        expect(result[:rate_budget_exhausted]).to be true
+        expect(result[:next_cursor]).to be_nil
+        expect(pull_requests.first.reload.last_pr_scan_at).to be_nil
+        expect(pull_requests.first.auto_merge_evaluated_at).to be_present
+        expect(pull_requests.second.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "redelivers actionable work when the activity completion result is lost" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        counts = pull_requests.first(2).map(&:pr_followup_count)
+
+        lost_result = activity.execute(project_id: project.id, paginated: true)
+        expect(lost_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+        expect(pull_requests.first(2).map { |issue| issue.reload.pr_followup_count }).to eq(counts)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "does not redeliver admitted work while retrying another lost decision" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        activity.execute(project_id: project.id, paginated: true)
+        admitted = create(:agent_run, project:, issue: pull_requests.first,
+          source_pull_request_number: pull_requests.first.github_number, goal: "create_pr", status: "queued")
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number)).to eq([ pull_requests.second.github_number ])
+        expect(project.agent_runs.pluck(:id)).to eq([ admitted.id ])
+        expect(pull_requests.first(2).map { |issue| issue.reload.pr_followup_count }).to eq([ 0, 0 ])
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      [ RuntimeError, Timeout::Error ].each do |error_class|
+        it "retries actionable work after #{error_class.name} interrupts a page before its handoff" do
+          actionable_pr = pull_requests.first
+          failing_pr = pull_requests.second
+          actionable_pr.update!(github_updated_at: 1.hour.ago)
+
+          allow(github_client).to receive(:pull_request)
+            .with(project.full_name, failing_pr.github_number)
+            .and_raise(error_class, "simulated page interruption")
+
+          expect {
+            activity.execute(project_id: project.id, paginated: true)
+          }.to raise_error(error_class, "simulated page interruption")
+          expect(actionable_pr.reload.last_pr_scan_at).to be_nil
+
+          stub_github_for_pr(pr_number: failing_pr.github_number,
+            checks: [ { name: "ci", conclusion: "failure" } ])
+
+          retry_result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(retry_result[:automation_results]).to include(
+            hash_including(pr_number: actionable_pr.github_number)
+          )
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "retries the whole page when metadata persistence fails after the first PR" do
+        pull_requests.first(2).each { |issue| issue.update!(github_updated_at: 1.hour.ago) }
+        persisted = 0
+        allow(Inbox::MergeAssessmentHistoryRecorder).to receive(:call).and_wrap_original do |method, **arguments|
+          persisted += 1
+          raise ActiveRecord::StatementInvalid, "simulated metadata failure" if persisted == 2
+
+          method.call(**arguments)
+        end
+
+        expect {
+          activity.execute(project_id: project.id, paginated: true)
+        }.to raise_error(ActiveRecord::StatementInvalid, "simulated metadata failure")
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_nil)
+
+        allow(Inbox::MergeAssessmentHistoryRecorder).to receive(:call).and_call_original
+
+        retry_result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(retry_result[:automation_results].pluck(:pr_number))
+          .to match_array(pull_requests.first(2).map(&:github_number))
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "returns the page when inbox cache invalidation fails after metadata commits" do
+        allow(Rails.logger).to receive(:warn)
+        allow(Dashboard::CacheVersion).to receive(:bump).and_raise("cache unavailable")
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(2)
+        expect(pull_requests.first(2).map { |issue| issue.reload.last_pr_scan_at }).to all(be_nil)
+        expect(pull_requests.first(2).map(&:auto_merge_evaluated_at)).to all(be_present)
+        expect(Rails.logger).to have_received(:warn).with(
+          hash_including(message: "pr_scanner.inbox_cache_invalidation_failed", account_id: project.account_id)
+        )
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "preserves collected decisions when the GitHub rate probe itself is limited" do
+        probes = 0
+        allow(github_client).to receive(:rate_limit_remaining!) do
+          probes += 1
+          raise GithubClient::RateLimitError if probes > 1
+
+          100
+        end
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:automation_results].size).to eq(1)
+        expect(result[:pr_issue_ids]).to eq([ pull_requests.first.id ])
+        expect(result[:rate_budget_exhausted]).to be true
+        expect(result[:next_cursor]).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "authorizes only the current page and never trusts an external author by default" do
+        pull_requests.each { |issue| issue.update!(github_creator_login: "external-user") }
+        stub_automation_label_events!(issue_number: 42)
+        stub_automation_label_events!(issue_number: 43)
+        stub_automation_label_events!(issue_number: 44)
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:pr_issue_ids]).to eq(pull_requests.first(2).map(&:id))
+        expect(github_client).not_to have_received(:issue_events).with(project.full_name, 44)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "advances past a fully unauthorized page without skipping later authorized work" do
+        pull_requests.each { |issue| issue.update!(github_creator_login: "external-user") }
+        stub_automation_label_events!(issue_number: 44)
+
+        first = activity.execute(project_id: project.id, paginated: true)
+
+        expect(first[:automation_results]).to be_empty
+        expect(first[:pr_issue_ids]).to be_empty
+        expect(first[:next_cursor]).to eq(after_issue_id: pull_requests.second.id, through_issue_id: pull_requests.last.id)
+
+        second = activity.execute(project_id: project.id, paginated: true, **first.fetch(:next_cursor))
+
+        expect(second[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+        expect(second[:automation_results].size).to eq(1)
+        expect(second[:next_cursor]).to be_nil
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "filters unrelated PRs in SQL instead of spending pages on unlabeled rows" do
+        pull_requests.first(2).each { |issue| issue.update!(labels: []) }
+
+        result = activity.execute(project_id: project.id, paginated: true)
+
+        expect(result[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+        expect(result[:next_cursor]).to be_nil
+        expect(github_client).not_to have_received(:pull_request).with(project.full_name, 42)
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025 AUTOMATION-ACTIVATION-006
+      it "checks per-PR activation authority without inspecting a later page" do
+        project.update!(auto_scan_prs: false)
+        label = project.feature_activation_label_for("auto_scan_prs")
+        pull_requests.each { |issue| issue.update!(labels: [ label ]) }
+        stub_automation_label_events!(issue_number: 42, actor_login: "attacker", label_name: label)
+        stub_automation_label_events!(issue_number: 43, actor_login: "attacker", label_name: label)
+        stub_automation_label_events!(issue_number: 44, label_name: label)
+
+        first = activity.execute(project_id: project.id, paginated: true)
+
+        expect(first[:pr_issue_ids]).to be_empty
+        expect(first[:next_cursor]).to eq(after_issue_id: pull_requests.second.id, through_issue_id: pull_requests.last.id)
+        expect(github_client).not_to have_received(:issue_events).with(project.full_name, 44)
+
+        second = activity.execute(project_id: project.id, paginated: true, **first.fetch(:next_cursor))
+
+        expect(second[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+      end
+
+      context "with catchall-parent activation" do
+        before do
+          project.update!(auto_scan_prs: false)
+          label = project.feature_activation_label_for("paid_in_full")
+          parent = create(:issue, project:, github_number: 7, labels: [ label ])
+          pull_requests.first(2).each { |issue| issue.update!(parent_issue: parent, labels: []) }
+          pull_requests.last.update!(labels: [ project.feature_activation_label_for("auto_scan_prs") ])
+          stub_automation_label_events!(issue_number: 7, actor_login: "attacker", label_name: label)
+          stub_automation_label_events!(issue_number: 44, label_name: project.feature_activation_label_for("auto_scan_prs"))
+        end
+
+        # @spec TEMPORAL-ORCHESTRATION-025 AUTOMATION-ACTIVATION-006
+        it "does not treat the SQL parent-label filter as authorization" do
+          result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(result[:pr_issue_ids]).to be_empty
+          expect(result[:next_cursor]).to be_present
+          expect(github_client).not_to have_received(:issue_events).with(project.full_name, 44)
+        end
+
+        # @spec TEMPORAL-ORCHESTRATION-025 AUTOMATION-ACTIVATION-003
+        it "retains authorized parent activation within the current page" do
+          stub_automation_label_events!(issue_number: 7, label_name: project.feature_activation_label_for("paid_in_full"))
+
+          result = activity.execute(project_id: project.id, paginated: true)
+
+          expect(result[:pr_issue_ids]).to eq(pull_requests.first(2).map(&:id))
+          expect(result[:automation_results].size).to eq(2)
+        end
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-025
+      it "advances by identity when an earlier PR closes and defers newly synced PRs" do
+        first = activity.execute(project_id: project.id, paginated: true)
+        pull_requests.first.update!(github_state: "closed")
+        added = create(:issue, :pull_request, project:, github_number: 45,
+          labels: [ "paid-generated", "paid-automation" ])
+
+        second = activity.execute(project_id: project.id, paginated: true, **first.fetch(:next_cursor))
+
+        expect(second[:pr_issue_ids]).to eq([ pull_requests.last.id ])
+        expect(second[:automation_results].size).to eq(1)
+        expect(second[:next_cursor]).to be_nil
+        expect(added.reload.last_pr_scan_at).to be_nil
+      end
+    end
+
     context "when project is missing" do
       it "returns empty result with project_missing flag" do
         result = activity.execute(project_id: -1)
@@ -539,6 +831,17 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           )
           expect(decision_types(result)).to include("queue_create_pr_run")
         end
+
+        # @spec TEMPORAL-ORCHESTRATION-025 UPSTREAM-GATE-006
+        it "retains the conflict-only upstream boundary when paging" do
+          result = activity.execute(project_id: upstream_project.id, paginated: true)
+
+          expect(result[:pr_issue_ids]).to eq([ upstream_project.issues.first.id ])
+          expect(decision_types(result)).to eq([ "queue_create_pr_run", "record_pr_followup" ])
+          expect(automation_scan_results(result)).to contain_exactly(
+            hash_including(triggers: [ hash_including(type: "merge_conflicts") ])
+          )
+        end
       end
 
       # @spec UPSTREAM-GATE-006 — for the app-backed fork configuration, the
@@ -582,6 +885,67 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       before do
         pr_issue
+      end
+
+      context "with otherwise idle technical acceptance work" do # @spec AUTO-MERGE-012
+        let(:acceptance_head) { "a" * 40 }
+        let(:acceptance_owner) { create(:issue, project:) }
+
+        before do
+          project.created_by.add_role(:owner, project.account)
+          PullRequests::TechnicalMergeBlockers.record!(issue: pr_issue, actor: project.created_by,
+            key: "acceptance", head_sha: acceptance_head, reason: "Current acceptance is missing",
+            owner_issue_id: acceptance_owner.id, release_condition: "Verify current acceptance with evidence")
+          stub_github_for_pr(head_sha: acceptance_head,
+            checks: [ { id: 11, name: "CI", status: "completed", conclusion: "success" } ])
+        end
+
+        it "schedules ordinary same-PR work instead of leaving an idle permanent merge stop" do
+          result = activity.execute(project_id: project.id)
+          expect(decision_types(result)).to include("queue_create_pr_run", "record_pr_followup")
+          expect(decision_types(result)).not_to include("merge")
+          expect(acceptance_owner.reload.agent_runs).to be_empty
+        end
+
+        it "rescans a newly recorded internal stop without a GitHub timestamp change" do
+          pr_issue.update_columns(last_pr_scan_at: 1.minute.ago, github_updated_at: 1.hour.ago)
+          expect(decision_types(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
+        end
+
+        it "keeps the normal PR pause authoritative" do
+          pr_issue.update!(paused: true)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_create_pr_run")
+        end
+
+        it "keeps the normal follow-up ceiling authoritative" do
+          create_list(:agent_run, 3, project:, issue: pr_issue, status: "completed", goal: "create_pr",
+            source_pull_request_number: pr_issue.github_number, started_at: 1.hour.ago)
+          pr_issue.update!(pr_followup_count: 3)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_create_pr_run")
+        end
+      end
+
+      # @spec AUTOMATION-ACTIVATION-004
+      it "does not scan a paused PR even when failing CI would trigger a repair" do
+        pr_issue.update!(paused: true)
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(result[:automation_results]).to be_empty
+        expect(pr_issue.reload.last_pr_scan_at).to be_nil
+      end
+
+      # @spec AUTOMATION-ACTIVATION-004
+      it "scans the same PR after its pause is removed" do
+        pr_issue.update!(paused: true)
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+
+        pr_issue.update!(paused: false)
+
+        expect(decision_types(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
       end
 
       it "returns automation results instead of legacy trigger payloads" do
@@ -751,7 +1115,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(pr_issue.reload.last_scanned_head_sha).to eq("def456")
       end
 
-      # @spec INBOX-PROGRESS-002
+      # @spec INBOX-PROGRESS-002 PR-ESCALATION-033
       it "retains the assessed head when a later draft scan observes a new head" do
         project.update!(auto_merge_mode: "all", owner_reviewer_login: "viamin")
         pr_issue.update!(pr_review_phase: "ready")
@@ -762,13 +1126,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         pr_issue.update_columns(github_updated_at: Time.current)
         stub_github_for_pr(draft: true, head_sha: "draft-head", reviews: [], review_threads: [], checks: [])
-        activity.execute(project_id: project.id)
+        result = activity.execute(project_id: project.id)
 
         expect(pr_issue.reload).to have_attributes(
           auto_merge_head_sha: "assessed-head",
           auto_merge_evaluated_at: assessed_at,
           last_scanned_head_sha: "draft-head"
         )
+        expect(automation_scan_results(result)).to be_empty
       end
 
       # @spec INTENT-CONFORMANCE-010
@@ -868,6 +1233,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(result[:automation_results]).to eq([])
+        expect(pr_issue.reload.last_pr_scan_at).to be_present
       end
 
       it "re-requests review again once a new commit invalidates a previously re-requested approval" do
@@ -917,7 +1283,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not re-request review when a declared dependency is unresolved" do
         project.update!(auto_merge_mode: "all", owner_reviewer_login: "viamin")
-        pr_issue.update!(pr_review_phase: "ready", body: "Depends on #41")
+        pr_issue.update!(pr_review_phase: "ready", body: bounded_dependency_fixture("Depends on #41"))
         stub_owner_approval_ready_signals
         allow(github_client).to receive(:issue_comments)
           .with(project.full_name, 42)
@@ -943,12 +1309,13 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           last_scanned_head_sha: "priorsha"
         )
         stub_github_for_pr(mergeable: false)
+        prior_scan_at = pr_issue.reload.last_pr_scan_at
 
         freeze_time do
           activity.execute(project_id: project.id)
 
           pr_issue.reload
-          expect(pr_issue.last_pr_scan_at).to eq(Time.current)
+          expect(pr_issue.last_pr_scan_at).to eq(prior_scan_at)
           expect(pr_issue.auto_merge_blockers).to eq(stale_approval_snapshot)
           expect(pr_issue.auto_merge_evaluated_at).to be_within(1.second).of(prior_evaluated_at)
           expect(pr_issue.last_scanned_head_sha).to eq("priorsha")
@@ -1134,7 +1501,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       before do
         pr_issue
         allow(github_client).to receive_messages(
-          pull_request: OpenStruct.new(draft: true, head: OpenStruct.new(sha: "abc123"), mergeable: true, user: OpenStruct.new(login: "viamin")),
+          pull_request: OpenStruct.new(draft: false, head: OpenStruct.new(sha: "abc123"), mergeable: true, user: OpenStruct.new(login: "viamin")),
           commit: OpenStruct.new(commit: OpenStruct.new(committer: OpenStruct.new(date: 2.hours.ago))),
           check_runs_for_ref: [ { name: "rspec", conclusion: "failure" } ],
           review_threads: [],
@@ -1964,15 +2331,20 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           paid_state: "completed")
       end
 
+      let(:failed_workflow) do
+        { id: 12345, head_sha: "abc123", run_attempt: 1, name: "CI", status: "completed", conclusion: "failure" }
+      end
+
       before do
         pr_issue
-        allow(github_client).to receive_messages(check_run_log: "", rerun_workflow_run_failed_jobs: true)
+        allow(github_client).to receive_messages(check_run_log: "", rerun_workflow_run: true, rerun_workflow_run_failed_jobs: true)
       end
 
       it "retries transient CI failures instead of triggering agent run" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -1987,34 +2359,106 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       # @spec AUTO-MERGE-014
       it "retries transient job failures when the workflow rollup also reports failure" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
-          ],
-          workflow_runs: [
-            { id: 12345, name: "CI", status: "completed", conclusion: "failure",
-              html_url: "https://github.com/owner/repo/actions/runs/12345" }
           ]
         )
 
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to eq([])
-        expect(github_client).to have_received(:rerun_workflow_run_failed_jobs)
+        expect(github_client).to have_received(:rerun_workflow_run)
           .with(project.full_name, "12345")
       end
 
-      it "calls rerun_workflow_run_failed_jobs with the correct run_id" do
+      # @spec AUTO-MERGE-018
+      it "regenerates sibling receipts through one complete workflow retry" do
+        allow(github_client).to receive(:rerun_workflow_run).and_return(true)
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec shard 0", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443",
+              details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" },
+            { id: 2, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec shard 1", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443",
+              details_url: "https://github.com/owner/repo/actions/runs/12345/job/67891" }
+          ]
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(github_client).to have_received(:rerun_workflow_run).with(project.full_name, "12345").once
+        expect(github_client).not_to have_received(:rerun_workflow_run_failed_jobs)
+        expect(automation_scan_results(result)).to eq([])
+        expect(pr_issue.reload.ci_retry_requested_at).to be_present
+      end
+
+      # @spec AUTO-MERGE-020
+      it "retains per-run evidence when requesting multiple workflow retries" do
+        second_workflow = failed_workflow.merge(id: 67_890, name: "System")
+        stub_github_for_pr(
+          workflow_runs: [ failed_workflow, second_workflow ],
+          checks: [
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12_345, head_sha: "abc123", name: "rspec", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443" },
+            { id: 2, app_slug: "github-actions", workflow_run_id: 67_890, head_sha: "abc123", name: "rubocop", conclusion: "failure",
+              output_text: "connect ETIMEDOUT 104.16.23.35:443" }
+          ]
+        )
+
+        activity.execute(project_id: project.id)
+
+        receipt = pr_issue.reload.ci_retry_receipt
+        expect(receipt.fetch("prior_checks").keys).to contain_exactly("12345", "67890")
+        expect(receipt.fetch("requested_at_by_run").keys).to contain_exactly("12345", "67890")
+      end
+
+      # @spec AUTO-MERGE-020
+      it "waits for the requested attempt and acts on its terminal failure" do
+        stale_red = { name: "old check", conclusion: "failure", app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123" }
+        pr_issue.update!(ci_retry_requested_at: 2.minutes.ago,
+          ci_retry_receipt: { head_sha: "abc123", runs: { "12345" => 2 } })
+        running = { id: 12345, head_sha: "abc123", run_attempt: 2, name: "CI", status: "in_progress" }
+        stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running ])
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+
+        pr_issue.update_column(:last_pr_scan_at, nil)
+        stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running.merge(status: "completed", conclusion: "failure") ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).sole[:triggers]).to include(type: "ci_failure", details: [ "Workflow: CI" ])
+        expect(github_client).not_to have_received(:rerun_workflow_run)
+      end
+
+      # @spec AUTO-MERGE-021
+      it "parks repeated automatic failures of the same focused repair" do
+        2.times do
+          create(:agent_run, project:, issue: pr_issue, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+            trigger_type: "automatic", status: "failed", expected_remote_head_sha: "abc123", completed_at: 1.minute.ago,
+            error_message: "Post-run dependency lockfile validation failed: Unable to inspect dependency lockfiles")
+        end
+        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+        observation = InboxHistoryEvent.find_by!(project:, result: "repair_parked")
+        expect(observation.metadata.dig("repair_park", "reason")).to eq("lockfile_inspection")
+      end
+
+      it "calls rerun_workflow_run with the correct run_id" do
+        stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
+          checks: [
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
         )
 
-        expect(github_client).to receive(:rerun_workflow_run_failed_jobs)
+        expect(github_client).to receive(:rerun_workflow_run)
           .with(project.full_name, "12345")
 
         activity.execute(project_id: project.id)
@@ -2024,8 +2468,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:ci_retry_requested_at, 10.minutes.ago)
 
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2041,8 +2486,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:ci_retry_requested_at, 45.minutes.ago)
 
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2055,8 +2501,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not retry non-transient CI failures" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "SyntaxError: unexpected end of input",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
@@ -2071,14 +2518,15 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "falls through to normal trigger when rerun fails" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", workflow_run_id: 12345, head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "Error: getaddrinfo ENOTFOUND registry.npmjs.org",
               details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
           ]
         )
 
-        allow(github_client).to receive(:rerun_workflow_run_failed_jobs)
+        allow(github_client).to receive(:rerun_workflow_run)
           .and_raise(GithubClient::Error.new("Forbidden"))
 
         result = activity.execute(project_id: project.id)
@@ -2087,10 +2535,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result).first[:triggers].first[:type]).to eq("ci_failure")
       end
 
-      it "falls through when check has no details_url for run_id extraction" do
+      it "falls through when the failed check has no provider workflow identity" do
         stub_github_for_pr(
+          workflow_runs: [ failed_workflow ],
           checks: [
-            { id: 1, name: "rspec", conclusion: "failure",
+            { id: 1, app_slug: "github-actions", head_sha: "abc123", name: "rspec", conclusion: "failure",
               output_text: "connect ETIMEDOUT 104.16.23.35:443",
               details_url: nil }
           ]
@@ -2961,6 +3410,137 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when no-change feedback is awaiting reconciliation" do
+      let!(:review_pr) do
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "draft", draft_review_count: 0)
+      end
+      let(:review_thread) do
+        { id: "thread_1", is_resolved: false,
+          comments: [ { body: "Fix this", path: "app/model.rb", line: 10, author: "copilot" } ] }
+      end
+      let!(:no_change_run) do
+        create(:agent_run, project: project, issue: review_pr, source_pull_request_number: 42,
+          status: "no_output", error_message: "no_changes", goal: "create_pr", focus: "review_feedback",
+          completed_at: 10.minutes.ago)
+      end
+
+      before do
+        enable_copilot_review!
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ],
+          reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
+        allow(github_client).to receive(:pull_request_review_comments)
+          .with(project.full_name, 42)
+          .and_return([ { pull_request_review_id: 1 } ])
+        ReviewThreads::FollowupAssessment.record!(no_change_run, status: "inconclusive", reason: "no_supported_resolution",
+          head_sha: "abc123", thread_versions: ReviewThreads::FollowupAssessment.versions_for([ review_thread ], project: project))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "offers one focused recovery for inconclusive feedback" do
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42, focus: "review_feedback"))
+        decisions = result[:automation_results].flat_map { |scan| scan[:decisions] }
+        expect(decisions).to include(hash_including(type: "queue_create_pr_run", focus_evidence: hash_including(
+          review_feedback_recovery: hash_including(source_run_id: no_change_run.id, head_sha: "abc123")
+        )))
+        expect(review_pr.reload.draft_review_count).to eq(0)
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not dispatch repeated coding once recovery has been admitted" do
+        create(:agent_run, project:, issue: review_pr, source_pull_request_number: 42,
+          goal: "create_pr", focus: "review_feedback", status: "failed", completed_at: 5.minutes.ago,
+          external_metadata: { ReviewThreads::FollowupAssessment::RECOVERY_KEY =>
+            ReviewThreads::FollowupAssessment.recovery_evidence(no_change_run) })
+        2.times do
+          result = activity.execute(project_id: project.id)
+          expect(automation_scan_results(result)).to be_empty
+          expect(decision_types(result)).not_to include("queue_create_pr_run")
+        end
+        expect(review_pr.reload.draft_review_count).to eq(0)
+        expect(no_change_run.reload.status).to eq("no_output")
+        expect(github_client).not_to have_received(:add_labels_to_issue)
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits genuinely changed trusted feedback" do
+        review_thread[:comments].first[:body] = "Different required repair"
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps a new body-only bot finding actionable beside unchanged threads" do
+        allow(github_client).to receive(:pull_request_reviews)
+          .with(project.full_name, 42)
+          .and_return([ { id: 2, user_login: "copilot", state: "COMMENTED", body: "Fix the authorization check.", submitted_at: Time.current } ])
+        allow(github_client).to receive(:pull_request_review_comments)
+          .with(project.full_name, 42)
+          .and_return([])
+
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |scan| scan[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to include("review_bot_comments", "review_bot_threads")
+        expect(decision_types(result)).to include("queue_create_pr_run")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps unchanged inconclusive feedback parked on a new head without clearing its history" do
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(decision_types(result)).not_to include("queue_create_pr_run")
+        expect(no_change_run.reload.external_metadata.dig(ReviewThreads::FollowupAssessment::KEY, "head_sha")).to eq("older")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "admits a new head that moved the parked thread's anchor" do
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        review_thread[:comments].first[:line] = nil
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps independent CI failures actionable" do
+        allow(github_client).to receive(:check_runs_for_ref).and_return([ { name: "ci", conclusion: "failure" } ])
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to include(hash_including(focus: "ci_fix"))
+        expect(review_pr.reload.pr_review_phase).to eq("draft")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps a paid-agent review retry while suppressing unchanged review-bot coding feedback" do
+        project.update!(review_settings: {
+          "enabled" => true,
+          "methods" => {
+            "copilot" => { "enabled" => true },
+            "paid_agent" => { "enabled" => true, "termination" => { "max_review_rounds" => 3 } }
+          }
+        })
+        create(:agent_run, :failed, project: project, issue: review_pr, source_pull_request_number: 42,
+          goal: "review", completed_at: 1.minute.ago)
+
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |scan| scan[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to eq([ "review_goal_retry" ])
+        expect(decision_types(result)).to include("record_review_goal_retry", "queue_review_run")
+        expect(decision_types(result)).not_to include("queue_create_pr_run", "record_pr_followup")
+      end
+    end
+
     context "when review bot review had comments but all threads are resolved" do
       before do
         create(:issue, :pull_request,
@@ -3500,7 +4080,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         expect(automation_scan_results(result).size).to eq(1)
         trigger_types = automation_scan_results(result).first[:triggers].map { |t| t[:type] }
-        expect(trigger_types).to include("review_bot_comments", "review_bot_review_pending")
+        expect(trigger_types).to include("review_bot_threads", "review_bot_review_pending")
+        expect(trigger_types).not_to include("review_bot_comments")
       end
     end
 
@@ -3547,7 +4128,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         expect(automation_scan_results(result).size).to eq(1)
         trigger_types = automation_scan_results(result).first[:triggers].map { |t| t[:type] }
-        expect(trigger_types).to include("review_bot_comments", "review_bot_review_pending")
+        expect(trigger_types).to include("review_bot_threads", "review_bot_review_pending")
+        expect(trigger_types).not_to include("review_bot_comments")
       end
     end
 
@@ -3763,6 +4345,341 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    context "when a compatible prepared review environment becomes available", :environment_recovery do
+      let(:review_head) { "c" * 40 }
+      let(:review_inputs) { { "Gemfile" => Digest::SHA256.hexdigest("gemfile"), "Gemfile.lock" => Digest::SHA256.hexdigest("lockfile") } }
+      let(:review_manifest) do
+        { "version" => 1, "project_id" => project.id, "repository" => project.full_name,
+          "inputs" => review_inputs, "base_image" => "sha256:#{'b' * 64}", "ruby_version" => RUBY_VERSION,
+          "ruby_abi" => RbConfig::CONFIG.fetch("ruby_version"), "platform" => "aarch64-linux",
+          "architecture" => "arm64", "recipe" => ReviewDependencyImages::Build.recipe_digest }
+      end
+      let(:review_image) do
+        create(:agent_image, account: project.account, architecture: "arm64", provenance: { "review_dependencies" => review_manifest })
+      end
+
+      before do
+        project.update!(owner: "viamin", repo: "paid")
+        enable_paid_agent_review!
+        FeatureFlags.enable!(:automatic_prepared_review_dependencies, project: project)
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "ready")
+        create(:review_dependency_build, project: project, manifest: review_manifest,
+          dependency_key: ReviewDependencyImages::Manifest.new(review_manifest).key, status: "succeeded", agent_image: review_image,
+          receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'d' * 64}" })
+        allow(Docker::Image).to receive(:get).with(Containers::ImageResolver::BASE_IMAGE).and_return(
+          instance_double(Docker::Image, id: review_manifest.fetch("base_image"), info: { "Architecture" => "arm64" }))
+        allow(Docker::Image).to receive(:get).with(review_image.digest_reference).and_return(
+          instance_double(Docker::Image, id: "sha256:#{'d' * 64}", info: { "Architecture" => "arm64" }))
+        allow(github_client).to receive(:pull_request_ref_oids).with(project.full_name, 42).and_return(head: review_head)
+        allow(github_client).to receive(:file_content).with(project.full_name, path: "Gemfile", ref: review_head).and_return("gemfile")
+        allow(github_client).to receive(:file_content).with(project.full_name, path: "Gemfile.lock", ref: review_head).and_return("lockfile")
+        allow(github_client).to receive(:file_content).with(project.full_name, path: "bin/install-temporal-build-tools", ref: review_head).and_raise(GithubClient::NotFoundError)
+        allow(github_client).to receive(:contents).with(project.full_name, path: "vendor", ref: review_head).and_return([])
+        stub_github_for_pr(head_sha: review_head, reviews: [
+          { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago }
+        ])
+      end
+
+      def recovery_types
+        result = activity.execute(project_id: project.id)
+        automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+      end
+
+      context "when the prepared-image fast path is disabled", :optional_review_images do
+        let(:fallback_metadata) { { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } } }
+
+        before do
+          FeatureFlags.disable!(:automatic_prepared_review_dependencies, project: project)
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "admits one review for a new usable current-head CI context" do
+          limited = create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
+            completed_at: 1.hour.ago, external_metadata: fallback_metadata)
+          stub_github_for_pr(head_sha: review_head, checks: [ { id: 99, head_sha: review_head,
+            name: "ci", conclusion: "success", status: "completed" } ], reviews: [
+            { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago }
+          ])
+
+          result = activity.execute(project_id: project.id)
+          trigger = automation_scan_results(result).flat_map { |entry| entry[:triggers] }
+            .find { |entry| entry[:type] == "paid_agent_review_pending" }
+
+          expect(trigger).to include(ci_validation_context: include("head_sha" => review_head, "attempts" => [ { "kind" => "check_run", "id" => 99 } ]))
+          expect(Reviews::CurrentHeadCiRecovery.claimed?(project:, pr_number: 42,
+            context: trigger.fetch(:ci_validation_context))).to be(false)
+          expect(limited.reload.external_metadata).not_to have_key(Reviews::CurrentHeadCiRecovery::METADATA_KEY)
+          expect(github_client).to have_received(:check_runs_for_ref).with(project.full_name, review_head).once
+          expect(github_client).to have_received(:workflow_runs_for_sha).with(project.full_name, review_head).once
+
+          # Activity instances are reused: the next pass must fetch fresh CI.
+          activity.execute(project_id: project.id)
+          expect(github_client).to have_received(:check_runs_for_ref).with(project.full_name, review_head).twice
+          expect(github_client).to have_received(:workflow_runs_for_sha).with(project.full_name, review_head).twice
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "does not re-admit a review for an already-claimed current-head CI context" do
+          checks = [ { id: 99, head_sha: review_head, name: "ci", conclusion: "success", status: "completed" } ]
+          context = Reviews::CurrentHeadCiRecovery.context(checks:, head_sha: review_head)
+          create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
+            completed_at: 1.hour.ago,
+            external_metadata: {
+              "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" },
+              Reviews::CurrentHeadCiRecovery::METADATA_KEY => context
+            })
+          stub_github_for_pr(head_sha: review_head, checks:, reviews: [
+            { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago }
+          ])
+
+          result = activity.execute(project_id: project.id)
+          trigger_types = automation_scan_results(result)
+            .flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(trigger_types).not_to include("paid_agent_review_pending")
+          expect(trigger_types).to include("review_environment_unavailable")
+        end
+
+        # @spec CONTAINER-RUNTIME-081 CONTAINER-RUNTIME-083
+        it "recovers a historical limited review through ordinary review admission" do
+          expect(recovery_types).to include("paid_agent_review_pending")
+          expect(recovery_types).not_to include("owner_approved", "ready_for_owner", "review_environment_unavailable")
+          expect(FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)).to be(false)
+          expect(ExecutionReservation.where(project: project)).to be_empty
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "joins duplicate wakeups and stops requeuing once fallback posts a limited review" do
+          expect(recovery_types).to include("paid_agent_review_pending")
+          pr = project.issues.find_by!(github_number: 42)
+          input = { project_id: project.id, issue_id: pr.id, goal: "review", source_pull_request_number: 42 }
+          queue = Activities::QueueAgentRunActivity.new
+          expect { 2.times { queue.execute(input) } }.to change(AgentRun, :count).by(1)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_review_run")
+
+          run = project.agent_runs.where(goal: "review").sole
+          ReviewDependencyImages::AutomaticSelection.call(run: run)
+          pr.update_columns(last_pr_scan_at: nil)
+          expect(decision_types(activity.execute(project_id: project.id))).not_to include("queue_review_run", "queue_create_pr_run")
+          run.update!(status: "completed", expected_remote_head_sha: review_head, review_posted_at: Time.current,
+            completed_at: Time.current)
+
+          expect(recovery_types).to include("review_environment_unavailable")
+          expect(recovery_types).not_to include("paid_agent_review_pending", "review_goal_retry", "owner_approved", "ready_for_owner")
+        end
+
+        # @spec CONTAINER-RUNTIME-081 CONTAINER-RUNTIME-084
+        it "counts actual fallback failures and stops after the provider retry budget" do
+          enable_paid_agent_review!(project, max_review_rounds: 5, max_review_goal_retries: 1)
+          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42, expected_remote_head_sha: review_head,
+            external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
+
+          result = activity.execute(project_id: project.id)
+
+          expect(decision_types(result)).not_to include("queue_review_run")
+          expect(FeatureFlags.enabled?(:automatic_prepared_review_dependencies, project: project)).to be(false)
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "requests a new review without clean-review credit or a coding run" do
+        expect(recovery_types).to include("paid_agent_review_pending")
+        expect(recovery_types).not_to include("review_environment_unavailable", "owner_approved", "ready_for_owner", "review_bot_comments")
+      end
+
+      # @spec CONTAINER-RUNTIME-080 CONTAINER-RUNTIME-081
+      it "recovers a limited fallback when an unattempted compatible image is available", :optional_image_reuse do
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, expected_remote_head_sha: review_head, review_posted_at: 1.hour.ago,
+          external_metadata: { "automatic_review_dependencies" => { "version" => 1, "status" => "fallback" } })
+
+        types = recovery_types
+
+        expect(types).to include("paid_agent_review_pending")
+        expect(types).not_to include("owner_approved", "ready_for_owner", "review_environment_unavailable")
+        expect(github_client).to have_received(:pull_request_ref_oids).with(project.full_name, 42).once
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "recovers a typed environment stop without requiring posted review prose" do
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => review_head
+          } })
+        expect(recovery_types).to include("paid_agent_review_pending")
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "permits ordinary fallback after an image attempt failed at the same head" do
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => review_head, "agent_image_id" => review_image.id
+          } })
+        expect(recovery_types).to include("paid_agent_review_pending")
+      end
+
+      context "when no compatible prepared image is registered" do
+        before do
+          FeatureFlags.enable!(:prepared_review_dependency_builds, project: project)
+          FeatureFlags.enable!(:central_execution_admission, project: project)
+          ReviewDependencyBuild.where(project: project).sole.update!(dependency_key: "e" * 64)
+        end
+
+        # @spec CONTAINER-RUNTIME-083
+        it "admits ordinary reviews without requesting or awaiting preparation" do
+          expect { expect(recovery_types).to include("paid_agent_review_pending") }
+            .not_to change(AgentRun, :count)
+
+          expect(ExecutionReservation.where(project: project)).to be_empty
+          expect(ReviewDependencyBuild.where(project: project, status: "pending_admission")).to be_empty
+          expect(BuildReviewDependencyImageJob).not_to have_been_enqueued
+        end
+
+        %w[pending_admission running succeeded].each do |status|
+          # @spec CONTAINER-RUNTIME-083
+          it "does not await a #{status} build or its registration" do
+            create(:review_dependency_build, project: project, status: status, manifest: review_manifest,
+              dependency_key: ReviewDependencyImages::Manifest.new(review_manifest).key)
+
+            expect(recovery_types).to include("paid_agent_review_pending")
+            expect(recovery_types).not_to include("review_environment_unavailable")
+            expect(ExecutionReservation.where(project: project)).to be_empty
+          end
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-084
+      it "does not spend review rounds on historical environment stops" do
+        enable_paid_agent_review!(project, max_review_rounds: 1)
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "reason" => "compatible_image_unavailable", "head_sha" => review_head
+          } })
+
+        expect(recovery_types).to include("paid_agent_review_pending")
+        expect(recovery_types).not_to include("review_environment_unavailable")
+      end
+
+      context "when a provider fails in a verified environment" do
+        before do
+          create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic", expected_remote_head_sha: review_head,
+            source_pull_request_number: 42, external_metadata: {
+              "automatic_review_dependencies" => { "version" => 1, "status" => "selected", "head_sha" => review_head, "agent_image_id" => review_image.id },
+              "review_dependency_image" => ReviewDependencyImages::Selection.for_automatic_review(project: project, image_id: review_image.id),
+              "review_dependency_capability" => { "status" => "available" }
+            })
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "retains bounded provider retries despite the older limited review" do
+          expect(recovery_types).to include("paid_agent_review_pending", "review_goal_retry")
+          expect(recovery_types).not_to include("review_environment_unavailable", "ready_for_owner", "owner_approved")
+        end
+
+        # @spec CONTAINER-RUNTIME-081
+        it "does not renew an exhausted provider retry allowance" do
+          enable_paid_agent_review!(project, max_review_goal_retries: 1)
+          expect(recovery_types).to include("review_environment_unavailable")
+          expect(recovery_types).not_to include("paid_agent_review_pending", "review_goal_retry")
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "does not resume an escalated PR through environment recovery" do
+        project.issues.find_by!(github_number: 42).update!(pr_review_phase: "escalated")
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => review_head
+          } })
+        expect(recovery_types).to eq([ "review_environment_unavailable" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "does not renew exhausted review budgets" do
+        enable_paid_agent_review!(project, max_review_rounds: 1)
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42)
+        expect(recovery_types).to include("review_environment_unavailable")
+        expect(recovery_types).not_to include("paid_agent_review_pending")
+      end
+    end
+
+    context "with a recorded prepared-review environment failure", :recorded_environment do
+      let(:failed_head) { "abc123" }
+
+      before do
+        enable_paid_agent_review!
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "ready")
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42,
+          external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "unavailable", "head_sha" => failed_head,
+            "reason" => "compatible_image_unavailable"
+          } })
+        stub_github_for_pr(reviews: [
+          { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "Preparation could not finish; no review marker was submitted.", submitted_at: 1.hour.ago }
+        ], review_threads: [])
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "recovers through ordinary review admission without scheduling coding" do
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(types).to include("paid_agent_review_pending")
+        expect(types).not_to include("review_environment_unavailable", "review_bot_comments", "review_bot_review_pending")
+      end
+
+      # @spec CONTAINER-RUNTIME-081
+      it "retains counters and phase even when earlier operational failures reached the streak limit" do
+        pr = project.issues.find_by!(github_number: 42)
+        2.times do |index|
+          at = (index + 2).hours.ago
+          create(:agent_run, :failed, project: project, issue: pr, goal: "create_pr", trigger_type: "automatic",
+            source_pull_request_number: 42, error_message: "All runners exhausted",
+            created_at: at, started_at: at, completed_at: at + 1.minute)
+        end
+        before_counts = pr.attributes.slice("pr_followup_count", "draft_review_count", "review_goal_retry_count")
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(types).to eq([ "paid_agent_review_pending" ])
+        expect(pr.reload.pr_review_phase).to eq("ready")
+        expect(pr.labels).not_to include("paid-escalated")
+        expect(pr.attributes.slice(*before_counts.keys)).to eq(before_counts)
+      end
+
+      context "when the known head changes" do
+        let(:failed_head) { "previous-head" }
+
+        # @spec CONTAINER-RUNTIME-081
+        it "retains normal review admission" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+
+      context "when the failed head could not be read" do
+        let(:failed_head) { nil }
+
+        # @spec CONTAINER-RUNTIME-081
+        it "recovers an unknown-head failure without requiring an image" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("paid_agent_review_pending")
+          expect(types).not_to include("review_goal_retry")
+        end
+      end
+    end
+
     context "when paid_agent posted a limited review because its environment was unavailable" do
       before do
         enable_paid_agent_review!
@@ -3772,6 +4689,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           labels: [ "paid-generated", "paid-automation" ],
           pr_review_phase: "ready",
           pr_followup_count: 0)
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, expected_remote_head_sha: "abc123", review_posted_at: 1.hour.ago,
+          completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "fallback"
+          } })
         clean_comment = OpenStruct.new(
           user: OpenStruct.new(login: "paid-code-reviewer[bot]"),
           body: "Didn't find any major issues.",
@@ -3797,6 +4719,240 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         trigger_types = automation_scan_results(result).flat_map { |trigger| trigger[:triggers].map { |entry| entry[:type] } }
         expect(trigger_types).to include("review_environment_unavailable")
         expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      # @spec REVIEW-PR-009
+      it "keeps limited static findings actionable without waiving missing validation", :limited_review_findings do
+        allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+          { id: "limited-finding", is_resolved: false, comments: [
+            { author: "paid-code-reviewer[bot]", body: "Handle the missing parser input before indexing it.",
+              path: "app/parser.rb", line: 10, created_at: 1.hour.ago }
+          ] }
+        ])
+
+        result = activity.execute(project_id: project.id)
+        types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+        expect(types).to include("review_environment_unavailable", "review_bot_threads")
+        expect(types).not_to include("owner_approved", "ready_for_owner", "paid_agent_review_pending")
+        expect(decision_types(result)).to include("queue_create_pr_run")
+        expect(decision_types(result)).not_to include("merge", "queue_review_run")
+      end
+
+      context "when a limited draft review has merge conflicts", :limited_review_conflicts do
+        before do
+          project.update!(auto_fix_merge_conflicts: true)
+          project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+          stub_github_for_pr(draft: true, mergeable: false, checks: [],
+            reviews: [ { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago } ])
+        end
+
+        # @spec REVIEW-PR-009
+        it "queues conflict repair without retrying review or granting merge permission" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "merge_conflicts")
+          expect(decision_types(result)).to include("queue_create_pr_run")
+          expect(decision_types(result)).not_to include("merge", "queue_review_run", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "discovers conflicts alongside unresolved findings from a limited review" do
+          allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+            { id: "limited-finding", is_resolved: false, comments: [
+              { author: "paid-code-reviewer[bot]", body: "Handle missing input before indexing it.",
+                path: "app/parser.rb", line: 10, created_at: 1.hour.ago }
+            ] }
+          ])
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "review_bot_threads", "merge_conflicts")
+          expect(decision_types(result)).to include("queue_create_pr_run")
+          expect(automation_scan_results(result).first[:focus]).to eq("merge_conflict")
+          expect(decision_types(result)).not_to include("merge", "queue_review_run", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "waits when GitHub has not determined mergeability" do
+          allow(github_client).to receive(:pull_request).with(project.full_name, 42).and_return(
+            OpenStruct.new(head: OpenStruct.new(sha: "abc123"), draft: true, mergeable: nil)
+          )
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("merge_conflicts")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge")
+        end
+
+        # @spec REVIEW-PR-009
+        it "does not overlap an active review" do
+          create(:agent_run, :running, project: project, goal: "review", trigger_type: "automatic",
+            source_pull_request_number: 42)
+
+          result = activity.execute(project_id: project.id)
+
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge", "mark_pr_ready")
+        end
+
+        # @spec REVIEW-PR-009
+        it "leaves ordinary draft conflicts to the existing draft workflow" do
+          stub_github_for_pr(draft: true, mergeable: false, reviews: [
+            { id: 2, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "Review complete.\n<!-- paid-review-clean -->", submitted_at: Time.current }
+          ])
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).not_to include("merge_conflicts", "review_environment_unavailable")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "merge")
+        end
+
+        # @spec REVIEW-PR-009
+        it "respects disabled automatic conflict repair" do
+          project.update!(auto_fix_merge_conflicts: false)
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable")
+          expect(types).not_to include("merge_conflicts")
+          expect(decision_types(result)).not_to include("queue_create_pr_run", "queue_review_run", "merge")
+        end
+      end
+
+      context "when the PR is draft and CI is failing", :limited_review_repairs do
+        before do
+          project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+          stub_github_for_pr(draft: true, checks: [ { name: "ci", conclusion: "failure", status: "completed" } ],
+            reviews: [ { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+              body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago } ])
+        end
+
+        # @spec REVIEW-PR-009
+        it "keeps the environment stop and discovers independent CI repair work" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_environment_unavailable", "ci_failure")
+          expect(types).not_to include("ready_for_owner", "owner_approved", "paid_agent_review_pending", "review_bot_comments")
+        end
+
+        # @spec REVIEW-PR-009
+        it "discovers CI and trusted conversation repair work together" do
+          comment = OpenStruct.new(
+            user: OpenStruct.new(login: "viamin"),
+            body: "Please correct the parser error handling.",
+            created_at: 30.minutes.ago
+          )
+          allow(github_client).to receive(:recent_issue_comments).with(project.full_name, 42).and_return([ comment ])
+
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+          expect(types).to include("review_environment_unavailable", "ci_failure", "conversation_comments")
+        end
+      end
+
+      %w[COMMENTED CHANGES_REQUESTED].each do |state|
+        context "when a draft receives a #{state} finding", :limited_review_feedback do
+          before do
+            project.issues.find_by!(github_number: 42).update!(pr_review_phase: "draft")
+            stub_github_for_pr(draft: true,
+              checks: [ { name: "ci", conclusion: "success", status: "completed" } ],
+              reviews: [
+                { id: 1, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+                  body: "<!-- paid-review-environment-unavailable -->", submitted_at: 1.hour.ago },
+                { id: 2, user_login: "viamin", state: state,
+                  body: "Correct the parser error handling.", submitted_at: Time.current }
+              ], recent_issue_comments: [])
+          end
+
+          # @spec REVIEW-PR-009
+          it "routes the finding while retaining the environment stop" do
+            result = activity.execute(project_id: project.id)
+            types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+
+            expected = state == "COMMENTED" ? "standalone_review_feedback" : "changes_requested"
+            expect(types).to include("review_environment_unavailable", expected)
+            expect(types).not_to include("ready_for_owner", "owner_approved", "paid_agent_review_pending")
+          end
+        end
+      end
+    end
+
+    context "when paid_agent posted a legacy limited review", :legacy_limited_review do
+      let(:legacy_clean_comment_body) { "Didn't find any major issues." }
+      let(:legacy_review_author) { "paid-code-reviewer[bot]" }
+      let(:legacy_review_body) do
+        "<!-- paid:code-review -->\n## Code Review\n\nLimited static review: bounded dependency preparation timed out. No local tests were run. This is not a clean review or merge authorization.\n\nNo unnecessary complexity found in the reviewed diff."
+      end
+
+      before do
+        enable_paid_agent_review!
+        project.update!(owner_reviewer_login: "viamin", auto_merge_mode: "all")
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready",
+          pr_followup_count: 0)
+        create(:agent_run, :completed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, expected_remote_head_sha: "abc123", review_posted_at: 1.hour.ago,
+          completed_at: 1.hour.ago, external_metadata: { "automatic_review_dependencies" => {
+            "version" => 1, "status" => "fallback"
+          } })
+        clean_comment = OpenStruct.new(
+          user: OpenStruct.new(login: "paid-code-reviewer[bot]"),
+          body: legacy_clean_comment_body,
+          created_at: 30.minutes.ago
+        )
+        stub_github_for_pr(
+          checks: [ { name: "ci", conclusion: "success", status: "completed" } ],
+          reviews: [
+            { id: 1, user_login: legacy_review_author, state: "COMMENTED",
+              body: legacy_review_body,
+              submitted_at: 1.hour.ago },
+            { id: 2, user_login: "viamin", state: "APPROVED", body: "", submitted_at: Time.current }
+          ],
+          review_threads: [],
+          recent_issue_comments: [ clean_comment ]
+        )
+      end
+
+      # @spec REVIEW-PR-009
+      it "blocks auto-merge with a terminal environment stop instead of requeueing review feedback" do
+        result = activity.execute(project_id: project.id)
+
+        trigger_types = automation_scan_results(result).flat_map { |trigger| trigger[:triggers].map { |entry| entry[:type] } }
+        expect(trigger_types).to include("review_environment_unavailable")
+        expect(trigger_types).not_to include("owner_approved", "review_bot_comments", "review_bot_review_pending", "paid_agent_review_pending")
+      end
+
+      context "when the notice is from another author" do
+        let(:legacy_review_author) { "copilot-pull-request-reviewer[bot]" }
+
+        # @spec REVIEW-PR-009
+        it "does not assign Paid's terminal environment contract" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).not_to include("review_environment_unavailable")
+        end
+      end
+
+      context "when the body only mentions preparation problems" do
+        let(:legacy_clean_comment_body) { "" }
+        let(:legacy_review_body) { "Preparation timed out, but please fix the missing timeout guard." }
+
+        # @spec REVIEW-PR-009
+        it "retains ordinary feedback handling" do
+          result = activity.execute(project_id: project.id)
+          types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+          expect(types).to include("review_bot_comments")
+          expect(types).not_to include("review_environment_unavailable")
+        end
       end
     end
 
@@ -6307,7 +7463,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
         expect(automation_scan_results(result).size).to eq(1)
         expect(automation_scan_results(result).first[:triggers].first[:type]).to eq("ready_for_owner")
-        expect(draft_issue.reload.last_pr_scan_at).to be_present
+        expect(draft_issue.reload.last_pr_scan_at).to be_nil
       end
 
       it "returns :skipped when check fetch fails (checks nil)" do
@@ -6723,6 +7879,24 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to be_empty
+      end
+
+      # @spec AUTO-MERGE-012
+      it "triggers technical acceptance follow-up for an otherwise idle bot PR" do
+        evidence = { "head_sha" => "a" * 40, "entries" => [ { "key" => "acceptance" } ] }
+        allow(PullRequests::TechnicalMergeBlockers).to receive(:followup_evidence).and_return(evidence)
+        stub_github_for_pr(
+          author_login: "dependabot[bot]",
+          head_sha: "a" * 40,
+          checks: [ { name: "ci", conclusion: "success" } ],
+          review_threads: [],
+          reviews: []
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        trigger = automation_scan_results(result).sole.fetch(:triggers).sole
+        expect(trigger).to eq(type: "technical_merge_blocker", evidence: { technical_merge_blocker_followup: evidence })
       end
 
       it "persists a blocked diagnostic snapshot for unsupported dependency-update bots" do
@@ -7299,7 +8473,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       it "does not emit owner_approved when a dependency PR is not merged" do
         issue = Issue.find_by!(project: project, github_number: 42)
-        issue.update!(body: "Depends on #41")
+        issue.update!(body: bounded_dependency_fixture("Depends on #41"))
         allow(github_client).to receive(:issue_comments)
           .with(project.full_name, 42)
           .and_return([])
@@ -7612,7 +8786,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "clears the wait when a dependency PR is unmerged" do
-        pr_issue.update_columns(awaiting_approval_since: 25.hours.ago, body: "Depends on #41")
+        pr_issue.update_columns(awaiting_approval_since: 25.hours.ago, body: bounded_dependency_fixture("Depends on #41"))
         allow(github_client).to receive(:issue_comments)
           .with(project.full_name, 42)
           .and_return([])
@@ -8039,16 +9213,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "uses the pull request base ref instead of the project default branch" do
-        collector = instance_double(
-          Automation::Signals::PullRequestCollector,
-          fetch_head_commit_date: 1.hour.ago,
-          only_base_merge_commits_since?: true
-        )
+        collector = activity.send(:pull_request_collector, project, client: github_client)
+        allow(collector).to receive(:only_base_merge_commits_since?).and_return(true)
         issue = Issue.find_by!(project: project, github_number: 42)
         pr_data = build_review_stale_pr_data(head_sha:, base_ref: "release/2026.08")
         reviews = build_review_stale_reviews(approval_sha:)
-
-        allow(activity).to receive(:pull_request_collector).with(project, client: github_client).and_return(collector)
 
         review_freshness = activity.send(:freshness_for_head, github_client, project, issue, pr_data, reviews)
 
@@ -8911,6 +10080,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
               comments: [ { body: "Fix this", path: "app/model.rb", line: 10, author: "copilot" } ]
             }
           ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the phase to restarted" do
@@ -8955,6 +10125,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 5)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the retry breaker and scans the restarted draft instead of re-escalating" do
@@ -8984,6 +10155,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       before do
         stub_github_for_pr(draft: true,
           checks: [ { name: "rspec", conclusion: "failure" } ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the phase to restarted and scans as draft" do
@@ -8998,6 +10170,57 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         trigger = automation_scan_results(result).first
         expect(trigger[:phase]).to eq("restarted")
         expect(trigger[:triggers].first[:type]).to eq("ci_failure")
+      end
+    end
+
+    context "when a ready phase changes while retrieving the PR" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready")
+      end
+
+      # @spec PR-ESCALATION-033
+      it "preserves the escalation and skips ready-phase work" do
+        stub_github_for_pr(draft: false)
+        allow(activity).to receive(:fetch_pr_data).and_wrap_original do |method, *args|
+          data = method.call(*args)
+          Issue.find(pr_issue.id).update!(pr_review_phase: "escalated")
+          data
+        end
+        allow(activity).to receive(:scan_ready_pr).and_call_original
+
+        activity.execute(project_id: project.id)
+
+        expect(pr_issue.reload.pr_review_phase).to eq("escalated")
+        expect(activity).not_to have_received(:scan_ready_pr)
+      end
+    end
+
+    context "when a ready PR remains draft without an authorized conversion" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ],
+          pr_review_phase: "ready")
+      end
+
+      before do
+        enable_paid_agent_review!(project, max_review_rounds: 5)
+        create(:agent_run, :failed,
+          project: project, issue: pr_issue,
+          source_pull_request_number: 42,
+          goal: "review", completed_at: 1.minute.ago)
+        stub_github_for_pr(draft: true, reviews: [])
+      end
+
+      # @spec PR-ESCALATION-033
+      it "does not dispatch a review-goal retry" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(decision_types(result)).not_to include("record_review_goal_retry", "queue_review_run")
       end
     end
 
@@ -9024,6 +10247,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         stub_github_for_pr(draft: true,
           checks: [ { name: "rspec", conclusion: "failure" } ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "restarts the draft cycle before enforcing the ready-phase streak gate" do
@@ -9056,6 +10280,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true,
           checks: [ { name: "rspec", conclusion: "failure" } ])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "resets the retry breaker and processes the restarted draft" do
@@ -9096,6 +10321,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 3)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "re-emits paid_agent_review_pending for the restarted draft cycle" do
@@ -9176,12 +10402,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           checks: [ { name: "ci", conclusion: "failure" } ])
       end
 
+      # @spec PR-ESCALATION-014
       it "advances the local phase to ready" do
         activity.execute(project_id: project.id)
 
         expect(pr_issue.reload.pr_review_phase).to eq("ready")
       end
 
+      # @spec PR-ESCALATION-014
       it "scans the PR using ready-phase logic" do
         result = activity.execute(project_id: project.id)
 
@@ -9468,6 +10696,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         enable_paid_agent_review!(project, max_review_rounds: 3)
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
       end
 
       it "re-emits paid_agent_review_pending for the restarted draft cycle" do
@@ -9574,6 +10803,20 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to eq([])
+      end
+
+      # @spec PR-ESCALATION-001 PR-ESCALATION-033
+      it "does not emit owner_approved while the PR remains draft without an authorized conversion" do
+        stub_github_for_pr(
+          draft: true,
+          reviews: default_clean_copilot_review + [
+            { id: 1, user_login: "viamin", state: "APPROVED", body: "", submitted_at: Time.current }
+          ]
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
       end
     end
 
@@ -9699,6 +10942,127 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .select { |trigger| trigger[:type] == "dismiss_escalation" }
 
         expect(dismiss_triggers).to be_empty
+      end
+    end
+
+    context "when a failure-streak escalation has current-head review progress" do
+      let(:recovery_evidence) do
+        {
+          head_sha: "abc123",
+          review_run_id: kind_of(Integer),
+          review_completed_at: kind_of(ActiveSupport::TimeWithZone)
+        }
+      end
+      let!(:recovered_issue) do
+        create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          draft_review_count: 3,
+          pr_followup_count: 8,
+          review_goal_retry_count: 2,
+          stuck_confirmation_count: 2,
+          paid_state: "completed")
+      end
+
+      before do
+        recovered_issue.update_columns(last_pr_scan_at: 10.minutes.ago)
+        create_stale_review_runs!(recovered_issue, statuses: %w[failed failed failed])
+        create(:agent_run, :automatic,
+          project: project,
+          issue: recovered_issue,
+          source_pull_request_number: 42,
+          goal: "review",
+          status: "completed",
+          expected_remote_head_sha: "abc123",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "emits a system dismissal without granting a new failure budget" do
+        result = activity.execute(project_id: project.id)
+
+        trigger = automation_scan_results(result).fetch(0)
+        expect(trigger[:triggers]).to include(
+          hash_including(
+            type: "dismiss_escalation",
+            owner_initiated: false,
+            escalation_reason: "failure_streak",
+            recovery_evidence: recovery_evidence
+          )
+        )
+        expect(recovered_issue.reload).to have_attributes(
+          pr_review_phase: "escalated",
+          draft_review_count: 3,
+          pr_followup_count: 8,
+          review_goal_retry_count: 2,
+          stuck_confirmation_count: 0
+        )
+      end
+    end
+
+    context "when a failure-streak escalation has only old-head review evidence" do
+      before do
+        issue = create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          paid_state: "completed")
+        create(:agent_run, :automatic,
+          project: project,
+          issue: issue,
+          source_pull_request_number: 42,
+          goal: "review",
+          status: "completed",
+          expected_remote_head_sha: "old-head",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not manufacture recovery" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+    end
+
+    context "when a failure-streak escalation has only a completed current-head create_pr" do
+      before do
+        issue = create(:issue, :pull_request,
+          project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation", "paid-escalated" ],
+          pr_review_phase: "escalated",
+          pr_escalation_reason: "failure_streak",
+          paid_state: "completed")
+        create(:agent_run, :automatic,
+          project: project,
+          issue: issue,
+          source_pull_request_number: 42,
+          goal: "create_pr",
+          status: "completed",
+          result_commit_sha: "abc123",
+          created_at: 1.minute.ago,
+          started_at: 1.minute.ago,
+          completed_at: 1.minute.ago)
+        stub_github_for_pr(
+          head_sha: "abc123",
+          checks: [ { name: "ci", conclusion: "failure" } ]
+        )
+      end
+
+      # @spec PR-ESCALATION-032
+      it "does not manufacture recovery without current-head review provenance" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
       end
     end
 
@@ -10146,13 +11510,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         }.to change { unchanged_pr.reload.last_pr_scan_at }.from(nil)
       end
 
-      it "updates last_pr_scan_at even when triggers are emitted" do
+      it "retains last_pr_scan_at while emitted work awaits handoff" do
         unchanged_pr.update_columns(last_pr_scan_at: nil, github_updated_at: Time.current)
         stub_github_for_pr(checks: [ { name: "ci", conclusion: "failure" } ])
 
-        expect {
-          activity.execute(project_id: project.id)
-        }.to change { unchanged_pr.reload.last_pr_scan_at }.from(nil)
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).not_to be_empty
+        expect(unchanged_pr.reload.last_pr_scan_at).to be_nil
       end
 
       it "does not update last_pr_scan_at when an active run exists" do
@@ -10430,6 +11795,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
 
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
 
         activity.execute(project_id: project.id)
 
@@ -10487,7 +11853,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "skips escalation when pr_data fetch fails in ready phase at retry limit" do
-        pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3)
+        pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3, last_scanned_head_sha: "known-head")
         create_stale_review_runs!(pr_issue, statuses: %w[failed failed failed])
 
         allow(github_client).to receive(:pull_request)
@@ -10497,6 +11863,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to be_empty
+        expect(InboxHistoryEvent.find_by!(project:, revision: "known-head", result: "incomplete").metadata)
+          .to include("checks_status" => "unobserved")
       end
 
       it "does not emit review_goal_retry when pr_data fetch fails in ready phase" do
@@ -10519,6 +11887,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update!(pr_review_phase: "ready", review_goal_retry_count: 3)
 
         stub_github_for_pr(draft: true, reviews: [])
+        stub_owner_draft_conversion!(pr_issue)
 
         activity.execute(project_id: project.id)
 
@@ -10748,6 +12117,49 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         triggered_types = (automation_scan_results(result) || []).flat_map { |t| t[:triggers].map { |tr| tr[:type] } }
         expect(triggered_types).to include("escalate_to_owner")
+      end
+    end
+
+    context "when current-head failure-streak recovery still has review feedback" do
+      let!(:held_issue) do
+        create(:issue, :pull_request, project:, github_number: 42,
+          labels: %w[paid-generated paid-automation paid-escalated],
+          pr_review_phase: "escalated", pr_escalation_reason: "failure_streak", paid_state: "completed")
+      end
+
+      before do
+        held_issue.update_columns(last_pr_scan_at: 10.minutes.ago)
+        create_stale_review_runs!(held_issue, statuses: %w[failed failed failed])
+        create(:agent_run, :automatic, project:, issue: held_issue,
+          source_pull_request_number: 42, goal: "review", status: "completed",
+          expected_remote_head_sha: "abc123", created_at: 1.minute.ago,
+          started_at: 1.minute.ago, completed_at: 1.minute.ago)
+        stub_github_for_pr(head_sha: "abc123")
+      end
+
+      it "preserves the escalation for an unresolved current review thread" do # @spec PR-ESCALATION-032
+        allow(github_client).to receive(:review_threads).with(project.full_name, 42).and_return([
+          { is_resolved: false, comments: [ { body: "Fix this finding", path: "app/model.rb", line: 10, author: "viamin" } ] }
+        ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers] })
+          .not_to include(hash_including(type: "dismiss_escalation"))
+        expect(held_issue.reload.pr_review_phase).to eq("escalated")
+      end
+
+      %i[pull_request_reviews review_threads].each do |retrieval|
+        it "preserves the escalation when #{retrieval} is unavailable" do # @spec PR-ESCALATION-032
+          allow(github_client).to receive(retrieval).with(project.full_name, 42)
+            .and_raise(GithubClient::Error, "Review retrieval unavailable")
+
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result).flat_map { |entry| entry[:triggers] })
+            .not_to include(hash_including(type: "dismiss_escalation"))
+          expect(held_issue.reload.pr_review_phase).to eq("escalated")
+        end
       end
     end
   end
@@ -12165,6 +13577,17 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   end
 
   describe "TDD test-review gating" do
+    before do
+      allow(Llm::Request).to receive(:call) do |prompt:, **|
+        sources = JSON.parse(prompt.split("Feedback:\n", 2).last)
+        coverage_only = sources.all? { |source| source.fetch("body").include?("Add weekend weekday") }
+        output = JSON.generate(outcome: coverage_only ? "coverage_only" : "contract_defect", defects: coverage_only ? [] : sources.map { |source|
+          { source_key: source.fetch("source_key"), body: source.fetch("body") }
+        })
+        instance_double(AgentHarness::Response, success?: true, output:)
+      end
+    end
+
     let(:pull_request) do
       create(:issue, :pull_request,
         project: project,
@@ -12180,9 +13603,37 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
-    def stub_non_strict_tdd_review(review_body:)
+    def stub_non_strict_tdd_review(review_body:, **options)
       enable_paid_agent_review!
-      stub_current_non_strict_tdd_review(review_body:)
+      stub_current_non_strict_tdd_review(review_body:, **options)
+    end
+
+    def stub_owner_approved_omnifocus_contract(changed_paths: [], changed_files: nil, comparison_status: "ahead", capability_stop: true,
+      coverage_review: true, coverage_review_body: "Add weekend weekday and quarter-tag examples.",
+      contract_paths: [ "spec/models/omnifocus/task_spec.rb", "docs/intent/omnifocus/omnifocus-specs.md" ],
+      merge_base_sha: "d" * 40,
+      checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [])
+      project.update!(tdd_mode: "non_strict", owner_reviewer_login: "viamin")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      reviews = [ { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 } ]
+      if coverage_review
+        reviews << { id: 274, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+                     body: coverage_review_body, submitted_at: 1.hour.ago, commit_id: "b" * 40 }
+      end
+      stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40, checks:, reviews:, review_threads:)
+      max_files = described_class::OWNER_APPROVED_CONTRACT_COMPARE_MAX_FILES
+      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "c" * 40, "a" * 40, max_files:)
+        .and_return(files: contract_paths.map { |filename| { filename: } }, merge_base_sha:, status: "behind")
+      allow(github_client).to receive(:detailed_compare_evidence).with(project.full_name, "a" * 40, "b" * 40, max_files:)
+        .and_return(files: changed_files || changed_paths.map { |filename| { filename: } }, merge_base_sha: "a" * 40,
+          status: comparison_status)
+      return unless capability_stop
+
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.", owner_issue_id: source_issue.id,
+        release_condition: "Verify a purpose-bound test-contract review on this PR head.")
     end
 
     def disable_regular_paid_agent_reviews!(max_review_rounds: 3, max_review_goal_retries: nil)
@@ -12200,25 +13651,37 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       })
     end
 
-    def stub_current_non_strict_tdd_review(review_body:)
+    def stub_current_non_strict_tdd_review(review_body:, purpose_bound: true, head_sha: "abc123", review_head_sha: head_sha,
+      reviewed_at: 1.hour.ago, review_posted_at: reviewed_at, review_id: 1, review_state: "COMMENTED", review_trigger: "automatic")
       create(:agent_run, :completed,
         project: project,
         source_pull_request_number: 42,
         goal: "create_pr",
         trigger_type: "automatic",
         completed_at: 2.hours.ago)
+      if purpose_bound
+        create(:agent_run, :completed, :review_goal,
+          project: project,
+          source_pull_request_number: 42,
+          trigger_type: review_trigger,
+          review_posted_at:,
+          review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-#{review_id}",
+          completed_at: 50.minutes.ago,
+          external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+      end
       stub_github_for_pr(
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
         reviews: [ {
-          id: 1,
+          id: review_id,
           user_login: "paid-code-reviewer[bot]",
-          state: "COMMENTED",
+          state: review_state,
           body: review_body,
-          submitted_at: 1.hour.ago,
-          commit_id: "abc123"
+          submitted_at: reviewed_at,
+          commit_id: review_head_sha
         } ],
-        review_threads: []
+        review_threads: [],
+        head_sha:
       )
     end
 
@@ -12280,6 +13743,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         trigger_type: "automatic",
         completed_at: 3.hours.ago)
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        trigger_type: "automatic",
+        review_posted_at: 2.hours.ago,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-1",
+        completed_at: 119.minutes.ago,
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
       stub_github_for_pr(
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
@@ -12324,6 +13795,14 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         trigger_type: "automatic",
         completed_at: 2.hours.ago)
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        trigger_type: "automatic",
+        review_posted_at: 10.minutes.ago,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-2",
+        completed_at: 9.minutes.ago,
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
       stub_github_for_pr(
         draft: true,
         checks: [ { name: "rspec", conclusion: "failure" } ],
@@ -12349,6 +13828,49 @@ RSpec.describe Activities::ScanPaidPrsActivity do
             } ]
           }
         ]
+      )
+    end
+
+    def stub_non_strict_tdd_review_with_superseded_missing_implementation_thread
+      enable_paid_agent_review!
+      reviewed_at = 10.minutes.ago
+      create(:agent_run, :completed,
+        project: project,
+        source_pull_request_number: 42,
+        goal: "create_pr",
+        trigger_type: "automatic",
+        completed_at: 3.hours.ago)
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        trigger_type: "automatic",
+        review_posted_at: reviewed_at,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-2",
+        completed_at: 9.minutes.ago,
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+      stub_github_for_pr(
+        draft: true,
+        checks: [ { name: "rspec", conclusion: "failure" } ],
+        reviews: [ {
+          id: 2,
+          user_login: "paid-code-reviewer[bot]",
+          state: "COMMENTED",
+          body: "Tests look good. <!-- paid-review-clean -->",
+          submitted_at: reviewed_at,
+          commit_id: "abc123"
+        } ],
+        review_threads: [ {
+          id: "missing-implementation-thread",
+          is_resolved: false,
+          comments: [ {
+            body: "Implement the production behavior so this test passes.",
+            path: "spec/foo_spec.rb",
+            line: 5,
+            author: "paid-code-reviewer[bot]",
+            created_at: 1.hour.ago.iso8601,
+            commit_id: "abc123"
+          } ]
+        } ]
       )
     end
 
@@ -12391,6 +13913,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         tdd_phase: "test_fixing",
         status: "completed",
+        result_commit_sha: "implemented-head",
         created_at: 1.hour.ago,
         started_at: 1.hour.ago,
         completed_at: 50.minutes.ago)
@@ -12427,6 +13950,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       )
       expect(decision_types_for(result)).to include("queue_review_run")
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
       expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-ready-for-review")
       expect(github_client).not_to have_received(:remove_label_from_issue)
         .with(project.full_name, 42, "paid-tests-ready-for-review")
@@ -12493,6 +14017,19 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(pull_request.reload.tdd_review_head_sha).to eq("approved-head")
     end
 
+    it "does not treat an approval outside the newest event page as current for newer tests" do # @spec TDD-PR-009
+      project.update!(tdd_mode: "strict")
+      pull_request.update!(labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_strict_tdd_label_verdict(head_sha: "current-head", completed_at: 30.minutes.ago, applied_at: 1.hour.ago)
+      allow(github_client).to receive(:recent_issue_events).with(project.full_name, 42).and_return([])
+      stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "success" } ], head_sha: "current-head")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result)).to be_empty
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+    end
+
     it "starts implementation after an approved test verdict even when draft rounds are exhausted" do # @spec TDD-PR-007
       project.update!(tdd_mode: "strict", max_draft_review_rounds: 10)
       pull_request.update!(
@@ -12522,6 +14059,175 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
 
+    context "when consuming test approval" do # @spec TDD-PR-009
+      before do
+        project.update!(tdd_mode: "strict")
+        pull_request.update!(labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+        stub_started_tdd_implementation_after_approval
+      end
+
+      it "finds a consumed approval beyond the oldest event window" do
+        events = github_client.issue_events(project.full_name, 42)
+        allow(github_client).to receive(:issue_events).with(project.full_name, 42).and_return([])
+        allow(github_client).to receive(:recent_issue_events).with(project.full_name, 42).and_return(events)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "ready_for_owner"))
+        expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      end
+
+      it "recognizes a consumed approval missing from both PR event windows" do
+        event = github_client.issue_events(project.full_name, 42).first
+        allow(github_client).to receive_messages(issue_events: [], recent_issue_events: [])
+        allow(github_client).to receive(:recent_repository_label_events)
+          .with(project.full_name, "paid-tests-approved").and_return(42 => event)
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "ready_for_owner"))
+      end
+
+      it "does not consume a repository approval superseded by removal in the PR feed" do
+        approval = github_client.issue_events(project.full_name, 42).first
+        removal = OpenStruct.new(event: "unlabeled", label: approval.label, created_at: 10.minutes.ago)
+        allow(github_client).to receive_messages(
+          recent_issue_events: [ approval, removal ],
+          recent_repository_label_events: { 42 => approval }
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "keeps a newer approval eligible when the repository window returns an older one" do
+        approval = github_client.issue_events(project.full_name, 42).first
+        newer = OpenStruct.new(event: "labeled", label: approval.label, created_at: 10.minutes.ago)
+        allow(github_client).to receive_messages(
+          issue_events: [ newer ],
+          recent_issue_events: [],
+          recent_repository_label_events: { 42 => approval }
+        )
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      %w[failed cancelled timeout no_output].each do |status|
+        it "allows another implementation after #{status}" do
+          run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
+          run.update!(status: status, error_message: status == "no_output" ? "no_changes" : nil)
+          result = activity.execute(project_id: project.id)
+          expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+          expect(decision_types_for(result)).to include("queue_create_pr_run")
+        end
+      end
+
+      it "remains permissive when both event windows omit approval" do
+        allow(github_client).to receive_messages(issue_events: [], recent_issue_events: [])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "remains permissive when recent history cannot be fetched" do
+        allow(github_client).to receive(:issue_events).and_return([])
+        allow(github_client).to receive(:recent_issue_events).and_raise(GithubClient::Error, "Unavailable")
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "permits a new approval after completed implementation" do
+        allow(github_client).to receive(:issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+        expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+          hash_including(type: "queue_create_pr_run", focus_evidence: hash_including(:tdd_approval)))
+      end
+
+      it "does not consume a new approval with a late-dispatched older snapshot" do
+        run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
+        run.update!(external_metadata: { tdd_approval: { approved_at: 3.hours.ago.utc.iso8601(6) } })
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "recognizes completed implementation with an exact approval snapshot" do
+        run = project.agent_runs.find_by!(tdd_phase: "test_fixing")
+        run.update!(external_metadata: { tdd_approval: { approved_at: github_client.issue_events(project.full_name, 42).first.created_at.utc.iso8601(6) } })
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "ready_for_owner"))
+      end
+
+      it "does not reuse an older approval when the recent window is inconclusive" do
+        allow(github_client).to receive(:recent_issue_events).and_return([])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "uses a newer approval even when the oldest window contains an older one" do
+        allow(github_client).to receive(:recent_issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "does not let old implementation consume a newer test revision" do
+        allow(github_client).to receive(:issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "honors a newer approval visible only in recent history for changed tests" do
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        allow(github_client).to receive(:recent_issue_events).and_return([ OpenStruct.new(event: "labeled",
+          label: OpenStruct.new(name: "paid-tests-approved"), created_at: 10.minutes.ago) ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+        expect(decision_types_for(result)).to include("queue_create_pr_run")
+      end
+
+      it "preserves a known stale verdict when the recent window omits it" do
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        allow(github_client).to receive(:recent_issue_events).and_return([])
+        result = activity.execute(project_id: project.id)
+        expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+        expect(pull_request.reload.tdd_review_head_sha).not_to eq("abc123")
+      end
+
+      it "preserves a known stale verdict when recent-history retrieval fails" do
+        create(:agent_run, :completed, project:, source_pull_request_number: 42, goal: "create_pr",
+          tdd_phase: "test_writing", result_commit_sha: "new-tests", completed_at: 20.minutes.ago)
+        allow(github_client).to receive(:recent_issue_events).and_raise(GithubClient::Error, "Unavailable")
+        result = activity.execute(project_id: project.id)
+        expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      end
+
+      it "does not consume approval without a published implementation artifact" do
+        project.agent_runs.find_by!(tdd_phase: "test_fixing").update!(result_commit_sha: nil)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "does not consume approval with a run returned to test review" do
+        project.agent_runs.find_by!(tdd_phase: "test_fixing").update!(tdd_returned_to_test_review: true)
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "tdd_tests_approved"))
+      end
+
+      it "still schedules independent CI failures after consuming approval" do
+        stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "failure" } ])
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).first[:triggers]).to include(hash_including(type: "ci_failure"))
+        expect(decision_types_for(result)).to include("queue_create_pr_run")
+      end
+    end
+
     it "does not requeue implementation after an ignored-mode test approval has started implementation" do # @spec LABEL-CONTROL-005 LABEL-CONTROL-007
       project.update!(tdd_mode: "strict", label_integration_mode: "ignored")
       pull_request.update!(tdd_review_state: "approved", tdd_review_approved_at: 2.hours.ago)
@@ -12532,6 +14238,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "create_pr",
         tdd_phase: "test_fixing",
         status: "completed",
+        result_commit_sha: "implemented-head",
         created_at: 1.hour.ago,
         started_at: 1.hour.ago,
         completed_at: 50.minutes.ago)
@@ -12676,20 +14383,467 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
 
+    it "preserves the test-contract purpose when a mixed-method review retries" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      enable_paid_agent_review!
+      mixed_settings = project.review_settings.deep_merge("methods" => { "copilot" => { "enabled" => true } })
+      project.update!(review_settings: mixed_settings)
+      pull_request
+      create(:agent_run, :failed, :review_goal,
+        project: project,
+        issue: pull_request,
+        source_pull_request_number: 42,
+        external_metadata: { "tdd_review_purpose" => "test_contract" })
+      stub_github_for_pr(draft: true, reviews: [], checks: [ { name: "rspec", conclusion: "failure" } ])
+
+      result = activity.execute(project_id: project.id)
+
+      scan = automation_scan_results(result).first
+      expect(scan[:triggers]).to include(
+        hash_including(type: "review_goal_retry", tdd_review_purpose: "test_contract")
+      )
+      expect(scan[:triggers]).not_to include(hash_including(type: "paid_agent_review_pending"))
+      expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+        hash_including(type: "queue_review_run", tdd_review_purpose: "test_contract")
+      )
+    end
+
     it "applies paid-tests-approved and queues implementation in non-strict mode after a clean paid_agent review" do
       project.update!(tdd_mode: "non_strict")
-      pull_request
+      pull_request.update!(review_goal_retry_count: 2)
       stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->")
 
       result = activity.execute(project_id: project.id)
 
       expect(decision_types_for(result)).to include("queue_create_pr_run")
       expect(decision_types_for(result)).not_to include("queue_review_run")
-      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
+      expect(pull_request.reload).to have_attributes(
+        labels: contain_exactly("paid-generated", "paid-automation", "paid-tests-approved"),
+        review_goal_retry_count: 0
+      )
       expect(github_client).to have_received(:remove_label_from_issue)
         .with(project.full_name, 42, "paid-tests-ready-for-review")
       expect(github_client).to have_received(:add_labels_to_issue)
         .with(project.full_name, 42, [ "paid-tests-approved" ])
+    end
+
+    it "resolves only the matching capability stop after a clean current-head test-contract review" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40, review_id: 6313449567)
+      blocker = PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "a" * 40)
+      expect(resolution.metadata.fetch("evidence")).to include("6313449567", "test_contract")
+    end
+
+    it "holds an unchanged owner-approved test contract without granting another implementation attempt" do # @spec TDD-PR-011
+      blocker = stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ])
+      expect(github_client).not_to receive(:compare).with(project.full_name, "a" * 40, "b" * 40)
+
+      result = activity.execute(project_id: project.id)
+
+      trigger = automation_scan_results(result).first.fetch(:triggers).sole
+      expect(trigger).to include(type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true)
+      expect(trigger.fetch(:contract_identity)).to include(review_id: 273)
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run", "queue_review_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
+      expect(resolution.metadata.fetch("evidence")).to include("273", "a" * 40, "274", "weekend weekday")
+    end
+
+    it "uses the complete approved comparison to identify the frozen contract" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(merge_base_sha: "d" * 40)
+
+      result = activity.execute(project_id: project.id)
+
+      trigger = automation_scan_results(result).first.fetch(:triggers).sole
+      expect(trigger.fetch(:contract_identity).fetch(:contract_paths)).to contain_exactly(
+        "docs/intent/omnifocus/omnifocus-specs.md", "spec/models/omnifocus/task_spec.rb"
+      )
+    end
+
+    it "holds a test-only owner-approved contract when LID is disabled" do # @spec TDD-PR-011
+      project.update!(lid_mode: nil)
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ],
+        contract_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to include(
+        hash_including(type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true)
+      )
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+    end
+
+    it "ignores unrelated documentation changes after owner approval" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "docs/ARCHITECTURE.md" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to include(
+        hash_including(type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true)
+      )
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+    end
+
+    it "retains an LID-enabled contract without an approved intent document" do # @spec TDD-PR-011
+      project.update!(lid_mode: "full")
+      stub_owner_approved_omnifocus_contract(contract_paths: [ "spec/models/omnifocus/task_spec.rb" ])
+      allow(Rails.logger).to receive(:info)
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "tdd_review.owner_approved_contract_missing_intent", project_id: project.id
+      ))
+    end
+
+    it "routes coverage-only feedback without owner approval to test writing" do # @spec TDD-PR-011
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_current_non_strict_tdd_review(review_body: "Add weekend weekday and quarter-tag examples.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first.fetch(:triggers)).to contain_exactly(
+        hash_including(type: "tdd_test_changes_requested")
+      )
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-test-changes-requested")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request)).to be_empty
+    end
+
+    it "retains a CI failure instead of starting implementation for an owner-approved contract" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(
+        changed_paths: [ "app/models/omnifocus/task.rb" ],
+        checks: [ { name: "rspec", conclusion: "failure" } ]
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      triggers = automation_scan_results(result).first.fetch(:triggers)
+      expect(triggers).to contain_exactly(hash_including(type: "ci_failure", details: [ "rspec" ]))
+      expect(triggers).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
+    end
+
+    it "requires a purpose-bound review when no capability stop needs reconciliation" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(capability_stop: false, checks: [ { name: "rspec", conclusion: "success" } ])
+      enable_paid_agent_review!
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
+    end
+
+    it "falls through to the normal draft scan when no owner-approved capability stop or review work remains" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(capability_stop: false,
+        checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [ {
+          id: "human-thread", is_resolved: false,
+          comments: [ { body: "Please cover the authorization failure.", path: "spec/foo_spec.rb", line: 5, author: "viamin" } ]
+        } ])
+      project.update!(max_draft_review_rounds: 3, allowed_github_usernames: [ "viamin" ])
+      disable_regular_paid_agent_reviews!(max_review_rounds: 0)
+
+      result = activity.execute(project_id: project.id)
+
+      expect(github_client).to have_received(:detailed_compare_evidence).twice
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "review_threads"))
+    end
+
+    it "consumes a clean purpose-bound review for an owner-approved contract without a capability stop" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(capability_stop: false, checks: [ { name: "rspec", conclusion: "success" } ])
+      create(:agent_run, :completed, :review_goal,
+        project: project,
+        source_pull_request_number: 42,
+        review_posted_at: 1.hour.ago,
+        review_url: "https://github.com/#{project.full_name}/pull/42#pullrequestreview-275",
+        external_metadata: { "tdd_review_purpose" => AgentRun::TDD_TEST_REVIEW_PURPOSE })
+      stub_github_for_pr(draft: true, base_sha: "c" * 40, head_sha: "b" * 40,
+        checks: [ { name: "rspec", conclusion: "success" } ], reviews: [
+          { id: 273, user_login: "viamin", state: "APPROVED", body: "", submitted_at: 2.hours.ago, commit_id: "a" * 40 },
+          { id: 275, user_login: "paid-code-reviewer[bot]", state: "COMMENTED",
+            body: "Tests look good. <!-- paid-review-clean -->", submitted_at: 1.hour.ago, commit_id: "b" * 40 }
+        ], review_threads: [])
+
+      result = activity.execute(project_id: project.id)
+
+      trigger = automation_scan_results(result).first.fetch(:triggers).sole
+      expect(trigger).to include(type: "tdd_tests_approved", owner_approved_test_contract: true)
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(pull_request.reload.labels).to include("paid-tests-approved")
+    end
+
+    it "retains the capability stop when an owner-approved contract changed" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(changed_files: [ {
+        filename: "spec/models/omnifocus/task_spec.rb", previous_filename: ""
+      } ])
+      allow(Rails.logger).to receive(:info)
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] })
+        .not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "tdd_review.owner_approved_contract_changed", project_id: project.id,
+        changed_paths: [ "spec/models/omnifocus/task_spec.rb" ]
+      ))
+    end
+
+    it "retains the test-contract gate for a contract defect after owner approval" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(
+        coverage_review_body: "The production-behavior assertion contradicts the approved contract."
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      expect(Llm::Request).to have_received(:call).once
+      expect(automation_scan_results(result).first.fetch(:triggers)).to contain_exactly(
+        hash_including(type: "tdd_test_changes_requested")
+      )
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(pull_request.reload.labels).to include("paid-test-changes-requested")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains the capability stop when a new test is added after owner approval" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "spec/models/omnifocus/task_tags_spec.rb" ])
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] })
+        .not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "bounds owner-approved reconciliation evidence for large contracts" do # @spec TDD-PR-011
+      contract_paths = Array.new(25) { |index| "spec/models/omnifocus/task_#{index}_spec.rb" }
+      contract_paths << "docs/intent/omnifocus/omnifocus-specs.md"
+      stub_owner_approved_omnifocus_contract(changed_paths: [ "app/models/omnifocus/task.rb" ], contract_paths:)
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata.fetch("evidence")).to include("(+21 more)")
+    end
+
+    it "retains the capability stop when a reverted head excludes the approved contract" do # @spec TDD-PR-011
+      stub_owner_approved_omnifocus_contract(comparison_status: "behind")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] })
+        .not_to include(hash_including(type: "tdd_tests_approved"))
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "reconciles a capability stop even when the test approval was already consumed" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_trigger: "manual")
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      expect(automation_scan_results(result).flat_map { |scan| scan[:triggers] }).not_to include(
+        hash_including(type: "tdd_tests_approved")
+      )
+    end
+
+    it "retains a capability stop when the current-head clean review was dismissed" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_state: "DISMISSED")
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).not_to be_empty
+    end
+
+    [ [ true, "ci_failure" ], [ false, "merge_conflicts" ] ].each do |mergeable, trigger|
+      it "preserves #{trigger} at the draft-round cap while a consumed approval waits for a test-contract review" do # @spec TDD-PR-010
+        project.update!(tdd_mode: "strict", max_draft_review_rounds: 5, auto_fix_merge_conflicts: true)
+        project.effective_owner.add_role(:owner, project.account)
+        source_issue = create(:issue, project: project)
+        pull_request.update!(parent_issue: source_issue,
+          labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ], draft_review_count: 5)
+        stub_started_tdd_implementation_after_approval
+        stub_github_for_pr(draft: true, mergeable:, reviews: [], head_sha: "b" * 40,
+          checks: [ { name: "rspec", conclusion: "failure" } ])
+        PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+          key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+          owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: trigger))
+        expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).not_to be_empty
+      end
+    end
+
+    it "preserves trusted unresolved feedback when a consumed approval waits for review with no draft-round cap" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "strict", max_draft_review_rounds: 0)
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue,
+        labels: [ "paid-generated", "paid-automation", "paid-tests-approved" ])
+      stub_started_tdd_implementation_after_approval
+      stub_github_for_pr(draft: true, reviews: [], head_sha: "b" * 40,
+        checks: [ { name: "rspec", conclusion: "success" } ], review_threads: [ {
+          id: "human-test-feedback",
+          is_resolved: false,
+          comments: [ { body: "Please cover the authorization failure.", path: "spec/foo_spec.rb", line: 5, author: "viamin" } ]
+        } ])
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(hash_including(type: "review_threads"))
+    end
+
+    it "resolves a capability stop recorded before the clean current-head review" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40,
+        review_id: 6313449567)
+      blocker = PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      resolution = project.account.account_activity_events.where(action: "pull_request.technical_blocker_resolved").last!
+      expect(resolution.metadata).to include("blocker" => blocker, "head_sha" => "b" * 40)
+    end
+
+    it "retains a capability stop when the clean review is not purpose-bound" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_current_non_strict_tdd_review(
+        review_body: "Tests look good. <!-- paid-review-clean -->", purpose_bound: false, head_sha: "a" * 40
+      )
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "retains a capability stop for a purpose-bound clean review of a stale head" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40,
+        review_head_sha: "b" * 40)
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      activity.execute(project_id: project.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "keeps a capability stop when its observed version changes during recovery" do # @spec TDD-PR-010
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue)
+      stub_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "a" * 40)
+      PullRequests::TechnicalMergeBlockers.record!(issue: pull_request, actor: project.effective_owner,
+        key: "tdd_review_capability", head_sha: "a" * 40, reason: "Test-contract review capability was unavailable.",
+        owner_issue_id: source_issue.id, release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+      allow(PullRequests::TechnicalMergeBlockers).to receive(:resolve_observed!).and_raise(ArgumentError, "changed")
+
+      expect { activity.execute(project_id: project.id) }.not_to raise_error
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload).map { |entry| entry.fetch("key") })
+        .to contain_exactly("tdd_review_capability")
+    end
+
+    it "does not approve a clean review without a matching test-contract run" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_current_non_strict_tdd_review(
+        review_body: "Tests look good. <!-- paid-review-clean -->",
+        purpose_bound: false
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-tests-ready-for-review")
+      expect(pull_request.labels).not_to include("paid-tests-approved")
+    end
+
+    it "matches a clean test-contract review by its GitHub review identity rather than timestamp precision" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      reviewed_at = 1.hour.ago.change(usec: 0)
+      stub_non_strict_tdd_review(
+        review_body: "Tests look good. <!-- paid-review-clean -->",
+        reviewed_at:,
+        review_posted_at: reviewed_at + 0.123456.seconds
+      )
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to include("paid-tests-approved")
     end
 
     it "recognizes a clean dedicated review when ordinary reviews are disabled" do
@@ -12800,6 +14954,21 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
     end
 
+    it "lets a clean test-contract review supersede same-head missing-implementation feedback" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_non_strict_tdd_review_with_superseded_missing_implementation_thread
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_create_pr_run")
+      expect(decision_types_for(result)).not_to include("queue_review_run")
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "tdd_tests_approved")
+      )
+      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-approved")
+    end
+
     it "ignores other review bots when the paid_agent test review is clean in non-strict mode" do
       project.update!(tdd_mode: "non_strict")
       pull_request
@@ -12832,6 +15001,123 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .with(project.full_name, 42, "paid-tests-ready-for-review")
       expect(github_client).to have_received(:add_labels_to_issue)
         .with(project.full_name, 42, [ "paid-test-changes-requested" ])
+    end
+
+    it "keeps missing-implementation feedback unverified until a test-contract review is clean" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      stub_non_strict_tdd_review(review_body: "Implement the production behavior so this test passes.")
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "review_goal_retry", tdd_review_purpose: "test_contract")
+      )
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(decision_types_for(result)).not_to include("queue_create_pr_run")
+      expect(pull_request.reload.labels).to contain_exactly("paid-generated", "paid-automation", "paid-tests-ready-for-review")
+      expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+        hash_including(type: "queue_review_run", tdd_review_purpose: "test_contract")
+      )
+      expect(github_client).not_to have_received(:add_labels_to_issue)
+        .with(project.full_name, 42, [ "paid-tests-approved" ])
+      expect(github_client).not_to have_received(:add_labels_to_issue)
+        .with(project.full_name, 42, [ "paid-test-changes-requested" ])
+    end
+
+    it "stops after repeated purpose-bound reviews remain unverified" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      source_issue = create(:issue, project: project)
+      pull_request.update!(parent_issue: source_issue, review_goal_retry_count: 3)
+      stub_non_strict_tdd_review(
+        review_body: "Implement the production behavior so this test passes.",
+        head_sha: "a" * 40
+      )
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(result.fetch(:prs_to_trigger)).to be_empty
+      expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
+      blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)
+        .find { |entry| entry["key"] == "tdd_review_capability" }
+      expect(blocker).to include(
+        "owner_issue_id" => source_issue.id,
+        "release_condition" => "Verify a purpose-bound test-contract review on this PR head."
+      )
+    end
+
+    it "stops without inventing an owner when a TDD source issue is missing" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      pull_request.update!(parent_issue: nil, review_goal_retry_count: 3)
+      stub_non_strict_tdd_review(
+        review_body: "Implement the production behavior so this test passes.",
+        head_sha: "a" * 40
+      )
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(result.fetch(:prs_to_trigger)).to be_empty
+      audit = OrchestrationDecision.where(project: project)
+        .where("inputs ->> 'record_id' = ?", pull_request.id.to_s).order(:id).last!
+      expect(audit.inputs.dig("metadata", "scan", "triggers")).to contain_exactly(
+        hash_including("type" => "tdd_review_technical_stop", "details" => a_string_including("source issue"))
+      )
+      expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      expect(pull_request.review_goal_retry_count).to eq(3)
+      expect(pull_request.labels).not_to include("paid-tests-approved", "paid-hold-review")
+    end
+
+    it "rejects a pull request as the TDD technical-stop owner" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      project.effective_owner.add_role(:owner, project.account)
+      pull_request.update!(parent_issue: create(:issue, :pull_request, project: project, github_number: 43), review_goal_retry_count: 3)
+      stub_non_strict_tdd_review(
+        review_body: "Implement the production behavior so this test passes.",
+        head_sha: "a" * 40
+      )
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(result.fetch(:prs_to_trigger)).to be_empty
+      audit = OrchestrationDecision.where(project: project)
+        .where("inputs ->> 'record_id' = ?", pull_request.id.to_s).order(:id).last!
+      expect(audit.inputs.dig("metadata", "scan", "triggers")).to contain_exactly(
+        hash_including("type" => "tdd_review_technical_stop", "details" => a_string_including("source issue"))
+      )
+      expect(decision_types_for(result)).not_to include("queue_review_run", "queue_create_pr_run")
+      expect(PullRequests::TechnicalMergeBlockers.entries(pull_request.reload)).to be_empty
+      expect(pull_request.review_goal_retry_count).to eq(3)
+      expect(pull_request.labels).not_to include("paid-tests-approved", "paid-hold-review")
+    end
+
+    it "does not replay a test-only revision after no changes to phase-incompatible feedback" do # @spec TDD-PR-008
+      project.update!(tdd_mode: "non_strict")
+      pull_request
+      feedback_payload = {
+        "reviews" => [ { "review_id" => 1, "author" => "paid-code-reviewer[bot]", "body" => "Implement production." } ],
+        "threads" => []
+      }
+      create(:agent_run, :no_output, project: project, source_pull_request_number: 42, goal: "create_pr", tdd_phase: "test_writing",
+        error_message: "no_changes", external_metadata: { "tdd_review_feedback" => {
+          "fingerprint" => Digest::SHA256.hexdigest(feedback_payload.to_json)
+        } })
+      stub_current_non_strict_tdd_review(review_body: "Implement production.")
+      stub_tdd_feedback_classification(outcome: "missing_implementation")
+
+      result = activity.execute(project_id: project.id)
+
+      expect(decision_types_for(result)).to include("queue_review_run")
+      expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+        hash_including(type: "review_goal_retry", tdd_review_purpose: "test_contract")
+      )
+      expect(decision_types_for(result)).not_to include("escalate")
     end
 
     [ "labels", "local control" ].each do |control|
@@ -12949,9 +15235,43 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(decision_types_for(result)).to include("escalate")
       expect(decision_types_for(result)).not_to include("queue_create_pr_run")
     end
+
+    [ "strict", "non_strict" ].each do |project_mode|
+      it "preserves the strict human verdict when project mode is #{project_mode}" do # @spec TDD-PR-008
+        project.update!(tdd_mode: project_mode)
+        pull_request.update!(labels: [ "paid-generated", "paid-automation", "paid-test-changes-requested" ])
+        allow(Automation::FeatureActivation).to receive(:issue_tdd_mode).and_call_original
+        allow(Automation::FeatureActivation).to receive(:issue_tdd_mode)
+          .with(project: project, issue: pull_request).and_return("strict")
+        stub_current_non_strict_tdd_review(review_body: "Implement production behavior.")
+        stub_tdd_feedback_classification(outcome: "missing_implementation")
+        allow(Tdd::ClassifyTestReviewFeedback).to receive(:call).and_call_original
+
+        result = activity.execute(project_id: project.id)
+
+        expect(Tdd::ClassifyTestReviewFeedback).not_to have_received(:call)
+        expect(automation_scan_results(result).first[:triggers]).to contain_exactly(
+          hash_including(type: "tdd_test_changes_requested")
+        )
+        decisions = result.fetch(:automation_results).flat_map { |entry| Array(entry[:decisions]) }
+        revision = decisions.find { |decision| decision[:type] == "queue_create_pr_run" }
+        expect(revision).to include(tdd_phase: "test_writing", focus: "tdd_test_revision")
+        expect(revision.dig(:tdd_review_feedback, :reviews).first).to include(review_id: 1, body: "Implement production behavior.")
+        expect(decision_types_for(result)).not_to include("queue_review_run")
+        expect(pull_request.reload.review_goal_retry_count).to eq(0)
+        expect(PullRequests::TechnicalMergeBlockers.entries(pull_request)).to be_empty
+      end
+    end
   end
 
   private
+
+  def stub_tdd_feedback_classification(outcome:, feedback: nil)
+    defects = Array(feedback)
+    allow(Llm::Request).to receive(:call).and_return(
+      instance_double(AgentHarness::Response, success?: true, output: JSON.generate(outcome:, defects:))
+    )
+  end
 
   # Helper to stub GitHub API calls with sensible defaults.
   # Override specific parameters to test different signal combinations.
@@ -12960,6 +15280,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     draft: false,
     author_login: "someone-else",
     base_branch: "main",
+    base_sha: "base-sha",
     head_repo_fork: false,
     checks: [ { name: "ci", conclusion: "success" } ],
     workflow_runs: [],
@@ -12974,7 +15295,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     pr_number: 42
   )
     pr_data = OpenStruct.new(
-      base: OpenStruct.new(ref: base_branch, sha: "base-sha"),
+      base: OpenStruct.new(ref: base_branch, sha: base_sha),
       head: OpenStruct.new(sha: head_sha, repo: OpenStruct.new(fork: head_repo_fork)),
       mergeable: mergeable,
       draft: draft,

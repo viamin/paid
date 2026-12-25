@@ -30,7 +30,13 @@ The repo now includes substantial runtime infrastructure:
 - persisted interactive-verification outcomes, app-log tails, and artifact
   metadata for review flows
 
-These are real execution surfaces, not placeholders.
+These are real execution surfaces, not placeholders. The tunnel server emits
+an explicit services table even when no previews are active, allowing Rathole
+to start and wait for subsequent bindings. Noise uses Rathole's authenticated
+NK pattern: the server's X25519 private key is derived with domain-separated
+HMAC-SHA256 from the existing shared secret, and clients pin its public key.
+The key remains stable across server and client processes without another
+secret to provision; rotating the shared secret rotates the key pair.
 
 ## Preview Viewer Bootstrap
 
@@ -49,6 +55,29 @@ the `AgentRun` before commit bookkeeping. It also retains app-log and artifact
 metadata so review flows can distinguish what the agent verified from merely
 having provisioned a browser sidecar. This runs for both successful and
 non-zero runner exits, preserving verification evidence when the run fails.
+
+Container runs collect receipts, commit identity, repository-input digests and
+app logs through their run-owned execution environment before cleanup. A
+worker path with the same name is never a substitute for the container's
+workspace. Reads are bounded and reject symlink escapes and nonregular files;
+missing, changing and unavailable evidence remain explicit. Local worktree
+callers retain their descriptor-based reads. Collection does not attest to
+agent-reported test outcomes or grant merge authority.
+New receipts name their agent run; an explicit mismatch is rejected. Legacy
+receipts remain reported evidence with an unbound-run limitation. Missing
+container revision or runtime-configuration observations stay unavailable
+rather than inheriting worker-side assumptions.
+Transient files are removed once the recording finished, including recordings
+that persist nothing and recordings that fail before persisting. Only a
+persistence failure that observed a receipt retains that receipt for retry.
+Retained log artifacts are redacted and bounded, and keep their original
+revision when post-push recording reuses them after transient cleanup.
+Receipt run identity survives fallback recording as recorder-owned evidence;
+it does not bind a newly supplied legacy receipt. Git observations disable
+network fetching and enforce their deadline while reading, including stalled
+stdout. A Git timeout stops further Git probes in the same recording.
+The three reserved verification transient paths are also Git-excluded and
+rejected by the auto-commit staging guard, independently of cleanup success.
 
 ### Reported outcome versus observed evidence
 

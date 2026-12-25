@@ -7,6 +7,36 @@ RSpec.describe DockerHosts::SetupActionRunner do
   let(:host) { create(:docker_host, daemon_architecture: "arm64") }
 
   describe ".call" do
+    # @spec CONTAINER-RUNTIME-056
+    it "verifies an existing network after repeated authorized creation" do
+      network = instance_double(Docker::Network, info: { "Internal" => false })
+      backend = instance_double(Containers::Backends::RemoteDocker,
+        remote?: true, identifier: host.identifier, get_network: network)
+      allow(backend).to receive(:create_network).and_raise(Docker::Error::ConflictError, "network already exists")
+      allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(backend)
+
+      result = described_class.call(host: host, action: "create_network",
+        params: ActionController::Parameters.new(allow_network_create: "1"))
+
+      expect(result.success?).to be(true)
+      expect(host.reload.required_network_status).to eq("ready")
+    end
+
+    it "probes the scoped health path when the callback is a base URL" do
+      host.update!(callback_url: "https://paid.example.test")
+      container = instance_double(Docker::Container, wait: { "StatusCode" => 0 })
+      backend = instance_double(Containers::Backends::RemoteDocker,
+        create_container: container, start_container: true, delete_container: true)
+      allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(backend)
+
+      result = described_class.call(host: host, action: "test_callback", params: ActionController::Parameters.new)
+
+      expect(result.success?).to be(true)
+      expect(backend).to have_received(:create_container).with(hash_including(
+        "Cmd" => include(a_string_including("https://paid.example.test/up"))
+      ))
+    end
+
     it "generates and stores encrypted client TLS material" do
       result = described_class.call(
         host: host,
@@ -131,7 +161,8 @@ RSpec.describe DockerHosts::SetupActionRunner do
 
     it "marks the required network verified when the network exists remotely" do
       seed_client_tls_material
-      backend = instance_double(Containers::Backends::RemoteDocker, get_network: true)
+      backend = instance_double(Containers::Backends::RemoteDocker, remote?: true, identifier: "trial",
+        get_network: instance_double(Docker::Network, info: { "Internal" => false }))
       allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(backend)
 
       result = described_class.call(
@@ -194,7 +225,8 @@ RSpec.describe DockerHosts::SetupActionRunner do
     it "marks the infra network verified when the network exists remotely" do
       seed_client_tls_material
       allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(
-        instance_double(Containers::Backends::RemoteDocker, get_network: true)
+        instance_double(Containers::Backends::RemoteDocker, remote?: true, identifier: "trial",
+        get_network: instance_double(Docker::Network, info: { "Internal" => false }))
       )
 
       result = described_class.call(
@@ -390,6 +422,99 @@ RSpec.describe DockerHosts::SetupActionRunner do
       expect(result.message).to include("did not report an image architecture")
       expect(host.reload.image_status).to eq("missing")
       expect(host.setup_step("image_availability")).to include("status" => "failing")
+    end
+
+    %w[test_callback dry_run].each do |probe_action|
+      # @spec CONTAINER-RUNTIME-056
+      it "retains the #{probe_action} container until its exit status is read" do
+        container = instance_double(Docker::Container)
+        backend = instance_double(Containers::Backends::RemoteDocker, start_container: true, delete_container: true)
+        auto_remove = nil
+        allow(backend).to receive(:create_container) do |config|
+          auto_remove = config.dig("HostConfig", "AutoRemove")
+          container
+        end
+        allow(container).to receive(:wait).with(15) do
+          raise Docker::Error::NotFoundError, "No such container: finished-probe" if auto_remove
+
+          { "StatusCode" => 0 }
+        end
+        allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(backend)
+
+        result = described_class.call(host: host, action: probe_action, params: ActionController::Parameters.new)
+
+        expect(result.success?).to be(true)
+        expect(container).to have_received(:wait).with(15)
+        expect(backend).to have_received(:delete_container).with(container, force: true)
+        step = probe_action == "test_callback" ? "callback_reachability" : "dry_run"
+        expect(host.reload.setup_step(step)).to include("status" => "verified")
+      end
+
+      # @spec CONTAINER-RUNTIME-056
+      it "fails #{probe_action} and cleans up when the exit status is missing" do
+        container = instance_double(Docker::Container, wait: {})
+        backend = instance_double(
+          Containers::Backends::RemoteDocker,
+          create_container: container,
+          start_container: true,
+          delete_container: true
+        )
+        allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(backend)
+
+        result = described_class.call(host: host, action: probe_action, params: ActionController::Parameters.new)
+
+        expect(result.success?).to be(false)
+        expect(result.message).to include("missing exit status")
+        expect(backend).to have_received(:delete_container).with(container, force: true)
+        step = probe_action == "test_callback" ? "callback_reachability" : "dry_run"
+        expect(host.reload.setup_step(step)).to include("status" => "failing")
+      end
+
+      # @spec CONTAINER-RUNTIME-056
+      it "does not verify #{probe_action} when the container disappears before inspection" do
+        container = instance_double(Docker::Container)
+        allow(container).to receive(:wait).and_raise(
+          Docker::Error::NotFoundError, '{"message":"No such container: missing-probe"}'
+        )
+        backend = instance_double(
+          Containers::Backends::RemoteDocker,
+          create_container: container,
+          start_container: true,
+          delete_container: true
+        )
+        allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_yield(backend)
+
+        result = described_class.call(host: host, action: probe_action, params: ActionController::Parameters.new)
+
+        expect(result.success?).to be(false)
+        expect(result.message).to eq("No such container: missing-probe")
+        expect(backend).to have_received(:delete_container).with(container, force: true)
+        step = probe_action == "test_callback" ? "callback_reachability" : "dry_run"
+        expect(host.reload.setup_step(step)).to include("status" => "failing")
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-056
+    it "shows the Docker error message without its JSON envelope" do
+      error = Docker::Error::DockerError.new("{\"message\":\"network already exists\"}\n")
+      allow(DockerHosts::RemoteBackendSession).to receive(:with_backend).and_raise(error)
+
+      result = described_class.call(host: host, action: "test_tls", params: ActionController::Parameters.new)
+
+      expect(result.success?).to be(false)
+      expect(result.message).to eq("network already exists")
+      expect(host.reload.setup_step("tls_connectivity")).to include("message" => "network already exists")
+    end
+
+    # @spec CONTAINER-RUNTIME-056
+    it "preserves plain-text Docker errors" do
+      allow(DockerHosts::RemoteBackendSession).to receive(:with_backend)
+        .and_raise(Docker::Error::DockerError, "connection timed out")
+
+      result = described_class.call(host: host, action: "test_tls", params: ActionController::Parameters.new)
+
+      expect(result.success?).to be(false)
+      expect(result.message).to eq("connection timed out")
     end
 
     it "fails callback reachability when the probe container exits non-zero" do

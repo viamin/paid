@@ -2,33 +2,27 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20260514223539_create_marketplace_entries")
-require Rails.root.join("db/migrate/20260529152437_add_ecosystem_fields_to_marketplace_entries")
 
 RSpec.describe CreateMarketplaceEntries, :aggregate_failures do
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
-  let(:ecosystem_migration) { AddEcosystemFieldsToMarketplaceEntries.new }
+  let(:migration) { described_class.new("CreateMarketplaceEntries", 20260514223539) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    tables = %i[
-      agent_run_marketplace_entries
-      marketplace_entry_rules
-      marketplace_entry_versions
-      marketplace_entries
-    ]
-    preexisting = tables.index_with { |table| connection.table_exists?(table) }
+    connection.transaction(requires_new: true) do
+      teardown_schema
 
-    teardown_schema
-    example.run
+      example.run
+      raise ActiveRecord::Rollback
+    end
   ensure
-    teardown_schema
-    restore_schema if preexisting.values.any?
+    reset_marketplace_column_information
   end
 
   it "creates marketplace tables and the current_version reference" do
-    migration.up
+    migration.migrate(:up)
 
     expect(connection.table_exists?(:marketplace_entries)).to be(true)
     expect(connection.table_exists?(:marketplace_entry_versions)).to be(true)
@@ -43,7 +37,7 @@ RSpec.describe CreateMarketplaceEntries, :aggregate_failures do
   end
 
   it "enables tenant row-level security on marketplace tables" do
-    migration.up
+    migration.migrate(:up)
 
     %w[
       marketplace_entries
@@ -65,16 +59,10 @@ RSpec.describe CreateMarketplaceEntries, :aggregate_failures do
   private
 
   def teardown_schema
-    migration.down if connection.table_exists?(:agent_run_marketplace_entries) ||
+    migration.migrate(:down) if connection.table_exists?(:agent_run_marketplace_entries) ||
       connection.table_exists?(:marketplace_entry_rules) ||
       connection.table_exists?(:marketplace_entry_versions) ||
       connection.table_exists?(:marketplace_entries)
-    reset_marketplace_column_information
-  end
-
-  def restore_schema
-    migration.up
-    ecosystem_migration.up
     reset_marketplace_column_information
   end
 

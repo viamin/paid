@@ -27,7 +27,7 @@ class Project < ApplicationRecord
   DEFAULT_ISSUE_TRACKER_URLS = {
     "linear" => "https://linear.app"
   }.freeze
-  has_logidze
+  has_logidze ignore_log_data: true
   MERGE_METHODS = %w[squash merge rebase].freeze
   AUTO_RELEASE_GRANULARITIES = %w[off patch_only minor_only major_only all].freeze
   KNOWLEDGE_STATUSES = %w[pending collecting ready failed stale].freeze
@@ -91,6 +91,8 @@ class Project < ApplicationRecord
   # @spec PR-TARGET-001
   PR_TARGETS = %w[own_repo upstream].freeze
   DEFAULT_PR_TARGET = "own_repo".freeze
+  DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS = 5
+  DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS = 5
   # Field set disabled in the settings UI whenever pr_target=upstream because
   # Paid no longer owns or trusts the host repository. Server-side enforcement
   # lives in a follow-up issue. This list intentionally excludes
@@ -323,6 +325,8 @@ class Project < ApplicationRecord
   has_many :layered_verification_findings, dependent: :delete_all
   # @spec LAYERED-VERIFY-023
   has_many :layered_verification_review_packages, dependent: :delete_all
+  has_many :review_dependency_builds, dependent: :destroy
+  has_one :main_ci_state, dependent: :destroy
   has_many :agent_runs, dependent: :destroy
   # RDR-077: explicit continuation grants authorized by a manual start.
   has_many :work_item_continuation_grants, dependent: :destroy
@@ -379,6 +383,9 @@ class Project < ApplicationRecord
   has_many :chat_session_projects, dependent: :destroy
   has_many :chat_sessions, through: :chat_session_projects
   has_many :explicit_preferences, dependent: :destroy
+  # Database cascades preserve immutable history until parent teardown.
+  has_many :outcome_feedback
+  has_many :outcome_feedback_histories
   has_many :api_usage_attempts, dependent: :destroy
   has_many :context_intake_questions, dependent: :destroy
   has_many :context_intake_sessions, dependent: :destroy
@@ -437,6 +444,16 @@ class Project < ApplicationRecord
     numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validates :max_issue_runner_failures,
     numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1000 },
+    allow_nil: true
+
+  # @spec PARTIAL-CLOSEOUT-CONFIG-001
+  validates :acceptance_audit_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
+    allow_nil: true
+
+  # @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061
+  validates :source_closure_automatic_max_attempts, :source_closure_operator_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
     allow_nil: true
 
   validates :code_scanning_interval_hours, numericality: { greater_than_or_equal_to: 24 }
@@ -526,8 +543,23 @@ class Project < ApplicationRecord
     enqueue_readiness_evaluation
   end
 
+  # TDD/verification setting changes always requeue evaluation. A profile-only
+  # change requeues only when a capability can produce a gap, so the normal
+  # knowledge-collection job's first profile import does not trigger a redundant
+  # repository re-scan for default projects (TDD off, verification disabled).
   def readiness_settings_changed?
-    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings?
+    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings? ||
+      (repo_profile_relevant_change? && readiness_evaluation_required?)
+  end
+
+  # Detection refreshes scan metadata (`detected_at`) on every run, so only a
+  # semantic profile change requeues evaluation; an evaluation-owned refresh
+  # that updates only scan metadata must not re-enqueue itself.
+  # @spec PROJECT-READINESS-014
+  def repo_profile_relevant_change?
+    return false unless saved_change_to_repo_profile?
+
+    Projects::RepoProfile.relevant_change?(*saved_change_to_repo_profile)
   end
 
   # @spec PROJECT-READINESS-006
@@ -641,6 +673,11 @@ class Project < ApplicationRecord
 
   def github_url
     "https://github.com/#{full_name}"
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  def github_security_settings_url
+    "https://github.com/#{full_name}/settings/security_analysis"
   end
 
   def header_external_links(tracker_configuration:)
@@ -941,6 +978,21 @@ class Project < ApplicationRecord
   # use AgentRun#effective_max_tokens_per_run instead.
   def project_level_max_tokens_per_run
     account.tenant_max_tokens_per_run(max_tokens_per_run || account.default_max_tokens_per_run)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-CONFIG-001
+  def effective_acceptance_audit_max_attempts
+    acceptance_audit_max_attempts || DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
+  def effective_source_closure_automatic_max_attempts
+    source_closure_automatic_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-060
+  def effective_source_closure_operator_max_attempts
+    source_closure_operator_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
   end
 
   # Returns the effective per-issue per-provider retry cap for this project.
@@ -2469,6 +2521,11 @@ class Project < ApplicationRecord
       end
     end
 
+    # @spec STAGED-CI-004
+    unless Ci::StagePolicy.new(review_settings).valid?
+      errors.add(:review_settings, "ci_stages requires distinct ready_checks and optional deferred_checks name arrays")
+    end
+    errors.add(:review_settings, "has invalid main CI recovery policy") unless MainCi::Policy.new(self).valid?
     validate_review_methods_config(normalized)
   end
 

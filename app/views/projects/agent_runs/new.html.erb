@@ -206,7 +206,7 @@
         </div>
 
         <div>
-          <h2 class="text-base font-semibold text-gray-900">Runner</h2>
+          <label for="runner" class="text-base font-semibold text-gray-900">Runner</label>
           <div class="mt-4">
             <select name="runner" id="runner" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm" data-action="change->goal-toggle#runnerChanged" data-goal-toggle-target="runnerSelect">
               <option value="" selected>Inherit (from runner settings)</option>
@@ -219,8 +219,13 @@
           </div>
         </div>
 
+        <label class="inline-flex items-center gap-2 text-sm text-gray-700">
+          <%= check_box_tag :selected_runner_only, "1", ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only]), class: "rounded border-gray-300" %>
+          Use only the resolved runner, without fallbacks
+        </label>
+
         <div>
-          <h2 class="text-base font-semibold text-gray-900">Docker Host</h2>
+          <label for="container_host" class="text-base font-semibold text-gray-900">Docker Host</label>
           <p class="mt-1 text-sm text-gray-500">Optionally place this manual run on a specific enabled host. Leaving this on inherit uses the saved project/account preference when present; otherwise the existing scheduler path stays unchanged.</p>
 
           <div class="mt-4">

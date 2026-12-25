@@ -24,6 +24,8 @@ class PreCommitRequirement < ApplicationRecord
   validates :name, uniqueness: { scope: [ :user_id ] },
     if: -> { user_id.present? && project_id.nil? }
   validates :command, presence: true
+  # @spec QUALITY-LOOPS-010
+  validates :run_before_commit, inclusion: { in: [ true, false ] }
   # @spec PARTIAL-CLOSEOUT-059
   validates :native_timeout_seconds, numericality: {
     only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: MAX_NATIVE_TIMEOUT_SECONDS

@@ -4,6 +4,9 @@ require "rails_helper"
 require Rails.root.join("db/migrate/20261024205417_create_facet_confidence_evaluations")
 require Rails.root.join("db/migrate/20261026194943_create_facet_confidence_evaluation_label_revisions")
 require Rails.root.join("db/migrate/20261106235102_add_source_revision_to_facet_confidence_evaluation_generation_index")
+require Rails.root.join("db/migrate/20261203032000_add_collection_issue_to_facet_confidence_evaluations")
+require Rails.root.join("db/migrate/20261203032100_validate_collection_issue_on_facet_confidence_evaluations")
+require Rails.root.join("db/migrate/20261206204832_add_collection_prerequisite_identity_to_facet_confidence_evaluations")
 
 RSpec.describe CreateFacetConfidenceEvaluations, :aggregate_failures do
   # @spec FACET-CONFIDENCE-020 @spec FACET-CONFIDENCE-021
@@ -29,9 +32,11 @@ RSpec.describe CreateFacetConfidenceEvaluations, :aggregate_failures do
 
     if tables_existed.any? { |_table, existed| existed }
       migration.up
-      # Restore the schema to its migrated state: the later index migration
-      # keys the generation on the source revision as well.
+      # Restore later indexes and collection columns for subsequent model tests.
       generation_index_migration.up
+      AddCollectionIssueToFacetConfidenceEvaluations.new.migrate(:up)
+      ValidateCollectionIssueOnFacetConfidenceEvaluations.new.migrate(:up)
+      AddCollectionPrerequisiteIdentityToFacetConfidenceEvaluations.new.migrate(:up)
     end
     revision_migration.up if revisions_existed
     clear_schema_metadata!

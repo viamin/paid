@@ -40,6 +40,9 @@ application.register("clarifying-choice", ClarifyingChoiceController)
 import ClarifyingQuestionsController from "./clarifying_questions_controller"
 application.register("clarifying-questions", ClarifyingQuestionsController)
 
+import ClipboardController from "./clipboard_controller"
+application.register("clipboard", ClipboardController)
+
 import CollapsiblePanelController from "./collapsible_panel_controller"
 application.register("collapsible-panel", CollapsiblePanelController)
 
@@ -72,6 +75,9 @@ application.register("inbox-actions", InboxActionsController)
 
 import InboxFiltersController from "./inbox_filters_controller"
 application.register("inbox-filters", InboxFiltersController)
+
+import LoginStatusController from "./login_status_controller"
+application.register("login-status", LoginStatusController)
 
 import LiveDashboardController from "./live_dashboard_controller"
 application.register("live-dashboard", LiveDashboardController)

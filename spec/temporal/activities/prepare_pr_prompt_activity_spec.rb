@@ -62,12 +62,56 @@ RSpec.describe Activities::PreparePrPromptActivity do
   describe "#execute" do
     before { prompt }
 
+    # @spec FOCUSED-RUN-014
+    it "records the captured trusted review versions for pending reconciliation" do
+      project.update!(allowed_github_usernames: [ "reviewer" ])
+      thread = { id: "thread", is_resolved: false,
+        comments: [ { author: "reviewer", body: "Fix the input", path: "input.rb", line: 1 } ] }
+      allow(github_client).to receive(:review_threads).and_return([ thread ])
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      phase = agent_run.agent_run_phases.find_by!(phase_key: "prepare_pr_prompt")
+      expect(phase.metadata.fetch("review_thread_versions")).to eq(
+        ReviewThreads::FollowupAssessment.versions_for([ thread ], project: project))
+    end
+
     it "stores the generated prompt in custom_prompt" do
       activity.execute(agent_run_id: agent_run.id, rebase_succeeded: true)
 
       agent_run.reload
       expect(agent_run.custom_prompt).to include("Fix the bug")
       expect(agent_run.custom_prompt).to include("#42")
+    end
+
+    it "asks an admitted review recovery to verify findings in the checkout" do # @spec FOCUSED-RUN-014
+      project.update!(allowed_github_usernames: [ "reviewer" ])
+      thread = { id: "thread", is_resolved: false, comments: [ { author: "reviewer", body: "Fix the input", path: "input.rb", line: 1 } ] }
+      allow(github_client).to receive(:review_threads).and_return([ thread ])
+      recovery = ReviewThreads::FollowupAssessment
+      versions = recovery.versions_for([ thread ], project:)
+      agent_run.update!(external_metadata: { recovery::RECOVERY_KEY => {
+        "head_sha" => "abc123", "scope" => recovery.recovery_scope("abc123", versions)
+      } })
+      activity.execute(agent_run_id: agent_run.id, focus: "review_feedback")
+
+      expect(agent_run.reload.custom_prompt).to include("against the current checkout", "specific missing evidence")
+    end
+
+    it "rejects a queued recovery when the trusted feedback changes at the same head" do # @spec FOCUSED-RUN-014
+      project.update!(allowed_github_usernames: [ "reviewer" ])
+      thread = { id: "thread", is_resolved: false, comments: [ { author: "reviewer", body: "Fix the input" } ] }
+      recovery = ReviewThreads::FollowupAssessment
+      versions = recovery.versions_for([ thread ], project:)
+      agent_run.update!(external_metadata: { recovery::RECOVERY_KEY => {
+        "head_sha" => "abc123", "scope" => recovery.recovery_scope("abc123", versions)
+      } })
+      thread[:comments].first[:body] = "Fix the output instead"
+      allow(github_client).to receive(:review_threads).and_return([ thread ])
+
+      expect { activity.execute(agent_run_id: agent_run.id, focus: "review_feedback") }
+        .to raise_error(Temporalio::Error::ApplicationError, /trusted review feedback changed/)
+      expect(agent_run.reload.custom_prompt).to eq("placeholder")
     end
 
     it "stores the resolved prompt version on the agent run" do
