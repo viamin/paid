@@ -44,17 +44,16 @@ agent CLIs — Claude Code, Codex, OpenCode, Kilocode, Gemini, Copilot, Oh My Pi
 `agent-harness` installation contracts and read at build time by
 `scripts/extract-provider-install-contract.rb`. Paid does not pin them and must
 not: a Paid-side override would silently diverge from the version
-`agent-harness` was tested against. The only lever Paid controls is which
-`agent-harness` release it depends on, so that gem pin is what `bin/update`
-moves. Release adoption verifies the installed public contract required by
+`agent-harness` was tested against. Paid declares the published gem in
+`Gemfile` and records the exact release in `Gemfile.lock`. The regular
+`bin/update --lockfiles` Bundler pass updates it with the other gems.
+Release adoption verifies the installed public contract required by
 Paid before relying on it, including managed-credential recovery metadata and
 exchange capabilities. Codex recovery is invoked only against an explicitly
 selected disposable native store, with its generation and account identity,
 and Paid persists the returned credentials envelope through its existing
-canonical-credential validation path. A verified unreleased upstream correction may temporarily add an
-immutable git ref to that release pin; remove the ref once a containing release
-is available. Where a contract lags real upstream, `bin/update` reports the gap
-so it can be filed against `agent-harness` rather than patched locally.
+canonical-credential validation path. Where a contract lags real upstream,
+`bin/update` reports the gap so it can be filed against `agent-harness`.
 
 **Toolchain pins** — Ruby, Node, Go — are report-only. Moving them is a
 deliberate migration with build, gem, and CI consequences that no automated
