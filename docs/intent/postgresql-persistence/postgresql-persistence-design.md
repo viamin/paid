@@ -237,6 +237,16 @@ prefix or verifies an existing valid exact definition. Tests own their schema,
 preserve the public catalog and check the retained lookup and ordered-history
 plans over representative selective data.
 
+Pull-request implementation-link cleanup removes the redundant single-column
+`pull_request_id` index only while the valid full unique composite coverer on
+`(pull_request_id, issue_id)` is present in the catalog, so the PR lookup keeps
+its access path and the uniqueness contract is retained. A missing, partial,
+nonunique, differently keyed or invalid coverer fails before mutation, as does
+a changed redundant-index definition. Rollback restores the original prefix or
+verifies an existing valid exact definition. Tests own their schema, preserve
+the public catalog and check the retained lookup plan over representative
+selective data.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning

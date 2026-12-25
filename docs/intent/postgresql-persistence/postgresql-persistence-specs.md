@@ -363,3 +363,16 @@
   *Issue:* #6431.
   *Tests:* `spec/migrations/remove_redundant_ab_test_cohort_ab_test_id_index_spec.rb`.
   *Code:* `RemoveRedundantAbTestCohortAbTestIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-PR-IMPLEMENTATION-LINK-INDEX-001** — When removing
+  the redundant `pull_request_implementation_links.pull_request_id` index, the
+  migration SHALL require the original nonunique full default-btree prefix and
+  a valid full unique btree coverer on `(pull_request_id, issue_id)` before
+  concurrent removal. It SHALL retain the coverer and its uniqueness contract,
+  preserve rows and unrelated indexes, restore the original prefix on rollback,
+  reject incompatible target or coverer definitions without mutation, and
+  permit reapplication. Isolated-schema tests SHALL preserve the public catalog
+  and verify the retained `pull_request_id` lookup path.
+  *Issue:* #6309.
+  *Tests:* `spec/migrations/remove_redundant_pull_request_implementation_links_pull_request_id_index_spec.rb`.
+  *Code:* `RemoveRedundantPullRequestImplementationLinksPullRequestIdIndex`.
