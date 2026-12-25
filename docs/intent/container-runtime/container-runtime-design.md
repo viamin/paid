@@ -479,6 +479,27 @@ budget when confidence is good, but degraded or missing snapshot paths fall
 back conservatively, and sampling-budget exhaustion fails closed for that
 admission pass.
 
+Control-plane safety overhead and pending execution headroom are separate
+quantities. A snapshot subtracts observed control-plane and service usage and
+its bounded spike margin once. A scheduler-selected, authorized acceptance or
+maintenance execution may additionally hold a finite, host-scoped reservation
+for its reviewed simultaneous peak. The reservation identifies its typed owner,
+backend host, profile version, age, expiry and bounded defer reason. It is not a
+per-host permanent six-GiB setting: its memory comes from the declared profile
+and it expires or is reconciled through the shared execution-reservation
+lifecycle.
+
+Agent admission and pending non-agent work read the same host-scoped snapshot
+and reservation set under the scheduler admission lock. Existing observed agent
+usage and a waiting reservation are charged once; an admission candidate may
+exclude only its own still-waiting claim. Status changes do not release an
+admitted or running owner until resource cleanup is verified. Expired,
+cancelled, or crashed unstarted requests release only after the bounded
+reconciler establishes that no creation intent or owned consumer remains live.
+Diagnostics expose usable capacity, control-plane overhead, agent reservations,
+and safe pending non-agent reservation summaries (owner scope, profile, age and
+defer reason); they do not expose source payloads or provider handles.
+
 ### Backing-storage pressure
 
 Docker-requested disk ceilings do not account for the daemon's image, build,
