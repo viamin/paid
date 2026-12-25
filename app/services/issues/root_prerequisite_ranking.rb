@@ -69,16 +69,20 @@ module Issues
     end
 
     def recursive_ancestor_sql
+      local_edges = local_dependency_edge_scope.where("issue_dependencies.issue_id = ancestors.id")
+      external_edges = resolved_external_dependency_edge_scope.where("issue_dependencies.issue_id = ancestors.id")
+
       <<~SQL.squish
-        WITH RECURSIVE blocking_edges(issue_id, depends_on_issue_id) AS MATERIALIZED (
-          #{local_dependency_edge_scope.select(:issue_id, :depends_on_issue_id).to_sql}
-          UNION ALL
-          #{resolved_external_dependency_edge_scope.select(:issue_id, "ext_issue.id AS depends_on_issue_id").to_sql}
-        ), ancestors(id) AS (
+        WITH RECURSIVE ancestors(id) AS (
           SELECT unnest(ARRAY[#{queue_issue_ids.map { |id| Integer(id) }.join(", ")}]::bigint[])
           UNION
           SELECT blocking_edges.depends_on_issue_id
-          FROM blocking_edges INNER JOIN ancestors ON blocking_edges.issue_id = ancestors.id
+          FROM ancestors
+          JOIN LATERAL (
+            #{local_edges.select(:depends_on_issue_id).to_sql}
+            UNION ALL
+            #{external_edges.select("ext_issue.id AS depends_on_issue_id").to_sql}
+          ) blocking_edges ON TRUE
         )
         SELECT id FROM ancestors LIMIT #{MAX_NODES + 1}
       SQL
