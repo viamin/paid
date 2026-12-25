@@ -1639,12 +1639,15 @@ exit 137 alone does not prove OOM or identify who stopped the container.
 
 ### Command input diagnostics
 
-The execution boundary records argv and exec-environment override counts, byte
-sizes including terminators, and largest entry sizes. These facts accompany
-failed results and runner attempts without retaining argument or environment
-values. Override sizes do not measure inherited container environment or prove a
-platform's aggregate kernel limit. Provider-owned prompt transport remains in
-agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+The provisioned-container execution boundary records argv and exec-environment
+override counts, byte sizes including terminators, and largest entry sizes.
+Override sizes do not measure the inherited container environment. The standalone
+text executor additionally records argv bytes and the final child-environment byte
+size after credential materialization and bootstrap-variable removal. These facts
+accompany failed results and runner attempts without retaining argument or
+environment values, and do not prove a platform's aggregate kernel limit.
+Provider-owned prompt transport remains in agent-harness; Paid preserves content
+and does not truncate prompts to fit argv.
 
 Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping

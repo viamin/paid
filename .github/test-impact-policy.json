@@ -18,6 +18,7 @@
     "spec/services/automation/operations/contract_catalog_spec.rb",
     "spec/services/config/production_validator_spec.rb",
     "spec/requests/apple_verification/setup_guide_spec.rb",
+    "spec/services/apple_verification/setup/plan_spec.rb",
     "spec/services/llm/request_caller_inventory_spec.rb",
     "spec/services/llm/request_spec.rb",
     "spec/services/llm/request_trace_lifetime_spec.rb",
