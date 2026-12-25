@@ -1839,7 +1839,7 @@ module Projects
         priority_identifiers.first || configured_identifiers.first
       end
 
-      runner_for_identifier(selected_identifier) || Runner.ensure_default_for(owner)
+      runner_for_identifier(selected_identifier)
     end
 
     def runner_for_identifier(identifier)

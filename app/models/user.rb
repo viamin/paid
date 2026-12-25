@@ -69,7 +69,6 @@ class User < ApplicationRecord
   validates :account, presence: true
 
   after_create :assign_owner_role_if_first_user
-  after_create :ensure_default_runner
   before_destroy :destroy_account_memberships_with_system_access, prepend: true
   before_destroy :release_dependabot_alert_acceptances, prepend: true
 
@@ -261,14 +260,6 @@ class User < ApplicationRecord
     return unless account.users.count == 1
 
     add_role(:owner, account)
-  end
-
-  def ensure_default_runner
-    return unless Runner.table_exists?
-
-    Runner.ensure_default_for(self)
-  rescue ActiveRecord::StatementInvalid => e
-    raise unless e.cause.is_a?(PG::UndefinedTable)
   end
 
   # An acceptance must retain an owner; `dependent: :nullify` clears

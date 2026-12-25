@@ -41,9 +41,8 @@
           Starting the device-code login. Refresh this page if the verification link does not appear within a few seconds.
         </div>
       <% elsif @codex_login_session.completed? %>
-        <div class="mt-6 rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-800">
-          Captured and stored the <%= Runner.display_name_for(@codex_login_session.target_runner_key) %> credential as <strong><%= @codex_login_session.credential_name %></strong>.
-        </div>
+        <%= render "runner_login_sessions/setup_offer", session: @codex_login_session,
+              credential: @connected_runner_credential, compatible_runner: @compatible_subscription_runner %>
       <% else %>
         <div class="mt-6 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <%= @codex_login_session.error_message.presence || "Codex login failed before a credential was captured." %>

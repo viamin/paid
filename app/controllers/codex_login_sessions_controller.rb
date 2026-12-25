@@ -2,6 +2,7 @@
 
 class CodexLoginSessionsController < ApplicationController
   include ActiveRunnerCredentialStatus
+  include RunnerLoginSetupOffer
 
   before_action :set_codex_login_session, only: [ :show, :update ]
 
@@ -40,12 +41,7 @@ class CodexLoginSessionsController < ApplicationController
     @return_to_path = normalized_return_to(@codex_login_session.metadata["return_to"])
     authorize @codex_login_session
 
-    if @codex_login_session.completed?
-      redirect_to(@return_to_path.presence ||
-        integration_credentials_path(category: "llm_provider", service_key: @flow_definition.manage_service_key),
-        notice: "#{Runner.display_name_for(@codex_login_session.target_runner_key)} connected successfully.",
-        status: :see_other)
-    end
+    load_runner_setup_offer(@codex_login_session) if @codex_login_session.completed?
   end
 
   def update

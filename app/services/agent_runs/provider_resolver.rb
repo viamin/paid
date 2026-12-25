@@ -47,16 +47,14 @@ module AgentRuns
       selected_provider = selected_runner_from_settings(settings, owner)
       configured_provider = configured_runner_from_raw_settings(settings)
       base_provider = runnable_runner(selected_provider) || runnable_runner(configured_provider)
-      fallback_provider = Provider.first_enabled_for_owner(owner) || Provider.ensure_default_for(owner)
-      account_managed_runner(base_provider, owner) ||
-        base_provider ||
-        account_managed_runner(configured_provider, owner) ||
-        account_managed_runner(fallback_provider, owner) ||
-        fallback_provider
+      fallback_provider = Provider.first_enabled_for_owner(owner)
+      # Legacy provider resolution follows the same read-only contract as
+      # RunnerResolver; selecting a credential must not provision a runner.
+      base_provider || configured_provider || fallback_provider
     end
 
     def selected_runner_from_settings(settings, owner)
-      return Provider.ensure_default_for(owner) unless settings
+      return Provider.first_enabled_for_owner(owner) unless settings
 
       identifier = settings.select_automated_provider_identifier(goal: goal) ||
         settings.default_provider_identifier_for_goal(goal)

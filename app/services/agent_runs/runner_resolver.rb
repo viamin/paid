@@ -125,18 +125,12 @@ module AgentRuns
         # and Models::Select would short-circuit to a no-selection.
         base_runner = compat_runner
       end
-      fallback_runner = compat_runner ||
-        Runner.first_enabled_for_owner(owner) ||
-        Runner.ensure_default_for(owner)
+      fallback_runner = compat_runner || Runner.first_enabled_for_owner(owner)
 
-      # Walk the preference chain in priority order but skip any candidate
-      # that failed preflight this dequeue pass, so the run lands on a
-      # healthy alternative rather than being re-pinned to a bad runner.
+      # Resolution is read-only: an account credential is not consent to
+      # create an API-key runner. The owner creates runners explicitly.
       first_allowed(
-        account_managed_runner(base_runner, owner),
         base_runner,
-        account_managed_runner(configured_runner, owner),
-        account_managed_runner(fallback_runner, owner),
         fallback_runner
       ) || first_enabled_for_owner(owner)
     end
@@ -224,7 +218,7 @@ module AgentRuns
     end
 
     def selected_runner_from_settings(settings, owner)
-      return ensure_default_for(owner) unless settings
+      return first_enabled_for_owner(owner) unless settings
 
       identifier = settings.select_automated_runner_identifier(goal: goal) ||
         settings.default_runner_identifier_for_goal(goal)
@@ -395,15 +389,6 @@ module AgentRuns
       scope = owner.runners.kept_only.for_agent_runs.where(runner_key: container_executable_runner_keys).ordered
       scope = scope.where.not(id: exclude_runner_ids) if exclude_runner_ids.any?
       scope.find { |runner| runner.effective_privacy_policy(project:, required_zdr:).eligible }
-    end
-
-    def ensure_default_for(owner)
-      key = container_executable_runner_keys.first
-      return unless owner && key
-
-      owner.runners.kept_only.find_or_create_by!(runner_key: key, auth_type: "subscription")
-    rescue ActiveRecord::RecordNotUnique
-      owner.runners.kept_only.find_by!(runner_key: key, auth_type: "subscription")
     end
 
     def runner_for_identifier(user, identifier)

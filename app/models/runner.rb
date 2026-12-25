@@ -125,8 +125,6 @@ class Runner < ApplicationRecord
   before_save :ensure_manual_direct_outbound_catalog_entry
   before_save :sync_direct_outbound_tier_models
   before_save :clear_free_model_rotation_snapshot, unless: :rotating_tier_models?
-  before_discard :prevent_destroying_last_agent_run_runner
-  before_discard :prevent_destroying_default_runner
   before_discard :clear_provider_api_key_reference
   after_commit :invalidate_agent_run_runner_option_caches, if: :agent_run_runner_option_cache_invalidation_needed?
   after_commit :enqueue_parked_run_recovery, if: :became_available_for_agent_runs?
@@ -151,8 +149,6 @@ class Runner < ApplicationRecord
     },
     if: -> { subscription? }
 
-  validate :must_keep_at_least_one_agent_run_runner
-  validate :default_runner_must_remain_enabled_for_agent_runs
   validate :api_key_auth_requires_provider_api_key
   validate :subscription_auth_must_not_have_api_key
   validate :api_key_must_be_compatible
@@ -175,9 +171,6 @@ class Runner < ApplicationRecord
   validate :no_progress_thresholds_must_be_valid
   validate :time_restrictions_must_be_valid
   validate :agent_co_author_trailer_is_single_line
-
-  before_destroy :prevent_destroying_last_agent_run_runner
-  before_destroy :prevent_destroying_default_runner
 
   def subscription?
     auth_type == "subscription"
@@ -697,38 +690,16 @@ class Runner < ApplicationRecord
     model
   end
 
-  # Returns the runner key that must always exist and remain enabled for
-  # agent runs. Returns the first container-executable runner key in
-  # supported order, with no hardcoded preference for any specific runner.
-  # Returns nil when no container-executable runners are available, so
-  # callers can surface a user-facing error instead of a 500.
+  # Returns the runner key offered as the preselected suggestion when a user
+  # explicitly chooses to create their first subscription runner (e.g. the
+  # manual "Add runner" form or a confirmed chat/login-offer setup action).
+  # Returns the first container-executable runner key in supported order,
+  # with no hardcoded preference for any specific runner. Returns nil when no
+  # container-executable runners are available. This key is never used to
+  # auto-provision a runner — Paid never creates a runner without an explicit
+  # user action.
   def self.default_runner_key
     RunnerSupport.container_executable_runner_keys.first
-  end
-
-  def self.ensure_default_for(user)
-    key = default_runner_key
-    return unless key
-
-    relation = user.runners.kept_only
-    deadlock_retries = 0
-
-    begin
-      relation.find_or_create_by!(runner_key: key, auth_type: "subscription")
-    rescue ActiveRecord::Deadlocked
-      deadlock_retries += 1
-      raise if deadlock_retries > 3
-
-      sleep(0.01 * deadlock_retries)
-      retry
-    rescue ActiveRecord::RecordNotUnique => e
-      if primary_key_conflict?(e)
-        connection.reset_pk_sequence!(table_name)
-        retry
-      end
-
-      relation.find_by!(runner_key: key, auth_type: "subscription")
-    end
   end
 
   def self.first_enabled_for_owner(owner)
@@ -1014,43 +985,6 @@ class Runner < ApplicationRecord
     return unless agent_co_author_trailer.match?(/[\r\n]/)
 
     errors.add(:agent_co_author_trailer, "must be a single line (no newlines)")
-  end
-
-  def must_keep_at_least_one_agent_run_runner
-    return unless user
-    return unless will_save_change_to_enabled_for_agent_runs?(from: true, to: false)
-    return if user.runners.kept_only.where.not(id: id).for_agent_runs.exists?
-
-    errors.add(:enabled_for_agent_runs, "must keep at least one runner enabled for agent runs")
-  end
-
-  def prevent_destroying_last_agent_run_runner
-    return if destroyed_by_association.present?
-    return unless enabled_for_agent_runs?
-    return if user.runners.kept_only.where.not(id: id).for_agent_runs.exists?
-
-    errors.add(:base, "Cannot delete the last runner enabled for agent runs")
-    throw(:abort)
-  end
-
-  def default_runner_must_remain_enabled_for_agent_runs
-    default_key = self.class.default_runner_key
-    return unless default_key
-    return unless runner_key == default_key && subscription?
-    return unless will_save_change_to_enabled_for_agent_runs?(to: false)
-
-    errors.add(:enabled_for_agent_runs,
-      "#{Runner.display_name(default_key)} must remain enabled for agent runs")
-  end
-
-  def prevent_destroying_default_runner
-    default_key = self.class.default_runner_key
-    return if destroyed_by_association.present?
-    return unless default_key
-    return unless runner_key == default_key && subscription?
-
-    errors.add(:base, "Cannot delete the #{Runner.display_name(default_key)} runner")
-    throw(:abort)
   end
 
   def invalidate_agent_run_runner_option_caches
