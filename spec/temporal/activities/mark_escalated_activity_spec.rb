@@ -782,7 +782,7 @@ RSpec.describe Activities::MarkEscalatedActivity do
           )
 
           expect(result).to eq(updated: false)
-          expect(issue.reload.pr_review_phase).to eq("ready")
+          expect(issue.reload.pr_review_phase).to eq("restarted")
           expect(issue.pr_escalation_reason).to be_nil
           expect(issue.pr_auto_continue_token_limit_override_usage).to eq(137_040_806)
           expect(issue.pr_auto_continue_token_limit_override_allowance).to eq(100_000_000)
