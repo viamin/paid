@@ -172,6 +172,21 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # @spec KNOWLEDGE-016
+      it "retries a host fetch timeout without notifying" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(Knowledge::ContainerizedRunner::CloneTimeoutError,
+            "git -C /tmp/paid-collector-1 fetch --depth 1 origin #{commit_sha} timed out after 300 seconds")
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::CloneTimeoutError]" => 0 }
+
+        expect { job.perform_now }.not_to raise_error
+        expect(project.reload.knowledge_status).to eq("collecting")
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
     end
   end
 
@@ -329,6 +344,34 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("failed")
         expect(notifier).to have_received(:call).with(
           an_instance_of(Knowledge::ContainerizedRunner::ProvisionError),
+          data: hash_including(subsystem: "knowledge", project_id: project.id)
+        )
+      end
+    end
+
+    context "when the host fetch times out on every attempt" do
+      let(:notifier) { instance_double(Paid::ExceptionNotifier) }
+
+      before do
+        allow(Knowledge::ContainerizedRunner).to receive(:available?).and_return(true)
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(Knowledge::ContainerizedRunner::CloneTimeoutError,
+            "git -C /tmp/paid-collector-1 fetch --depth 1 origin #{commit_sha} timed out after 300 seconds")
+        allow(Paid::ExceptionNotifier).to receive(:new).and_return(notifier)
+        allow(notifier).to receive(:call)
+      end
+
+      # @spec KNOWLEDGE-016 EXCEPTION-NOTIFY-003
+      it "marks the collection failed, notifies, and re-raises" do
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::CloneTimeoutError]" => 4 }
+
+        expect { job.perform_now }
+          .to raise_error(Knowledge::ContainerizedRunner::CloneTimeoutError)
+
+        expect(project.reload.knowledge_status).to eq("failed")
+        expect(notifier).to have_received(:call).with(
+          an_instance_of(Knowledge::ContainerizedRunner::CloneTimeoutError),
           data: hash_including(subsystem: "knowledge", project_id: project.id)
         )
       end
