@@ -111,6 +111,7 @@ class Issue < ApplicationRecord
   has_many :sub_issues, class_name: "Issue", foreign_key: :parent_issue_id,
                         inverse_of: :parent_issue, dependent: :nullify
   has_many :agent_runs, dependent: :nullify
+  has_many :ab_test_cohorts, dependent: :destroy
   has_many :bounded_delegated_actions, dependent: :destroy
   has_many :trusted_measurement_attempts, dependent: :destroy
   has_many :agent_planning_holds, dependent: :destroy
@@ -303,7 +304,7 @@ class Issue < ApplicationRecord
       .where(issues: { project_id: project.id })
       .select(:issue_id)
 
-    where(project: project, github_state: "open", is_pull_request: false, paused: false)
+    where(project: project, github_state: "open", is_pull_request: false, paused: false, dependency_declaration_error: nil)
       .where.not(id: blocked_by_local_open)
       .where.not(id: blocked_by_local_deployment_pending)
       .where.not(id: blocked_by_external)
@@ -675,8 +676,8 @@ class Issue < ApplicationRecord
       pr_auto_continue_token_limit_override_allowance.to_i
   end
 
-  def ready_to_work?
-    blocking_issues.none? &&
+  def ready_to_work? # @spec DEPENDENCY-DECLARATIONS-014
+    dependency_declaration_error.nil? && blocking_issues.none? &&
       blocking_deployment_dependencies.none? &&
       blocking_external_dependencies.none?
   end
@@ -738,7 +739,7 @@ class Issue < ApplicationRecord
 
   # Compute lifecycle statuses for a collection of issues.
   # Returns a Hash of issue_id => :blocked | :in_progress | :eligible
-  def self.lifecycle_statuses(issues) # @spec AUTO-PICK-QUEUE-005
+  def self.lifecycle_statuses(issues) # @spec AUTO-PICK-QUEUE-005, DEPENDENCY-DECLARATIONS-014
     issues = issues.to_a
     return {} if issues.empty?
 
@@ -795,7 +796,8 @@ class Issue < ApplicationRecord
       .pluck(:parent_issue_id)
       .to_set
 
-    blocked_ids = blocked_by_local | blocked_by_deployment_pending | blocked_by_external | blocked_by_open_subissues
+    blocked_by_declaration_error = issues.filter_map { |issue| issue.id unless issue.dependency_declaration_error.nil? }.to_set
+    blocked_ids = blocked_by_local | blocked_by_deployment_pending | blocked_by_external | blocked_by_open_subissues | blocked_by_declaration_error
 
     active_run_ids = AgentRun
       .where(issue_id: issue_ids, status: AgentRun::UNFINISHED_STATUSES)

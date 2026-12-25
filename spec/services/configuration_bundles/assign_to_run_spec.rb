@@ -50,6 +50,29 @@ RSpec.describe ConfigurationBundles::AssignToRun do
     ]
   end
 
+  # @spec BUNDLE-OPT-003
+  it "scopes project prompt snapshots and their version sequence to the project" do
+    inherited_bundle = described_class.call(agent_run:)
+    prompt = create(:prompt, :with_version, project:)
+    project_run = create(:agent_run, project:, issue: create(:issue, project:), prompt_version: prompt.current_version)
+    scoped_bundle = described_class.call(agent_run: project_run)
+
+    expect(inherited_bundle.project_id).to be_nil
+    expect(scoped_bundle.project).to eq(project)
+    expect(scoped_bundle.prompt_version).to eq(prompt.current_version)
+    expect(inherited_bundle.version).to eq(1)
+    expect(scoped_bundle.version).to eq(1)
+  end
+
+  # @spec BUNDLE-OPT-003
+  it "rejects a runtime snapshot referencing another project’s prompt" do
+    other = create(:project, account: project.account)
+    prompt = create(:prompt, :with_version, project: other)
+    agent_run.update!(prompt_version: prompt.current_version)
+    expect { described_class.call(agent_run:) }.to raise_error(ActiveRecord::RecordInvalid, /scope/)
+    expect(agent_run.reload.configuration_bundle_id).to be_nil
+  end
+
   it "assigns a deterministic configuration bundle and records project context during task bootstrap" do
     model_selection
     project_services

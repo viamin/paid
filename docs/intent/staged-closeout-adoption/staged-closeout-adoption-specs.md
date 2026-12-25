@@ -24,10 +24,10 @@
 - [x] **STAGED-CLOSEOUT-ADOPTION-002** — When an authorized maintainer enables, disables, approves, changes, or revokes staged-closeout adoption, Paid SHALL persist the actor and time and retain superseded mapping history.
   *Test:* `spec/services/staged_closeout_adoption/mappings_spec.rb`.
 
-- [x] **STAGED-CLOSEOUT-ADOPTION-003** — When a mapping is reviewed, Paid SHALL accept only a current stable criterion, permitted registry target with pinned version and digest, matching stage/phase, and project/account scope; untrusted proposals SHALL not approve it.
+- [x] **STAGED-CLOSEOUT-ADOPTION-003** — When a mapping is reviewed, Paid SHALL accept only a current stable criterion, permitted registry target with pinned version and digest, matching stage/phase, and project/account scope; untrusted proposals and historical keys synthesized only for display SHALL not approve it.
   *Test:* `spec/services/staged_closeout_adoption/mappings_spec.rb`.
 
-- [x] **STAGED-CLOSEOUT-ADOPTION-004** — When an enrollment is disabled, a mapping is replaced or revoked, or its target changes, mapping admission SHALL reject it with an inspectable reason while retaining history.
+- [x] **STAGED-CLOSEOUT-ADOPTION-004** — When an enrollment is disabled, a mapping is replaced or revoked, its target changes, or the latest persisted report omits its criterion, mapping admission SHALL reject it with an inspectable reason while retaining history.
   *Test:* `spec/services/staged_closeout_adoption/mappings_eligibility_spec.rb`.
 
 - [x] **STAGED-CLOSEOUT-ADOPTION-005** — When a project or account with reviewed staged-closeout mappings is deleted, Paid SHALL delete its mappings, source issues, enrollment, and owning tenant records without a dependency-order failure. Removing a source issue or measurement SHALL clear optional measurement links on retained run history before deleting the referenced attempt.
@@ -60,9 +60,74 @@
   *Test:* `spec/services/inbox/staged_closeout_progress_spec.rb`, `spec/requests/projects/staged_closeout_progress_spec.rb`, `spec/system/staged_closeout_progress_spec.rb`.
   *Issue:* #5078.
 
-- [x] **STAGED-CLOSEOUT-ADOPTION-015** — When the reviewed retry policy permits another attempt after a failed or expired verification, Paid SHALL admit a new uniquely identified generation after a bounded backoff, with at most three total attempts per admission identity, rechecking ordinary authority and target gates. It SHALL preserve old receipts and timestamps, converge concurrent observations, stop on cancellation or exhausted allowance, and recover missed retry observations with a bounded sweep. The sweep SHALL reconcile an observed mapping identity without repeatedly re-admitting sibling mappings, and a queued identity SHALL have at most one unfinished effective delivery while a finished or lost delivery remains recoverable without a new generation. Empty retry policy SHALL permit one attempt. A current complete terminal staged observation MAY lift only the recent-PR-sync guard for report-only acceptance audits, never ordinary coding. An audit whose admission predates the current observation SHALL NOT close from its obsolete scope; unchanged intent and policy MAY obtain a new bounded normal audit without altering the original. Closed source issues SHALL admit no new verification or automatic audit. Progress SHALL expose the attempt allowance, retry wait or operator action without a create_pr loop.
+- [x] **STAGED-CLOSEOUT-ADOPTION-015** — For a legacy reviewed retry policy, Paid SHALL retain the existing combined total-attempt allowance after a failed or expired verification. It SHALL admit a uniquely identified generation after a bounded backoff, preserve old receipts and timestamps, converge concurrent observations, stop on cancellation or exhausted allowance, and recover missed retry observations with a bounded sweep. The sweep SHALL reconcile an observed mapping identity without repeatedly re-admitting sibling mappings, and a queued identity SHALL have at most one unfinished effective delivery while a finished or lost delivery remains recoverable without a new generation. Empty retry policy SHALL permit one attempt. A current complete terminal staged observation MAY lift only the recent-PR-sync guard for report-only acceptance audits, never ordinary coding. An audit whose admission predates the current observation SHALL NOT close from its obsolete scope; unchanged intent and policy MAY obtain a new bounded normal audit without altering the original. Closed source issues SHALL admit no new verification or automatic audit. Progress SHALL expose the attempt allowance, retry wait or operator action without a create_pr loop.
   *Test:* `spec/services/closeout_verifications/admit_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`, `spec/services/issues/auto_resolve_closeout_staged_retry_spec.rb`.
   *Issue:* #5078.
 
+- [x] **STAGED-CLOSEOUT-ADOPTION-020** — When a newly reviewed mapping declares a bounded renewal policy, Paid SHALL distinguish version-bound immutable delivered-code evidence from time-bound evidence, retain the recorded source revision, criterion, recipe, environment, and receipt-integrity bindings, and admit at most the reviewed number of expired successful-observation renewals after backoff. Failed checks, including a failed renewal, SHALL consume only the bounded failed-check allowance. A changed or unrecorded binding, mutated artifact, cancellation, failed cleanup, revoked mapping, ordinary authority gate, or exhausted allowance SHALL prevent renewal and retain the full historical receipt sequence. Existing mapping revisions SHALL retain their legacy policy unless explicitly replaced.
+  *Test:* `spec/services/closeout_verifications/retry_policy_spec.rb`, `spec/services/closeout_verifications/admit_live_target_spec.rb`, `spec/services/closeout_verifications/evidence_spec.rb`, `spec/services/inbox/staged_closeout_progress_spec.rb`.
+  *Issue:* #6051.
+
 - [x] **STAGED-CLOSEOUT-ADOPTION-019** — Before a queued merged-revision verification starts native execution, Paid SHALL serialize its claim with ordinary queue admission, pass the shared hardware, infrastructure and spend gates for its compatible selected host, and reserve that host through the existing running AgentRun. Denial or a busy scheduler SHALL retain the queued attempt and an inspectable deferral reason without executing or consuming a new generation. Bounded periodic reconciliation SHALL reobserve queued attempts even with a one-attempt policy. Execution SHALL use the admitted host; live read-only measurements SHALL retain their existing execution path.
   *Test:* `spec/services/closeout_verifications/execute_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
+
+- [ ] **STAGED-CLOSEOUT-ADOPTION-020** — When a newly reviewed mapping declares a bounded renewal policy, Paid SHALL distinguish version-bound immutable delivered-code evidence from time-bound evidence, retain and revalidate the recorded source revision, criterion, recipe, actual runtime image, toolchain/dependency manifest, required auxiliary inputs, tenant/project-owned build provenance, environment, and receipt-integrity bindings, and admit at most the reviewed number of expired successful-observation renewals after backoff. Failed checks, including a failed renewal and a timeout, SHALL consume only the bounded failed-check allowance. A changed or unrecorded binding, mutated artifact, cancellation, failed cleanup, revoked mapping, ordinary authority gate, or exhausted allowance SHALL prevent renewal and retain the full historical receipt sequence. Existing mapping revisions SHALL retain their legacy policy unless explicitly replaced.
+  MCP declarations and sidecar inputs SHALL be explicitly recorded; missing or
+  unsupported MCP identities SHALL NOT be interpreted as an auxiliary-free
+  environment, even when the command passes and the receipt digest matches.
+  Current service and enabled MCP requirements SHALL be revalidated outside
+  the query cache at capture and projection. Unsupported requirements added
+  after an observation SHALL prevent immutable currentness without modifying
+  its receipt. Disabled definitions and other projects SHALL not invalidate it;
+  batched history projection SHALL avoid per-result configuration queries.
+  *Test:* `spec/services/closeout_verifications/retry_policy_spec.rb`, `spec/services/closeout_verifications/retry_policy_lifecycle_spec.rb`.
+  *Issue:* #6051.
+
+  New failure recovery SHALL require an explicitly reviewed list of typed
+  retryable infrastructure/measurement outcomes, defaulting to none. A
+  nonzero native command result SHALL require diagnosis and SHALL NOT become
+  automatic retry eligibility by parsing its text. A recorded setup action
+  SHALL retain a responsible repair stop and verifiable release condition;
+  unused budget alone SHALL NOT release it. Version-bound and explicitly
+  declared recovery policies SHALL use the separate counters, while existing
+  total-attempt policies SHALL retain their original behavior.
+  Native setup recovery SHALL recheck the existing capability contract before
+  admitting a reviewed retry and retain that release observation on the new
+  generation without modifying the old receipt. Known pre-provision absence
+  of container/worktree resources SHALL NOT require a fabricated cleanup
+  result; an owned resource or unknown cleanup SHALL still prevent admission.
+
+  Timeout SHALL consume the failed-check allowance, and absent cleanup
+  completion SHALL prevent renewal. Separate allowances SHALL preserve the
+  existing three-generation ceiling per admission identity; an oversized
+  declaration SHALL be rejected rather than capped. Missing earlier receipt
+  history SHALL NOT permit a generation beyond that persisted ceiling.
+
+  An authorized multi-criterion mapping replacement SHALL validate every
+  explicitly reviewed entry against the actual current assessment, recipe,
+  scope and bounded policy under the project lock before retiring any old
+  revision. A duplicate criterion, invalid entry or stale assessment SHALL
+  reject the entire batch without changing mapping or run history. Review
+  SHALL NOT create a run or fabricate assessment currentness after its own
+  evidence change. The existing authorized mapping API SHALL support this
+  atomic review without broadening tenant or project authority.
+  *Test:* `spec/requests/api/v1/staged_closeout_adoptions_spec.rb`.
+
+  Before an incompatible software rollback, acceptance enrollment SHALL be
+  withdrawn and claimed work/cleanup allowed to finish. Withdrawn enrollment
+  SHALL prevent renewal admission and queued native execution without
+  rewriting prior receipts, allowances or mapping revisions. Re-enabling
+  compatible qualified code SHALL retain the same spent-attempt history.
+  Native and live observation admission/claim boundaries SHALL revalidate
+  persisted enrollment after another request changes it, independently of
+  cached project associations.
+  The prepared verification producer and terminal receipt consumer SHALL
+  preserve the same verified immutable-input contract through execution,
+  cleanup and aged projection. Explicit empty typed tool identity, endpoint
+  and container collections SHALL represent no auxiliary input; a missing
+  collection, malformed scalar or unrecorded nonempty input SHALL
+  remain unavailable.
+  *Test:* `spec/integration/closeout_verifications/execute_prepared_input_handoff_spec.rb`.
+  This contract SHALL NOT authorize automatic runtime rollback or cancellation.
+  *Test:* `spec/services/closeout_verifications/admit_spec.rb`,
+  `spec/services/closeout_verifications/execute_spec.rb`.

@@ -78,6 +78,8 @@ module ChatSessions
       yield
     rescue Pundit::NotAuthorizedError => error
       { status: "error", error: "unauthorized", message: error.message }
+    rescue Tools::CreateIssue::DestinationChangedError => error
+      { status: "error", error: "destination_changed", message: error.message, repository: error.repository }
     rescue ArgumentError => error
       { status: "error", error: "invalid_arguments", message: error.message }
     rescue StandardError => error

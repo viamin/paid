@@ -15,7 +15,9 @@ module PartialCloseouts
     DIAGNOSTIC_KEYS = %w[category stage provider model configured_primary_provider configured_primary_model request_id attempt_id at].freeze
     ATTEMPT_TRACE_KEYS = %w[
       ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
-      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
+      memory_observed_peak_anon_bytes memory_observed_peak_file_bytes memory_observed_peak_shmem_bytes
+      command_bytes argv_bytes environment_bytes preparation_bytes stdin_bytes diagnostic_status
     ].freeze
     TRANSIENT_CATEGORIES = %w[transport_error timeout unsuccessful_response invalid_json invalid_assessment].freeze
     AUTHENTICATION_CATEGORIES = %w[authentication_unavailable].freeze

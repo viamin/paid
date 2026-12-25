@@ -16,8 +16,8 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
     issue
   end
 
-  def record(reason: "SDK reservation can time out")
-    described_class.record!(issue:, actor:, key: "safe_worker_adoption", head_sha: head,
+  def record(reason: "SDK reservation can time out", head_sha: head)
+    described_class.record!(issue:, actor:, key: "safe_worker_adoption", head_sha:,
       reason:, owner_issue_id: owner.id, release_condition: "Pass the real finite-attempt SDK controls")
   end
 
@@ -80,6 +80,28 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
         head_sha: head, evidence: "Old head passed")
     }.to raise_error(ArgumentError, /head changed/)
     expect(described_class.blocked?(issue.reload)).to be(true)
+  end
+
+  it "retains a refreshed stop when an observed resolution uses its old version" do # @spec TDD-PR-010
+    observed = record
+    refreshed = record(reason: "A newly reproduced failure")
+
+    expect {
+      described_class.resolve_observed!(issue:, actor:, key: observed.fetch("key"), version: observed.fetch("version"),
+        head_sha: head, evidence: "Earlier review was clean")
+    }.to raise_error(ArgumentError, /changed/)
+
+    expect(described_class.entries(issue.reload)).to include(refreshed)
+  end
+
+  it "resolves an observed stop recorded before the current reviewed head" do # @spec TDD-PR-010
+    entry = record(head_sha: "a" * 40)
+
+    described_class.resolve_observed!(issue:, actor:, key: entry.fetch("key"), version: entry.fetch("version"),
+      head_sha: "b" * 40, evidence: "Current-head test-contract review was clean")
+
+    expect(described_class.entries(issue.reload)).to be_empty
+    expect(account.account_activity_events.last.metadata).to include("blocker" => entry, "head_sha" => "b" * 40)
   end
 
   it "refuses backend writes from a viewer" do
@@ -211,6 +233,15 @@ RSpec.describe PullRequests::TechnicalMergeBlockers do
       allow(MainCi::MergeGate).to receive(:blocked?).with(issue).and_return(true)
       expect(evidence).to be_nil
       expect(described_class.blocked?(issue)).to be(true)
+    end
+
+    it "does not route a TDD review-capability stop into generic create-pr repair" do # @spec TDD-PR-010
+      issue.update!(technical_merge_blockers: [])
+      described_class.record!(issue:, actor:, key: "tdd_review_capability", head_sha: head,
+        reason: "Test-contract review capability was unavailable.", owner_issue_id: owner.id,
+        release_condition: "Verify a purpose-bound test-contract review on this PR head.")
+
+      expect(described_class.followup_evidence(issue:, head_sha: head, checks:)).to be_nil
     end
 
     it "rejects stale head and entry versions before starting queued work" do

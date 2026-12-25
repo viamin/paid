@@ -75,7 +75,8 @@ module Containers
     attr_reader :additional_capabilities, :agent_run, :registry, :compatibility_requirements_error
 
     def requested_host_and_source
-      if registry.api_key_default_host.present? && agent_run.container_id.present? && agent_run.container_host.present?
+      if !AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal) &&
+          agent_run.container_id.present? && agent_run.container_host.present?
         return [ agent_run.container_host, "existing" ]
       end
 
@@ -88,16 +89,20 @@ module Containers
       return [ preferred_host, "preferred" ] if preferred_host
 
       # @spec CONTAINER-RUNTIME-089
-      default_host = if AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal)
-        registry.default_host
-      else
-        registry.default_host_for(auth_type: agent_run.runner&.auth_type)
-      end
-      [ default_host, "default" ]
+      api_host = api_runner_default_host
+      source = api_host.present? && !AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal) ? "api_default" : "default"
+      [ api_host.presence || registry.default_host, source ]
+    end
+
+    def api_runner_default_host
+      return if AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal)
+      return unless agent_run.runner&.api_key?
+
+      Containers::ApiRunnerHost.for(project: agent_run.project, registry: registry)
     end
 
     def selection_fallback_policy(selection_source)
-      return HostRegistry::FALLBACK_DISABLED if %w[explicit existing].include?(selection_source)
+      return HostRegistry::FALLBACK_DISABLED if %w[explicit existing api_default].include?(selection_source)
 
       selection = agent_run.container_host_selection
       selection["fallback"].presence || registry.fallback_policy

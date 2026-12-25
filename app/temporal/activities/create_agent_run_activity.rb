@@ -99,6 +99,7 @@ module Activities
         )
         created_run
       end
+      prompt_version = agent_run.prompt_version
       if created_new_run
         ExecutionAuditEvents::Lifecycle.record(
           event_name: "execution.requested",
@@ -494,7 +495,7 @@ module Activities
     end
 
     def refresh_automatic_run_runner!(agent_run)
-      return [ agent_run.runner_id, agent_run.agent_type ] unless agent_run.automatic?
+      return [ agent_run.runner_id, agent_run.agent_type ] if !agent_run.automatic? || agent_run.selected_runner_only?
 
       resolve_runner_selection(
         project: agent_run.project,

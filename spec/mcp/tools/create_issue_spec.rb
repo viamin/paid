@@ -53,6 +53,16 @@ RSpec.describe Tools::CreateIssue do
       ])
     end
 
+    # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
+    it "rejects a malformed dependency body before creating a remote issue" do
+      expect(github_client).not_to receive(:create_issue)
+
+      expect do
+        tool.call(project_id: project.id, title: "Test issue", confirmed: true,
+          body: "<!-- paid:dependencies:start -->\n- Acceptance of #41")
+      end.to raise_error(Issues::DependencyBlock::Invalid)
+    end
+
     # @spec CHAT-TOOL-CONFIRMATION-001
     it "raises when not confirmed" do
       expect do
@@ -151,7 +161,7 @@ RSpec.describe Tools::CreateIssue do
         label_struct = Struct.new(:name)
         Struct.new(:id, :number, :html_url, :title, :body, :user, :state, :labels, :created_at, :updated_at).new(
           12_345, 42, "https://github.com/owner/repo/issues/42",
-          "Test issue", "Depends on viamin/foo#42",
+          "Test issue", bounded_dependency_fixture("Depends on viamin/foo#42"),
           user_struct, "open",
           [ label_struct.new("bug") ],
           Time.current, Time.current
@@ -167,7 +177,7 @@ RSpec.describe Tools::CreateIssue do
         result = tool.call(
           project_id: project.id,
           title: "Test issue",
-          body: "Depends on viamin/foo#42",
+          body: bounded_dependency_fixture("Depends on viamin/foo#42"),
           confirmed: true
         )
 
@@ -175,7 +185,7 @@ RSpec.describe Tools::CreateIssue do
 
         local = Issue.find_by(github_issue_id: 12_345, project:)
         expect(local).to be_present
-        expect(local.body).to include("Depends on viamin/foo#42")
+        expect(local.body).to include(bounded_dependency_fixture("Depends on viamin/foo#42"))
         expect(local.issue_dependencies.count).to eq(1)
         dep = local.issue_dependencies.first
         expect(dep).to be_external

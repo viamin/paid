@@ -9,7 +9,7 @@ RSpec.describe Tools::GetAgentRun do
   let(:tool) { described_class.new(user: user, session: session) }
 
   describe "#call" do
-    # @spec FOCUSED-RUN-017
+    # @spec FOCUSED-RUN-017 FOCUSED-RUN-018
     it "exposes confirmed reconciliation without changing the recorded run status" do
       run = create(:agent_run, project: create(:project, account: account), status: "no_output",
         error_message: "no_changes", source_pull_request_number: 42,
@@ -23,6 +23,20 @@ RSpec.describe Tools::GetAgentRun do
 
       expect(result).to include(status: "no_output", error_message: "no_changes",
         review_reconciliation: { status: "resolved", resolved_count: 1, failed_count: 0 })
+      expect(result.fetch(:existing_pr_outcome)).to include(git_changes: "none", agent_answer: "unknown", verification: "resolved")
+    end
+
+    # @spec CONTAINER-RUNTIME-092
+    it "exposes uninspected retained work without changing timeout status" do
+      run = create(:agent_run, :running, project: create(:project, account:), container_id: "owner")
+      Containers::RetainFailedWorkspace.call(agent_run: run, container_id: "owner", reason: "timeout")
+      run.update!(status: "timeout", completed_at: Time.current)
+
+      result = tool.call(agent_run_id: run.id)
+
+      expect(result[:status]).to eq("timeout")
+      expect(result[:workspace_retention]).to include("active" => true, "inspection_status" => "pending",
+        "workspace_volume" => "paid-workspace-#{run.id}")
     end
 
     it "returns agent run attributes" do

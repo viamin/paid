@@ -18,6 +18,13 @@ RSpec.describe AbTest do
     it { is_expected.to validate_inclusion_of(:status).in_array(described_class::STATUSES) }
     it { is_expected.to validate_numericality_of(:min_samples_per_variant).only_integer.is_greater_than_or_equal_to(2) }
     it { is_expected.to validate_numericality_of(:confidence_threshold).is_greater_than(0).is_less_than_or_equal_to(1) }
+
+    # @spec PROMPT-EVOLUTION-007
+    it "retains configuration updates for running run-level experiments" do
+      test = create(:ab_test, status: "running", started_at: Time.current)
+
+      expect { test.update!(observation_window_days: 30) }.to change(test, :observation_window_days).to(30)
+    end
   end
 
   describe "#start!" do

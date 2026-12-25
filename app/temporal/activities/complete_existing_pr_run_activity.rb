@@ -25,6 +25,10 @@ module Activities
     STOP_RESERVE_SECONDS = 5
     MINIMUM_REQUEST_SECONDS = 1
     DEFAULT_ACTIVITY_DEADLINE_SECONDS = 60
+    EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS = 10
+    EMPTY_REPAIR_BLOCKER_KEY = "empty_repair_withdrawn"
+    EMPTY_REPAIR_BLOCKER_REASON = "The repair is empty while source acceptance remains unmet."
+    EMPTY_REPAIR_BLOCKER_RELEASE = "Complete and verify the source issue acceptance criteria on this PR head."
 
     # Raised only by the bounded stop-path publication wrapper so the typed
     # ConflictRepairScopeRejected stop survives slow or hung publication.
@@ -108,7 +112,8 @@ module Activities
 
         record_draft_review_round_if_needed(agent_run)
         capture_session_summary_if_needed(agent_run)
-        refresh_pull_request_body(client, project, pr, agent_run)
+        empty_repair_outcome = record_empty_repair_reconciliation(agent_run, client)
+        refresh_pull_request_body(client, project, pr, agent_run, empty_repair_outcome:)
         publish_tdd_test_revision(agent_run, pr.number)
         post_update_comment(client, project, pr.number, agent_run)
 
@@ -272,8 +277,9 @@ module Activities
     end
 
     # @spec TDD-PR-001
-    def refresh_pull_request_body(client, project, pr, agent_run)
+    def refresh_pull_request_body(client, project, pr, agent_run, empty_repair_outcome: nil)
       updated_body = PullRequests::ReviewSurface.call(body: pr.body.to_s, agent_run: agent_run)
+      updated_body = empty_repair_closeout_body(updated_body, agent_run, empty_repair_outcome)
       return if updated_body == pr.body.to_s
 
       client.update_pull_request(project.full_name, pr.number, body: updated_body)
@@ -289,6 +295,86 @@ module Activities
         pr_number: pr.number,
         error_class: e.class.name,
         error: e.message
+      )
+    end
+
+    # @spec FOCUSED-RUN-008 PARTIAL-CLOSEOUT-029 AUTO-MERGE-012
+    def record_empty_repair_reconciliation(agent_run, client)
+      budget = bounded_request_budget(cap: EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS)
+      return if budget < MINIMUM_REQUEST_SECONDS
+
+      outcome = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
+        PullRequests::EmptyRepairReconciliation.record!(
+          pull_request: agent_run.issue, agent_run:, client:
+        )
+      end
+      if outcome.outcome == :not_applicable
+        release_restored_repair_blocker(agent_run, outcome)
+        return
+      end
+
+      record_withdrawn_repair_blocker(agent_run, outcome) if outcome.outcome == :withdrawn
+      outcome.outcome
+    rescue Temporalio::Error::CanceledError
+      raise
+    rescue => e
+      logger.warn(
+        message: "agent_execution.empty_repair_reconciliation_failed",
+        agent_run_id: agent_run.id,
+        error_class: e.class.name,
+        error: e.message
+      )
+      nil
+    end
+
+    def release_restored_repair_blocker(agent_run, outcome)
+      return unless outcome.outcome == :not_applicable && outcome.head_sha.present?
+
+      pull_request = agent_run.issue
+      blocker = PullRequests::TechnicalMergeBlockers.entries(pull_request)
+        .find { |entry| entry["key"] == EMPTY_REPAIR_BLOCKER_KEY }
+      return unless blocker
+
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(
+        issue: pull_request, actor: agent_run.project.effective_owner,
+        key: blocker.fetch("key"), version: blocker.fetch("version"), head_sha: outcome.head_sha,
+        evidence: "Current named-base comparison contains repair changes on this PR head."
+      )
+    rescue ArgumentError => e
+      logger.warn(
+        message: "agent_execution.empty_repair_blocker_release_failed",
+        agent_run_id: agent_run.id,
+        error_class: e.class.name,
+        error: e.message
+      )
+    end
+
+    def record_withdrawn_repair_blocker(agent_run, outcome)
+      pull_request = agent_run.issue
+      source_issue = pull_request.parent_issue
+      return if withdrawn_repair_blocker_current?(pull_request, source_issue, outcome.head_sha)
+
+      PullRequests::TechnicalMergeBlockers.record!(
+        issue: pull_request, actor: agent_run.project.effective_owner,
+        key: EMPTY_REPAIR_BLOCKER_KEY, head_sha: outcome.head_sha,
+        reason: EMPTY_REPAIR_BLOCKER_REASON, owner_issue_id: source_issue.id,
+        release_condition: EMPTY_REPAIR_BLOCKER_RELEASE
+      )
+    end
+
+    def withdrawn_repair_blocker_current?(pull_request, source_issue, head_sha)
+      PullRequests::TechnicalMergeBlockers.entries(pull_request).any? do |entry|
+        entry["key"] == EMPTY_REPAIR_BLOCKER_KEY && entry["head_sha"] == head_sha &&
+          entry["owner_issue_id"] == source_issue.id && entry["reason"] == EMPTY_REPAIR_BLOCKER_REASON &&
+          entry["release_condition"] == EMPTY_REPAIR_BLOCKER_RELEASE
+      end
+    end
+
+    def empty_repair_closeout_body(body, agent_run, outcome)
+      return body unless %i[already_represented withdrawn].include?(outcome)
+
+      PullRequests::EmptyRepairCloseoutBody.call(
+        body:, issue: agent_run.issue.parent_issue, project: agent_run.project, outcome:
       )
     end
 

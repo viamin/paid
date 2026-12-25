@@ -32,8 +32,12 @@ matches the implementation rather than the older worktree-first design text.
 
 ### API-runner default placement
 
-`API_RUNNER_CONTAINER_HOST` optionally names a configured backend to use as the
-default for API-key-authenticated runners. Subscription runners and unbound
+Account Docker-host placement settings store an optional API-runner host in
+`TenantSetting.api_runner_docker_host_identifier`. Owners and administrators can select an
+enabled host belonging to the account. Dispatch reads this preference from the
+database; it takes precedence over the legacy `API_RUNNER_CONTAINER_HOST`
+deployment default and does not depend on a supervisor environment reload.
+Subscription runners and unbound
 internal work retain the shared registry default. Explicit and stored preferred
 host choices take precedence. Invalid host identifiers fail configuration rather
 than silently selecting another backend.
@@ -52,12 +56,18 @@ not determine authentication type.
 Existing running ownership is unchanged, and compatibility, capacity, fallback,
 rate, spend and quota checks remain authoritative.
 
-Runs using this API default snapshot the chosen runner as selected-only and the
-host as a stored preference with fallback disabled. This keeps subscription auth
-out of remote provisioning and prevents execution fallback to a subscription
-runner. Other runs retain their existing fallback policy. A known existing
-container stays on its recorded host without fallback. Lightweight goals are
-exempt from that snapshot and keep automatic runner and host fallback.
+Unclaimed API-default coding work without an explicit runner restriction retains
+automatic runner fallback. Host selection is recomputed for each candidate
+runner and disables host fallback for the API default without persisting a
+strict runner restriction. Only successful dispatch claims snapshot the admitted
+API runner as selected-only and its host as a stored
+preference with fallback disabled. This keeps subscription auth out of remote
+provisioning after admission. Other runs retain their existing fallback policy.
+The observed API placement decision is carried through admission; subsequent
+configuration changes apply to later dispatches. A known existing container
+stays on its recorded host without fallback even if the API default is removed.
+Lightweight goals are exempt from that snapshot and keep automatic runner and
+host fallback.
 
 ### Hardware concurrency and policy quotas
 
@@ -98,6 +108,12 @@ Before a fresh execution-runner provision, retain an explicit admitted host as
 planned-host metadata. The runner resolves its backend from that reservation;
 the ownership column remains unset until a real resource is created or claimed.
 Persisting the plan must retain unrelated metadata and current workspace affinity.
+
+Queue capacity policy is evaluated and cached per candidate backend, lazily for
+automatic concurrency. Memory exhaustion and sampling-budget failures deny only
+that backend, including during manual fallback. Automatic-mode downgrades also
+apply only to the measured backend and retain that backend's sampled memory
+ceiling; a policy lookup failure uses manual limits.
 
 Host-local user/project/memory denials exclude only work constrained to that
 saturated host. Other hosts remain eligible in the same bounded scheduler pass.
@@ -246,6 +262,19 @@ that rule: before a real container records ownership, per-host admission and
 workspace-volume cleanup both route by the planned host metadata instead of
 charging blank rows to the local backend.
 
+Remote volume deletion explicitly uses the owning backend connection; a Docker
+volume handle alone does not select the deletion daemon. A missing volume on
+another daemon is not evidence of cleanup. Workspace janitors preserve queued,
+running, paused, rate-limited and recovery-waiting owners, plus unexpired
+diagnostic retention. Recorded host ownership takes precedence over planned
+placement; unknown ownership remains protected for unfinished work. Before
+deleting a terminal run's volume, the janitor locks and rereads its owner and
+holds that lock through deletion so a concurrent resume cannot lose its
+workspace. The per-run janitor applies the same lifecycle guard. Cleanup uses
+the existing workspace strategy to distinguish the persisted `/workspace`
+container mount from host bind mounts. Mounted volumes retain Docker's in-use
+protection.
+
 Cancellation first asks Temporal to stop the workflow and then tears down its
 execution environment. Because teardown clears persisted execution references
 without taking over the lifecycle transition, `AgentRuns::Cancel` reloads the
@@ -365,6 +394,43 @@ again. Operators can explicitly
 restart an unexpired retained container on its recorded backend for debugging;
 normal cleanup still removes it when retention expires. Retention does not
 automatically restart any workload.
+
+Failed `create_pr` executions reserve their named Docker workspace before timeout or
+preparation-failure cleanup can remove it (#5287). Container teardown still stops
+execution and removes the container; the reservation protects the workspace only,
+using the existing diagnostic deadline and disk-pressure policy. Ordinary failed,
+timeout, retried and auth-expired cleanup also reserves started coding work.
+Reservation is bound to the recorded container, execution start and owning host.
+Repeated cleanup does not extend the deadline for that execution. A later
+authorized execution is a distinct reservation bound to its own start and
+container. Pre-agent failures, successful runs
+and cancellations do not create this reservation. An expired reservation is
+eligible for normal cleanup rather than automatically renewed.
+
+The run records the workspace identity, owning host, execution start, reason and
+inspection-pending disposition. Retention does not prove that a commit or useful
+changes exist. Recovery must inspect actual Git contents in isolation before
+publication or continuation; no status, attempt allowance or acceptance changes.
+Blind replacement and destructive fallback re-cloning remain held while this
+execution has an active workspace reservation. Pre-agent fallback remains available.
+Normal cleanup, runner cleanup and the no-container fallback respect the same
+reservation. Janitors retain their existing deadline and ownership checks. A
+workspace-only
+reservation must not suppress retries to stop or remove a failed container.
+Janitors that first discover a terminal run's existing workspace establish the
+same reservation before deletion, including when its container reference is
+already gone. For recorded terminal failures the period starts at completion,
+so a late sweep does not revive historical retention. Actual volume identity
+and recorded backend ownership remain
+required; a missing volume does not create a reservation. Pool cleanup holds
+the owner lock through its deletion decision. Explicit full diagnostic retention
+protects the full container before stopping it and confirms promotion only after
+a confirmed stop and a fresh claim-bound ownership check. Failed stops restore
+only their own reservation and mode, without losing the pending-work guard or
+extending its deadline.
+Retained or superseded pool cleanup does not clear resource handles or mark the
+resource pending deletion. Automatic cleanup defers for current running/claimed
+owners or full diagnostic retention, and reports that deferral truthfully.
 
 On the local backend, `docker start <container_id>` explicitly restarts a
 retained container for diagnostics; it does not extend its retention expiry.
@@ -539,6 +605,46 @@ current orchestration phase keys while still labeling older persisted
   `Containers::Provision` itself is not modified. `ExecutionRunners.resolve`
   currently always returns `LocalDockerRunner`, since every existing backend
   (local Docker, remote Docker, Swarm) is a Docker transport.
+
+### Host-specific default agent memory
+
+Each account's Docker host owns an optional default agent memory request,
+editable alongside its capacity settings. The initial configured defaults are
+3 GiB for `hetzner-trial` and `digitalocean-trial`, and 4 GiB for `local`.
+Host identifiers are account-scoped; resolving one account's default must not
+read another account's configuration. Hosts without a configured default retain
+the existing user memory setting and provisioner fallback.
+
+Resource resolution applies explicit workload values and named presets before
+the host default. An explicit larger workload request remains larger and must
+pass ordinary capacity admission. Partial workload requests inherit only their
+missing dimensions. CPU, disk, service-container limits, and learned workload
+profiles retain their existing contracts.
+
+Capacity admission resolves the candidate request separately for each eligible
+host. Once a host wins admission, the queue records the complete resolved
+resource tuple with the planned host and whether it came from an explicit
+workload request before starting the workflow. Retries and reservation
+accounting consume that recorded tuple. In auto memory mode, a tuple that only
+records host/user defaults retains the learned workload-profile memory limit;
+an explicit workload request remains fixed. Editing host defaults affects
+future admissions; it does not resize running containers or change an admitted
+run's requirements. Provisioning timestamps and spend accounting still begin
+only after Temporal accepts the workflow start.
+
+Explicit resource memory reaches both the provider-neutral `ExecutionResources`
+and Docker's hard memory limit. The auto-mode learned-memory exception preserves
+the existing OOM-growth loop for default-derived requests. Host concurrency
+limits remain independent ceilings: increasing a remote ceiling to two does not
+override memory admission, OS headroom, shared service consumption, or explicit
+resource requirements.
+
+Acceptance covers differing host defaults, tenant isolation, partial and explicit
+requests, named presets, unchanged admitted requests after a settings edit, and
+agreement between explicit admission, reservations, `RunSpec`, and container
+limits.
+Operating acceptance records each configured host default and verifies actual
+container limits before claiming two-run capacity on either remote host.
 
 ### Persisted handle and recovery (historical execution-runner workstream)
 
@@ -1002,7 +1108,7 @@ restarts.
   (`cleanup_attempts`, `next_cleanup_at`, `last_cleanup_error*`) so later
   reconciliation can retry with backoff even after the run record has cleared
   its direct container references.
-- `ExecutionResourceReconciliationJob` groups ledger rows by runner/provider and
+- The legacy `ExecutionResources::Reconcile` service groups ledger rows by runner/provider and
   asks the runner for a tagged resource listing when supported. That lets Paid
   compare “what the ledger says exists” against “what the provider still
   reports”, mark provider-missing rows cleaned (only when the owning agent run
@@ -1021,6 +1127,20 @@ restarts.
   `AgentRunResourceJanitorJob` still provide immediate cleanup during the
   migration, while the ledger reconciliation loop becomes the durable source of
   truth for retries and orphan adoption.
+- The scheduled job runs both ledger generations. Its legacy pass sends due
+  Docker environment records with finished, nonretained owners through
+  `AgentRunResourceJanitorJob`. Under the owner's lock it reloads the resource
+  and rechecks state, provider, retry deadline, host and any current container
+  identity. Targeted janitor retries lock and revalidate the ledger record and use its recorded
+  container identity when the run's direct reference has already been cleared.
+  Cleanup failures retain durable backoff, including non-Docker errors.
+- Each pass attempts at most 25 legacy cleanups; skipped records do not consume
+  that limit. Owners already locked by another operation are skipped without
+  waiting. A modern discovery failure does not suppress legacy retries, and
+  is still reported as a job failure. Job deadline exceptions stop either pass.
+  Missing owners, ambiguous host provenance, other providers and standalone
+  workspace records remain outside this Docker environment retry path. The
+  newer provisioning-intent reconciler retains periodic discovery ownership.
 
 ### Agent-image install failure diagnostics
 
@@ -1205,7 +1325,10 @@ cleanup delete that races with another deletion is idempotent only after an
 independent container lookup proves absence. The receipt retains sanitized
 primary monitor and secondary cleanup failures separately; it preserves the
 original execution receipt and consumed attempt without retrying or renewing
-the build budget.
+the build budget. A capacity deferral before a container creation request has
+no allocation to prove absent and finishes with verified cleanup; once
+creation is requested, a missing container handle is an unresolved cleanup
+outcome until ownership-bound daemon evidence resolves it.
 
 Scoped Docker calls, including image commit, use their remaining budget for both
 the read timeout and monotonic request deadline. A shorter inherited read timeout
@@ -1433,6 +1556,34 @@ unavailable receipt do not count as executed reviews in in-memory or database
 budgets. Actual fallback reviews and their execution failures retain normal
 accounting, even when no prepared image was available. History remains intact.
 
+## Prepared native closeout environments
+
+The default-off `prepared_closeout_dependencies` project flag authorizes
+admitted native merged-revision closeout verification runs to reuse a
+registered prepared image. It is a third, separate guard: enabling it neither
+builds nor registers images nor changes review selection, and none of the
+review flags enable closeout selection.
+
+Selection reuses the registry, snapshot and verification trust boundary with a
+`closeout` selection mode. A claimed run resolves its own merged target
+revision through the project's repository boundary, builds the dependency
+manifest for exactly that revision, and matches it against a succeeded,
+cleaned-up registered build on the admitted host; a different build source
+revision is acceptable because inputs are content-addressed. The snapshot is
+pinned per run in `external_metadata` — never as a project image default or a
+worker source change — while the run's mapping, criterion, recipe and
+merged-SHA columns stay authoritative.
+
+Because an enabled flag is an explicit environment requirement, a project with
+no compatible registered image records an actionable unavailable outcome
+instead of silently rebuilding dependencies in the ordinary container.
+Provisioning, drift, revocation, host, architecture and checkout verification
+share the review path's checks, and the resulting evidence — image, target,
+recipe identities, command result and cleanup — stays in the normal
+technical/closeout envelope. Live-target measurements and acceptance
+authority are untouched; the owning design is
+[`docs/intent/native-closeout-validation/`](../native-closeout-validation/).
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1488,12 +1639,15 @@ exit 137 alone does not prove OOM or identify who stopped the container.
 
 ### Command input diagnostics
 
-The execution boundary records argv and exec-environment override counts, byte
-sizes including terminators, and largest entry sizes. These facts accompany
-failed results and runner attempts without retaining argument or environment
-values. Override sizes do not measure inherited container environment or prove a
-platform's aggregate kernel limit. Provider-owned prompt transport remains in
-agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+The provisioned-container execution boundary records argv and exec-environment
+override counts, byte sizes including terminators, and largest entry sizes.
+Override sizes do not measure the inherited container environment. The standalone
+text executor additionally records argv bytes and the final child-environment byte
+size after credential materialization and bootstrap-variable removal. These facts
+accompany failed results and runner attempts without retaining argument or
+environment values, and do not prove a platform's aggregate kernel limit.
+Provider-owned prompt transport remains in agent-harness; Paid preserves content
+and does not truncate prompts to fit argv.
 
 Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping

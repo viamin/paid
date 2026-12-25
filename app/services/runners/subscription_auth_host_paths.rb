@@ -17,7 +17,7 @@ module Runners
   #
   #   Claude managed          -> false  (env-token / native-file materializer is remote-safe)
   #   Claude host_forwarded   -> true   (host ~/.claude bind mount)
-  #   Codex host_forwarded    -> true   (host ~/.codex bind mount; remote-safe materializer pending #2962)
+  #   Codex host_forwarded    -> true   (host ~/.codex bind mount; managed Codex credentials materialize natively instead)
   #   api_key_proxy           -> false  (proxy config only; no host filesystem)
   #
   # Defaults to `true` for unknown runner_keys so an unrecognised subscription

@@ -94,6 +94,53 @@ finding remains actionable, as does any review whose comment data cannot be
 fetched. Changed files are not closure evidence; partial or unrelated changes
 continue to require an open thread or a fresh reviewer disposition.
 
+## Existing-PR no-change presentation
+
+An existing-PR coding run can finish without a Git diff after producing an
+agent answer, attempting an external follow-up, or reaching an unavailable or
+inconclusive verification boundary. The persisted `no_output`/`no_changes`
+lifecycle records Git change detection; it is not a claim that the agent had
+no answer or that follow-up verification did not run.
+
+Run detail, list, and authorized API projections derive a compact outcome only
+for existing-PR `no_changes` runs. The projection reports no Git changes,
+whether a main-agent attempt preserved output, and the existing
+review-thread assessment/receipt state. Recorded output follows the run's
+observable-work rule — successful and timed-out main runner commands preserve
+their output in the attempt record — while `no_output` rows with no main-agent
+attempt remain unknown. Absence of an assessment is displayed
+as not run; unrecognized structured state remains unknown. The projection
+never examines agent prose and does not persist a new disposition. The
+recorded status label stays in the run-list badge; the no-change fact is
+appended beside it rather than replacing it.
+
+This is presentation evidence only. It does not alter run status, admission,
+retry, holds, budgets, thread closure, review readiness, or source closure.
+
+## Empty repair reconciliation
+
+An existing implementation PR can become empty when a valid corrective
+follow-up removes its remaining source change. Completion reads the current
+named base and head before and after the immutable comparison. Missing,
+truncated, or moved evidence is not an empty diff. When the range is empty and
+there is no competing active PR owner, Paid records either `already_represented`
+when the existing agent-harness source-closure assessment still authorizes the
+source acceptance, or `withdrawn` when it does not. Neither outcome completes
+the source issue or weakens review, CI, MainCI, intent, allowance, or technical
+gates. The latter remains actionable on the existing PR; it is not a request to
+create a replacement PR.
+
+The completion boundary publishes this evidence through the existing PR body:
+it replaces delivery and technical-outcome claims, normalizes the source
+association to `Closes` only when source acceptance is already represented,
+and gives the applicable next action. It re-checks ownership immediately before
+recording that outcome. A withdrawn outcome records a head-bound technical
+merge blocker owned by the source issue, with completion of the missing source
+acceptance as its release condition. Labels retain their existing authoritative
+lifecycle. When a later fresh named-base comparison is non-empty, the
+completion boundary releases that withdrawn blocker through the observed-head
+resolution path, so continued repair on the same PR can proceed.
+
 ## Focus-scoped quality scoring
 
 Quality weights are selected per focus (`QualityMetric::FOCUS_WEIGHTS`,
@@ -269,11 +316,21 @@ bounded outcome, reason, observed head and exact thread versions on the run;
 provider messages and response bodies are excluded. Pending, inconclusive,
 invalid and unavailable assessments leave review threads open.
 
-The scanner defers identical thread-only coding feedback after such a no-change
-run while the head and captured thread versions are unchanged. This is technical
-reconciliation work, visible in run logs and metadata, with release by an
-explicit normal retry, a new head, or changed feedback. It consumes no additional
-coding rounds and does not create a human-only hold or merge authorization.
+The scanner offers one focused checkout-based recovery after an inconclusive
+assessment with no supported resolution. Normal queue admission records the
+recovery against the PR head and exact trusted thread versions. Prompt
+preparation rechecks that scope before coding. Verification can supplement
+the diff with a bounded source excerpt at the same commit. Further
+thread-only work for that scope waits for an explicit retry or changed
+feedback. A new head alone does not release an inconclusive scope (pending and
+unavailable assessments stay head-scoped, so a push can retry them): the thread
+versions include
+each comment's current anchor, so a push that touches the commented code moves
+or outdates the anchor and changes the scope, while a push elsewhere (a CI fix,
+other feedback) leaves it identical. Re-admitting on every unrelated push
+repeated the same inconclusive run once per head. Recovery stays bound to the
+head it was assessed on. Pending and unavailable assessments retain their
+existing stop. Recovery spends normal allowances and creates no merge authorization.
 Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.

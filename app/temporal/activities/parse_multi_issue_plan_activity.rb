@@ -78,7 +78,7 @@ module Activities
       }
     end
 
-    def parse_tasks(raw)
+    def parse_tasks(raw) # @spec DEPENDENCY-DECLARATIONS-015, DEPENDENCY-DECLARATIONS-016
       cleaned = strip_markdown_fence(raw)
       parsed = JSON.parse(cleaned, symbolize_names: true)
 
@@ -92,14 +92,17 @@ module Activities
 
         deps = Array(task[:dependencies]).select { |d| d.is_a?(Integer) && d >= 0 && d < task_count }
 
+        milestones = ProjectConventions::IssueDependencies.task_milestones(task: task.merge(dependencies: deps))
         {
           index: index,
           title: task[:title].to_s.truncate(255),
           body: task[:body].to_s.truncate(50_000),
           dependencies: deps
-        }
+        }.tap do |normalized|
+          normalized[:dependency_milestones] = milestones if milestones.any?
+        end
       end
-    rescue JSON::ParserError
+    rescue JSON::ParserError, ArgumentError
       nil
     end
   end

@@ -510,7 +510,8 @@ class GithubClient
     detailed_comparison(repo, base, head, max_files:, require_merge_base: false)[:files]
   end
 
-  # Returns the complete file list and merge base from the same provider read.
+  # Returns the complete file list, merge base, and comparison status from the
+  # same provider read.
   # @spec REVIEW-VERIFY-007
   def detailed_compare_evidence(repo, base, head, max_files: 100)
     detailed_comparison(repo, base, head, max_files:, require_merge_base: true)
@@ -532,7 +533,7 @@ class GithubClient
         raise IncompleteComparisonError, "GitHub comparison merge base is unavailable"
       end
 
-      { files: compare_files_payload(files), merge_base_sha: }
+      { files: compare_files_payload(files), merge_base_sha:, status: comparison.status.to_s }
     end
   end
   private :detailed_comparison
@@ -798,7 +799,7 @@ class GithubClient
           workflow_run_id: actions_run_id_from_url(repo, cr.details_url),
           job_id: actions_job_id_from_url(cr.details_url),
           output_text: check_run_output_text(cr)
-        }
+        }.merge(cr.to_h.slice(:started_at, :completed_at).compact)
       end
     end
   end
@@ -934,7 +935,7 @@ class GithubClient
           head_sha: wr.head_sha,
           superseded_run_ids: superseded || [],
           html_url: wr.html_url
-        }
+        }.merge(wr.to_h.slice(:run_attempt).compact)
       end
 
       # When the response is truncated, older workflow runs may have been
@@ -1018,6 +1019,24 @@ class GithubClient
       events = client.issue_events(repo, number, per_page: 100, page: 1)
       last_rel = client.last_response&.rels&.dig(:last)
       last_rel ? client.get(last_rel.href) : events
+    end
+  end
+
+  # @spec TDD-PR-009
+  def recent_repository_label_events(repo, label)
+    handle_errors do
+      path = "#{Octokit::Repository.path(repo)}/issues/events"
+      matching = []
+      (1..2).each do |page|
+        events = client.get(path, per_page: 100, page:)
+        matching.concat(events.select do |event|
+          event[:issue]&.number && event[:label]&.name == label &&
+            %w[labeled unlabeled].include?(event.event) && event.created_at
+        end)
+        break unless client.last_response&.rels&.key?(:next)
+      end
+      matching.group_by { |event| event.issue.number }
+        .transform_values { |events| events.max_by { |event| [ event.created_at, event.id.to_i ] } }
     end
   end
 
@@ -1550,6 +1569,25 @@ class GithubClient
       alerts.map do |alert|
         dependabot_alert_payload(alert, remediation_pull_requests.fetch(alert.number, []))
       end
+    end
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  # A 404 deliberately escapes (instead of returning false here) so a
+  # project client's WithFallback wrapper can retry the read with the PAT
+  # before the caller concludes the repository has alerts disabled.
+  def dependabot_alerts_enabled?(repo)
+    handle_errors do
+      client.get("#{Octokit::Repository.path(repo)}/vulnerability-alerts")
+      true
+    end
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  def enable_dependabot_alerts(repo)
+    handle_errors do
+      client.put("#{Octokit::Repository.path(repo)}/vulnerability-alerts")
+      true
     end
   end
 

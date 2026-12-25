@@ -30,11 +30,13 @@ module Tools
         status: run.status,
         goal: run.goal,
         review_reconciliation: ReviewThreads::FollowupAssessment.summary_for(run),
+        existing_pr_outcome: ReviewThreads::FollowupAssessment.outcome_for(run),
         agent_type: run.agent_type,
         branch_name: run.branch_name,
         pull_request_url: run.pull_request_url,
         pull_request_number: run.pull_request_number,
         error_message: run.error_message,
+        workspace_retention: Containers::RetainFailedWorkspace.summary_for(run),
         prepared_review_image: run.external_metadata[ReviewDependencyImages::Selection::KEY],
         prepared_review_capability: run.external_metadata["review_dependency_capability"],
         prepared_review_admission: run.external_metadata[ReviewDependencyImages::AutomaticSelection::KEY],
@@ -53,17 +55,28 @@ module Tools
 
     private
 
-    # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-066
+    # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-066 PARTIAL-CLOSEOUT-072
     def source_closure_fields(run)
       recovery = run.reconciliation.to_h["source_closure_recovery"]
       return {} unless recovery.is_a?(Hash)
 
+      status = PartialCloseouts::SourceClosureRecoveryStatus.for(agent_run: run, actor: user)
       admission = PartialCloseouts::SourceClosureRecovery.operator_admission(agent_run: run, operator: user)
       { source_closure_recovery: recovery.slice(
         "failed_step", "branch_name", "commit_sha", "attempts", "failure_category",
         "next_retry_at", "claimed_at", "recovery_attempt", "automatic_recovery_attempt",
         "operator_recovery_attempt", "assessment_request_count", "last_assessment_request_at", "stop_reason"
-      ), source_closure_recovery_admission: { allowed: admission.allowed?, reason: admission.reason } }
+      ).merge(
+        "state" => status.state,
+        "automatic_retry" => status.automatic_retry,
+        "automatic_remaining" => status.automatic_remaining,
+        "operator_remaining" => status.operator_remaining,
+        "admission_reason" => status.admission_reason,
+        "action" => status.action,
+        "guidance" => status.guidance
+      ), source_closure_recovery_admission: {
+        allowed: admission.allowed?, reason: admission.reason
+      } }
     end
 
     # @spec MAINT-016 — maintenance context is inspectable through the same

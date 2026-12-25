@@ -55,6 +55,18 @@ RSpec.describe PartialCloseouts::RequestSourceClosureRecovery, ".call" do
     end
   end
 
+  # @spec PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-072
+  it "refuses an operator without current run permission" do
+    viewer = create(:user, :viewer, account:)
+
+    result = described_class.call(agent_run: run, actor: viewer, boundary: "ui")
+
+    expect(result).to be_not_admitted
+    expect(result.reason).to eq("operator_recovery_authorization_withdrawn")
+    expect(SourceClosureRecoveryJob).not_to have_been_enqueued
+    expect(AccountActivityEvent.where(action: "agent_run.source_closure_recovery_requested")).to be_empty
+  end
+
   # @spec PARTIAL-CLOSEOUT-065
   it "preserves inherited adapters after persistent queue capture" do
     previous_adapter = ActiveJob::Base.queue_adapter

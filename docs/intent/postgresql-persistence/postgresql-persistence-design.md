@@ -227,6 +227,16 @@ Changed prefix or coverer definitions fail before removal. Rollback restores
 or verifies a valid exact original prefix. Tests own their schema, preserve
 shared tables and retain a selective lookup-plan check over representative data.
 
+Outcome-feedback history cleanup removes the redundant single-column
+`outcome_feedback_id` index only while the valid full nonunique composite
+coverer on `(outcome_feedback_id, occurred_at)` is present in the catalog, so
+the feedback lookup and its ordered history keep their access path. A missing,
+partial, unique, differently keyed or invalid coverer fails before mutation, as
+does a changed redundant-index definition. Rollback restores the original
+prefix or verifies an existing valid exact definition. Tests own their schema,
+preserve the public catalog and check the retained lookup and ordered-history
+plans over representative selective data.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning

@@ -10,22 +10,39 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
 
   create_table "ab_test_assignments", force: :cascade do |t|
+    t.bigint "ab_test_cohort_id"
     t.bigint "ab_test_id", null: false
     t.bigint "ab_test_variant_id", null: false
     t.bigint "agent_run_id", null: false
     t.datetime "created_at", null: false
     t.decimal "quality_score", precision: 5, scale: 4
     t.datetime "updated_at", null: false
+    t.index ["ab_test_cohort_id"], name: "index_ab_test_assignments_on_ab_test_cohort_id"
     t.index ["ab_test_id", "agent_run_id"], name: "index_ab_test_assignments_unique", unique: true
     t.index ["ab_test_variant_id"], name: "index_ab_test_assignments_on_ab_test_variant_id"
     t.index ["agent_run_id"], name: "index_ab_test_assignments_on_agent_run_id"
+  end
+
+  create_table "ab_test_cohorts", force: :cascade do |t|
+    t.bigint "ab_test_id", null: false
+    t.bigint "ab_test_variant_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "enrolled_at", null: false
+    t.bigint "issue_id", null: false
+    t.datetime "observation_ends_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ab_test_id", "issue_id"], name: "index_ab_test_cohorts_on_ab_test_id_and_issue_id", unique: true
+    t.index ["ab_test_id"], name: "index_ab_test_cohorts_on_ab_test_id"
+    t.index ["ab_test_variant_id"], name: "index_ab_test_cohorts_on_ab_test_variant_id"
+    t.index ["id", "ab_test_id", "ab_test_variant_id"], name: "idx_ab_cohorts_assignment_identity", unique: true
+    t.index ["issue_id"], name: "index_ab_test_cohorts_on_issue_id"
   end
 
   create_table "ab_test_variants", force: :cascade do |t|
@@ -34,17 +51,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.datetime "created_at", null: false
     t.boolean "is_control", default: false, null: false
     t.bigint "prompt_version_id", null: false
+    t.bigint "repair_prompt_version_id"
     t.integer "sample_count", default: 0, null: false
     t.decimal "total_quality_score", precision: 10, scale: 4, default: "0.0", null: false
     t.datetime "updated_at", null: false
     t.index ["ab_test_id", "is_control"], name: "index_ab_test_variants_on_test_and_control"
     t.index ["ab_test_id", "prompt_version_id"], name: "index_ab_test_variants_on_test_and_prompt_version", unique: true
     t.index ["ab_test_id"], name: "index_ab_test_variants_on_control_per_test", unique: true, where: "(is_control = true)"
+    t.index ["id", "ab_test_id"], name: "idx_ab_variants_cohort_identity", unique: true
     t.index ["prompt_version_id"], name: "index_ab_test_variants_on_prompt_version_id"
+    t.index ["repair_prompt_version_id"], name: "index_ab_test_variants_on_repair_prompt_version_id"
   end
 
   create_table "ab_tests", force: :cascade do |t|
     t.string "analysis_samples_key"
+    t.string "assignment_unit", default: "agent_run", null: false
     t.jsonb "cached_analysis"
     t.datetime "completed_at"
     t.decimal "confidence_threshold", precision: 5, scale: 4, default: "0.95", null: false
@@ -54,6 +75,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.string "idempotency_key"
     t.integer "min_samples_per_variant", default: 30, null: false
     t.string "name", limit: 255, null: false
+    t.integer "observation_window_days", default: 14, null: false
     t.bigint "prompt_id", null: false
     t.datetime "started_at"
     t.string "status", limit: 50, default: "draft", null: false
@@ -65,6 +87,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.index ["prompt_id"], name: "index_ab_tests_one_running_per_prompt", unique: true, where: "((status)::text = 'running'::text)"
     t.index ["status"], name: "index_ab_tests_on_status"
     t.index ["winner_variant_id"], name: "index_ab_tests_on_winner_variant_id"
+    t.check_constraint "assignment_unit::text = ANY (ARRAY['agent_run'::character varying::text, 'issue'::character varying::text])", name: "ab_tests_assignment_unit"
+    t.check_constraint "observation_window_days >= 1 AND observation_window_days <= 90", name: "ab_tests_observation_window"
   end
 
   create_table "account_activity_events", force: :cascade do |t|
@@ -100,6 +124,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.string "name", null: false
     t.datetime "onboarding_completed_at"
     t.string "plan", default: "trial", null: false
+    t.bigint "platform_defect_project_id", comment: "Tenant-authorized repository for Paid control-plane defect filing."
     t.jsonb "remediation_policy", default: {}, null: false, comment: "Per-action self-heal remediation modes and thresholds for this account."
     t.datetime "scheduler_paused_at"
     t.string "seed_owner", comment: "Seed tool that owns this account (paid-journey); NULL for accounts not created by a seed tool."
@@ -108,6 +133,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.datetime "suspended_at"
     t.datetime "trial_ends_at"
     t.datetime "updated_at", null: false
+    t.index ["platform_defect_project_id"], name: "index_accounts_on_platform_defect_project_id"
     t.index ["slug"], name: "index_accounts_on_slug", unique: true
     t.index ["status"], name: "index_accounts_on_status"
   end
@@ -307,6 +333,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.string "closeout_environment", comment: "Reviewed live environment class bound to a closeout verification run."
     t.bigint "closeout_mapping_id", comment: "Reviewed staged-closeout mapping revision admitted for this synthetic verification run."
     t.bigint "closeout_measurement_attempt_id", comment: "Trusted measurement attempt attached to a live-target closeout verification run."
+    t.string "closeout_receipt_digest", comment: "Execution-time digest binding the retained closeout verification receipt."
     t.string "closeout_recipe_digest", comment: "Reviewed recipe digest bound to this synthetic closeout verification run."
     t.string "closeout_recipe_version", comment: "Reviewed recipe version bound to this synthetic closeout verification run."
     t.string "closeout_target_revision", comment: "Confirmed environment signal revision bound to a live-target verification run."
@@ -1639,6 +1666,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.jsonb "context", default: {}, null: false
     t.datetime "created_at", null: false
     t.string "exception_class", null: false
+    t.bigint "filing_project_id", comment: "Repository owning remediation; affected project remains project_id."
     t.string "fingerprint", null: false
     t.integer "github_issue_number"
     t.string "github_issue_url"
@@ -1655,6 +1683,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.index ["account_id", "fingerprint"], name: "index_exception_incidents_on_dedup", unique: true
     t.index ["account_id", "status"], name: "index_exception_incidents_on_status"
     t.index ["account_id", "subsystem"], name: "index_exception_incidents_on_subsystem"
+    t.index ["filing_project_id"], name: "index_exception_incidents_on_filing_project_id"
     t.index ["project_id"], name: "index_exception_incidents_on_project"
     t.index ["severity"], name: "index_exception_incidents_on_severity"
   end
@@ -2692,6 +2721,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.datetime "awaiting_approval_since", comment: "When the scan first observed this PR green and blocked only on owner approval; cleared whenever a non-approval blocker appears. Drives the awaiting_approval escalation ceiling."
     t.text "body"
     t.datetime "ci_action_dispatched_at"
+    t.jsonb "ci_retry_receipt"
     t.datetime "ci_retry_requested_at"
     t.datetime "closed_at", comment: "When github_state first transitioned to 'closed'. Distinct from updated_at and github_updated_at so unrelated sync metadata (label edits, comments) cannot move the resolution timestamp used by epic re-audit eligibility."
     t.datetime "closeout_closing_at", comment: "When a remote GitHub close is in flight and continuation admission is revoked"
@@ -2703,6 +2733,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.text "code_scanning_disposition_reason", comment: "Reason GitHub supplied for the latest code-scanning disposition."
     t.string "control_priority", comment: "Local P1/P2/P3 priority used in ignored label mode."
     t.datetime "created_at", null: false
+    t.text "dependency_declaration_error"
     t.datetime "deployed_at"
     t.integer "draft_review_count", default: 0, null: false
     t.integer "enhance_issue_rounds", default: 0, null: false
@@ -3458,7 +3489,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.index ["account_id"], name: "index_outcome_feedback_histories_on_account_id"
     t.index ["actor_id"], name: "index_outcome_feedback_histories_on_actor_id"
     t.index ["outcome_feedback_id", "occurred_at"], name: "idx_on_outcome_feedback_id_occurred_at_22471f19a2"
-    t.index ["outcome_feedback_id"], name: "index_outcome_feedback_histories_on_outcome_feedback_id"
     t.index ["project_id"], name: "index_outcome_feedback_histories_on_project_id"
     t.check_constraint "event::text = ANY (ARRAY['submitted'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_history_event"
   end
@@ -3963,6 +3993,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
   end
 
   create_table "projects", force: :cascade do |t|
+    t.integer "acceptance_audit_max_attempts", comment: "Optional total acceptance-audit attempt limit per issue and closeout-evidence revision; nil uses the default of five."
     t.bigint "account_id", null: false
     t.boolean "active", default: true, null: false
     t.boolean "agent_run_lifecycle_sync_enabled", default: true, null: false, comment: "Whether agent-run-driven lifecycle writes push to the mapped provider, independent of the general lifecycle-mapping sync."
@@ -4067,6 +4098,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.jsonb "screenshot_status", default: {}, null: false, comment: "Latest screenshot capture status shown in project settings."
     t.jsonb "security_alert_types", default: ["dependabot", "code_scanning"], null: false
     t.string "setup_status", comment: "Blank-project bootstrap state: pending, in_progress, or completed. Null when setup is not required."
+    t.integer "source_closure_automatic_max_attempts", comment: "Optional automatic source-closure recovery claim limit per run; nil defaults to five."
+    t.integer "source_closure_operator_max_attempts", comment: "Optional operator source-closure recovery claim limit per run; nil defaults to five."
     t.string "tdd_mode", default: "off", null: false, comment: "Project-level TDD mode from RDR-056: off | non_strict | strict"
     t.integer "technical_threshold", default: 80, null: false, comment: "Minimum technical confidence (0-100) for each mapped facet prerequisite."
     t.integer "token_budget_max_input_tokens", comment: "Per-run input token budget; runs exceeding it without output are terminated early (nil = defer to provider/global default)"
@@ -4973,6 +5006,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.bigint "account_id", null: false
     t.jsonb "agent_settings", default: {}, null: false
     t.text "allowed_runner_keys", default: [], array: true
+    t.string "api_runner_docker_host_identifier", comment: "Account API runner host preference; must match an enabled runtime-configured Docker host."
     t.jsonb "auto_pick_skip_labels", comment: "Optional tenant-level override for labels that make auto-pick skip an issue. Null means use built-in defaults."
     t.datetime "created_at", null: false
     t.jsonb "default_budgets", default: {}, null: false
@@ -5365,10 +5399,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
     t.index ["status"], name: "index_worktrees_on_status"
   end
 
+  add_foreign_key "ab_test_assignments", "ab_test_cohorts"
+  add_foreign_key "ab_test_assignments", "ab_test_cohorts", column: ["ab_test_cohort_id", "ab_test_id", "ab_test_variant_id"], primary_key: ["id", "ab_test_id", "ab_test_variant_id"], name: "fk_ab_assignment_cohort_identity"
   add_foreign_key "ab_test_assignments", "ab_test_variants", on_delete: :cascade
   add_foreign_key "ab_test_assignments", "ab_tests", on_delete: :cascade
   add_foreign_key "ab_test_assignments", "agent_runs", on_delete: :cascade
+  add_foreign_key "ab_test_cohorts", "ab_test_variants"
+  add_foreign_key "ab_test_cohorts", "ab_test_variants", column: ["ab_test_variant_id", "ab_test_id"], primary_key: ["id", "ab_test_id"], name: "fk_ab_cohort_variant_identity"
+  add_foreign_key "ab_test_cohorts", "ab_tests"
+  add_foreign_key "ab_test_cohorts", "issues"
   add_foreign_key "ab_test_variants", "ab_tests", on_delete: :cascade
+  add_foreign_key "ab_test_variants", "prompt_versions", column: "repair_prompt_version_id"
   add_foreign_key "ab_test_variants", "prompt_versions", on_delete: :restrict
   add_foreign_key "ab_tests", "ab_test_variants", column: "winner_variant_id", on_delete: :nullify
   add_foreign_key "ab_tests", "prompt_versions", column: "control_version_id", on_delete: :restrict
@@ -5377,6 +5418,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
   add_foreign_key "account_activity_events", "users", column: "actor_id"
   add_foreign_key "account_memberships", "accounts", on_delete: :cascade
   add_foreign_key "account_memberships", "users"
+  add_foreign_key "accounts", "projects", column: "platform_defect_project_id", on_delete: :nullify
   add_foreign_key "agent_coordination_signals", "agent_runs", column: "source_agent_run_id"
   add_foreign_key "agent_coordination_signals", "agent_runs", column: "target_agent_run_id"
   add_foreign_key "agent_images", "accounts"
@@ -5558,6 +5600,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
   add_foreign_key "egress_security_events", "projects", on_delete: :cascade
   add_foreign_key "exception_incidents", "accounts"
   add_foreign_key "exception_incidents", "projects"
+  add_foreign_key "exception_incidents", "projects", column: "filing_project_id", on_delete: :nullify
   add_foreign_key "execution_audit_events", "accounts"
   add_foreign_key "execution_audit_events", "agent_runs", on_delete: :nullify
   add_foreign_key "execution_audit_events", "apple_verification_attempts", on_delete: :nullify
@@ -7260,12 +7303,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7349,6 +7392,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
   execute <<~SQL
     ALTER TABLE "public"."ab_test_assignments" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."ab_test_assignments" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."ab_test_cohorts" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."ab_test_cohorts" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -8471,6 +8519,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_093500) do
    FROM (agent_runs
      JOIN projects ON ((projects.id = agent_runs.project_id)))
   WHERE ((agent_runs.id = ab_test_assignments.agent_run_id) AND (projects.account_id = paid_current_account_id())))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."ab_test_cohorts"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (EXISTS ( SELECT 1
+   FROM (((issues i
+     JOIN projects p ON ((p.id = i.project_id)))
+     JOIN ab_tests a ON ((a.id = ab_test_cohorts.ab_test_id)))
+     JOIN prompts t ON ((t.id = a.prompt_id)))
+  WHERE ((i.id = ab_test_cohorts.issue_id) AND (t.project_id = p.id) AND (t.account_id = p.account_id) AND (p.account_id = paid_current_account_id()))))))
+      WITH CHECK ((paid_tenant_bypass() OR (EXISTS ( SELECT 1
+   FROM (((issues i
+     JOIN projects p ON ((p.id = i.project_id)))
+     JOIN ab_tests a ON ((a.id = ab_test_cohorts.ab_test_id)))
+     JOIN prompts t ON ((t.id = a.prompt_id)))
+  WHERE ((i.id = ab_test_cohorts.issue_id) AND (t.project_id = p.id) AND (t.account_id = p.account_id) AND (p.account_id = paid_current_account_id()))))));
   SQL
 
   execute <<~SQL

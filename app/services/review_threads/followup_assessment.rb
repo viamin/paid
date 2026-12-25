@@ -5,14 +5,46 @@ module ReviewThreads
   # @spec FOCUSED-RUN-014
   module FollowupAssessment
     KEY = "review_thread_assessment"
+    RECOVERY_KEY = "review_feedback_recovery"
     MAX_REQUESTS = 2
     TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
-      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes diagnostic_status].freeze
+      process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
+      memory_observed_peak_anon_bytes memory_observed_peak_file_bytes memory_observed_peak_shmem_bytes
+      command_bytes argv_bytes environment_bytes preparation_bytes stdin_bytes diagnostic_status].freeze
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
-    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; a new head or changed thread evidence permits normal coding admission."
+    PRESENTATION_STATUSES = %w[pending inconclusive unavailable authorized skipped].freeze
+    RELEASE_CONDITION = "Reassess the captured feedback through an explicit normal retry; changed trusted thread evidence, not merely a new head, releases an inconclusive scope."
 
     module_function
+
+    def recovery_evidence(run)
+      state = run.external_metadata[KEY]
+      return unless no_change_existing_pr_run?(run) && state.is_a?(Hash)
+      return unless state["status"] == "inconclusive" && state["reason"] == "no_supported_resolution"
+
+      head = state["head_sha"]
+      versions = state["thread_versions"]
+      return unless head.present? && versions.is_a?(Hash) && versions.present? &&
+        versions.values.all? { |digest| ContentDigest.valid?(digest) }
+
+      { "source_run_id" => run.id, "head_sha" => head,
+        "scope" => recovery_scope(head, versions) }
+    end
+
+    def recovery_scope(head_sha, thread_versions)
+      Digest::SHA256.hexdigest(JSON.generate([ head_sha, thread_versions.sort ]))
+    end
+
+    def recovery_current?(run, head_sha:, thread_versions:)
+      recovery = run.external_metadata[RECOVERY_KEY]
+      recovery.is_a?(Hash) && head_sha.present? && thread_versions.present? &&
+        recovery["head_sha"] == head_sha && recovery["scope"] == recovery_scope(head_sha, thread_versions)
+    end
+
+    def recovery_attempted?(runs, evidence)
+      runs.where("external_metadata -> ? ->> 'scope' = ?", RECOVERY_KEY, evidence.fetch("scope")).exists?
+    end
 
     def record!(run, status:, reason:, head_sha:, thread_versions:, requests: nil)
       state = { "status" => status, "reason" => reason, "head_sha" => head_sha,
@@ -44,19 +76,17 @@ module ReviewThreads
       end
     end
 
-    # @spec FOCUSED-RUN-017
+    # @spec FOCUSED-RUN-017 FOCUSED-RUN-018
     def summary_for(run)
-      return unless run.status == "no_output" && run.error_message == "no_changes" &&
-        run.goal == "create_pr" && run.source_pull_request_number.present?
+      return unless no_change_existing_pr_run?(run)
 
-      state = if run.has_attribute?(KEY)
-        run[KEY]
-      else
-        run.external_metadata[KEY]
-      end
-      return unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
+      state = assessment_state_for(run)
+      return { status: "not_run", resolved_count: 0, failed_count: 0 } unless state.is_a?(Hash)
 
-      result = { status: state["status"], resolved_count: 0, failed_count: 0 }
+      status = state["status"]
+      return { status: "unknown", resolved_count: 0, failed_count: 0 } unless PRESENTATION_STATUSES.include?(status)
+
+      result = { status: status, resolved_count: 0, failed_count: 0 }
       resolution = state["resolution"]
       return result unless state["status"] == "authorized" && resolution.is_a?(Hash) &&
         state["head_sha"].present? && resolution["head_sha"] == state["head_sha"]
@@ -70,6 +100,19 @@ module ReviewThreads
         result[:status] = "resolution_failed"
       end
       result
+    end
+
+    # @spec FOCUSED-RUN-018
+    def outcome_for(run)
+      return unless no_change_existing_pr_run?(run)
+
+      reconciliation = summary_for(run)
+      {
+        git_changes: "none",
+        agent_answer: agent_answer_for(run),
+        verification: reconciliation.fetch(:status),
+        review_reconciliation: reconciliation
+      }
     end
 
     def safe_requests(requests)
@@ -87,6 +130,27 @@ module ReviewThreads
         result
       end
     end
+
+    def no_change_existing_pr_run?(run)
+      run.status == "no_output" && run.error_message == "no_changes" &&
+        run.goal == "create_pr" && run.source_pull_request_number.present?
+    end
+    private :no_change_existing_pr_run?
+
+    def assessment_state_for(run)
+      run.has_attribute?(KEY) ? run[KEY] : run.external_metadata[KEY]
+    end
+    private :assessment_state_for
+
+    def agent_answer_for(run)
+      attempts = Array(run.runners_attempted).select do |attempt|
+        attempt["execution_kind"].blank? || attempt["execution_kind"] == AgentRun::MAIN_AGENT_EXECUTION_KIND
+      end
+      return "unknown" if attempts.empty?
+
+      attempts.any? { |attempt| run.observable_main_agent_execution?(attempt) } ? "recorded" : "missing"
+    end
+    private :agent_answer_for
 
     def safe_trace(trace)
       source = trace.stringify_keys
@@ -131,7 +195,11 @@ module ReviewThreads
 
     def blocks?(state, head_sha:, threads:, project:)
       return false unless state.is_a?(Hash) && BLOCKING_STATUSES.include?(state["status"])
-      return false if head_sha.blank? || state["head_sha"] != head_sha || threads.empty?
+      return false if head_sha.blank? || threads.empty?
+      # An inconclusive verdict outlives unrelated pushes: unchanged anchors mean
+      # the new head did not touch the parked threads. Failed or pending
+      # assessments stay head-scoped so a new head can retry them.
+      return false if state["head_sha"] != head_sha && state["status"] != "inconclusive"
 
       versions = state["thread_versions"]
       return false unless versions.is_a?(Hash) && versions.present?

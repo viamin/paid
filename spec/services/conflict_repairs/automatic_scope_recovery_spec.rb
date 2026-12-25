@@ -117,10 +117,17 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "does not reserve work from a stale capability heartbeat" do
-      consumer.update!(updated_at: 2.minutes.ago)
+      consumer.update!(updated_at: (GoodJob::Process::EXPIRED_INTERVAL + 1.minute).ago)
 
       expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
       expect(issue.reload.pr_followup_count).to eq(0)
+    end
+
+    # @spec AUTO-MERGE-015
+    it "reserves work while a busy consumer's heartbeat lags within GoodJob's expiry interval" do
+      consumer.update!(updated_at: 2.minutes.ago)
+
+      expect { schedule }.to have_enqueued_job(ReassessAutomaticConflictScopeJob)
     end
 
     it "requires a scheduler for the recovery queue" do
@@ -429,6 +436,20 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       job = ReassessAutomaticConflictScopeJob.new(run.id)
       job.job_id = request.fetch("job_id")
       job.perform_now
+    end
+
+    it "caps an attempt at the end of the execution window" do # @spec AUTO-MERGE-015
+      expires_at = Time.iso8601(run.reload.external_metadata.fetch("automatic_scope_recovery").fetch("deadline_at"))
+      result = ConflictRepairs::ReassessScope::Result.new(:refused, nil, "test refusal")
+
+      travel_to(expires_at - 10.seconds) do
+        expect(ConflictRepairs::AutomaticScopeReassessment).to receive(:call) do |deadline:, **|
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          expect(remaining).to be_within(1).of(10)
+          result
+        end
+        execute
+      end
     end
 
     context "with an admitted post-push timeout artifact" do

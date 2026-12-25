@@ -20,7 +20,7 @@ RSpec.describe Containers::Provision, :no_db do
     service
   end
 
-  let(:project) { double(id: 42) }
+  let(:project) { double(id: 42, effective_owner: nil, account_id: nil) }
   let(:backend) { instance_double(Containers::Backends::Base) }
   let(:worktree_path) { Dir.mktmpdir("worktree") }
   let(:host_config_dir) { Dir.mktmpdir("host-config") }

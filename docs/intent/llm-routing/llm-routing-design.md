@@ -172,7 +172,7 @@ credential mode, provenance, retries, and disposable-container cleanup.
 | Project-owned development diagnostics | `Development::PgHeroOverview::PlanRepairs` uses `Llm::Request` for bounded scope selection and detailed repair assessment. Both retain project-owner runner permissions, privacy policy, credential isolation and request deadlines; failed inference defers publication. |
 | Project-only review, knowledge, design, evidence, and evolution work | `AgentRuns::DiagnoseError`, `Automation::AssessBoundedScope`, `DesignAmendments::ImpactReview`, `FeatureIntents::{AssessDesignArtifactCandidates,AssessFacet,CriteriaClarityReview}`, `IntentConformance::ReviewerLlm`, `Issues::PartialCompletionAssessment`, `Knowledge::{ContextIntake::GenerateQuestions,Decisions::Draft}`, `PartialCloseouts::{AssessEvidence,ValidateSubmittedEvidence}`, `PromptEvolution::Mutate`, `Reviews::Verification::LlmSession`, `StrategyEvolution::Mutate`, `StyleGuideEvolution::Mutate`, `StyleGuides::{Compress,Extract}`, and the analyze-issue, analyze-knowledge-gaps, assess-followup-review-threads, and decompose-feature activities. |
 | Live-run optional work | `ConflictRepairs::AssessScope`, `CycleAnalyses::Analyze`, `Features::ClarifyingQuestions::Analyze`, `Models::MetaAgentSelector`, and `Screenshots::DeriveHints`. A live run never authorizes host execution. `CycleAnalyses::Analyze` dependency-injects `Llm::Request`; the inventory treats that supported call shape like a literal request call. |
-| Post-run / cleanup-race work | `Llm::{AnalyzePartialCloseout,AssessNoOutputDisposition,GenerateAgentUpdateSummary,GenerateIssueTitle,GeneratePrDescription,GenerateSessionSummary}`, `AgentRuns::DiagnoseError`, `Knowledge::SessionSummaries::Capture`, `PartialCloseouts::ReconcileLegacy`, and the assess-source-closure, complete-existing-PR-run, create-GitHub-issue, create-pull-request, handle-no-output-issue-run, reconcile-partial-closeout, and run-acceptance-audit activities. They continue through the disposable text container after a run’s container has been removed. The inventory discovers every `Llm::*` request wrapper from its `Request` reference, then source-checks every wrapper `.call` consumer. |
+| Post-run / cleanup-race work | `Llm::{AnalyzePartialCloseout,AssessNoOutputDisposition,AssessTerminalFailure,GenerateAgentUpdateSummary,GenerateIssueTitle,GeneratePrDescription,GenerateSessionSummary}`, `AgentRuns::DiagnoseError`, `Knowledge::SessionSummaries::Capture`, `PartialCloseouts::ReconcileLegacy`, and the assess-source-closure, complete-existing-PR-run, create-GitHub-issue, create-pull-request, handle-no-output-issue-run, reconcile-partial-closeout, and run-acceptance-audit activities. They continue through the disposable text container after a run’s container has been removed. The inventory discovers every `Llm::*` request wrapper from its `Request` reference, then source-checks every wrapper `.call` consumer. |
 
 ## Decisions
 
@@ -189,7 +189,14 @@ The standalone text wrapper records a failed child's return code and termination
 signal before translating it into the exec exit status. A signal is reported
 only from a negative child return code; exit 247 alone does not establish SIGKILL.
 The same receipt includes available cgroup v2 OOM-kill deltas, memory peak and
-memory limit. Missing kernel observations remain unknown.
+memory limit. On failure it also records the wrapper's pre-child cgroup-current
+baseline, bounded sampled high-water observations for cgroup `anon`, `file`
+and `shmem`, and byte counts for the command, argv, preparation, stdin and
+materialized environment, never their values. The
+component observations distinguish anonymous runtime growth, filesystem-cache
+growth, shared tmpfs growth, retained pre-child state and bounded input
+workload without claiming process attribution. Missing kernel observations
+remain unknown.
 
 The executor retrieves a bounded, per-command receipt before container removal,
 within the existing request deadline and a short diagnostic observation limit.

@@ -164,6 +164,13 @@ module Prompts
       @top_level_reviews_unavailable || (human_review_threads_present? && !review_feedback_present?)
     end
 
+    def review_recovery_scope_changed?
+      return false unless agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+
+      !ReviewThreads::FollowupAssessment.recovery_current?(agent_run,
+        head_sha: pr_data.head.sha, thread_versions: unresolved_review_thread_versions)
+    end
+
     # Returns the assembled prompt text. Existing callers (PreparePrPromptActivity,
     # scripts, and tests) continue to receive a plain string.
     def build
@@ -179,6 +186,19 @@ module Prompts
       )
       with_conventions = ProjectConventions::InjectIntoPrompt.call(prompt: with_style_guides, project: project)
       Lid::InjectIntoPrompt.call(prompt: with_conventions, project: project, goal: agent_run&.goal)
+    end
+
+    # Selection is shared with preparation metadata so the recorded version matches
+    # the rendered shell, including on retries after custom_prompt was populated.
+    def effective_prompt_version
+      return @effective_prompt_version if defined?(@effective_prompt_version)
+
+      assignment = AbTests::AssignIssueCohort.assignment_for(agent_run)
+      @effective_prompt_version = if assignment
+        AbTests::AssignIssueCohort.prompt_version_for(agent_run) || Prompts::Resolve.call(slug: PROMPT_SLUG, project: project)
+      else
+        prompt_version
+      end
     end
 
     def prompt_assembly?
@@ -283,8 +303,9 @@ module Prompts
       }
 
       normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
-      content = if prompt_version.present?
-        prompt_version.render(vars, &normalizer)
+      version = effective_prompt_version
+      content = if version.present?
+        version.render(vars, &normalizer)
       else
         Prompts::Render.call(
           slug: PROMPT_SLUG,
@@ -1026,6 +1047,12 @@ module Prompts
     end
 
     def focused_priority_item
+      if focus == "review_feedback" && agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+        return "Recheck the unresolved review findings against the current checkout, including relevant tests. " \
+          "Make and validate focused fixes for supported findings. Cite file and test evidence for findings already addressed. " \
+          "If a finding remains inconclusive, report the specific missing evidence in your final summary and leave the thread open."
+      end
+
       {
         "tdd_test_revision" => "Revise the proposed tests using the rejected test-review feedback",
         "ci_fix" => "Fix the failing CI checks on this PR",
