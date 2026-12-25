@@ -598,6 +598,16 @@ class GithubClient
     end
   end
 
+  # @spec AUTO-MERGE-013 AUTO-MERGE-015
+  def tree_blobs(repo, sha)
+    handle_errors do
+      tree = client.tree(repo, sha, recursive: true)
+      raise IncompleteTreeError, "Git tree for #{sha} was truncated" if tree.truncated
+
+      Array(tree.tree).to_h { |entry| [ entry.path.to_s, entry.sha.to_s ] }
+    end
+  end
+
   # Creates an issue on a repository.
   #
   # @param repo [String] Repository in "owner/name" format

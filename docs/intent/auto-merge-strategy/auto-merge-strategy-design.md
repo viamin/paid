@@ -294,12 +294,13 @@ and publication timings, and whether rejection publication was abandoned)
 without persisting prompts or raw provider output.
 
 The assessment input itself is complete-or-explicit, never silently partial
-(#5312). The prompt carries the complete immutable result-path inventory —
-every path changed in the pre-run-to-result range is listed — and the evidence
-formatter may no longer drop paths invisibly when joined patch text exceeds the
-prompt bound. Git blob SHAs from the compare API mechanically separate the two
-sides of the evidence: a result path whose blob SHA equals the base-import
-range's blob SHA for the same path is a verified base import (byte-identical
+(#5312). Complete Git trees for the pre-run, integration base, and result
+provide the immutable result-path inventory: every path changed from the
+pre-run tree to the result tree is listed, while unchanged pre-run PR paths do
+not become candidates. The evidence formatter may no longer drop paths
+invisibly when joined patch text exceeds the prompt bound. Git blob SHAs from
+the trees mechanically separate the two sides of the evidence: a result path
+whose blob SHA equals the integration-base tree's blob SHA is a verified base import (byte-identical
 content, no repair-authored delta) and needs no diff text in the prompt, which
 is what keeps the normal large-base-import/small-repair case inside the
 existing bounded context, time, and spend. Every unverified path receives
@@ -325,8 +326,9 @@ claimed as a base import, a blob-verified import cannot be classified as
 repair-authored, and malformed or path-incomplete results classify as
 unavailable. Semantic scope judgments — whether an authored edit belongs to
 the PR task — remain with `agent_harness`; Ruby only verifies structure and
-blob identity. The pre-existing file-count truncation guard (>= 300 compare
-files) is preserved unchanged.
+blob identity. The integration-base-to-result comparison supplies repair-side
+patches and retains the pre-existing file-count truncation guard (>= 300
+files); incomplete trees and oversized repair-side comparisons fail closed.
 
 Bot-authored dependency PRs take the narrower trusted path. Dependabot-like PRs
 may skip owner-approval and review-feedback gates, but they still require the
