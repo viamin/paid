@@ -96,6 +96,44 @@ RSpec.describe Capacity::RunAdmission do
       expect(decision[:project_active_count]).to eq(0)
     end
 
+    # @spec CONTAINER-RUNTIME-090
+    it "reports safe pending non-agent reservation diagnostics without source payloads" do
+      reservation.update!(state: "waiting", defer_reason: "capacity_wait")
+
+      decision = described_class.call(user: user, project: project, docker_snapshot: docker_snapshot)
+
+      expect(decision[:pending_non_agent_memory_bytes]).to eq(3.gigabytes)
+      expect(decision[:pending_non_agent_reservations]).to include(
+        include(kind: "review_dependency_image", account_id: account.id, project_id: project.id,
+          profile_name: "review_dependency_image", defer_reason: "capacity_wait")
+      )
+      expect(decision[:pending_non_agent_reservations].first).not_to have_key(:source_identity)
+    end
+
+    # @spec CONTAINER-RUNTIME-090
+    it "holds declared acceptance work headroom against an otherwise admissible agent" do
+      acceptance_run = create(:agent_run, project: project, goal: "analyze_issue", status: "queued")
+      acceptance_reservation = ExecutionReservation.create!(
+        account: account, project: project, user: user, agent_run: acceptance_run,
+        kind: "agent_run", capacity_class: "background", profile_name: "acceptance_audit",
+        profile_version: 1, generation: 1, priority: 0, container_host: "local",
+        source_identity: "acceptance-audit:#{acceptance_run.id}",
+        idempotency_key: "acceptance-audit:#{acceptance_run.id}:1",
+        cpu_quota: 100_000, memory_bytes: 3.gigabytes, disk_bytes: 1.gigabyte,
+        concurrency_units: 1, pids_limit: 128, execution_timeout_seconds: 2.hours.to_i,
+        requested_at: Time.current, request_expires_at: 15.minutes.from_now
+      )
+      acceptance_reservation.update!(state: "waiting")
+      user.settings.update!(max_parallel_agents_per_project: 10)
+
+      decision = described_class.call(user: user, project: project,
+        docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 4.gigabytes),
+        requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 1.gigabyte })
+
+      expect(decision).to include(allowed: false, reason: "insufficient_docker_capacity")
+      expect(decision[:available_memory_bytes]).to eq(1.gigabyte)
+    end
+
     # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
     it "prevents an agent refill from taking the image's promised project slot" do
       reservation.update!(state: "waiting")
