@@ -134,17 +134,18 @@ queue_as :within_5_minutes
     end
   end
 
-  # Phase 3: Remove orphaned collector containers that are stopped or stale.
+  # Phase 3: remove stopped containers and running collectors whose exact
+  # persisted ownership lease expired after its worker disappeared.
   def cleanup_collector_containers(backend:)
     containers = list_containers_by_label(COLLECTOR_CONTAINER_LABEL, backend: backend)
     return 0 if containers.empty?
 
     removed = 0
     containers.each do |container|
-      next if collector_container_active?(container)
-
       project_id = container.info.dig("Labels", "paid.project_id")
-      removed += 1 if stop_and_remove_container(container, "collector", project_id, backend: backend)
+      if collector_container_abandoned?(container, backend: backend)
+        removed += 1 if stop_and_remove_container(container, "collector", project_id, backend: backend)
+      end
     end
     removed
   end
@@ -388,7 +389,7 @@ queue_as :within_5_minutes
     @active_collector_volume_names ||= {}
     @active_collector_volume_names[backend.identifier] ||= begin
       list_containers_by_label(COLLECTOR_CONTAINER_LABEL, backend: backend)
-        .select { |container| collector_container_active?(container) }
+        .select { |container| collector_container_active?(container, backend:) }
         .flat_map { |container| collector_volume_names_for(container) }
         .to_set
     end
@@ -398,11 +399,57 @@ queue_as :within_5_minutes
   # string ("running", "exited", ...), while the swarm backend builds a nested
   # hash ({ "Running" => true, ... }). Tolerate both so a live collector is never
   # misread as inactive — which would delete its in-use volume.
-  def collector_container_active?(container)
+  def collector_container_active?(container, backend:)
     state = container.info["State"]
-    return state["Running"] == true if state.is_a?(Hash)
+    running = state.is_a?(Hash) ? state["Running"] == true : state == "running"
+    return false unless running
 
-    state == "running"
+    return true unless collector_run_for(container)
+
+    collector_container_lease_valid?(container, backend:)
+  end
+
+  # @spec KNOWLEDGE-019
+  def collector_container_abandoned?(container, backend:)
+    collector_run = collector_run_for(container)
+    return unknown_collector_ownership!(container, backend:) unless collector_run
+
+    collector_run.with_lock do
+      return unknown_collector_ownership!(container, backend:) unless collector_container_lease_matches?(container, backend:, collector_run:)
+
+      !collector_running?(container) || collector_run.container_lease_expires_at <= Time.current
+    end
+  end
+
+  def collector_container_lease_valid?(container, backend:, collector_run: collector_run_for(container))
+    collector_container_lease_matches?(container, backend:, collector_run:) &&
+      collector_run.container_lease_expires_at > Time.current
+  end
+
+  def collector_container_lease_matches?(container, backend:, collector_run:)
+    labels = container.info.fetch("Labels", {})
+    collector_run && labels["paid.collector_lease_token"].present? &&
+      collector_run.container_lease_token == labels["paid.collector_lease_token"] &&
+      collector_run.container_lease_host == backend.identifier &&
+      labels["paid.collector_host"] == backend.identifier &&
+      collector_run.container_lease_expires_at.present?
+  end
+
+  def collector_run_for(container)
+    id = container.info.dig("Labels", "paid.collector_run_id")
+    CollectorRun.find_by(id: id) if id.present?
+  end
+
+  def collector_running?(container)
+    state = container.info["State"]
+    state.is_a?(Hash) ? state["Running"] == true : state == "running"
+  end
+
+  def unknown_collector_ownership!(container, backend:)
+    Rails.logger.warn(message: "container_manager.collector_ownership_unknown",
+      container_id: container.id, backend: backend.identifier,
+      project_id: container.info.dig("Labels", "paid.project_id"))
+    false
   end
 
   def container_created_at(container)

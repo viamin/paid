@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_125659) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -1048,6 +1048,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.integer "artifacts_count", default: 0
     t.string "collector_type", limit: 100, null: false
     t.datetime "completed_at"
+    t.datetime "container_lease_expires_at", comment: "Bounded ownership lease expiry for a collector container"
+    t.string "container_lease_host", comment: "Docker backend that owns the collector container"
+    t.string "container_lease_token", comment: "Opaque owner token for a collector container"
     t.datetime "created_at", null: false
     t.integer "duration_ms"
     t.text "error_message"
@@ -1058,6 +1061,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.string "status", limit: 50, default: "pending", null: false
     t.string "tool_version", limit: 100
     t.datetime "updated_at", null: false
+    t.index ["container_lease_token"], name: "index_collector_runs_on_container_lease_token", unique: true, where: "(container_lease_token IS NOT NULL)"
     t.index ["project_version_id", "collector_type"], name: "index_collector_runs_on_project_version_id_and_collector_type", unique: true
     t.index ["status"], name: "index_collector_runs_on_status"
   end

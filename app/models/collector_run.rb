@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class CollectorRun < ApplicationRecord
+  class ContainerLeaseUnavailable < StandardError; end
+
+  CONTAINER_LEASE_DURATION = 10.minutes
   STATUSES = %w[pending running completed failed stale skipped].freeze
 
   belongs_to :project_version
@@ -58,5 +61,39 @@ class CollectorRun < ApplicationRecord
       artifacts_count: artifacts_count,
       error_message: reason
     )
+  end
+
+  # @spec KNOWLEDGE-019
+  def acquire_container_lease!(host:, now: Time.current)
+    with_lock do
+      if container_lease_expires_at && container_lease_expires_at > now
+        raise ContainerLeaseUnavailable, "collector container lease is still active"
+      end
+
+      token = SecureRandom.uuid
+      update!(container_lease_token: token, container_lease_host: host,
+        container_lease_expires_at: now + CONTAINER_LEASE_DURATION)
+      token
+    end
+  end
+
+  # @spec KNOWLEDGE-019
+  def renew_container_lease!(token:, now: Time.current)
+    with_lock do
+      return false unless container_lease_token == token && container_lease_expires_at && container_lease_expires_at > now
+
+      update!(container_lease_expires_at: now + CONTAINER_LEASE_DURATION)
+      true
+    end
+  end
+
+  # @spec KNOWLEDGE-019
+  def release_container_lease!(token:)
+    with_lock do
+      return false unless container_lease_token == token
+
+      update!(container_lease_token: nil, container_lease_host: nil, container_lease_expires_at: nil)
+      true
+    end
   end
 end
