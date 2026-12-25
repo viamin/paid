@@ -295,6 +295,19 @@ but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
 
+### Publication-revision reconciliation
+
+The final PR-publication guard records the pinned expected branch head and the
+authoritatively observed head in the original recovery record. A matching ref
+is `verified`; a different ref is `moved`; a GitHub not-found response is
+`missing`; and transport or provider errors remain `unavailable` failures that
+retry through their existing path. Observations are bounded identifiers, not
+semantic evidence. The guard continues to reject publication on every outcome
+other than a verified match. The run-detail Inbox and authorized tool expose
+the observation with the retained branch, result commit and recovery counters,
+so a subsequent normal, revision-bound assessment and authority decision can
+either continue the chosen revision or explicitly supersede preserved work.
+
 ### Recovery visibility
 
 The original run is the authoritative recovery subject. Its bounded recovery

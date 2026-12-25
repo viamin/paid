@@ -2,7 +2,7 @@
 
 module PartialCloseouts
   # Durable, idempotent recovery state for the post-push source-closure gate.
-  # @spec PARTIAL-CLOSEOUT-044 PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060
+  # @spec PARTIAL-CLOSEOUT-044 PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-073
   class SourceClosureRecovery
     AUTOMATIC_CLAIM = Object.new.freeze
     KEY = "source_closure_recovery"
@@ -49,7 +49,7 @@ module PartialCloseouts
     end
 
     def initialize(agent_run:, category: nil, attempts: nil, now: Time.current, expected_recovery_attempt: nil,
-      operator: AUTOMATIC_CLAIM, auto_retry: true, expected_retry_at: nil)
+      operator: AUTOMATIC_CLAIM, auto_retry: true, expected_retry_at: nil, revision_observation: nil)
       @agent_run = agent_run
       @category = category
       @attempts = attempts
@@ -58,6 +58,7 @@ module PartialCloseouts
       @operator = operator
       @auto_retry = auto_retry
       @expected_retry_at = expected_retry_at
+      @revision_observation = revision_observation
     end
 
     def park!
@@ -73,6 +74,8 @@ module PartialCloseouts
           "next_retry_at" => next_retry_at,
           "stop_reason" => stop_reason_for_parking
         )
+        revision_observation = bounded_revision_observation
+        recovery["revision_observation"] = revision_observation if revision_observation
         agent_run.update!(status: "waiting_recovery", reconciliation: agent_run.reconciliation.merge(KEY => recovery)) unless agent_run.finished?
       end
     end
@@ -243,6 +246,19 @@ module PartialCloseouts
       state["claimed_at"].blank? || Time.zone.parse(state.fetch("claimed_at")) <= now - RETRY_DELAY
     rescue ArgumentError
       true
+    end
+
+    def bounded_revision_observation
+      return unless @revision_observation.is_a?(Hash)
+
+      comparison = @revision_observation[:comparison] || @revision_observation["comparison"]
+      return unless comparison.in?(%w[moved missing])
+
+      {
+        "expected_head_sha" => (@revision_observation[:expected_head_sha] || @revision_observation["expected_head_sha"]).to_s.first(64),
+        "observed_head_sha" => (@revision_observation[:observed_head_sha] || @revision_observation["observed_head_sha"]).presence&.to_s&.first(64),
+        "comparison" => comparison
+      }
     end
   end
 end

@@ -93,7 +93,8 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
     allow(workflow).to receive(:run_activity) do |activity, _input, **_options|
       case activity.name
       when "Activities::CreatePullRequestActivity"
-        { revision_mismatch: true }
+        { revision_mismatch: true, expected_head_sha: "a" * 40, observed_head_sha: "b" * 40,
+          revision_comparison: "moved" }
       else
         {}
       end
@@ -103,7 +104,9 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
     expect(workflow.execute(input)).to include(waiting: true)
     expect(workflow).to have_received(:run_activity).with(
       Activities::ParkSourceClosureRecoveryActivity,
-      { agent_run_id: 42, category: "branch_mismatch", attempts: 3, auto_retry: false },
+      { agent_run_id: 42, category: "branch_mismatch", attempts: 3, auto_retry: false,
+        revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: "b" * 40,
+          comparison: "moved" } },
       timeout: 30, task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
     )
     expect(workflow).not_to have_received(:run_activity).with(Activities::ReconcilePartialCloseoutActivity, any_args)

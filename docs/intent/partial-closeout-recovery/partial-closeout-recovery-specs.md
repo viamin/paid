@@ -474,7 +474,7 @@
   if ownership changed since its status check. Successful recovery
   SHALL run the same best-effort screenshot, decision-record, and applicable
   LID-planning post-publication steps as the primary workflow. A branch mismatch
-  SHALL remain visibly parked for authorized manual retry without scheduling
+  SHALL remain visibly parked without scheduling
   automatic retries or provisioning additional assessment environments.
   Authorized chat/MCP clients SHALL inspect bounded recovery diagnostics through
   `get_agent_run` and request the same recovery job through confirmed
@@ -492,6 +492,24 @@
   `spec/requests/projects/source_closure_recovery_spec.rb`,
   `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-073** — When the revision-bound source-closure PR
+  publication guard rejects a recovery, Paid SHALL retain bounded expected and
+  observed head identities and classify the comparison as `verified`, `moved`,
+  `missing`, or `unavailable`. A missing ref SHALL remain distinct from a moved
+  ref, and a GitHub or transport failure SHALL raise through normal retry
+  handling rather than being represented as either drift or success. The
+  original run, branch, result commit, assessment and recovery counters SHALL
+  remain authoritative. The run Inbox and authorized run-inspection tool SHALL
+  expose the recorded comparison so a later authorized reconciliation can make
+  a revision-bound continuation or supersession decision without inferring
+  equivalence from commit messages or prior agent prose.
+  *Code:* `app/temporal/activities/create_pull_request_activity.rb`,
+  `app/temporal/workflows/source_closure_recovery_workflow.rb`,
+  `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/temporal/activities/create_pull_request_activity_spec.rb`,
+  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-066** — When an authorized operator requests
   source-closure recovery, Paid SHALL inspect the original waiting run's

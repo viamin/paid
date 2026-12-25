@@ -15,8 +15,9 @@ module Activities
 
         client = pull_request_client(project)
         expected_head_sha = input[:expected_head_sha]
-        if input.key?(:expected_head_sha) && !branch_at_revision?(client, project, agent_run, expected_head_sha)
-          return { agent_run_id: agent_run_id, revision_mismatch: true }
+        if input.key?(:expected_head_sha)
+          revision = branch_revision(client, project, agent_run, expected_head_sha)
+          return revision if revision
         end
 
         # Pre-run guard: verify the branch exists on GitHub and check for
@@ -149,18 +150,23 @@ module Activities
 
     private
 
-    def branch_at_revision?(client, project, agent_run, expected_head_sha)
+    # @spec PARTIAL-CLOSEOUT-073
+    def branch_revision(client, project, agent_run, expected_head_sha)
       remote_head_sha = client.ref(project.full_name, "heads/#{agent_run.branch_name}").object.sha.to_s
-      return true if ActiveSupport::SecurityUtils.secure_compare(remote_head_sha, expected_head_sha.to_s)
+      return if ActiveSupport::SecurityUtils.secure_compare(remote_head_sha, expected_head_sha.to_s)
 
       logger.warn(
         message: "agent_execution.source_closure_revision_mismatch",
         agent_run_id: agent_run.id,
         branch: agent_run.branch_name
       )
-      false
+      revision_mismatch(agent_run.id, expected_head_sha, remote_head_sha, "moved")
     rescue GithubClient::NotFoundError
-      false
+      revision_mismatch(agent_run.id, expected_head_sha, nil, "missing")
+    end
+
+    def revision_mismatch(agent_run_id, expected_head_sha, observed_head_sha, comparison)
+      { agent_run_id:, revision_mismatch: true, expected_head_sha:, observed_head_sha:, revision_comparison: comparison }
     end
 
     # @spec FEATURE-APPROVAL-015 — wire the PR opened by this run to the

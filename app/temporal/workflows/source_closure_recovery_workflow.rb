@@ -22,7 +22,7 @@ module Workflows
         pr_input[:expected_head_sha] = input.fetch(:commit_sha)
       end
       pr_result = run_activity(Activities::CreatePullRequestActivity, pr_input, timeout: 120)
-      return park_branch_mismatch(agent_run_id) if pr_result[:revision_mismatch]
+      return park_branch_mismatch(agent_run_id, pr_result) if pr_result[:revision_mismatch]
 
       finish_closeout(agent_run_id, project_id, pr_result, goal) unless pr_result[:skipped] || pr_result[:pull_request_url].blank?
       { agent_run_id:, recovered: true }
@@ -41,10 +41,17 @@ module Workflows
 
     private
 
-    def park_branch_mismatch(agent_run_id)
-      park_source_closure_recovery(
-        agent_run_id:, category: "branch_mismatch", attempts: ASSESSMENT_RETRY_POLICY.max_attempts, auto_retry: false
-      )
+    # @spec PARTIAL-CLOSEOUT-073
+    def park_branch_mismatch(agent_run_id, publication_result)
+      options = { agent_run_id:, category: "branch_mismatch", attempts: ASSESSMENT_RETRY_POLICY.max_attempts, auto_retry: false }
+      if Temporalio::Workflow.patched("source-closure-recovery-revision-observation-v1") && publication_result[:revision_comparison].present?
+        options[:revision_observation] = {
+          expected_head_sha: publication_result[:expected_head_sha],
+          observed_head_sha: publication_result[:observed_head_sha],
+          comparison: publication_result[:revision_comparison]
+        }
+      end
+      park_source_closure_recovery(**options)
       { agent_run_id:, waiting: true }
     end
 
@@ -88,13 +95,14 @@ module Workflows
     end
 
     # @spec PARTIAL-CLOSEOUT-044 TEMPORAL-ORCHESTRATION-017
-    def park_source_closure_recovery(agent_run_id:, category:, attempts:, auto_retry:)
+    def park_source_closure_recovery(agent_run_id:, category:, attempts:, auto_retry:, revision_observation: nil)
       # TODO(#5268): remove after the patch-guard sweep confirms no
       # pre-control-routing SourceClosureRecoveryWorkflow history remains.
       control_route = Temporalio::Workflow.patched("source-closure-recovery-control-routing-v1")
       routing = control_route ? { task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120 } : {}
       input = { agent_run_id:, category:, attempts: }
       input[:auto_retry] = auto_retry if Temporalio::Workflow.patched("source-closure-recovery-auto-retry-v1")
+      input[:revision_observation] = revision_observation if revision_observation
       run_activity(Activities::ParkSourceClosureRecoveryActivity, input, timeout: 30, **routing)
     end
 
