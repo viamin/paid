@@ -152,7 +152,7 @@ module Ci
       remaining = DEFAULT_MAX_WORKFLOW_CHARS
 
       paths.each do |path|
-        content = github_client.file_content(repo, path: path, ref: ref)
+        content = redact(github_client.file_content(repo, path: path, ref: ref))
         next if content.blank?
 
         section = workflow_section(path, content, remaining)
@@ -169,7 +169,7 @@ module Ci
     def workflow_section(path, content, remaining)
       heading = "### #{path}\n\n```yaml\n"
       closing = "\n```"
-      body = redact(content).strip
+      body = content.strip
       return "" if body.blank?
 
       body_budget = remaining - heading.length - closing.length

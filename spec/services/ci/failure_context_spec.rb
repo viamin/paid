@@ -273,6 +273,20 @@ RSpec.describe Ci::FailureContext do
       expect(context.workflow_content).to end_with("```")
     end
 
+    # @spec CI-DIAGNOSIS-004
+    it "normalizes an invalid encoding in the workflow excerpt" do
+      allow(github_client).to receive(:actions_run)
+        .with(repo, "1")
+        .and_return(double(path: ".github/workflows/ci.yml@main"))
+      allow(github_client).to receive(:file_content)
+        .with(repo, path: ".github/workflows/ci.yml", ref: "abc123")
+        .and_return("name: CI\ninvalid: \xC3\x28".dup.force_encoding("UTF-8"))
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client, ref: "abc123")
+
+      expect(context.workflow_content).to include("name: CI")
+    end
+
     it "bounds multiple workflow files within the aggregate budget" do
       second_check = check.merge(id: 2, details_url: "https://github.com/owner/repo/actions/runs/2/job/2")
       allow(github_client).to receive(:check_run_log).with(repo, second_check).and_return("")
