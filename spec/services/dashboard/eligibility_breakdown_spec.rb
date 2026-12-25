@@ -547,6 +547,28 @@ RSpec.describe Dashboard::EligibilityBreakdown do
       expect(max_repeats).to be <= 1
     end
 
+    def candidate_scope_queries(queries)
+      queries.count { |sql| sql.include?("runner_retry_abandoned_at") }
+    end
+
+    # @spec QUEUE-HANDOFF-005
+    it "evaluates the canonical candidate scope once per visible project" do
+      create(:issue, project: project, github_state: "open", paid_state: "new")
+      single_project_queries = candidate_scope_queries(capture_queries { described_class.call(user: user) })
+
+      Rails.cache.clear
+      Array.new(3) do |i|
+        create(:project, account: account, created_by: user,
+          auto_pick_enabled: true, active: true, owner: "org", repo: "eligible-repo-#{i}")
+      end.each do |additional_project|
+        create(:issue, project: additional_project, github_state: "open", paid_state: "new")
+      end
+      multi_project_queries = candidate_scope_queries(capture_queries { described_class.call(user: user) })
+
+      expect(single_project_queries).to eq(1)
+      expect(multi_project_queries).to eq(4)
+    end
+
     # The runner candidate set AUTO-PICK-QUEUE-011 resolves tier feasibility
     # from, loaded once per resolution — so its count is the resolution count.
     def feasibility_resolutions(queries)
