@@ -213,6 +213,18 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(ClaudeCredentials::Secret.parse(credential.reload.token).refresh_token).to eq("new-refresh")
     end
 
+    it "does not persist a formatting-only native credential rewrite" do
+      payload = JSON.parse(rotation.then { |value| Base64.strict_decode64(value) })
+      credential.update!(token: JSON.pretty_generate(payload), expires_at: 8.hours.from_now)
+      generation = credential.updated_at
+
+      result = described_class.persist_rotation!(credential, runner_key: "claude",
+        raw: Base64.strict_encode64(JSON.generate(payload)), expected_updated_at: generation)
+
+      expect(result.reason).to eq("no_rotated_credential")
+      expect(credential.reload.updated_at).to eq(generation)
+    end
+
     it "preserves a newer login over a stale native harvest" do
       generation = credential.updated_at
       credential.update!(token: "new-login")

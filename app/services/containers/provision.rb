@@ -2430,6 +2430,8 @@ module Containers
           end
         end
       end
+    rescue Runners::ManagedCredentialLifecycle::CredentialLeaseLostError
+      raise
     rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
       log_system("container.claude_auth_lock.timeout", lockfile: lockfile,
         lock_timeout_seconds: subscription_auth_lock_timeout)
@@ -4119,6 +4121,8 @@ module Containers
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:, timeout:) do
         materialize_claude_under_lease!(credential, refresh: !optional)
       end
+    rescue Runners::ManagedCredentialLifecycle::CredentialLeaseLostError
+      raise
     rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
       return true if optional
 
@@ -4151,10 +4155,15 @@ module Containers
       reset_claude_managed_caches
       @claude_managed_runner_credential = credential
       generation = credential.updated_at
+      provenance = materialization_provenance_for("claude")
+      if provenance&.runner_credential_id == credential.id && provenance.auth_source == "managed" &&
+          provenance.credential_updated_at == generation
+        return true
+      end
+
       materialization = claude_managed_materialization
       raise ProvisionError, "Managed Claude credential cannot be materialized" unless materialization&.supported?
 
-      provenance = materialization_provenance_for("claude")
       if provenance && materialization.mode != Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE
         raise ProvisionError, "Managed Claude credential format changed; reprovision required"
       end

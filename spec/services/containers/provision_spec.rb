@@ -2513,6 +2513,15 @@ RSpec.describe Containers::Provision do
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-022
+      it "preserves lease loss during initial Claude materialization" do
+        allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease)
+          .and_raise(Runners::ManagedCredentialLifecycle::CredentialLeaseLostError)
+
+        expect { service.provision }
+          .to raise_error(Runners::ManagedCredentialLifecycle::CredentialLeaseLostError)
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-022
       it "fails closed without substituting host credentials when managed renewal fails" do
         managed_credential.update!(expires_at: 1.minute.ago)
         allow(Runners::RefreshClaudeCredential).to receive(:call).and_raise(Runners::RefreshClaudeCredential::Error, "exchange_failed")
@@ -2546,6 +2555,39 @@ RSpec.describe Containers::Provision do
         service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { true }
 
         expect(ClaudeCredentials::Secret.parse(managed_credential.reload.token).refresh_token).to eq("runtime-refresh")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-009 SUBSCRIPTION-RUNNER-AUTH-022
+      it "reuses the materialized generation for later Claude commands" do
+        service.provision
+        attempts = RunnerAuthAttempt.where(agent_run:, runner_key: "claude",
+          attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION).count
+        allow(service).to receive(:write_container_file).and_call_original
+        allow(Containers.backend).to receive(:exec_in_container).and_return([ [], [], 0 ])
+        allow(Containers.backend).to receive(:exec_in_container).with(mock_container,
+          Runners::ManagedCredentialLifecycle.rotation_read_command("claude"), user: "agent")
+          .and_return([ [ Base64.strict_encode64(managed_credential.token) ], [], 0 ])
+
+        expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
+
+        expect(service).not_to have_received(:write_container_file)
+        expect(RunnerAuthAttempt.where(agent_run:, runner_key: "claude",
+          attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION).count).to eq(attempts)
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-022
+      it "preserves the distinct error when the Claude lease is lost after execution" do
+        service.provision
+        lease = instance_double(Runners::ManagedCredentialLifecycle::SharedManagedAuthLease)
+        allow(lease).to receive(:ensure_owned!)
+          .and_raise(Runners::ManagedCredentialLifecycle::CredentialLeaseLostError)
+        allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease).and_yield(lease)
+
+        expect do
+          service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }
+        end.to raise_error(Runners::ManagedCredentialLifecycle::CredentialLeaseLostError)
+        expect(RunnerAuthAttempt.where(agent_run:, runner_key: "claude",
+          lease_state: RunnerAuthAttempt::LEASE_TIMEOUT)).not_to exist
       end
 
       # @spec SUBSCRIPTION-RUNNER-AUTH-022

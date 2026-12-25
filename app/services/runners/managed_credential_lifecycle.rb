@@ -639,7 +639,11 @@ module Runners
             parsed.refresh_token.is_a?(String) && parsed.refreshable? && parsed.expires_at && parsed.expires_at > Time.current
           return rejection_result("malformed_rotated_credential")
         end
-        return rejection_result("no_rotated_credential") if raw == credential.token.to_s
+        current = ClaudeCredentials::Secret.parse(credential.token.to_s)
+        if [ parsed.oauth_token, parsed.refresh_token, parsed.expires_at ] ==
+            [ current.oauth_token, current.refresh_token, current.expires_at ]
+          return rejection_result("no_rotated_credential")
+        end
 
         update_credential_from_rotation!(credential, token: raw,
           expires_at: parsed.expires_at, storage_format: "claude_credentials_json")
