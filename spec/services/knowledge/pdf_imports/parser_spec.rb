@@ -46,6 +46,18 @@ RSpec.describe Knowledge::PdfImports::Parser do
     }.to raise_error(Knowledge::PdfImports::ImportError, "Could not read PDF: bad object")
   end
 
+  it "wraps a page text extraction timeout as an import error" do
+    page = instance_double(PDF::Reader::Page)
+    allow(page).to receive(:text).and_raise(Timeout::Error)
+    reader = instance_double(PDF::Reader, pages: [ page ], page_count: 1, info: {})
+
+    allow(PDF::Reader).to receive(:new).and_return(reader)
+
+    expect {
+      described_class.call(file: file)
+    }.to raise_error(Knowledge::PdfImports::ImportError, "Could not read PDF: text extraction exceeded the time limit.")
+  end
+
   it "re-raises non pdf-reader argument errors" do
     error = ArgumentError.new("wrong number of arguments")
     allow(error).to receive(:backtrace_locations).and_return([ instance_double(Thread::Backtrace::Location, path: "/workspace/app/services/knowledge/pdf_imports/parser.rb") ])

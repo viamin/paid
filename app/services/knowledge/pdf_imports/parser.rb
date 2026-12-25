@@ -1,10 +1,16 @@
 # frozen_string_literal: true
 
 require "pdf/reader"
+require "timeout"
 
 module Knowledge
   module PdfImports
     class Parser
+      # Bounds PDF::Reader::Page#text against untrusted PDFs that nest form
+      # XObjects to force exponential re-rendering work (GHSA-c435-jmvx-qpw9,
+      # unpatched as of pdf-reader 2.17.0).
+      PAGE_TEXT_TIMEOUT_SECONDS = 10
+
       ParsedDocument = Struct.new(:title, :page_count, :pages, :source_name, keyword_init: true)
 
       def initialize(file:)
@@ -19,7 +25,7 @@ module Knowledge
         io = source_io
         reader = PDF::Reader.new(io)
         pages = reader.pages.map.with_index(1) do |page, page_number|
-          text = normalize_text(page.text)
+          text = normalize_text(extract_text(page))
           next if text.blank?
 
           { number: page_number, text: text }
@@ -36,6 +42,8 @@ module Knowledge
       rescue PDF::Reader::MalformedPDFError, PDF::Reader::EncryptedPDFError,
         PDF::Reader::UnsupportedFeatureError => e
         raise ImportError, "Could not read PDF: #{e.message}"
+      rescue Timeout::Error
+        raise ImportError, "Could not read PDF: text extraction exceeded the time limit."
       rescue ArgumentError => e
         raise unless pdf_reader_error?(e)
 
@@ -47,6 +55,10 @@ module Knowledge
       private
 
       attr_reader :file
+
+      def extract_text(page)
+        Timeout.timeout(PAGE_TEXT_TIMEOUT_SECONDS) { page.text }
+      end
 
       def source_io
         io = file.respond_to?(:tempfile) ? file.tempfile : file
