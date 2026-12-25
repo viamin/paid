@@ -274,6 +274,13 @@ module Knowledge
     # API socket rather than relying on filesystem path visibility.
     # The tar output is streamed directly to Docker to avoid buffering
     # the entire archive in memory.
+    #
+    # A Docker fault while the container is being prepared — a container that
+    # stopped running, or a daemon error raised while streaming the checkout
+    # in — is a transient infrastructure fault rather than a repository fault,
+    # so it is classified as a provisioning failure and reaches the collector
+    # job's bounded retry policy.
+    # @spec KNOWLEDGE-017
     def seed_workspace!
       stream_repo_tar_to_container!
 
@@ -310,20 +317,20 @@ module Knowledge
     rescue ContainerError
       raise
     rescue Docker::Error::DockerError, Errno::ENOENT => e
-      raise ContainerError, "Failed to seed workspace: #{e.message}"
+      raise ProvisionError, "Failed to seed workspace: #{e.message}"
     end
 
-    # Runs a workspace setup command as root and raises ContainerError on
-    # non-zero exit. Centralizes the exec+check pattern so the order and
-    # error shape of seed_workspace! is easy to read at a glance.
-    # @spec KNOWLEDGE-018
+    # Runs a workspace setup command as root and raises a provisioning failure
+    # on non-zero exit or a Docker error. Centralizes the exec+check pattern so
+    # the order and error shape of seed_workspace! is easy to read at a glance.
+    # @spec KNOWLEDGE-017 KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
       message = "Failed to #{failing_action}: #{e.message}"
       message << " stderr: #{stderr}" if stderr.present?
-      raise ContainerError, message
+      raise ProvisionError, message
     end
 
     def write_database_yml_stub!(workspace)

@@ -275,7 +275,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    it "raises ContainerError when mkdir of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Permission denied" ], 1 ])
@@ -283,12 +284,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to create Rails writable directories/
       )
     end
 
-    it "raises ContainerError when chown of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chown of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -296,12 +298,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set Rails writable directory ownership/
       )
     end
 
-    it "raises ContainerError when chmod of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chmod of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -309,12 +312,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to grant Rails writable directory permissions/
       )
     end
 
-    it "raises ContainerError when chown fails during seeding" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chown fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -322,12 +326,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace ownership/
       )
     end
 
-    it "raises ContainerError when chmod fails during seeding" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -335,7 +340,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace permissions/
       )
     end
@@ -386,15 +391,34 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       ).ordered
     end
 
-    it "wraps Docker errors from seed_workspace! as ContainerError" do
+    # @spec KNOWLEDGE-017
+    it "classifies Docker errors from seed_workspace! as provisioning failures" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to seed workspace.*daemon error/
+      )
+    end
+
+    # A collector container can stop running between provisioning and the
+    # setup commands (host pressure, daemon restart). That is a transient
+    # infrastructure fault, so it must reach the collector job's bounded
+    # retry policy instead of failing the collection terminally.
+    # @spec KNOWLEDGE-017
+    it "classifies a collector container that stopped running during seeding as a provisioning failure" do
+      allow(mock_container).to receive(:exec)
+        .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
+        .and_raise(Docker::Error::ServerError.new('{"message":"container collector123 is not running"}'))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to set workspace ownership.*is not running/
       )
     end
 

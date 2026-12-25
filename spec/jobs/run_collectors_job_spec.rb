@@ -172,6 +172,63 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # The collector container can stop running between provisioning and the
+      # workspace setup commands. That is a transient infrastructure fault, so
+      # the collection must be retried instead of being failed terminally.
+      context "when the collector container stops running during workspace seeding" do
+        let(:collector_volume) { instance_double(Docker::Volume, remove: true) }
+        let(:collector_container) do
+          instance_double(
+            Docker::Container,
+            id: "collector123",
+            info: { "Config" => { "Env" => [] } },
+            json: {},
+            start: true,
+            stop: true,
+            delete: true
+          )
+        end
+
+        before do
+          allow(collector_container).to receive(:connection).and_return(Docker.connection)
+          allow(collector_container).to receive(:connection=)
+          allow(collector_container).to receive(:archive_in_stream)
+          allow(collector_container).to receive(:exec)
+            .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
+            .and_raise(Docker::Error::ServerError.new('{"message":"container collector123 is not running"}'))
+          allow(Docker::Container).to receive(:create).and_return(collector_container)
+          allow(Docker::Container).to receive(:get).with("collector123", {}, anything).and_return(collector_container)
+          allow(Docker::Volume).to receive_messages(create: collector_volume, get: collector_volume)
+          allow(Docker::Network).to receive(:get).with("bridge")
+            .and_return(instance_double(Docker::Network, connect: true, disconnect: true))
+          allow(Dir).to receive(:mktmpdir).with("paid-collector-").and_return("/tmp/paid-collector-job-test")
+          allow(Open3).to receive(:capture3).with("git", any_args)
+            .and_return([ "", "", instance_double(Process::Status, success?: true) ])
+          allow(FileUtils).to receive(:chmod)
+          allow(FileUtils).to receive(:rm_rf)
+          allow(Open3).to receive(:popen3)
+            .with("tar", "-cf", "-", "-C", "/tmp/paid-collector-job-test", ".")
+            .and_yield(
+              instance_double(IO),
+              instance_double(IO, read: nil, binmode: nil),
+              instance_double(IO, read: ""),
+              instance_double(Thread, value: instance_double(Process::Status, success?: true, exitstatus: 0))
+            )
+        end
+
+        # @spec KNOWLEDGE-017
+        it "retries the collection and keeps the project collecting" do
+          allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+          job = described_class.new(project.id, commit_sha)
+          job.exception_executions = { "[Knowledge::ContainerizedRunner::ProvisionError]" => 0 }
+
+          expect { job.perform_now }.not_to raise_error
+          expect(project.reload.knowledge_status).to eq("collecting")
+          expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+        end
+      end
     end
   end
 
