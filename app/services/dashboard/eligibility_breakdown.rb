@@ -69,19 +69,24 @@ module Dashboard
         .select { |p| Issues::AutoPickProjectGate.call(p) || deliberately_paused?(p) }
     end
 
-    # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003
+    # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003 QUEUE-HANDOFF-005
     def breakdown_inputs(project, tier_feasibility)
       open = Issue.where(project: project, github_state: "open", is_pull_request: false)
       eligible_scope = Automation::Strategies::AutoPick::DefaultCandidateSource
         .eligible_scope(project, tier_feasibility: tier_feasibility)
-      excluded = open.where.not(id: eligible_scope.select(:id))
+      # The dashboard needs this authoritative decision for several independent
+      # projections below and again in HeldWorkDetails. Materialize only the
+      # project-scoped IDs for this render so those projections do not each
+      # expand the same candidate policy relation.
+      eligible_ids = eligible_scope.pluck(:id)
+      excluded = open.where.not(id: eligible_ids)
       row = excluded.pick(
         Arel.sql("COUNT(*)"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'in_progress')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'completed')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state IN ('new','planning','failed','analyzed'))")
       ) || [ 0, 0, 0, 0 ]
-      { eligible_count: eligible_scope.count, excluded:, row: }
+      { eligible_count: eligible_ids.length, excluded:, row: }
     end
 
     # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003
