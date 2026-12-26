@@ -473,11 +473,14 @@ module Activities
         # Comparison I/O draws from the same finite enclosing deadline as the
         # request it feeds: the reads are bounded by the assessment budget so
         # a hung GitHub compare cannot consume the activity's deadline.
-        base_comparison, result_comparison = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
-          [
-            client.compare_summary(agent_run.project.full_name, pre_run_sha, base_sha),
-            client.compare_summary(agent_run.project.full_name, pre_run_sha, head_sha)
-          ]
+        base_comparison, result_comparison, integration_base_tree = Timeout.timeout(budget, ComparisonDeadlineExceeded) do
+          repair_comparison = client.compare_summary(agent_run.project.full_name, base_sha, head_sha)
+          pre_run_tree = client.tree_blobs(agent_run.project.full_name, pre_run_sha)
+          integration_base_tree = client.tree_blobs(agent_run.project.full_name, base_sha)
+          result_tree = client.tree_blobs(agent_run.project.full_name, head_sha)
+          [ repair_comparison,
+            ConflictRepairs::TreeComparison.call(pre_run_tree:, result_tree:, repair_comparison:),
+            integration_base_tree ]
         end
         # The reads consumed real deadline time: admit the request only
         # against what actually remains after them (#5316).
@@ -486,6 +489,7 @@ module Activities
           agent_run: agent_run,
           base_comparison: base_comparison,
           result_comparison: result_comparison,
+          integration_base_tree: integration_base_tree,
           timeout: budget
         )
       end

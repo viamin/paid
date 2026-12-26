@@ -36,6 +36,23 @@ RSpec.describe ConflictRepairs::AssessScope do
     expect(result).to have_attributes(status: "rejected", explanation: "Assessment explanation")
   end
 
+  # @spec AUTO-MERGE-013 AUTO-MERGE-015
+  it "assesses a small repair when main imports exceed the compare-file cap" do
+    imports = Array.new(described_class::MAX_COMPARE_FILES) { |index| "docs/import-#{index}.md" }
+    integration_base_tree = imports.to_h { |path| [ path, "base-#{path}" ] }.merge("app/repair.rb" => "base-repair")
+    result_comparison = comparison(
+      *imports.map { |path| file(path, sha: integration_base_tree.fetch(path)) },
+      file("app/repair.rb", sha: "repair-blob", patch: "@@ repair")
+    )
+    base_comparison = comparison(file("app/repair.rb", sha: "repair-blob", patch: "@@ repair"))
+    allow_assessment(approved: true, base_imported_paths: [], repair_authored_paths: [ "app/repair.rb" ])
+
+    result = described_class.call(agent_run:, base_comparison:, result_comparison:, integration_base_tree:)
+
+    expect(result).to have_attributes(status: "approved", base_imported_paths: imports.sort,
+      repair_authored_paths: [ "app/repair.rb" ])
+  end
+
   describe "compact verified-import responses" do
     # @spec AUTO-MERGE-013
     it "assembles proven imports while requiring the model to classify authored changes" do

@@ -145,6 +145,7 @@ class GithubClient
     def remove_labels_from_issue(...) = write_or_empty_removal { __getobj__.remove_labels_from_issue(...) }
     def pull_request_reviews(...) = __getobj__.pull_request_reviews(...)
     def workflow_runs_for_sha(...) = __getobj__.workflow_runs_for_sha(...)
+    def tree_blobs(...) = __getobj__.tree_blobs(...)
 
     # Issue creation is not itself a label write, so it must survive
     # suppression — but the create request's `labels:` argument adds labels
@@ -595,6 +596,16 @@ class GithubClient
         commits: compare_commits_payload(comparison.commits || []),
         files: compare_files_payload(comparison.files || [])
       }
+    end
+  end
+
+  # @spec AUTO-MERGE-013 AUTO-MERGE-015
+  def tree_blobs(repo, sha)
+    handle_errors do
+      tree = client.tree(repo, sha, recursive: true)
+      raise IncompleteTreeError, "Git tree for #{sha} was truncated" if tree.truncated
+
+      Array(tree.tree).to_h { |entry| [ entry.path.to_s, entry.sha.to_s ] }
     end
   end
 

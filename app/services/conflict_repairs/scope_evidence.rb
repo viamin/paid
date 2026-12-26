@@ -21,9 +21,10 @@ module ConflictRepairs
     MODIFIED_MARKER = "base-import-modified"
     AUTHORED_MARKER = "authored-candidate"
 
-    def initialize(base_comparison:, result_comparison:)
+    def initialize(base_comparison:, result_comparison:, integration_base_tree: nil)
       @base_comparison = base_comparison
       @result_comparison = result_comparison
+      @integration_base_tree = integration_base_tree
     end
 
     def result_paths
@@ -31,7 +32,7 @@ module ConflictRepairs
     end
 
     def base_import_paths
-      @base_import_paths ||= paths_for(base_files)
+      @base_import_paths ||= integration_base_tree ? verified_base_import_paths : paths_for(base_files)
     end
 
     def verified_base_import_paths
@@ -95,6 +96,8 @@ module ConflictRepairs
 
     def candidate_entry(path, patch_share)
       file = result_files_by_path[path]
+      return tree_candidate_entry(path, file, patch_share) if integration_base_tree
+
       base_file = base_files_by_path[path]
       result_budget, base_budget = patch_budgets(file, base_file, patch_share)
       result_segment = patch_segment("result-range patch", file, result_budget)
@@ -106,6 +109,14 @@ module ConflictRepairs
         status: #{status_line(file)}#{rename_note(file)}
         #{result_segment}
         #{base_segment}
+      ENTRY
+    end
+
+    def tree_candidate_entry(path, file, patch_share)
+      <<~ENTRY
+        #{path} [#{marker_for(path)}]
+        status: #{status_line(file)}#{rename_note(file)}
+        #{patch_segment("repair-side patch", file, patch_share)}
       ENTRY
     end
 
@@ -248,12 +259,14 @@ module ConflictRepairs
     end
 
     def base_blobs
-      @base_blobs ||= files_by_path(base_files).transform_values { |file| file_value(file, :sha).to_s }
+      @base_blobs ||= integration_base_tree || files_by_path(base_files).transform_values { |file| file_value(file, :sha).to_s }
     end
 
     def result_blobs
       @result_blobs ||= files_by_path(result_files).transform_values { |file| file_value(file, :sha).to_s }
     end
+
+    attr_reader :integration_base_tree
 
     def status_line(file)
       "#{file_value(file, :status).presence || 'unknown'}, " \

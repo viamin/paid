@@ -313,11 +313,13 @@
   *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
-- [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
-  fewer than the file-count truncation guard's compare files, the assessment
-  input SHALL carry the complete immutable result-path inventory: every path
-  changed in the pre-run-to-result range SHALL be listed, and a path whose
-  result blob SHA equals the base-import range's blob SHA SHALL be supplied as
+- [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed, the
+  assessment input SHALL derive its complete immutable result-path inventory
+  from complete pre-run, integration-base, and result Git trees, while using
+  the integration-base-to-result comparison only for repair-side diff text.
+  Every path changed from the pre-run tree to the result tree SHALL be listed;
+  unchanged pre-run PR paths SHALL not become candidates, and a path whose
+  result blob SHA equals the integration-base tree's blob SHA SHALL be supplied as
   a mechanically verified base import requiring no diff text, so a normal
   large-base-import/small-repair case stays within the established bounded
   context. Every unverified path SHALL receive bounded diff evidence as a
@@ -338,8 +340,11 @@
   must be accounted for, a path outside the base-import range SHALL NOT be
   accepted as a base import, a mechanically verified base import SHALL NOT be
   accepted as repair-authored, and malformed or path-incomplete results SHALL
-  classify as unavailable. The existing >= 300-file truncation guard SHALL be
-  preserved, and no approved result SHALL be manufactured or a substantive
+  classify as unavailable. The existing >= 300-file truncation guard SHALL
+  apply to the integration-base-to-result repair comparison; a truncated Git
+  tree or oversized repair-side comparison SHALL fail closed, while main-branch
+  churn in the former pre-run comparisons SHALL not make a small repair
+  unavailable. No approved result SHALL be manufactured or a substantive
   rejection retried toward approval.
   *Code:* `app/services/conflict_repairs/assess_scope.rb`,
   `app/services/conflict_repairs/scope_evidence.rb`,
@@ -453,6 +458,9 @@
   automatically. Recovery SHALL preserve the producer and original assessment;
   only complete current approved evidence may release the scope gate, without
   granting review, CI or merge credit.
+  Automatic reassessment SHALL use the complete-tree and integration-base-to-
+  result evidence protocol of AUTO-MERGE-013, so main-branch churn alone does
+  not repeat a deterministic incomplete outcome.
   *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
   `app/services/conflict_repairs/assess_scope.rb`,
   `app/jobs/reassess_automatic_conflict_scope_job.rb`,

@@ -71,10 +71,11 @@ module ConflictRepairs
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
+    def initialize(agent_run:, base_comparison:, result_comparison:, integration_base_tree: nil, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
       @agent_run = agent_run
       @base_comparison = base_comparison
       @result_comparison = result_comparison
+      @integration_base_tree = integration_base_tree
       @timeout = timeout
       @deadline = deadline
       @cleanup_deadline = cleanup_deadline
@@ -104,7 +105,8 @@ module ConflictRepairs
     attr_reader :agent_run, :base_comparison, :result_comparison
 
     def evidence
-      @evidence ||= ScopeEvidence.new(base_comparison: base_comparison, result_comparison: result_comparison)
+      @evidence ||= ScopeEvidence.new(base_comparison: base_comparison, result_comparison: result_comparison,
+        integration_base_tree: @integration_base_tree)
     end
 
     def prompt
@@ -149,7 +151,7 @@ module ConflictRepairs
     end
 
     def comparisons_may_be_truncated?
-      [ base_comparison, result_comparison ].any? do |comparison|
+      [ base_comparison ].any? do |comparison|
         Array(comparison[:files] || comparison["files"]).size >= MAX_COMPARE_FILES
       end
     end

@@ -15,6 +15,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
     allow(github_client).to receive(:pull_request_ref_oids) do
       { base: "base-branch-sha", head: agent_run.result_commit_sha }
     end
+    allow(github_client).to receive(:tree_blobs).and_return({})
     allow(github_client).to receive(:add_comment)
     allow(github_client).to receive(:add_labels_to_issue)
     allow(github_client).to receive(:remove_label_from_issue)
@@ -298,11 +299,17 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         allow(github_client).to receive(:pull_request_ref_oids)
           .and_return(base: "fresh-base", head: agent_run.result_commit_sha)
         allow(github_client).to receive(:compare_summary)
-          .with(project.full_name, "pre-run-sha", "fresh-base").and_return(files_payload([ "docs/base.md" ]))
+          .with(project.full_name, "fresh-base", agent_run.result_commit_sha).and_return(files_payload([ "docs/base.md" ]))
+        allow(github_client).to receive(:tree_blobs).with(project.full_name, "pre-run-sha")
+          .and_return("docs/base.md" => "pre-base", "app/models/provider.rb" => "pre-provider")
+        allow(github_client).to receive(:tree_blobs).with(project.full_name, "fresh-base")
+          .and_return("docs/base.md" => "base-doc")
+        allow(github_client).to receive(:tree_blobs).with(project.full_name, agent_run.result_commit_sha)
+          .and_return("docs/base.md" => "base-doc", "app/models/provider.rb" => "repair-provider")
 
         activity.execute(agent_run_id: agent_run.id)
 
-        expect(github_client).to have_received(:compare_summary).with(project.full_name, "pre-run-sha", "fresh-base")
+        expect(github_client).to have_received(:compare_summary).with(project.full_name, "fresh-base", agent_run.result_commit_sha)
         expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "integration_base_sha")).to eq("fresh-base")
       end
 
@@ -405,7 +412,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
 
         expect(Llm::Request).to have_received(:call)
           .with(prompt: kind_of(String), agent_run: kind_of(AgentRun),
-            timeout: be <= 7.0)
+            timeout: be <= 11.0)
       end
 
       it "bounds comparison reads by the assessment budget and fails closed" do # @spec AUTO-MERGE-011
@@ -584,7 +591,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         end
 
         expect(AgentHarness.conductor).to have_received(:execute_direct).once
-        expect(github_client).to have_received(:compare_summary).twice
+        expect(github_client).to have_received(:compare_summary).once
         expect(comments.count { |comment| comment.body.include?("Automatic conflict repair") }).to eq(1)
         assessment = agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")
         expect(assessment).to include("status" => "rejected", "head_sha" => agent_run.result_commit_sha)
@@ -1003,11 +1010,14 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
   def allow_conflict_repair_comparisons(base_files:, result_files:)
     pre_run_sha = agent_run.external_metadata.fetch("pre_run_head_sha")
     allow(github_client).to receive(:compare_summary)
-      .with(project.full_name, pre_run_sha, pr_data.base.sha)
-      .and_return(files_payload(base_files))
-    allow(github_client).to receive(:compare_summary)
-      .with(project.full_name, pre_run_sha, agent_run.result_commit_sha)
+      .with(project.full_name, pr_data.base.sha, agent_run.result_commit_sha)
       .and_return(files_payload(result_files))
+    pre_run_tree = result_files.to_h { |path| [ path, "pre-#{path}" ] }
+    integration_base_tree = base_files.to_h { |path| [ path, "base-#{path}" ] }
+    result_tree = result_files.to_h { |path| [ path, integration_base_tree.fetch(path, "repair-#{path}") ] }
+    allow(github_client).to receive(:tree_blobs).with(project.full_name, pre_run_sha).and_return(pre_run_tree)
+    allow(github_client).to receive(:tree_blobs).with(project.full_name, pr_data.base.sha).and_return(integration_base_tree)
+    allow(github_client).to receive(:tree_blobs).with(project.full_name, agent_run.result_commit_sha).and_return(result_tree)
   end
 
   def files_payload(paths)

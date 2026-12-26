@@ -426,7 +426,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     before do
       allow(GithubClient).to receive(:new).and_return(client)
-      allow(client).to receive_messages(pull_request_ref_oids: refs, compare_summary: { files: [] })
+      allow(client).to receive_messages(pull_request_ref_oids: refs, compare_summary: { files: [] }, tree_blobs: {})
       allow(ConflictRepairs::AssessScope).to receive(:call).and_return(decision)
       schedule
     end
@@ -436,6 +436,17 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       job = ReassessAutomaticConflictScopeJob.new(run.id)
       job.job_id = request.fetch("job_id")
       job.perform_now
+    end
+
+    it "collects complete tree evidence through the label-write-suppressing client" do # @spec AUTO-MERGE-013 AUTO-MERGE-015
+      expect(project.client).to respond_to(:tree_blobs)
+      expect(client).to receive(:tree_blobs).with(project.full_name, "pre-sha").ordered.and_return({})
+      expect(client).to receive(:tree_blobs).with(project.full_name, "base-sha").ordered.and_return({})
+      expect(client).to receive(:tree_blobs).with(project.full_name, "result-sha").ordered.and_return({})
+
+      execute
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include("status" => "approved")
     end
 
     it "caps an attempt at the end of the execution window" do # @spec AUTO-MERGE-015
