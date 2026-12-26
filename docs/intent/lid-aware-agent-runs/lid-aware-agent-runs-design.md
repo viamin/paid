@@ -59,6 +59,8 @@ Finally, coherence checking is operational and intentionally soft-blocking:
 failed reports are persisted on the run and surfaced in the PR body rather
 than silently discarded.
 
+### Coherence discovery scope (LID-RUNS-014)
+
 Coherence discovery belongs to the current checkout. Code annotations, intent
 definitions and drift candidates share the existing filesystem traversal, which
 omits nested checkouts identified by a `.git` file or directory. Annotation
@@ -69,6 +71,75 @@ Eligible tracked, untracked and ignored local source remains visible; other
 revisions cannot satisfy or introduce references in the current report. Binary
 files and source symlinks remain outside annotation discovery. Standalone use
 does not require a Git repository or change the report's soft-blocking status.
+
+### Spec-ID allocation collision detection (LID-RUNS-015..018)
+
+Independently developed branches can allocate the same EARS ID for different
+new claims. When one branch merges and a sibling later integrates, the
+duplicates land without a Git conflict (the declarations are separate
+additions in separate hunks), leaving duplicate declarations and ambiguous
+Code/Test arrows that only surface during review (#5383: PR5370 vs merged
+PR5294 on `SUBSCRIPTION-RUNNER-AUTH-008`; PR5283 vs main on
+`CONTAINER-RUNTIME-054`; #5322 vs merged #5291 on `FOCUSED-RUN-011`).
+
+The coherence check includes a structural branch-vs-target analysis, reported
+in the same soft-block channel as the existing sections:
+
+- **Inputs.** `Lid::CoherenceCheck` exports the run's recorded integration
+  base (`agent_run.base_commit_sha`) as `LID_BASE_SHA` and the merge target
+  (`project.default_branch`) as `LID_TARGET_BRANCH` into the container
+  command. `bin/coherence-check.mjs` resolves the target ref from that env
+  (or auto-detects `origin/HEAD` / `origin/main` / `origin/master` when run
+  standalone), refreshes the target tip with a bounded `--depth 1` fetch
+  (best-effort; local ref on failure), and resolves the base from
+  `LID_BASE_SHA`, falling back to `git merge-base <target> HEAD`. When
+  neither resolves, the section is skipped with an advisory note — no
+  findings, no failure. For an upstream-mode project the real merge target
+  is the upstream repository's default branch, which the container's
+  `origin` remote (always the fork — `Containers::GitOperations#clone_repo`)
+  can never reach; `Lid::CoherenceCheck` recognizes that case
+  (`project.upstream_pr_target?`) and exports `LID_TARGET_UNREACHABLE`
+  instead of a branch name, so the script skips with an advisory note
+  rather than silently comparing against the fork's own tree.
+- **Collision rule (structural).** A collision is an ID whose declaration is
+  new on both sides since the base — present in the working tree (the
+  proposed head, uncommitted work included) and newly declared on the target
+  tip, absent from the base tree. IDs declared at the base are excluded:
+  an amended or unchanged shared claim is legitimate (LID workflow Phase 3:
+  "Spec IDs are stable. Revisions mutate text, not IDs"). Two ancestry
+  refinements keep reconciled states clean: when the target tip is already an
+  ancestor of HEAD (the branch merged the target), independent-allocation
+  detection is skipped in favor of tree-level duplicate scanning; and a head
+  declaration whose text is byte-identical to the target's declaration for
+  the same ID is treated as an adopted claim, not an independent allocation.
+  No keyword or semantic content judgments are used.
+- **Duplicate declarations in the proposed integration tree.** The check
+  simulates the textual integration with `git merge-tree --write-tree`
+  (building a snapshot commit from the working tree through a temporary
+  index, so uncommitted agent work is included and the real index is never
+  touched) and reports an ID whenever some (file, declaration-text) site
+  occurs more often in the merged tree than it did at the base — including
+  an exact copy of an existing declaration, which a presence-only check
+  against the base would miss. This is what catches the
+  auto-merge-without-conflict case. When `merge-tree` is unavailable, the
+  check falls back to scanning the working tree and notes the limitation.
+- **Evidence.** Findings cite the colliding ID, the head and target
+  declaration sites (file:line plus the declaration text), the head's
+  `@spec` Code/Test annotation sites (so the incoming claim and its
+  annotations are renumbered together), and the base/head/target revisions.
+  The parser persists the evidence as `collision_details`/`duplicate_details`,
+  the `Target: … | Base: … | Head: …` revision line as
+  `collision_revision_line`, and any advisory `Note:` lines (e.g. detection
+  skipped because the target tip is already merged into HEAD) as
+  `collision_notes`, alongside the existing counts; the PR soft-block
+  section renders all of them together so evidence is never shown without
+  the revisions it was compared against, and a skipped sub-check is never
+  mistaken for a verified-clean result.
+- **Advisory posture unchanged.** Collision counts join the existing
+  coherence counts in the same failed/soft-block report; they do not create a
+  new merge blocker, and unrelated advisory findings stay advisory exactly as
+  before. The intent-rec conformance merge guard is a separate mechanism and
+  is not extended here.
 
 External-agent entry points now expose the same contract explicitly instead of
 assuming callers will infer it from run metadata:
