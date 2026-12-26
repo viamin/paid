@@ -309,7 +309,9 @@ module Knowledge
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
     rescue ContainerError
       raise
-    rescue Docker::Error::DockerError, Errno::ENOENT => e
+    rescue Docker::Error::DockerError => e
+      raise ProvisionError, "Failed to seed workspace: #{e.message}"
+    rescue Errno::ENOENT => e
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 

@@ -367,7 +367,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-018
+    # @spec KNOWLEDGE-017 KNOWLEDGE-018
     it "reports the Docker failure when database.yml stub writing fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/bin/sh", "-c", a_string_including("database.yml") ], hash_including(user: "root", Privileged: true))
@@ -395,16 +395,32 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       ).ordered
     end
 
-    it "wraps Docker errors from seed_workspace! as ContainerError" do
+    # @spec KNOWLEDGE-017
+    it "wraps Docker errors from seed_workspace! as ProvisionError" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to seed workspace.*daemon error/
       )
+    end
+
+    it "wraps a missing host binary from seed_workspace! as plain ContainerError, not the retryable ProvisionError" do
+      allow(mock_container).to receive(:archive_in_stream)
+        .and_raise(Errno::ENOENT, "No such file or directory - tar")
+
+      error = nil
+      begin
+        described_class.new(project: project, commit_sha: commit_sha).run
+      rescue Knowledge::ContainerizedRunner::ContainerError => e
+        error = e
+      end
+
+      expect(error.class).to eq(Knowledge::ContainerizedRunner::ContainerError)
+      expect(error.message).to include("Failed to seed workspace")
     end
 
     it "raises ContainerError when tar fails" do
