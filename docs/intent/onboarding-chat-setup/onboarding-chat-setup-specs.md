@@ -63,6 +63,23 @@ each ships.
   `provider_api_key_id`, it SHALL reject any key that does not belong to the
   current user/account rather than attaching another tenant's credential.
 
+- [x] **ONBOARD-CHAT-016** — When onboarding connects a first GitHub
+  repository, the assistant SHALL ask for the intended repository, inspect
+  current capabilities, reuse an installation that covers it, and honor an
+  explicit PAT preference. When no installation covers it, the assistant
+  SHALL recommend the configured paid-agents App install flow first, explain
+  repository selection or access editing, refresh capabilities after the
+  asynchronous callback, and explicitly report pending or missing access
+  before a confirmed `create_project` uses the matching installation ID.
+  The assistant SHALL offer the secure PAT settings route as an alternative,
+  SHALL never request a secret in chat, and SHALL report the administrator
+  configuration prerequisite without an install link when the App is
+  unconfigured.
+  *Code:* `ChatSessions::BuildSystemPrompt`,
+  `Tools::GetAccountCapabilities`.
+  *Test:* `spec/services/chat_sessions/build_system_prompt_spec.rb`,
+  `spec/mcp/tools/complete_onboarding_step_tools_spec.rb`.
+
 - [x] **ONBOARD-CHAT-014** — When onboarding resolves its initial preferred
   Low-tier chat model while the catalog is refreshing, it SHALL resolve against
   a completed catalog-and-availability snapshot and select an eligible Medium

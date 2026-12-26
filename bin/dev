@@ -140,8 +140,13 @@ trap 'dev_supervisor_handle_signal QUIT' QUIT
 
 if [ -S "$OVERMIND_SOCKET" ]; then
   if ! status_output="$(dev_supervisor_overmind_status_output)"; then
-    echo "Removing stale Overmind socket..."
-    rm -f "$OVERMIND_SOCKET"
+    if dev_supervisor_remove_verified_stale_overmind_socket "$OVERMIND_SOCKET"; then
+      echo "Removing independently verified stale Overmind socket..."
+    else
+      echo "Overmind control is unavailable; preserving its socket and refusing to launch duplicate services. Inspect $(dev_supervisor_overmind_log)." >&2
+      dev_supervisor_snapshot_state "bin-dev-overmind-control-unavailable"
+      exit 1
+    fi
   elif dev_supervisor_overmind_has_dead_processes "$status_output" || dev_supervisor_tmux_has_dead_panes; then
     echo "Detected unhealthy Overmind session with dead processes. Restarting it..."
     dev_supervisor_snapshot_state "bin-dev-unhealthy-overmind"
@@ -150,7 +155,10 @@ if [ -S "$OVERMIND_SOCKET" ]; then
     fi
     sleep "${DEV_SUPERVISOR_QUIT_GRACE_SECONDS:-1}"
     if [ -S "$OVERMIND_SOCKET" ] && ! dev_supervisor_run_overmind overmind status &>/dev/null; then
-      rm -f "$OVERMIND_SOCKET"
+      if ! dev_supervisor_remove_verified_stale_overmind_socket "$OVERMIND_SOCKET"; then
+        echo "Overmind control is unavailable after unhealthy-session recovery; preserving its socket." >&2
+        exit 1
+      fi
     fi
   else
     if [ "$DEV_RESTART_IF_RUNNING_FLAG" = "1" ]; then

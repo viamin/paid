@@ -19,6 +19,34 @@ RSpec.describe ChatSessions::BuildSystemPrompt do
   describe "#call" do
     subject(:prompt) { described_class.new(chat_session: chat_session).call }
 
+    # @spec ONBOARD-CHAT-016
+    it "guides first-project repository connection through the GitHub App before a PAT" do
+      Onboarding::StartOnboarding.call(account:)
+
+      expect(prompt).to include(
+        "Ask which `owner/repository` the user wants to connect before choosing a credential.",
+        "Prefer an active GitHub App installation that covers that repository",
+        "honor an explicit preference to use an existing PAT",
+        "paid-agents GitHub App",
+        "secure GitHub credential settings",
+        "Never ask for a PAT or any other secret in chat.",
+        "human confirmation required by `create_project`"
+      )
+    end
+
+    # @spec ONBOARD-CHAT-016
+    it "handles App configuration, partial access, and asynchronous installation sync" do
+      Onboarding::StartOnboarding.call(account:)
+
+      expect(prompt).to include(
+        "If the App is unconfigured, explain that a deployment administrator must configure the paid-agents App ID and private key",
+        "do not offer an install link",
+        "Grant access to that repository",
+        "After the user returns from GitHub, refresh `get_account_capabilities`",
+        "pending or missing repository access"
+      )
+    end
+
     # @spec FACET-CONFIDENCE-013 FACET-CONFIDENCE-014
     it "presents persisted facet scores and evidence reasoning without assessing during render" do
       project = create(:project, account: account)
