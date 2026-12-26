@@ -4,6 +4,7 @@ require "spec_helper"
 require "tmpdir"
 require "open3"
 require "json"
+require "zip"
 require "fileutils"
 require "crystalball/ci"
 require_relative "../../../scripts/lib/rspec_impact/plan"
@@ -91,18 +92,12 @@ RSpec.describe Paid::RspecImpact::Baseline do
   end
 
   def zip(path, files)
-    input = JSON.generate(files)
-    code = <<~PYTHON
-      import json
-      import sys
-      import zipfile
-
-      with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as archive:
-          for name, content in json.load(sys.stdin).items():
-              archive.writestr(name, content)
-    PYTHON
-    _out, error, status = Open3.capture3("python3", "-I", "-c", code, path, stdin_data: input)
-    raise error unless status.success?
+    Zip::OutputStream.open(path) do |stream|
+      files.each do |name, content|
+        stream.put_next_entry(name)
+        stream.write(content)
+      end
+    end
   end
 
 
@@ -1516,28 +1511,36 @@ end
 
   def hostile_archive(kind)
     archive = File.join(directory, "hostile.zip")
-      code = <<~PYTHON
-        import stat,struct,sys,zipfile
-        path,kind=sys.argv[1:]
-        with zipfile.ZipFile(path,'w') as z:
-            entry=zipfile.ZipInfo('manifest.json')
-            if kind=='symlink':
-                entry.create_system=3
-                entry.external_attr=(stat.S_IFLNK|0o777)<<16
-            z.writestr(entry,'{}')
-            if kind=='duplicate': z.writestr('manifest.json','{}')
-        if kind=='oversized':
-            data=bytearray(open(path,'rb').read())
-            offset=data.index(b'PK\\x01\\x02')
-            struct.pack_into('<I',data,offset+24,64*1024*1024+1)
-            open(path,'wb').write(data)
-      PYTHON
-      _out, error, status = Open3.capture3("python3", "-I", "-c", code, archive, kind)
-      expect(status).to be_success, error
+    files = { "manifest.json" => "{}" }
+    files["manifest.copy"] = "{}" if kind == "duplicate"
+    files["dir/other.json"] = "{}" if kind == "backslash"
+    zip(archive, files)
+    bytes = File.binread(archive)
+    central = bytes.index("PK\x01\x02".b)
+    # Patch the central directory after writing so RubyZip cannot normalize
+    # the invalid metadata or replace a duplicate while building the fixture.
+    case kind
+    when "symlink"
+      bytes[central + 38, 4] = [ 0o120777 << 16 ].pack("V")
+    when "duplicate"
+      bytes.gsub!("manifest.copy", "manifest.json")
+    when "oversized"
+      bytes[central + 24, 4] = [ Paid::RspecImpact::LIMIT + 1 ].pack("V")
+    when "backslash"
+      bytes.gsub!("dir/other.json") { "dir\\other.json" }
+    when "bad_crc"
+      bytes[central + 16, 4] = [ 0 ].pack("V")
+    when "too_many_entries"
+      end_record = bytes.rindex("PK\x05\x06".b)
+      bytes[end_record + 8, 4] = [ 10_001, 10_001 ].pack("vv")
+    when "truncated"
+      bytes = bytes.byteslice(0, central)
+    end
+    File.binwrite(archive, bytes)
     archive
   end
 
-  %w[symlink duplicate oversized].each do |kind|
+  %w[symlink duplicate oversized backslash bad_crc too_many_entries truncated].each do |kind|
     # @spec TEST-SUITE-033
     it "rejects #{kind} archive entries before writing JSON" do
       archive = hostile_archive(kind)
