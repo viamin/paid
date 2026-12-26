@@ -350,9 +350,10 @@ another reviewer remains blocking.
 ### Bounded assessment recovery
 
 When the primary runner cannot verify feedback, the assessment can use the
-owner's enabled fallback order. With alternatives available, each runner gets
-at most half the shared budget. Selected-only runs and runs with no enabled
-fallback retain the full single-runner budget.
+owner's fallback order only when at least one fallback is usable under the
+request's availability, privacy-policy, and credential gates. With an eligible
+alternative, each runner gets at most half the shared budget. Selected-only
+runs and runs with no eligible fallback retain the full single-runner budget.
 
 One assessment activity may make at most two text requests sharing the existing
 120-second request budget including cleanup. Each request receives only the

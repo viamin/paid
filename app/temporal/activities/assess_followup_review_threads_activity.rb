@@ -185,8 +185,27 @@ module Activities
 
       fallbacks = settings.fallback_priority_for(primary_runner: primary.routing_key, identifiers: true)
       return {} if fallbacks.empty?
+      return {} unless fallbacks.any? { |identifier| usable_assessment_fallback?(run, identifier, primary) }
 
       { fallback_runner_identifiers: fallbacks, per_runner_timeout: TIMEOUT / 2 }
+    end
+
+    def usable_assessment_fallback?(run, identifier, primary)
+      runner = Runner.for_identifier(run.project.effective_owner, identifier)
+      return false unless runner&.enabled_for_agent_runs?
+      policy = runner.effective_privacy_policy(project: run.project, required_zdr: assessment_requires_zdr?(run, primary))
+      return false unless policy.eligible
+
+      return runner.effective_api_secret.present? if runner.api_key?
+
+      Runners::ManagedCredentialLifecycle.credential_for(
+        account: runner.user.account,
+        runner_key: runner.runner_key
+      ).present?
+    end
+
+    def assessment_requires_zdr?(run, primary)
+      run.project.restricted? || run.external_metadata.to_h["zdr_required"] == true || primary.zero_data_retention?
     end
 
     def assessment_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
