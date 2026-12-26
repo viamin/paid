@@ -154,9 +154,20 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::CloneError,
+        Knowledge::ContainerizedRunner::InvalidCloneError,
         "git -C /tmp/paid-collector-test fetch --depth 1 origin #{commit_sha} failed (exit 128): no output"
       )
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+    end
+
+    # @spec KNOWLEDGE-016
+    it "classifies an unexpected staging failure as terminal rather than retryable" do
+      allow(FileUtils).to receive(:chmod).and_raise(RuntimeError, "operation not supported")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(Knowledge::ContainerizedRunner::InvalidCloneError, /Failed to clone repo/)
+
       expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
     end
 
@@ -651,7 +662,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
           project: project,
           commit_sha: "not-a-sha; rm -rf /"
         ).run
-      }.to raise_error(Knowledge::ContainerizedRunner::CloneError, /Invalid commit SHA/)
+      }.to raise_error(Knowledge::ContainerizedRunner::InvalidCloneError, /Invalid commit SHA/)
     end
 
     it "rejects invalid project name" do
@@ -662,7 +673,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
           project: bad_project,
           commit_sha: commit_sha
         ).run
-      }.to raise_error(Knowledge::ContainerizedRunner::CloneError, /Invalid project name/)
+      }.to raise_error(Knowledge::ContainerizedRunner::InvalidCloneError, /Invalid project name/)
     end
 
     it "accepts valid 40-hex commit SHA" do

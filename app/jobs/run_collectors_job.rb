@@ -18,10 +18,17 @@ queue_as :within_5_minutes
     job.notify_terminal_failure(error)
     raise error
   end
-  # @spec KNOWLEDGE-016 KNOWLEDGE-017
-  retry_on Knowledge::ContainerizedRunner::CloneError,
-    Knowledge::ContainerizedRunner::ProvisionError,
-    wait: :polynomially_longer, attempts: 5 do |job, error|
+  # @spec KNOWLEDGE-016
+  # Separate declarations per failure class: ActiveJob keys the per-retry_on
+  # execution counter on the declared exception list, so merging classes would
+  # silently reset the counter and keep exhausted policies retrying.
+  retry_on Knowledge::ContainerizedRunner::CloneError, wait: :polynomially_longer, attempts: 5 do |job, error|
+    job.mark_terminal_collection_failure
+    job.notify_terminal_failure(error)
+    raise error
+  end
+  # @spec KNOWLEDGE-017
+  retry_on Knowledge::ContainerizedRunner::ProvisionError, wait: :polynomially_longer, attempts: 5 do |job, error|
     job.mark_terminal_collection_failure
     job.notify_terminal_failure(error)
     raise error

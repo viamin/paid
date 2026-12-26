@@ -186,6 +186,20 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # @spec KNOWLEDGE-016
+      it "fails the collection without retrying when the clone request is invalid" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(Knowledge::ContainerizedRunner::InvalidCloneError, "Invalid commit SHA: \"not-a-sha\"")
+
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::InvalidCloneError]" => 0 }
+
+        expect { job.perform_now }
+          .to raise_error(Knowledge::ContainerizedRunner::InvalidCloneError, "Invalid commit SHA: \"not-a-sha\"")
+
+        expect(project.reload.knowledge_status).to eq("failed")
+      end
     end
   end
 
@@ -343,6 +357,33 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("failed")
         expect(notifier).to have_received(:call).with(
           an_instance_of(Knowledge::ContainerizedRunner::ProvisionError),
+          data: hash_including(subsystem: "knowledge", project_id: project.id)
+        )
+      end
+    end
+
+    context "when a host-side clone timeout exhausts retries" do
+      let(:notifier) { instance_double(Paid::ExceptionNotifier) }
+
+      before do
+        allow(Knowledge::ContainerizedRunner).to receive(:available?).and_return(true)
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(Knowledge::ContainerizedRunner::CloneError, "Failed to clone repo: execution expired")
+        allow(Paid::ExceptionNotifier).to receive(:new).and_return(notifier)
+        allow(notifier).to receive(:call)
+      end
+
+      # @spec KNOWLEDGE-016 EXCEPTION-NOTIFY-003
+      it "marks the collection failed, notifies, and re-raises" do
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::CloneError]" => 4 }
+
+        expect { job.perform_now }
+          .to raise_error(Knowledge::ContainerizedRunner::CloneError, "Failed to clone repo: execution expired")
+
+        expect(project.reload.knowledge_status).to eq("failed")
+        expect(notifier).to have_received(:call).with(
+          an_instance_of(Knowledge::ContainerizedRunner::CloneError),
           data: hash_including(subsystem: "knowledge", project_id: project.id)
         )
       end
