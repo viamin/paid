@@ -281,6 +281,10 @@
   their observed head. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.
+  A current-head machine-readable clean verdict from `paid-code-reviewer` SHALL
+  supersede only that reviewer's older unresolved threads for scanner admission;
+  it SHALL NOT change their GitHub resolution state or waive another reviewer’s
+  thread, a stale clean verdict, or unavailable review data.
   *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,
   `MarkAgentRunCompleteActivity`, `AssessFollowupReviewThreadsActivity`,
   `ScanPaidPrsActivity`.

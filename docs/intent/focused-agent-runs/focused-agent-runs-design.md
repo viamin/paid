@@ -335,6 +335,13 @@ Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.
 
+A marker-bearing clean `paid-code-reviewer` verdict on the current head
+supersedes that reviewer’s older unresolved threads for scanner admission. This
+is intentionally a scanner projection, not a GitHub thread mutation: the
+threads remain visible until an explicitly authorized resolution flow closes
+them. A stale verdict, unavailable head identity, or a thread authored by
+another reviewer remains blocking.
+
 ### Bounded assessment recovery
 
 One assessment activity may make at most two text requests sharing the existing

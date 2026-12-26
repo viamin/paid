@@ -318,9 +318,11 @@ module Knowledge
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 
-    # Runs a workspace setup command as root and raises ContainerError on
-    # non-zero exit. Centralizes the exec+check pattern so the order and
-    # error shape of seed_workspace! is easy to read at a glance.
+    # Runs a workspace setup command as root and raises ProvisionError on
+    # non-zero exit, classifying the failure as provisioning so the collector
+    # jobs' bounded retry policy applies to transient Docker exec failures.
+    # Centralizes the exec+check pattern so the order and error shape of
+    # seed_workspace! is easy to read at a glance.
     # @spec KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
@@ -328,7 +330,7 @@ module Knowledge
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
       message = "Failed to #{failing_action}: #{e.message}"
       message << " stderr: #{stderr}" if stderr.present?
-      raise ContainerError, message
+      raise ProvisionError, message
     end
 
     def write_database_yml_stub!(workspace)

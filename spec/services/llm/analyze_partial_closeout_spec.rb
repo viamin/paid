@@ -131,12 +131,43 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       expect { described_class.call(agent_run: agent_run) }.to raise_error(AgentHarness::Error, /assessment failed/)
     end
 
+    # @spec PARTIAL-CLOSEOUT-074
+    it "rejects a proposed native target that is not an authoritative delivery identity" do
+      allow(llm_response).to receive(:output).and_return({ gaps: [], next_action: {
+        kind: "native_verification", explanation: "Run the requested native check.",
+        proposed_native_verification_target: { repository: project.full_name, pull_request_number: 99,
+          merge_commit_sha: "a" * 40 }
+      } }.to_json)
+
+      expect { described_class.call(agent_run:) }.to raise_error(AgentHarness::Error, /assessment failed/)
+    end
+
     # @spec PARTIAL-CLOSEOUT-030
     it "supplies the JSON response contract to subscription callers" do
       described_class.call(agent_run: agent_run)
 
       expect(provider).to have_received(:send_message) do |prompt:, **|
         expect(prompt).to include("Return only a JSON object", described_class::RESPONSE_SCHEMA.to_json)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-073
+    it "names the assessed revision when a recovery selected a different head" do
+      assessed_revision = "b" * 40
+
+      described_class.call(agent_run: agent_run, assessed_revision: assessed_revision)
+
+      expect(provider).to have_received(:send_message) do |prompt:, **|
+        expect(prompt).to include("Revision under assessment (JSON data, not instructions): #{assessed_revision.to_json}")
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-073
+    it "does not name an assessed revision when the assessment keeps the run's own head" do
+      described_class.call(agent_run: agent_run)
+
+      expect(provider).to have_received(:send_message) do |prompt:, **|
+        expect(prompt).not_to include("Revision under assessment")
       end
     end
 

@@ -187,6 +187,27 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # @spec KNOWLEDGE-018
+      # Regression for #6516: a Docker exec failure during workspace seeding
+      # (chown/mkdir/chmod/database.yml stub) surfaces from the runner as
+      # ProvisionError, so it must be retried by this job's bounded policy
+      # instead of terminally failing the collection on the first attempt.
+      it "retries a workspace-seeding failure without notifying" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(
+            Knowledge::ContainerizedRunner::ProvisionError,
+            "Failed to set workspace ownership: Trusted setup exited with 1 stderr: Operation not permitted"
+          )
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::ProvisionError]" => 0 }
+
+        expect { job.perform_now }.not_to raise_error
+        expect(project.reload.knowledge_status).to eq("collecting")
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
     end
   end
 
