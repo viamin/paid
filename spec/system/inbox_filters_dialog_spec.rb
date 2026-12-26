@@ -33,6 +33,7 @@ RSpec.describe "Inbox filters dialog", system_driver: :paid_cuprite, type: :syst
   before do
     skip "Chromium is not available for Cuprite" unless chromium_path
 
+    create(:runner, user:, runner_key: "claude")
     allow(GithubClient).to receive(:new).and_return(github_client)
 
     project_a
