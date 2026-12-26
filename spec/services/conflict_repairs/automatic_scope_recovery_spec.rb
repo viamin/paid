@@ -439,6 +439,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     end
 
     it "collects complete tree evidence through the label-write-suppressing client" do # @spec AUTO-MERGE-013 AUTO-MERGE-015
+      expect(project.client).to respond_to(:tree_blobs)
       expect(client).to receive(:tree_blobs).with(project.full_name, "pre-sha").ordered.and_return({})
       expect(client).to receive(:tree_blobs).with(project.full_name, "base-sha").ordered.and_return({})
       expect(client).to receive(:tree_blobs).with(project.full_name, "result-sha").ordered.and_return({})
