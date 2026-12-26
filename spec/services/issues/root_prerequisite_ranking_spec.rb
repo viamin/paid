@@ -409,7 +409,7 @@ RSpec.describe Issues::RootPrerequisiteRanking do
   end
 
   # @spec PARTIAL-CLOSEOUT-048
-  it "loads a maximum-depth linear graph in a bounded number of queries" do
+  it "loads a maximum-depth linear graph through indexed frontier edge lookups in a bounded number of queries" do
     chain = 500.times.map { |number| issue(number + 1) }
     # Leaf-first construction avoids walking a growing ancestor chain during cycle validation.
     chain.each_cons(2).reverse_each { |prerequisite, dependent| depends(dependent, prerequisite) }
@@ -425,6 +425,8 @@ RSpec.describe Issues::RootPrerequisiteRanking do
 
     expect(result.sole.root).to eq(chain.first)
     expect(queries.size).to be <= 40
+    expect(queries.grep(/WITH RECURSIVE/).sole).to include("JOIN LATERAL")
+    expect(queries.grep(/WITH RECURSIVE/).sole).not_to include("AS MATERIALIZED")
   end
 
   # @spec PARTIAL-CLOSEOUT-048
