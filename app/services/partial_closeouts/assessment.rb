@@ -43,7 +43,11 @@ module PartialCloseouts
       end
     end
 
-    def self.snapshot(agent_run, assessment)
+    # The assessed revision is the head the verdict describes. A recovery may
+    # publish a head that differs from the run's recorded result commit, so the
+    # snapshot names the revision it was decided for.
+    # @spec PARTIAL-CLOSEOUT-073
+    def self.snapshot(agent_run, assessment, assessed_revision: nil)
       payload = assessment.to_h.deep_stringify_keys
       input_revisions = payload.delete("audit_input_revisions")
       input_revisions = {} unless input_revisions.is_a?(Hash)
@@ -52,7 +56,7 @@ module PartialCloseouts
         "source_revision" => input_revisions["source"].presence || source_revision_for(agent_run.issue),
         "intent_revision" => input_revisions["intent"].presence || intent_revision_for(agent_run.issue),
         "verification_revision" => verification_revision_for(evidence_run),
-        "pr_head_sha" => evidence_run.result_commit_sha,
+        "pr_head_sha" => assessed_revision.presence || evidence_run.result_commit_sha,
         "criterion_inventory" => inventory_from(payload),
         "assessed_at" => Time.current.iso8601
       )
