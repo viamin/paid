@@ -1004,7 +1004,7 @@ RSpec.describe "AgentRuns" do
         issue = create(:issue, project:)
         agent_run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
           guardrail_violation_type: "time_limit")
-        AgentRuns::GrantTimeLimitRecovery.call(issue:, actor: user)
+        AgentRuns::GrantTimeLimitRecovery.call(issue:, agent_run:, actor: user)
 
         get project_agent_run_path(project, agent_run)
 
@@ -4538,6 +4538,29 @@ RSpec.describe "AgentRuns" do
 
         expect(response).to redirect_to(project_agent_run_path(project, run))
         expect(flash[:alert]).to include("Recoverable work present")
+      end
+
+      it "does not evaluate a newer time-limit stop from an older run's page" do
+        issue = create(:issue, project:)
+        older_run = create_time_limit_stop(issue:).tap { |run| run.update!(result_commit_sha: "a" * 40) }
+        create_time_limit_stop(issue:)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, older_run)
+
+        expect(response).to redirect_to(project_agent_run_path(project, older_run))
+        expect(flash[:alert]).to include("No time limit stop")
+        expect(TimeLimitRecoveryGrant.granted.where(issue:)).to be_empty
+      end
+
+      it "reports an active-run conflict instead of raising" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+        allow(AgentRuns::GrantTimeLimitRecovery).to receive(:call).and_raise(ActiveRecord::RecordNotUnique)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        expect(response).to redirect_to(project_agent_run_path(project, run))
+        expect(flash[:alert]).to eq("An agent run is already queued or in progress for this issue.")
       end
 
       it "requires an issue-attached run" do

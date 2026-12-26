@@ -40,7 +40,7 @@ judgment into a bounded, auditable, owner-triggered capability.
 
 ## Shape
 
-`AgentRuns::GrantTimeLimitRecovery.call(issue:, actor:)` is the only entry
+`AgentRuns::GrantTimeLimitRecovery.call(issue:, agent_run:, actor:)` is the only entry
 point. It runs entirely under `issue.with_lock`, so a concurrent call (two
 browser tabs, a retried request) cannot double-grant, and nothing else in the
 system calls it — no `MarkAgentRunFailedActivity` hook, no stale-run sweep, no
@@ -58,8 +58,10 @@ re-authorized and re-checked every time, can.
    must be empty. One granted row per issue, ever (enforced by both this
    check and a partial unique index as a concurrency backstop) — "one fresh
    attempt per issue implementation," not per stopped run.
-3. **`no_time_limit_stop`** — the issue must have a `create_pr` run in
-   `AgentRun::FAILURE_STATUSES` with `guardrail_violation_type: "time_limit"`.
+3. **`no_time_limit_stop`** — the authorized run must be the issue's latest
+   `create_pr` run in `AgentRun::FAILURE_STATUSES` with
+   `guardrail_violation_type: "time_limit"`; a later attempt supersedes an
+   older stop rather than silently substituting it for the authorized run.
 4. **`existing_active_run`** — no other run for the issue may be in
    `AgentRun::DEDUP_BLOCKING_STATUSES`; another owner already holds the work.
 5. **`explicit_stop`** — project pause, project/account scheduler pause,

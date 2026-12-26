@@ -12,7 +12,7 @@
   SHALL be able to request exactly one fresh attempt for an issue
   implementation whose latest `create_pr` run stopped with
   `guardrail_violation_type: "time_limit"`, through
-  `AgentRuns::GrantTimeLimitRecovery.call(issue:, actor:)` and the
+  `AgentRuns::GrantTimeLimitRecovery.call(issue:, agent_run:, actor:)` and the
   `grant_time_limit_recovery` controller action, gated by
   `AgentRunPolicy#grant_time_limit_recovery?`. A non-owner request SHALL be
   refused with reason `not_authorized`, re-checked inside the service even
@@ -40,8 +40,9 @@
 ## Eligibility checks
 
 - [x] **TIME-LIMIT-RECOVERY-003** — Before granting, the service SHALL
-  verify, in order: an eligible `time_limit`-stopped `create_pr` run exists
-  for the issue (else `no_time_limit_stop`); no other run for the issue is in
+  verify, in order: the authorized run is the issue's latest eligible
+  `time_limit`-stopped `create_pr` run (else `no_time_limit_stop`); no other
+  run for the issue is in
   `AgentRun::DEDUP_BLOCKING_STATUSES` (else `existing_active_run`); the
   project, its account, or the issue is not paused and the project is not
   scheduler/quality-paused (else `explicit_stop`); and

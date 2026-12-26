@@ -861,7 +861,7 @@ module Projects
         return
       end
 
-      result = AgentRuns::GrantTimeLimitRecovery.call(issue: @agent_run.issue, actor: current_user)
+      result = AgentRuns::GrantTimeLimitRecovery.call(issue: @agent_run.issue, agent_run: @agent_run, actor: current_user)
       if result.granted?
         audit_event("agent_run.time_limit_recovery_granted",
           metadata: { agent_run_id: result.grant.agent_run_id, successor_agent_run_id: result.grant.successor_agent_run_id,
@@ -872,6 +872,9 @@ module Projects
         redirect_to project_agent_run_path(@project, @agent_run),
           alert: "Time-limit recovery was not granted: #{result.reason.to_s.humanize}."
       end
+    rescue ActiveRecord::RecordNotUnique
+      redirect_to project_agent_run_path(@project, @agent_run),
+        alert: "An agent run is already queued or in progress for this issue."
     end
 
     def terminate

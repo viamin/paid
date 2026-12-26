@@ -30,8 +30,9 @@ module AgentRuns
 
     def self.call(...) = new(...).call
 
-    def initialize(issue:, actor:)
+    def initialize(issue:, agent_run:, actor:)
       @issue = issue
+      @agent_run = agent_run
       @actor = actor
     end
 
@@ -40,20 +41,21 @@ module AgentRuns
         return refuse(nil, :not_authorized) unless authorized?
         return refuse(nil, :allowance_exhausted) if allowance_exhausted?
 
-        target_run = target_run_for(issue)
+        target_run = target_run_for
         return refuse(nil, :no_time_limit_stop) unless target_run
         return refuse(target_run, :existing_active_run) if existing_active_run?(target_run)
         return refuse(target_run, :explicit_stop) if explicit_stop?
-        return refuse(target_run, :cost_budget_exhausted) unless cost_budget_allows?
-        return refuse(target_run, work_produced_reason(target_run)) if target_run.implementation_work_produced?
+        cost_budget_allowed = cost_budget_allows?
+        return refuse(target_run, :cost_budget_exhausted, cost_budget_allowed:) unless cost_budget_allowed
+        return refuse(target_run, work_produced_reason(target_run), cost_budget_allowed:) if target_run.implementation_work_produced?
 
-        grant!(target_run)
+        grant!(target_run, cost_budget_allowed:)
       end
     end
 
     private
 
-    attr_reader :issue, :actor
+    attr_reader :issue, :agent_run, :actor
 
     def project = issue.project
     def account = project.account
@@ -66,14 +68,15 @@ module AgentRuns
       TimeLimitRecoveryGrant.granted.where(issue:).exists?
     end
 
-    # The most recent create_pr run must itself be the time-limit failure; a
-    # later terminal attempt supersedes an earlier timeout.
-    def target_run_for(issue)
+    # The authorized run must be the most recent create_pr run; a later
+    # terminal attempt supersedes an earlier timeout.
+    def target_run_for
       latest_run = issue.agent_runs
         .where(goal: "create_pr")
         .order(created_at: :desc, id: :desc)
         .first
-      return unless latest_run&.status.in?(AgentRun::FAILURE_STATUSES)
+      return unless latest_run && latest_run.id == agent_run&.id
+      return unless latest_run.status.in?(AgentRun::FAILURE_STATUSES)
       return unless latest_run.guardrail_violation_type == "time_limit"
 
       latest_run
@@ -102,7 +105,8 @@ module AgentRuns
       target_run.failed_workspace_retained? ? :inventory_unavailable : :recoverable_work_present
     end
 
-    def grant!(target_run)
+    def grant!(target_run, cost_budget_allowed:)
+      evidence = evidence_for(target_run, cost_budget_allowed:)
       successor = create_successor!(target_run)
       target_run.retry!(
         decision_point: "time_limit_recovery_grant",
@@ -111,7 +115,7 @@ module AgentRuns
       )
       grant = TimeLimitRecoveryGrant.create!(
         account:, project:, issue:, agent_run: target_run, granted_by: actor,
-        successor_agent_run: successor, status: "granted", evidence: evidence_for(target_run)
+        successor_agent_run: successor, status: "granted", evidence:
       )
       ProcessRunQueueJob.perform_later
       Result.new(status: :granted, grant:, reason: nil)
@@ -134,20 +138,20 @@ module AgentRuns
       )
     end
 
-    def refuse(target_run, reason)
+    def refuse(target_run, reason, cost_budget_allowed: nil)
       grant = TimeLimitRecoveryGrant.create!(
         account:, project:, issue:, agent_run: target_run, granted_by: actor,
-        status: "refused", reason: reason.to_s, evidence: evidence_for(target_run)
+        status: "refused", reason: reason.to_s, evidence: evidence_for(target_run, cost_budget_allowed:)
       )
       Result.new(status: :refused, grant:, reason:)
     end
 
-    def evidence_for(target_run)
+    def evidence_for(target_run, cost_budget_allowed: nil)
       base = {
         "issue_id" => issue.id,
         "allowance_exhausted" => allowance_exhausted?,
         "explicit_stop" => explicit_stop?,
-        "cost_budget_allowed" => cost_budget_allows?
+        "cost_budget_allowed" => cost_budget_allowed.nil? ? cost_budget_allows? : cost_budget_allowed
       }
       return base unless target_run
 
