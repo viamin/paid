@@ -66,14 +66,17 @@ module AgentRuns
       TimeLimitRecoveryGrant.granted.where(issue:).exists?
     end
 
-    # The most recent create_pr failure this issue stopped on by hitting its
-    # per-run time-limit guardrail, excluding one already superseded by a
-    # later attempt (status "retried" is set only once a successor exists).
+    # The most recent create_pr run must itself be the time-limit failure; a
+    # later terminal attempt supersedes an earlier timeout.
     def target_run_for(issue)
-      issue.agent_runs
-        .where(goal: "create_pr", status: AgentRun::FAILURE_STATUSES, guardrail_violation_type: "time_limit")
+      latest_run = issue.agent_runs
+        .where(goal: "create_pr")
         .order(created_at: :desc, id: :desc)
         .first
+      return unless latest_run&.status.in?(AgentRun::FAILURE_STATUSES)
+      return unless latest_run.guardrail_violation_type == "time_limit"
+
+      latest_run
     end
 
     def existing_active_run?(target_run)

@@ -122,6 +122,17 @@ RSpec.describe AgentRuns::GrantTimeLimitRecovery do
       expect(second.reason).to eq(:allowance_exhausted)
       expect(AgentRun.where(project:, issue:).count).to eq(2)
     end
+
+    it "refuses when a later create_pr run completed after the time-limit stop" do
+      create_time_limit_stop
+      create(:agent_run, :completed, project:, issue:, goal: "create_pr", trigger_type: "manual")
+
+      result = described_class.call(issue:, actor: owner)
+
+      expect(result).to be_refused
+      expect(result.reason).to eq(:no_time_limit_stop)
+      expect(AgentRun.where(project:, issue:).count).to eq(2)
+    end
   end
 
   describe "other blocking reasons" do
