@@ -26,6 +26,9 @@ than the checked-in canonical copy. Schema dumps sort columns alphabetically
 by name in every environment, independent of their physical PostgreSQL order.
 A dump-only connection wrapper supplies sorted columns to Rails while preserving
 its rendering of definitions, constraints, and the existing `fx` integration.
+The `fx` trigger query orders triggers by table OID and trigger name, making
+same-table trigger serialization stable across schema load/dump round trips
+without changing trigger definitions.
 It omits the development-only `pg_stat_statements` extension from schema dumps
 so local query monitoring does not become a production schema dependency.
 The primary and cable databases own disjoint table sets. A static regression
