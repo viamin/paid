@@ -7160,12 +7160,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
       $function$
   SQL
 
-  create_trigger :protect_project_delegation_audit_event_update, sql_definition: <<-SQL
-      CREATE TRIGGER protect_project_delegation_audit_event_update BEFORE UPDATE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
-  SQL
-
   create_trigger :protect_project_delegation_audit_event_delete, sql_definition: <<-SQL
       CREATE TRIGGER protect_project_delegation_audit_event_delete BEFORE DELETE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
+  SQL
+
+  create_trigger :protect_project_delegation_audit_event_update, sql_definition: <<-SQL
+      CREATE TRIGGER protect_project_delegation_audit_event_update BEFORE UPDATE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
   SQL
 
   create_trigger :logidze_on_account_memberships, sql_definition: <<-SQL
@@ -7356,20 +7356,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
       CREATE TRIGGER logidze_on_style_guides BEFORE INSERT OR UPDATE ON public.style_guides FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
-  SQL
-
   create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
   SQL
 
-  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
   create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL

@@ -32,5 +32,8 @@ fx_trigger_query = fx_triggers::TRIGGERS_WITH_DEFINITIONS_QUERY.sub(
   "ORDER BY pc.oid;",
   "ORDER BY pc.oid, pt.tgname;"
 ).freeze
+if fx_trigger_query == fx_triggers::TRIGGERS_WITH_DEFINITIONS_QUERY
+  raise "fx trigger query changed; update the ORDER BY substitution in #{__FILE__}"
+end
 fx_triggers.send(:remove_const, :TRIGGERS_WITH_DEFINITIONS_QUERY)
 fx_triggers.const_set(:TRIGGERS_WITH_DEFINITIONS_QUERY, fx_trigger_query)
