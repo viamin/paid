@@ -129,35 +129,23 @@
   // Use 'postStartCommand' to run commands every time the container starts.
   // Keep post-start work serialized: bin/setup reaches qdrant:check, so Qdrant
   // must already be up before setup runs on a cold container start.
-  "postStartCommand": "(sudo -n timeout --kill-after=2s 15s python3 .devcontainer/prune-editor-cache.py --apply || echo 'WARNING: editor cache cleanup incomplete; continuing startup') && git config --local remote.origin.url https://github.com/viamin/paid.git && git config --local credential.helper '!/usr/bin/gh auth git-credential' && bash .devcontainer/ensure-networks-and-qdrant.sh && bash .devcontainer/start-application.sh",
+  "postStartCommand": "(sudo -n timeout --kill-after=2s 15s ruby .devcontainer/prune-editor-cache.rb --apply || echo 'WARNING: editor cache cleanup incomplete; continuing startup') && git config --local remote.origin.url https://github.com/viamin/paid.git && git config --local credential.helper '!/usr/bin/gh auth git-credential' && bash .devcontainer/ensure-networks-and-qdrant.sh && bash .devcontainer/start-application.sh",
   "waitFor": "postStartCommand",
   "customizations": {
     "vscode": {
       "extensions": [
-        // LLM CLI tools
+        // Retain the editor interfaces used for live agent sessions. CLI tools
+        // are installed separately above and do not need their editor plugins.
         "Anthropic.claude-code",
-        "GitHub.copilot",
-        "GitHub.copilot-chat",
         "openai.chatgpt",
-        "sst-dev.opencode",
-        "kilocode.Kilo-Code",
-        "google.gemini-cli-vscode-ide-companion",
-        // Ruby/Rails development
+        // Language support and lightweight formatting for occasional editing.
         "Shopify.ruby-lsp",
-        "testdouble.vscode-standard-ruby",
-        "noku.rails-run-spec-vscode",
-        "sporto.rails-go-to-spec",
-        // Git
-        "eamodio.gitlens",
-        "mhutchie.git-graph",
-        // Editor utilities
         "redhat.vscode-yaml",
         "EditorConfig.EditorConfig",
         "DavidAnson.vscode-markdownlint",
-        "Tyriar.sort-lines",
-        "ryu1kn.partial-diff",
-        "bierner.markdown-mermaid",
-        "marcoroth.herb-lsp"
+        // Container tools run here; Dev Containers connection support stays on
+        // the host. Git, tests, and other assistants use the CLI by default.
+        "ms-azuretools.vscode-containers"
       ],
       "settings": {
         // Ruby

@@ -2,6 +2,7 @@
 
 require "tmpdir"
 require_relative "../rspec_impact"
+require_relative "archive"
 require_relative "github"
 
 module Paid
@@ -27,8 +28,7 @@ module Paid
           @download_bytes = (@download_bytes || 0) + File.size(archive)
           @archives[id] = archive
         end
-        _out, _error, status = Open3.capture3("python3", "-I", File.join(__dir__, "archive.py"), archive, destination, entry)
-        RspecImpact.check(status.success?, "invalid_archive")
+        Archive.extract(archive, destination, entry)
       end
 
       # @spec TEST-SUITE-032 TEST-SUITE-033 TEST-SUITE-056

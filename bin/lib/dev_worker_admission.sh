@@ -3,6 +3,10 @@
 # CLOEXEC: never duplicate them into descriptors inherited by restarted services.
 # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-006
 
+# A Rails caller may carry a stale Bundler setup. Clear it before starting
+# any Ruby helper, including the admission coprocess and generation manager.
+unset BUNDLE_BIN_PATH BUNDLE_GEMFILE BUNDLER_SETUP BUNDLER_VERSION RUBYLIB RUBYOPT RUBYGEMS_GEMDEPS
+
 WORKER_ADMISSION_ACTIVE=0
 WORKER_ADMISSION_STOPPING=0
 WORKER_ADMISSION_COMPLETE=0
@@ -19,8 +23,32 @@ WORKER_ADMISSION_READINESS_DIRECTORY="${TMPDIR:-/tmp}"
 WORKER_ADMISSION_RECOVERY_COHORT="unchanged"
 WORKER_ADMISSION_RECOVERY_PHASE="draining"
 
+worker_admission_deadline() {
+  ruby --disable-gems -e '
+    count = Integer(ARGV.fetch(0), 10, exception: false)
+    interval = Float(ARGV.fetch(1), exception: false)
+    abort "Invalid worker budget" unless count && interval
+    budget = count * interval
+    unless count.positive? && interval.positive? && budget.finite? && (!ARGV[2] || budget <= Float(ARGV[2]))
+      abort "Worker drain budget must be positive, finite, and at most one hour"
+    end
+    puts Process.clock_gettime(Process::CLOCK_MONOTONIC) + budget
+  ' -- "$@"
+}
+
 worker_admission_remaining() {
-  python3 -c 'import sys,time; remaining=float(sys.argv[1])-time.monotonic(); assert remaining>0; print(remaining)' "$WORKER_ADMISSION_DEADLINE"
+  ruby --disable-gems -e '
+    remaining = Float(ARGV.fetch(0)) - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    exit 1 unless remaining.positive?
+    puts ARGV[1] ? [remaining, Float(ARGV[1])].min : remaining
+  ' -- "${1:-$WORKER_ADMISSION_DEADLINE}" "${@:2}"
+}
+
+worker_admission_field() {
+  ruby -rjson -e '
+    value = JSON.parse(ARGV.fetch(0)).fetch(ARGV.fetch(1))
+    puts value.is_a?(String) ? value : JSON.generate(value)
+  ' -- "$1" "$2"
 }
 
 worker_admission_discover() {
@@ -30,18 +58,25 @@ worker_admission_discover() {
     arguments+=(--ready-target "$target" --readiness-directory "$WORKER_ADMISSION_READINESS_DIRECTORY")
   fi
   status="$(dev_supervisor_run_overmind timeout "$budget" overmind status 2>/dev/null)" || return 1
-  printf '%s\n' "$status" | timeout "$budget" python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" "${arguments[@]}"
+  printf '%s\n' "$status" | timeout "$budget" ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" "${arguments[@]}"
 }
 
 worker_admission_status() {
-  python3 -c '
-import json,sys
-value=json.loads(sys.argv[1])
-if value.get("status") != sys.argv[2]:
-    reason=value.get("reason") or ("unexpected status: " + str(value.get("status")))
-    print("Worker admission: " + json.dumps(reason), file=sys.stderr)
-    sys.exit(1)
-' "$1" "$2"
+  ruby -rjson -e '
+    begin
+      value = JSON.parse(ARGV.fetch(0))
+    rescue JSON::ParserError
+      value = nil
+    end
+    unless value.is_a?(Hash) && value["status"] == ARGV.fetch(1)
+      reason = value.is_a?(Hash) && (value["reason"] || "unexpected status: #{value["status"]}")
+      warn "Worker admission: #{JSON.generate(reason || "invalid controller response")}"
+      exit 1
+    end
+    if value["status"] == "acknowledged"
+      puts [value["completed"] == true ? 1 : 0, value.fetch("cohort", "unchanged"), value.fetch("update_phase", "draining")].join(" ")
+    end
+  ' -- "$1" "$2"
 }
 
 worker_admission_command() {
@@ -55,13 +90,13 @@ worker_admission_command() {
 }
 
 worker_admission_load_context() {
-  WORKER_ADMISSION_CONTEXT="$(timeout 5 python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" --workspace "$APP_ROOT" --journal)" || return 1
-  WORKER_ADMISSION_TARGET="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["target_revision"])' "$WORKER_ADMISSION_CONTEXT")" || return 1
-  WORKER_ADMISSION_READINESS_DIRECTORY="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["readiness_directory"])' "$WORKER_ADMISSION_CONTEXT")" || return 1
+  WORKER_ADMISSION_CONTEXT="$(timeout 5 ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" --workspace "$APP_ROOT" --journal)" || return 1
+  WORKER_ADMISSION_TARGET="$(worker_admission_field "$WORKER_ADMISSION_CONTEXT" target_revision)" || return 1
+  WORKER_ADMISSION_READINESS_DIRECTORY="$(worker_admission_field "$WORKER_ADMISSION_CONTEXT" readiness_directory)" || return 1
 }
 
 worker_admission_markers() {
-  python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" --workspace "$APP_ROOT" \
+  ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" --workspace "$APP_ROOT" \
     --marker-roles "$1" --readiness-directory "$WORKER_ADMISSION_READINESS_DIRECTORY"
 }
 
@@ -86,14 +121,9 @@ worker_admission_begin() {
   local target="$1" mode="${2:-drain}" stopped="${3:-}" budget identities entry markers response
   local -a arguments=(--workspace "$APP_ROOT" --target-revision "$target" --mode "$mode" --finish-handshake)
   [ "$WORKER_ADMISSION_ACTIVE" -eq 0 ] || return 0
-  WORKER_ADMISSION_DEADLINE="$(python3 -c '
-import math,sys,time
-count=int(sys.argv[1]); interval=float(sys.argv[2]); budget=count*interval
-if not (count>0 and interval>0 and math.isfinite(budget) and budget<=3600):
-    raise SystemExit("Worker drain budget must be positive, finite, and at most one hour")
-print(time.monotonic()+budget)
-' "${WORKER_DRAIN_POLL_COUNT:-${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-2700}}" \
-    "${OVERMIND_POLL_INTERVAL:-${DEV_UPDATE_OVERMIND_POLL_INTERVAL:-1}}")" || return 1
+  WORKER_ADMISSION_DEADLINE="$(worker_admission_deadline \
+    "${WORKER_DRAIN_POLL_COUNT:-${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-2700}}" \
+    "${OVERMIND_POLL_INTERVAL:-${DEV_UPDATE_OVERMIND_POLL_INTERVAL:-1}}" 3600)" || return 1
   if [ "$mode" = recover ]; then
     worker_admission_load_context || return 1
     [ "$target" = "$WORKER_ADMISSION_TARGET" ] || return 1
@@ -104,9 +134,9 @@ print(time.monotonic()+budget)
   fi
   budget="$(worker_admission_remaining)" || return 1
   if [ "$stopped" = stopped ]; then
-    timeout 5 python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" --workspace "$APP_ROOT" --absent >/dev/null || return 1
+    timeout 5 ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" --workspace "$APP_ROOT" --absent >/dev/null || return 1
     WORKER_ADMISSION_COHORT='{}'
-    markers="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["roles"]))' "$WORKER_ADMISSION_CONTEXT")" || return 1
+    markers="$(worker_admission_field "$WORKER_ADMISSION_CONTEXT" roles)" || return 1
     arguments+=(--stopped)
   else
     [ -z "$stopped" ] || return 1
@@ -114,7 +144,13 @@ print(time.monotonic()+budget)
       printf 'Worker discovery failed: %s\n' "$WORKER_ADMISSION_COHORT" >&2
       return 1
     }
-    identities="$(python3 -c 'import json,sys; value=json.loads(sys.argv[1]); print("\n".join(role+"="+str(value[role]["pid"])+":"+str(value[role]["start_ticks"]) for role in ("agent","poll")))' "$WORKER_ADMISSION_COHORT")" || return 1
+    identities="$(ruby -rjson -e '
+      roles = JSON.parse(ARGV.fetch(0))
+      %w[agent poll].each do |role|
+        worker = roles.fetch(role)
+        puts "#{role}=#{worker.fetch("pid")}:#{worker.fetch("start_ticks")}"
+      end
+    ' -- "$WORKER_ADMISSION_COHORT")" || return 1
     while IFS= read -r entry; do
       arguments+=(--process "$entry")
     done <<< "$identities"
@@ -124,26 +160,28 @@ print(time.monotonic()+budget)
   for role in agent poll default_both both; do
     arguments+=(--gate "$(worker_admission_readiness_file "$role")")
   done
-  identities="$(python3 -c 'import json,sys; value=json.loads(sys.argv[1]); print("\n".join(role+"="+value[role] for role in ("agent","poll")))' "$markers")" || return 1
+  identities="$(ruby -rjson -e '
+    roles = JSON.parse(ARGV.fetch(0))
+    %w[agent poll].each { |role| puts "#{role}=#{roles.fetch(role)}" }
+  ' -- "$markers")" || return 1
   while IFS= read -r entry; do
     arguments+=(--role "$entry")
   done <<< "$identities"
   budget="$(worker_admission_remaining)" || return 1
   arguments+=(--timeout "$budget")
-  coproc WORKER_ADMISSION { exec python3 "$APP_ROOT/bin/lib/worker_admission.py" "${arguments[@]}"; }
+  coproc WORKER_ADMISSION { exec ruby "$APP_ROOT/bin/lib/worker_admission.rb" "${arguments[@]}"; }
   WORKER_ADMISSION_CHILD_PID="$WORKER_ADMISSION_PID"
   WORKER_ADMISSION_READ_FD="${WORKER_ADMISSION[0]}"
   WORKER_ADMISSION_WRITE_FD="${WORKER_ADMISSION[1]}"
-  WORKER_ADMISSION_CHILD_IDENTITY="$(python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" --workspace "$APP_ROOT" --controller-identity "$WORKER_ADMISSION_CHILD_PID" --caller-pid "$$")" || return 1
+  WORKER_ADMISSION_CHILD_IDENTITY="$(ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" --workspace "$APP_ROOT" --controller-identity "$WORKER_ADMISSION_CHILD_PID" --caller-pid "$$")" || return 1
   if ! IFS= read -r -t "$budget" response <&"$WORKER_ADMISSION_READ_FD"; then
     log "Worker admission acknowledgement was not observed within the original budget."
     return 1
   fi
-  worker_admission_status "$response" acknowledged || return 1
+  local acknowledgement
+  acknowledgement="$(worker_admission_status "$response" acknowledged)" || return 1
   worker_admission_remaining >/dev/null || return 1
-  WORKER_ADMISSION_ALREADY_COMPLETE="$(python3 -c 'import json,sys; print(int(json.loads(sys.argv[1]).get("completed",False)))' "$response")" || return 1
-  WORKER_ADMISSION_RECOVERY_COHORT="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("cohort","unchanged"))' "$response")" || return 1
-  WORKER_ADMISSION_RECOVERY_PHASE="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("update_phase","draining"))' "$response")" || return 1
+  IFS=' ' read -r WORKER_ADMISSION_ALREADY_COMPLETE WORKER_ADMISSION_RECOVERY_COHORT WORKER_ADMISSION_RECOVERY_PHASE <<< "$acknowledgement" || return 1
   if [ "$mode" = recover ] && { [ "$WORKER_ADMISSION_RECOVERY_COHORT" != unchanged ] || [ "$WORKER_ADMISSION_RECOVERY_PHASE" != draining ]; }; then
     WORKER_ADMISSION_STOPPING=1
   fi
@@ -176,13 +214,12 @@ worker_admission_before_stop() {
 }
 
 worker_admission_wait_originals() {
-  local deadline="$1"
-  while python3 -c 'import sys,time; sys.exit(0 if time.monotonic()<float(sys.argv[1]) else 1)' "$deadline"; do
-    if printf '%s\n' "$WORKER_ADMISSION_COHORT" | python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" --workspace "$APP_ROOT" --originals-gone >/dev/null; then
+  local deadline="$1" interval
+  while worker_admission_remaining "$deadline" >/dev/null; do
+    if printf '%s\n' "$WORKER_ADMISSION_COHORT" | ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" --workspace "$APP_ROOT" --originals-gone >/dev/null; then
       return 0
     fi
-    local interval
-    interval="$(python3 -c 'import sys,time; print(min(float(sys.argv[2]),max(0,float(sys.argv[1])-time.monotonic())))' "$deadline" "${OVERMIND_POLL_INTERVAL:-1}")" || return 1
+    interval="$(worker_admission_remaining "$deadline" "${OVERMIND_POLL_INTERVAL:-1}")" || break
     sleep "$interval"
   done
   log "Original worker exit was not verified within the existing stop budget; admission remains closed."
@@ -226,8 +263,8 @@ worker_admission_cleanup() {
     WORKER_ADMISSION_READ_FD=""
   fi
   local reaped
-  if [ -n "$WORKER_ADMISSION_CHILD_IDENTITY" ] && reaped="$(python3 "$APP_ROOT/bin/lib/worker_admission_cohort.py" --workspace "$APP_ROOT" --reap-controller "$WORKER_ADMISSION_CHILD_IDENTITY")"; then
-    if python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("wait_safe") else 1)' "$reaped"; then
+  if [ -n "$WORKER_ADMISSION_CHILD_IDENTITY" ] && reaped="$(ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" --workspace "$APP_ROOT" --reap-controller "$WORKER_ADMISSION_CHILD_IDENTITY")"; then
+    if ruby -rjson -e 'exit(JSON.parse(ARGV.fetch(0))["wait_safe"] == true)' -- "$reaped"; then
       wait "$WORKER_ADMISSION_CHILD_PID" 2>/dev/null || true
     fi
   else

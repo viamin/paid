@@ -8,8 +8,21 @@ module Paid
     SCOPE = "paid-workflow-and-remote-activity"
     PROFILE_FIELDS = %w[activity_slots activity_task_polls local_activity_slots workflow_slots workflow_task_polls].freeze
     ROLE_SETS = [ [ "agent" ], [ "poll" ], [ "agent", "poll" ] ].freeze
+    NONSTICKY_POLL_RATIO = 0.2
 
     module_function
+
+    def slot_capacities(profile)
+      polls = Integer(profile.fetch("workflow_task_polls"))
+      nonsticky = [ (polls * NONSTICKY_POLL_RATIO).floor, 1 ].max
+      {
+        "workflow" => profile.fetch("workflow_slots"), "activity" => profile.fetch("activity_slots"),
+        "local" => profile.fetch("local_activity_slots"),
+        "workflow-nonsticky-poll" => nonsticky,
+        "workflow-sticky-poll" => [ polls - nonsticky, 1 ].max,
+        "activity-poll" => profile.fetch("activity_task_polls")
+      }
+    end
 
     def lock_path(readiness_file)
       "#{readiness_file}.admission.lock"

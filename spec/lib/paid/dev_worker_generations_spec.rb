@@ -1,17 +1,298 @@
 # frozen_string_literal: true
 
 require "rspec"
-require "open3"
+require "tmpdir"
+require_relative "../../../bin/lib/dev_worker_generations"
 
-RSpec.describe "Development worker generations" do # rubocop:disable RSpec/DescribeClass
+RSpec.describe Paid::DevWorkerGenerations do
+  let(:root) { Dir.mktmpdir("generations") }
+  let(:readiness) { File.join(root, "ready") }
+  let(:manager) { described_class.new(root, readiness:, timeout: 1) }
+  let(:error) { Paid::WorkerAdmission::AdmissionError }
+  let(:state) do
+    { "phase" => "active", "target" => target, "source" => File.join(directory, "source"),
+      "new_readiness" => directory, "old_readiness" => readiness, "handoff" => File.join(directory, "handoff"),
+      "pool" => File.join(root, "pool"), "generation" => "fixture", "local_snapshot" => true, "good_job_adoption" => { "target" => target, "status" => "adopted" } }
+  end
+  let(:adoption) { instance_double(Paid::DevWorkerAdoption, adopt: true) }
+  let(:supervisor) { instance_double(Paid::DevWorkerSupervisor) }
+
+  before do
+    allow(ENV).to receive(:fetch).with("RAILS_ENV", "development").and_return("development")
+    FileUtils.mkdir_p([ directory, readiness ], mode: 0o700)
+    allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(false)
+    allow(Paid::DevWorkerAdoption).to receive(:new).and_return(adoption)
+    allow(Paid::DevWorkerSupervisor).to receive(:new).and_return(supervisor)
+  end
+
+  after { FileUtils.remove_entry(root) }
+
+  def target = "a" * 40
+  def directory = File.join(root, "tmp/dev-worker-generations")
+  def journal = File.join(directory, "current.json")
+  def save(value) = Paid::WorkerAdmission.write_json(journal, value)
+  def recorded = JSON.parse(File.read(journal))
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-016
+  it "refuses executor ownership, malformed state and unknown phases without fallback" do
+    File.symlink("missing", File.join(directory, "executor-transition.json"))
+    expect { manager.run }.to raise_error(error, /executor transition/)
+    File.unlink(File.join(directory, "executor-transition.json"))
+    File.write(journal, "{", perm: 0o600)
+    expect { manager.run }.to raise_error(JSON::ParserError)
+    save("phase" => "retired_executor")
+    expect { manager.run("recover") }.to raise_error(error, /unknown generation phase/)
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-  it "preserves generation ownership through updates, pending drains and recovery" do
-    root = File.expand_path("../../..", __dir__)
-    output, status = Open3.capture2e(
-      { "PYTHONPATH" => File.join(root, "bin/lib"), "PYTHONDONTWRITEBYTECODE" => "1" },
-      "python3", File.join(root, "spec/support/dev_worker_generations_cases.py")
-    )
-    expect(status.success?).to be(true), output
-    expect(output).to include("OK")
+  it "delegates an unmanaged legacy cohort and refuses managed recovery without a journal" do
+    expect(manager.run).to eq(3)
+    expect(manager.run("drained")).to eq(3)
+    %w[rollback recover startup finish-drained verify-stopped].each do |mode|
+      expect { manager.run(mode) }.to raise_error(error, /no managed generation/)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+  it "routes automatic snapshots only when enabled and requires upstream integration" do
+    allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(true)
+    expect(manager).to receive(:prepare_snapshot).with(nil, local_only: false, revision: nil).and_return(0)
+    expect(manager.run).to eq(0)
+    allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(false)
+    save(state)
+    expect { manager.run }.to raise_error(error, /disabled/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020 DEVELOPMENT-ENVIRONMENT-UPDATE-024
+  it "routes explicit pins and preserves the target of a pending handoff" do
+    save(state)
+    expect(manager).to receive(:prepare_snapshot).with(state, local_only: true, revision: "b" * 40).and_return(0)
+    expect(manager.run("snapshot", revision: "b" * 40)).to eq(0)
+    expect { manager.run("auto", revision: target) }.to raise_error(error, /explicit/)
+    save(state.merge("phase" => "handoff"))
+    allow(manager).to receive(:handoff).and_return("draining")
+    expect(manager.run("snapshot", revision: "b" * 40)).to eq(2)
+    expect(recorded.fetch("target")).to eq(target)
+    expect { manager.run("startup") }.to raise_error(error, /active generation/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020
+  it "rejects new pins during bootstrap or maintenance and protects local snapshot ownership" do
+    %w[bootstrap_draining stopped maintenance].each do |phase|
+      save(state.merge("phase" => phase))
+      expect { manager.run("snapshot", revision: target) }.to raise_error(error, /immutable/)
+    end
+    save(state)
+    expect { manager.run("drained") }.to raise_error(error, /coordinated source integration/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+  it "finishes pending GoodJob adoption before a new capture" do
+    allow(manager).to receive(:snapshot).and_return("poll" => {}, "agent" => {})
+    allow(manager).to receive(:check_source)
+    allow(adoption).to receive(:adopt).and_return(false)
+    expect(manager).not_to receive(:prepare_snapshot)
+    %w[auto snapshot].each do |mode|
+      save(state.merge("good_job_adoption" => { "status" => "legacy_worker" }))
+      expect(manager.run(mode)).to eq(2)
+    end
+    expect { manager.run("snapshot", revision: "b" * 40) }.to raise_error(error, /existing GoodJob adoption/)
+    save(state.merge("good_job_adoption" => { "status" => "adopted", "target" => "b" * 40 }))
+    expect(manager.run("snapshot")).to eq(2)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+  it "launches a bootstrap once and adopts GoodJob only after activation" do
+    save(state.merge("phase" => "bootstrap_starting"))
+    launcher = instance_double(Paid::DevWorkerLaunch)
+    allow(Paid::DevWorkerLaunch).to receive(:new).and_return(launcher)
+    expect(launcher).to receive(:start).once
+    snapshotter = instance_double(Paid::DevWorkerGenerationSnapshot)
+    allow(Paid::DevWorkerGenerationSnapshot).to receive(:new).and_return(snapshotter)
+    allow(snapshotter).to receive(:recover).and_return(nil, state)
+    expect(manager.run("recover")).to eq(2)
+    expect(adoption).not_to have_received(:adopt)
+    save(state.merge("phase" => "bootstrap_draining"))
+    expect(manager.run("recover")).to eq(0)
+    expect(adoption).to have_received(:adopt).with(state)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012 DEVELOPMENT-ENVIRONMENT-UPDATE-021
+  it "keeps local workers active while GoodJob is pending without moving the primary checkout" do
+    save(state.merge("phase" => "handoff"))
+    allow(manager).to receive(:handoff).and_return("complete")
+    allow(adoption).to receive(:adopt).and_return(false)
+    expect(adoption).not_to receive(:update_primary)
+    expect(manager.run("recover")).to eq(2)
+    expect(recorded.fetch("phase")).to eq("active")
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "records retirement before updating primary and preserves the adopted phase on failure" do
+    save(state.merge("phase" => "handoff", "local_snapshot" => false))
+    expect(manager).to receive(:handoff).and_return("complete").ordered
+    expect(adoption).to receive(:adopt).and_return(true).ordered
+    expect(adoption).to receive(:update_primary).and_raise(error, "restart failed").ordered
+    expect { manager.run("recover") }.to raise_error(error, /restart failed/)
+    expect(recorded.fetch("phase")).to eq("adopted")
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "restores the prior source and fingerprint on explicit or recovered rollback" do
+    previous = { "source" => "old/source", "generation" => "old", "signing_digest" => "c" * 64,
+                 "snapshot" => { "primary_deployment_revision" => "old-primary" } }
+    allow(manager).to receive(:handoff).and_return("rolled_back")
+    expect(adoption).not_to receive(:update_primary)
+    %w[rollback recover].each do |mode|
+      save(state.merge("phase" => "handoff", "old_revision" => "b" * 40, "previous_source" => previous, "signing_digest" => "d" * 64))
+      expect(manager.run(mode)).to eq(0)
+      expect(recorded).to include(previous.merge("target" => "b" * 40, "phase" => "active", "new_readiness" => readiness))
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "refuses concurrent recovery while another controller owns the update lock" do
+    Paid::WorkerAdmission.with_controller_lock(File.join(directory, "update.lock")) do
+      expect { manager.run("recover") }.to raise_error(error, /another controller/)
+    end
+  end
+
+  context "with an active generation tracking main" do
+    let(:changes) { "app/models/project.rb" }
+    let(:old_revision) { "b" * 40 }
+
+    before do
+      save(state.merge("local_snapshot" => false))
+      worker = { "revision" => old_revision, "slot_pool" => { "directory" => state.fetch("pool") } }
+      allow(manager).to receive_messages(snapshot: { "agent" => worker, "poll" => worker },
+                                         check_cohort: nil, verify_sources: nil)
+      allow(manager).to receive(:primary_git).and_return("")
+      allow(manager).to receive(:primary_git).with("rev-parse", "--abbrev-ref", "HEAD").and_return("main")
+      allow(manager).to receive(:primary_git).with("rev-parse", "FETCH_HEAD").and_return(target)
+      allow(manager).to receive(:primary_git).with("rev-parse", "HEAD").and_return(target)
+      allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target).and_return(changes)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    it "records the replacement identity before launching and resumes the same handoff" do
+      allow(manager).to receive(:check_capacity)
+      launcher = instance_double(Paid::DevWorkerLaunch)
+      allow(Paid::DevWorkerLaunch).to receive(:new).and_return(launcher)
+      expect(launcher).to receive(:start).once do
+        expect(recorded).to include("phase" => "starting", "generation" => File.basename(recorded.fetch("new_readiness")))
+      end
+      allow(manager).to receive(:handoff).and_return("draining")
+      expect(manager.run).to eq(2)
+      expect(recorded.fetch("phase")).to eq("handoff")
+      expect(manager).not_to receive(:primary_git)
+      expect(manager.run("recover")).to eq(2)
+      allow(manager).to receive(:handoff).with(anything, rollback: true).and_return("rolled_back")
+      expect(manager.run("rollback")).to eq(0)
+      expect(recorded).to include("source" => state.fetch("source"), "generation" => state.fetch("generation"),
+                                  "target" => old_revision, "new_readiness" => directory)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    it "preserves the active generation when capacity is insufficient" do
+      allow(manager).to receive(:check_capacity).and_raise(error, "insufficient capacity")
+      expect(manager).not_to receive(:launcher)
+      expect { manager.run }.to raise_error(error, /capacity/)
+      expect(recorded.fetch("phase")).to eq("active")
+    end
+
+    context "with incompatible changes since worker boot" do
+      let(:changes) { "db/migrate/new.rb" }
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+      it "requires drained maintenance even if the primary already has the target" do
+        expect(manager).not_to receive(:launcher)
+        expect { manager.run }.to raise_error(error, /--drained/)
+        expect(recorded.fetch("phase")).to eq("active")
+      end
+    end
+
+    context "without changes" do
+      let(:changes) { "" }
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+      it "synchronizes prompt defaults without starting a replacement" do
+        expect(manager).to receive(:command).with("bin/rails", "prompts:sync_defaults", timeout: 60)
+        expect(manager).not_to receive(:launcher)
+        expect(manager.run).to eq(0)
+      end
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "retries transient web failures within the startup budget" do
+    allow(manager).to receive(:supervisor_status).and_return("running")
+    allow(manager).to receive(:sleep)
+    allow(manager).to receive(:monotonic).and_return(0, 0.5, 1)
+    allow(supervisor).to receive(:verify_web_service).and_raise(Errno::ECONNREFUSED)
+    expect { manager.send(:verify_startup_web, "socket") }.to raise_error(Errno::ECONNREFUSED)
+    expect(supervisor).to have_received(:verify_web_service).twice
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "only allows known paths for rolling adoption" do
+    paths = %w[app/services/foo.rb app/temporal/activities/foo.rb docs/guide.md bin/dev-update
+               bin/lib/dev_worker_generations.rb bin/lib/dev_worker_snapshot.rb bin/lib/dev_worker_generation_snapshot.rb]
+    expect(Paid::DevWorkerGenerationSnapshot.compatible?(paths)).to be(true)
+    %w[app/temporal/workflows/agent.rb config/database.yml db/migrate/new.rb Gemfile.lock bin/temporal_worker
+       bin/dev-temporal-worker lib/paid/worker_admission.rb unknown Procfile.dev].each do |path|
+      expect(Paid::DevWorkerGenerationSnapshot.compatible?([ path ])).to be(false)
+    end
+    expect(Paid::DevWorkerGenerationSnapshot.compatible?([ "app/services/new\nconfig/database.yml" ])).to be(false)
+  end
+
+  context "with recorded startup readiness" do
+    let(:workers) do
+      %w[poll agent].to_h do |role|
+        [ role, { "pid" => 100, "workspace" => state.fetch("source"), "revision" => target,
+                  "boot_id" => SecureRandom.uuid, "service_identity" => "b" * 64 } ]
+      end
+    end
+    let(:launcher) { instance_double(Paid::DevWorkerLaunch) }
+    let(:controller) { instance_double(Paid::WorkerAdmission::RollingWorkerHandoff) }
+
+    before do
+      save(state)
+      Paid::WorkerAdmission::RollingWorkerHandoff.readiness_paths(directory).each do |role, path|
+        Paid::WorkerAdmission.write_json(path, "admission" => workers.fetch(role))
+      end
+      allow(manager).to receive(:check_source)
+      allow(Paid::DevWorkerLaunch).to receive(:new).and_return(launcher)
+      allow(Paid::WorkerAdmission::RollingWorkerHandoff).to receive(:new).and_return(controller)
+      allow(supervisor).to receive(:verify_status)
+      allow(manager).to receive(:verify_startup_web)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    it "reuses both live supervisors and checks web health even on a repeated startup" do
+      allow(manager).to receive(:supervisor_status).and_return("running")
+      expect(launcher).to receive(:verify_workers).with(workers).and_return(workers)
+      expect(launcher).not_to receive(:cold_launch)
+      expect(manager.run("startup")).to eq(0)
+      expect(manager).to have_received(:verify_startup_web)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    it "refuses partial supervision without launching another worker" do
+      allow(manager).to receive(:supervisor_status).and_return("running", nil)
+      expect(launcher).not_to receive(:cold_launch)
+      expect { manager.run("startup") }.to raise_error(error, /partial startup/)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    it "checks cold startup ownership before launch and releases only verified standby workers" do
+      allow(manager).to receive(:supervisor_status).and_return(nil, nil, "running")
+      expect(supervisor).to receive(:verify_cold_start).ordered
+      expect(launcher).to receive(:cold_launch).with(workers).and_return(workers).ordered
+      expect(controller).to receive(:verify_standby).with(workers).ordered
+      expect(controller).to receive(:release_standby).ordered
+      expect(adoption).to receive(:adopt).and_return(true).ordered
+      expect(manager.run("startup")).to eq(0)
+      expect(manager).to have_received(:verify_startup_web)
+    end
   end
 end

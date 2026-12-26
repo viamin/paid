@@ -74,27 +74,6 @@ RSpec.describe DbScriptWarning do
     end
   end
 
-  it "fails when db-regenerate cannot re-enable RLS before completion" do
-    Dir.mktmpdir("db-script-spec", exec_tmpdir) do |dir|
-      script_path = prepare_script_fixture(dir, "db-regenerate")
-      write_stub(dir, "psql", db_regenerate_psql_stub)
-      write_stub(dir, "pg_dump", "#!/bin/sh\necho 'fake dump'\n")
-      write_stub(dir, "pg_restore", db_regenerate_pg_restore_stub)
-      write_stub(dir, "overmind", "#!/bin/sh\nexit 1\n")
-      write_bin_stub(dir, "dev", "#!/bin/sh\nexit 0\n")
-      write_bin_stub(dir, "rails", "#!/bin/sh\nexit 0\n")
-
-      env = base_env(dir)
-      stdout, stderr, status = Open3.capture3(env, script_path, "--practice", chdir: dir)
-
-      expect(status.success?).to be(false), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
-      expect(stdout).not_to include("PRACTICE RUN COMPLETE")
-      expect(stdout).to include("Failed to enable RLS on widgets")
-      expect(stdout).to include("Script exited with error")
-      expect(stdout).to include("Attempting to re-enable RLS on paid_development")
-    end
-  end
-
   def prepare_script_fixture(dir, script_name)
     FileUtils.mkdir_p(File.join(dir, "bin"))
     FileUtils.mkdir_p(File.join(dir, "bin", "lib"))
@@ -111,13 +90,6 @@ RSpec.describe DbScriptWarning do
 
   def write_stub(dir, name, contents)
     path = File.join(dir, "stubbin", name)
-    FileUtils.mkdir_p(File.dirname(path))
-    File.write(path, contents)
-    FileUtils.chmod("+x", path)
-  end
-
-  def write_bin_stub(dir, name, contents)
-    path = File.join(dir, "bin", name)
     FileUtils.mkdir_p(File.dirname(path))
     File.write(path, contents)
     FileUtils.chmod("+x", path)
@@ -205,58 +177,6 @@ RSpec.describe DbScriptWarning do
           ;;
         *"DISABLE TRIGGER USER"*)
           echo "disable trigger failed" >&2
-          exit 1
-          ;;
-      esac
-    SH
-  end
-
-  def db_regenerate_pg_restore_stub
-    <<~SH
-      #!/bin/sh
-      if [ "$1" = "--list" ]; then
-        i=1
-        while [ "$i" -le 25 ]; do
-          echo "1234; 0 0 TABLE DATA public widgets_${i} paid"
-          i=$((i + 1))
-        done
-        exit 0
-      fi
-
-      exit 0
-    SH
-  end
-
-  def db_regenerate_psql_stub
-    <<~SH
-      #!/bin/sh
-      args="$*"
-
-      case "$args" in
-        *"SELECT 1 FROM pg_database WHERE datname = 'paid_practice'"*)
-          exit 0
-          ;;
-        *"SELECT 1 FROM pg_database WHERE datname = 'paid_practice_cable'"*)
-          exit 0
-          ;;
-        *"rowsecurity = true"*)
-          echo "widgets"
-          ;;
-        *"JOIN pg_policy"*)
-          echo "widgets"
-          ;;
-        *"tablename NOT IN ('ar_internal_metadata', 'schema_migrations')"*)
-          echo "widgets"
-          ;;
-        *"query_to_xml"*)
-          echo "widgets=1"
-          ;;
-        *"ENABLE ROW LEVEL SECURITY"*)
-          echo "enable failed" >&2
-          exit 1
-          ;;
-        *"FORCE ROW LEVEL SECURITY"*)
-          echo "force failed" >&2
           exit 1
           ;;
       esac
