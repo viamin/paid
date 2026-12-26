@@ -95,10 +95,11 @@ RSpec.describe DevcontainerFile, :no_db do
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-023
   it "bounds editor cleanup and exercises its retention and deletion contracts" do
     expect(devcontainer.fetch("postStartCommand")).to include(
-      "sudo -n timeout --kill-after=2s 15s python3 .devcontainer/prune-editor-cache.py --apply",
+      "sudo -n timeout --kill-after=2s 15s ruby .devcontainer/prune-editor-cache.rb --apply",
       "WARNING: editor cache cleanup incomplete; continuing startup"
     )
-    output, status = Open3.capture2e("python3", Rails.root.join(".devcontainer/test-prune-editor-cache.py").to_s)
+    output, status = Open3.capture2e(Rails.root.join("bin/rspec").to_s, "--options", "/dev/null",
+      Rails.root.join(".devcontainer/test-prune-editor-cache.rb").to_s)
     expect(status).to be_success, output
   end
 
@@ -130,7 +131,7 @@ RSpec.describe DevcontainerFile, :no_db do
     root.join("sudo").write("#!/bin/sh\nexit 0\n")
     root.join("sudo").chmod(0o755)
     FileUtils.cp(Rails.root.join(".devcontainer/start-application.sh"), root.join(".devcontainer"))
-    { "bin/setup" => "setup", "python3" => "managed-startup" }.each do |path, message|
+    { "bin/setup" => "setup", "ruby" => "managed-startup" }.each do |path, message|
       root.join(path).write("#!/bin/sh\necho #{message}\n")
       root.join(path).chmod(0o755)
     end
