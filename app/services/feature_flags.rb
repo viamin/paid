@@ -64,6 +64,13 @@ class FeatureFlags
       rollout_plan: "Default-off. Enable a named pilot review only after successful build, fresh native/boot checks, cleanup and exact artifact publication; broader use requires its current-head review result.",
       cleanup_criteria: "Remove after the prepared-image pilot is accepted as a supported default."
     ),
+    prepared_closeout_dependencies: Definition.new(
+      name: :prepared_closeout_dependencies,
+      owner: "container-runtime",
+      intent: "Select reviewed registered prepared dependency images for native merged-revision closeout verification environments.",
+      rollout_plan: "Default-off. Enable a named project only after an exact-input registered image exists; selections are pinned per run and verified against the merged target before the recipe runs. Disabling invalidates a pinned selection while unselected runs retain the ordinary isolated closeout environment.",
+      cleanup_criteria: "Remove after prepared native closeout selection is accepted as the supported default."
+    ),
     question_exploration: Definition.new(
       name: :question_exploration,
       owner: "question-exploration",

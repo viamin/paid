@@ -97,6 +97,10 @@
   attempt before rejecting it. A revoked credential, missing refresh material,
   unsupported exchange, or unsuccessful exchange SHALL not materialize the
   expired token; it SHALL report the managed source as requiring reconnection.
+  A rotating runner key whose provider-owned exchange is unsupported SHALL be
+  classified `:unsupported_refresh` by the pre-run refresh attempt itself, the
+  same way readiness already classifies it, instead of attempting and logging
+  a doomed exchange on every call.
   An active credential that cannot use the serialized refresh path SHALL remain
   eligible until it expires.
   When concurrent credentials exist, a newer expired credential that cannot
@@ -121,7 +125,10 @@
   store, selected subscription identity and fresh expiry before canonical
   persistence, SHALL preserve a newer/revoked canonical record, and SHALL remove
   private native state on success, failure and cancellation. Host auth SHALL NOT
-  be imported; OpenCode and OMP SHALL retain their distinct existing contracts.
+  be imported. OpenCode's refresh exchange SHALL route through this identical
+  `:codex` contract unmodified, because its canonical native auth state is
+  parsed and persisted in the same `CodexCredentials::Secret` `auth.json` shape
+  (#5945); OMP SHALL retain its distinct existing `:claude` exchange contract.
   Implementation and operating release adoption remain tracked separately by
   #5280, #5262 and #5208.
   *Tests:* `spec/services/runners/managed_credential_lifecycle_codex_recovery_spec.rb`,

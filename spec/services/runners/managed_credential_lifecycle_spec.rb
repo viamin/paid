@@ -176,6 +176,19 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(outcome).to eq(:not_rotating)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
+    it "reports unsupported refresh explicitly instead of attempting a doomed exchange" do
+      credential = create_credential(runner_key: "codex", token: valid_codex_auth,
+        expires_at: 1.minute.from_now)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(false)
+      allow(described_class).to receive(:exchange_refresh_token!)
+
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "codex", provision: true)
+
+      expect(outcome).to eq(:unsupported_refresh)
+      expect(described_class).not_to have_received(:exchange_refresh_token!)
+    end
+
     it "serializes OMP exchanges across different credentials" do
       first_credential = create_omp_credential(account: account, fixture: "claude_credentials_valid.json")
       second_credential = create_omp_credential(account: create(:account), fixture: "claude_credentials_expired.json")
@@ -231,6 +244,32 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
         .to raise_error(described_class::InvalidRefreshResponse, /API-key billing/)
       expect(credential.reload.token).to eq(valid_codex_auth)
     end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-007 SUBSCRIPTION-RUNNER-AUTH-006
+    it "routes an OpenCode refresh exchange through the shared Codex recovery contract (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+      refreshed = JSON.parse(valid_codex_auth)
+      refreshed["tokens"]["access_token"] = fresh_codex_access_token(account_id: refreshed.fetch("tokens").fetch("account_id"))
+      stub_codex_harness_exchange(refreshed)
+
+      expect(described_class.exchange_refresh_token!(credential, runner_key: "opencode")).to be(true)
+
+      parsed = JSON.parse(credential.reload.token)
+      expect(parsed["tokens"]["access_token"]).to eq(refreshed.fetch("tokens").fetch("access_token"))
+      expect(credential.metadata["storage_format"]).to eq("codex_auth_json")
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-007
+    it "rejects an OpenCode refresh response selecting a different subscription account without persisting it" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+      substituted = JSON.parse(valid_codex_auth)
+      substituted["tokens"]["account_id"] = "acc_other-account"
+      stub_codex_refresh_native(substituted)
+
+      expect { described_class.exchange_refresh_token!(credential, runner_key: "opencode") }
+        .to raise_error(described_class::InvalidRefreshResponse, /different subscription account/)
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
   end
 
   describe ".readiness" do
@@ -277,6 +316,21 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
 
       expect(described_class.readiness(credential, runner_key: "codex")).to eq(:refreshable)
     end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
+    it "marks a fully expired OpenCode credential refreshable once routed through the shared Codex exchange (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:refreshable)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
+    it "requires reconnection for an expired OpenCode credential without a selected account identity" do
+      identity_less = JSON.parse(valid_codex_auth).tap { |payload| payload["tokens"].delete("account_id") }
+      credential = create_credential(runner_key: "opencode", token: JSON.generate(identity_less), expires_at: 1.minute.ago)
+
+      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:missing_refresh_material)
+    end
   end
 
   # Verified against the pinned agent-harness release (#5930 oauth renewal
@@ -303,19 +357,34 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(AgentHarness::Authentication.exchange_refresh_token_supported?(:claude)).to be(true)
     end
 
-    it "marks OpenCode not rotating-refreshable once its access token is fully expired" do
-      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.ago)
+    # OpenCode's own harness provider key stays api_key/unsupported (verified
+    # above), but its canonical native auth state is interchangeable with
+    # Codex's (identical CodexCredentials::Secret shape), so Paid's own
+    # refresh_supported?/exchange_refresh_token! route it through the
+    # supported :codex managed_oauth_recovery exchange instead (#5945).
+    it "refreshes a near-expiry OpenCode credential through the shared Codex exchange contract (#5945)" do
+      credential = create_credential(runner_key: "opencode", token: valid_codex_auth,
+        expires_at: 1.minute.from_now, metadata: { "source" => "device_code_login" })
+      refreshed = JSON.parse(valid_codex_auth)
+      refreshed["tokens"]["access_token"] = fresh_codex_access_token(account_id: refreshed.fetch("tokens").fetch("account_id"))
+      stub_codex_harness_exchange(refreshed)
 
-      expect(described_class.readiness(credential, runner_key: "opencode")).to eq(:unsupported_refresh)
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "opencode", provision: true)
+
+      expect(outcome).to eq(:refreshed)
+      expect(JSON.parse(credential.reload.token)["tokens"]["access_token"]).to eq(refreshed.fetch("tokens").fetch("access_token"))
+      expect(credential.metadata["origin"]).to eq("runner_login")
     end
 
-    it "attempts and non-fatally fails a near-expiry OpenCode pre-run refresh (#5945)" do
-      credential = create_credential(runner_key: "opencode", token: valid_codex_auth, expires_at: 1.minute.from_now)
+    it "non-fatally fails a near-expiry OpenCode pre-run refresh without usable account identity" do
+      identity_less = JSON.parse(valid_codex_auth).tap { |payload| payload["tokens"].delete("account_id") }
+      credential = create_credential(runner_key: "opencode", token: JSON.generate(identity_less),
+        expires_at: 1.minute.from_now)
 
       outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "opencode", provision: true)
 
       expect(outcome).to eq(:refresh_failed)
-      expect(credential.reload.token).to eq(valid_codex_auth)
+      expect(credential.reload.token).to eq(JSON.generate(identity_less))
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-020

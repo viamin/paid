@@ -653,3 +653,22 @@ failures when no tmux socket responds.
   *Tests:* `spec/jobs/process_run_queue_job_coalescing_spec.rb`,
   `spec/jobs/process_run_queue_job_spec.rb`, `spec/system/worker_pool_load_spec.rb`.
   *Code:* `ProcessRunQueueJob`.
+
+- [x] **RAILS-CONTROL-PLANE-054** — In development, the dedicated GoodJob
+  wrapper SHALL distinguish child process existence and readiness-marker
+  existence from a fresh readiness heartbeat. When the child is live, its
+  readiness marker exists, and the marker has not been rewritten for longer
+  than the configured bounded window, the wrapper SHALL treat the worker as
+  live-but-nonprogressing, request the child's existing graceful shutdown
+  bounded by the existing forced-exit deadline, and replace it through the
+  existing bounded restart path. A fresh heartbeat SHALL NOT trigger
+  replacement, and operator shutdown SHALL disarm the watchdog so a health
+  observation SHALL NOT shorten a signal-driven drain. Watchdog recovery
+  SHALL count toward the existing restart budget; exhaustion SHALL leave
+  GoodJob stopped and unready while web and Temporal roles remain running.
+  The watchdog SHALL preserve GoodJob job ownership, SHALL NOT rewrite
+  readiness or audit state, and SHALL log only timestamps, counts, and
+  process identity. Recovery SHALL require no Overmind restart or global
+  service restart.
+  *Tests:* `spec/lib/dev_good_job_worker_spec.rb`.
+  *Code:* `bin/dev-good-job-worker`.

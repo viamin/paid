@@ -8,6 +8,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
   let(:owner) { create(:user, :owner, account: project.account) }
   let(:issue) { create(:issue, project:) }
   let(:criterion) { "Planning-hold observation" }
+  let(:retry_policy) { {} }
 
   around do |example|
     prior = ENV["PAID_DEPLOYED_REVISION"]
@@ -31,7 +32,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
-      environment_class: Rails.env.to_s, freshness_seconds: 60 })
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: })
   end
 
   def verification
@@ -97,6 +98,46 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     end
   end
 
+  context "with separate renewal and failure allowances" do
+    let(:retry_policy) do
+      { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60,
+        "retryable_outcomes" => [] }
+    end
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    it "shows exhausted renewal guidance from the complete mapping history" do
+      first = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(first.id)
+
+      travel 61.seconds
+      second = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(second.id)
+      travel 61.seconds
+
+      expect(verification.next_action).to include("renewal allowance is exhausted")
+      expect(verification.evidence.sole).to include(retry_reason: "renewal_exhausted")
+    ensure
+      travel_back
+    end
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-014 STAGED-CLOSEOUT-ADOPTION-020
+    it "reuses the progress evidence projection when evaluating an expired result" do
+      run = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
+      CloseoutVerificationJob.perform_now(run.id)
+      evidence_queries = []
+      subscriber = lambda do |event|
+        sql = event.payload[:sql]
+        evidence_queries << sql if sql.include?('"closeout_verification_generation"') && sql.include?('"verification_result"')
+      end
+
+      travel 61.seconds do
+        ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { verification }
+      end
+
+      expect(evidence_queries.size).to eq(1)
+    end
+  end
+
   it "does not mistake an old queued target for the latest completed verification" do
     old = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
     ENV["PAID_DEPLOYED_REVISION"] = "fixture-new-live-progress-target"
@@ -153,7 +194,7 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       criterion_key: criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
       environment_class: Rails.env.to_s, freshness_seconds: 60,
-      retry_policy: { "max_attempts" => 2, "max_renewals" => 3, "renewal_backoff_seconds" => 60 }
+      retry_policy: { "max_attempts" => 1, "max_renewals" => 2, "renewal_backoff_seconds" => 60 }
     })
 
     3.times do
@@ -162,8 +203,8 @@ RSpec.describe Inbox::StagedCloseoutProgress do
       travel 61.seconds
     end
 
-    expect(verification.evidence.sole).to include(attempt: 0, maximum_attempts: 2)
-    expect(verification.evidence.sole).not_to have_key(:retry_reason)
+    expect(verification.evidence.sole).to include(attempt: 0, maximum_attempts: 1)
+    expect(verification.evidence.sole).to include(retry_reason: "renewal_exhausted")
   ensure
     travel_back
   end

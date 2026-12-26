@@ -1653,10 +1653,10 @@ micromark@4.0.3:
     micromark-util-symbol "^2.0.0"
     micromark-util-types "^2.0.0"
 
-minimatch@11.0.19, minimatch@^11.0.5, minimatch@~11.0.9:
-  version "11.0.19"
-  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.19.tgz#6b3ea411288e14e0485f7eed50ac8356f0b1cc40"
-  integrity sha512-k74Kq8GIMPEh/ygepGxIYNv/AMT1lf98ckFRB9HnSAkGdEjyXih2Y+kb/jGLU8myZtadZa2ldDunKROH4rEn6Q==
+minimatch@11.0.21, minimatch@^11.0.5, minimatch@~11.0.9:
+  version "11.0.21"
+  resolved "https://registry.yarnpkg.com/minimatch/-/minimatch-11.0.21.tgz#c1b322af84f4a09f531df21df294ac7b144c3882"
+  integrity sha512-MhIDAXkYLC3dd86HJ0tXjjwa1f0KqNG9God8K4clEF1RoSPN2ewMH9qbglXX2r/ik/S1ihBgFUWYVre2jwTpVg==
   dependencies:
     "@isaacs/nonrecursive-glob-match" "^1.1.8"
     brace-expansion "^5.0.12"

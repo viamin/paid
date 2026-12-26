@@ -441,7 +441,8 @@
   Started assessments and other
   delivery failures SHALL NOT be retried through this exception.
   Before initial reservation or replacement delivery, admission SHALL verify
-  fresh compatible GoodJob consumer advertisements and an available scheduler
+  compatible GoodJob consumer advertisements refreshed within GoodJob's process
+  expiry interval and an available scheduler
   for the recovery queue. Expanded retries SHALL require loaded protocol-2
   bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
   evidence SHALL enqueue no job and consume no new allowance. Advertisements

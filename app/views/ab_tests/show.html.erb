@@ -27,9 +27,9 @@
               <%= button_to "Start Test", start_prompt_ab_test_path(@prompt, @ab_test), method: :post, class: "inline-flex items-center rounded-md bg-green-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-500", form: { data: { turbo_confirm: "Start this A/B test? It will begin assigning agent runs to variants." } } %>
             <% end %>
             <% if @ab_test.draft? || @ab_test.running? %>
-              <%= button_to "Cancel Test", cancel_prompt_ab_test_path(@prompt, @ab_test), method: :post, class: "inline-flex items-center rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500", form: { data: { turbo_confirm: "Cancel this A/B test? This action cannot be undone." } } %>
+              <%= button_to "Cancel Test", cancel_prompt_ab_test_path(@prompt, @ab_test), method: :post, class: "inline-flex items-center rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500", form: { data: { turbo_confirm: "Cancel this A/B test? Already prepared or running work keeps its prompt. This action cannot be undone." } } %>
             <% end %>
-            <% if @ab_test.completed? && @ab_test.winner_variant.present? %>
+            <% if !@ab_test.issue_cohort? && @ab_test.completed? && @ab_test.winner_variant.present? %>
               <% winner = @ab_test.winner_variant.prompt_version %>
               <% gated_winner = @prompt.requires_review? && !winner.approved? %>
               <% button_label = gated_winner ? "Queue Winner for Review" : "Promote Winner" %>
@@ -57,6 +57,7 @@
           <dt class="text-sm font-medium text-gray-500">Control Version</dt>
           <dd class="mt-1 text-sm text-gray-900 sm:col-span-2 sm:mt-0">v<%= @ab_test.control_version.version %></dd>
         </div>
+        <% unless @ab_test.issue_cohort? %>
         <div class="px-4 py-4 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
           <dt class="text-sm font-medium text-gray-500">Min Samples per Variant</dt>
           <dd class="mt-1 text-sm text-gray-900 sm:col-span-2 sm:mt-0"><%= @ab_test.min_samples_per_variant %></dd>
@@ -65,6 +66,7 @@
           <dt class="text-sm font-medium text-gray-500">Confidence Threshold</dt>
           <dd class="mt-1 text-sm text-gray-900 sm:col-span-2 sm:mt-0"><%= number_to_percentage(@ab_test.confidence_threshold * 100, precision: 1) %></dd>
         </div>
+        <% end %>
         <% if @ab_test.started_at.present? %>
           <div class="px-4 py-4 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
             <dt class="text-sm font-medium text-gray-500">Started</dt>
@@ -131,6 +133,9 @@
     </div>
   <% end %>
 
+  <% if @delivery_report %>
+    <%= render "delivery_report", report: @delivery_report %>
+  <% else %>
   <%# Variant Comparison %>
   <div class="mt-8 bg-white shadow sm:rounded-lg">
     <div class="px-4 py-5 sm:px-6">
@@ -196,4 +201,5 @@
       </table>
     </div>
   </div>
+  <% end %>
 </div>

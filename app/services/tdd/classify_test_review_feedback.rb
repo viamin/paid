@@ -8,7 +8,7 @@ module Tdd
   class ClassifyTestReviewFeedback
     include Llm::OutputNormalizer
 
-    OUTCOMES = %w[contract_defect missing_implementation capability_unavailable mixed].freeze
+    OUTCOMES = %w[contract_defect coverage_only missing_implementation capability_unavailable mixed].freeze
     TIMEOUT = 300
     Result = Data.define(:outcome, :feedback)
 
@@ -40,6 +40,7 @@ module Tdd
 
         Use these meanings:
         - contract_defect: at least one proposed test or permitted intent document has an actionable defect.
+        - coverage_only: the feedback requests additional coverage but identifies no defect in the frozen contract.
         - missing_implementation: the only objection is absent production implementation or expected red assertions.
         - capability_unavailable: the only issue is that tests or another required review capability could not run.
         - mixed: contract defects are mixed with missing-implementation or capability feedback.

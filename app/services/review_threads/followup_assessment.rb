@@ -10,7 +10,7 @@ module ReviewThreads
     TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
       process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
       memory_observed_peak_anon_bytes memory_observed_peak_file_bytes memory_observed_peak_shmem_bytes
-      command_bytes preparation_bytes stdin_bytes diagnostic_status].freeze
+      command_bytes argv_bytes environment_bytes preparation_bytes stdin_bytes diagnostic_status].freeze
     REQUEST_CATEGORIES = %w[success provider_unsuccessful verification_timeout verification_error authentication_unavailable configuration_error rate_limited billing_unavailable quota_exhausted].freeze
     BLOCKING_STATUSES = %w[pending inconclusive unavailable authorized].freeze
     PRESENTATION_STATUSES = %w[pending inconclusive unavailable authorized skipped].freeze

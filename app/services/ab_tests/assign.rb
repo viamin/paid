@@ -25,6 +25,8 @@ module AbTests
     end
 
     def assign
+      raise ArgumentError, "Issue experiments use persistent issue cohorts" if ab_test.issue_cohort?
+
       raise ArgumentError, "A/B test is not running" unless ab_test.running?
 
       existing = AbTestAssignment.find_by(ab_test: ab_test, agent_run: agent_run)

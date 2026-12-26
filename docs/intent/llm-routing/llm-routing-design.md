@@ -190,7 +190,8 @@ only from a negative child return code; exit 247 alone does not establish SIGKIL
 The same receipt includes available cgroup v2 OOM-kill deltas, memory peak and
 memory limit. On failure it also records the wrapper's pre-child cgroup-current
 baseline, bounded sampled high-water observations for cgroup `anon`, `file`
-and `shmem`, and byte counts for the command, preparation and stdin. The
+and `shmem`, and byte counts for the command, argv, preparation, stdin and
+materialized environment, never their values. The
 component observations distinguish anonymous runtime growth, filesystem-cache
 growth, shared tmpfs growth, retained pre-child state and bounded input
 workload without claiming process attribution. Missing kernel observations

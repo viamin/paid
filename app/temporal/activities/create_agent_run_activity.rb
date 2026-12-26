@@ -99,6 +99,7 @@ module Activities
         )
         created_run
       end
+      prompt_version = agent_run.prompt_version
       if created_new_run
         ExecutionAuditEvents::Lifecycle.record(
           event_name: "execution.requested",

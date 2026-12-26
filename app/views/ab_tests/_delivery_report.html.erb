@@ -1,0 +1,36 @@
+<div class="mt-8 rounded-lg bg-white p-6 shadow">
+  <h2 class="text-lg font-semibold text-gray-900">Issue delivery outcomes</h2>
+  <p class="mt-2 text-sm text-gray-600">Each issue keeps its original assignment. The observation window is <%= report[:observation_window_days] %> days. Unmerged issues and failed attempts remain included. Results are descriptive; no winner is automatically promoted.</p>
+  <div class="mt-4 overflow-x-auto">
+    <table class="min-w-full divide-y divide-gray-200 text-left text-sm">
+      <thead><tr>
+        <% ["Variant", "Implementation / repair version IDs", "Issues", "Still observing", "Matured / merged in window", "Runs / issue", "Matured runs / issue", "Merged-only runs to merge", "Recorded seconds / tokens", "Runs missing time / tokens", "Failed runs"].each do |heading| %>
+          <th scope="col" class="px-3 py-3"><%= heading %></th>
+        <% end %>
+      </tr></thead>
+      <tbody>
+        <% report[:variants].each do |variant| %>
+          <tr>
+            <td class="px-3 py-3"><%= variant[:control] ? "Control" : "Variant #{variant[:id]}" %></td>
+            <td class="px-3 py-3"><%= variant[:implementation_version_id] %> / <%= variant[:repair_version_id] %></td>
+            <td class="px-3 py-3"><%= variant[:cohorts] %></td>
+            <td class="px-3 py-3"><%= variant[:observing] %></td>
+            <td class="px-3 py-3"><%= variant[:matured] %> / <%= variant[:merged_within_window] %></td>
+            <td class="px-3 py-3"><%= variant[:runs_per_issue] ? number_with_precision(variant[:runs_per_issue], precision: 2) : "—" %></td>
+            <td class="px-3 py-3"><%= variant[:matured_runs_per_issue] ? number_with_precision(variant[:matured_runs_per_issue], precision: 2) : "—" %></td>
+            <td class="px-3 py-3"><%= variant[:runs_to_merge] ? number_with_precision(variant[:runs_to_merge], precision: 2) : "—" %> (n=<%= variant[:merged] %>)</td>
+            <td class="px-3 py-3"><%= variant[:seconds] %> / <%= variant[:tokens] %></td>
+            <td class="px-3 py-3"><%= variant[:time_missing] %> / <%= variant[:tokens_missing] %></td>
+            <td class="px-3 py-3"><%= variant[:failed_runs] %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-3 text-sm text-gray-500">Merged-only averages can favor variants that leave difficult work unfinished; compare matured outcomes too. Time and token totals each include their known observations before the cutoff; compare their separate missing-coverage counts. Merge timing uses locally recorded PR closure timestamps; missing timestamps remain unknown.</p>
+  <ul class="mt-4 space-y-2 text-sm">
+    <% report[:cohorts].each do |cohort| %>
+      <li><%= link_to "Issue ##{cohort[:issue_number]}", cohort[:issue_url], class: "text-indigo-600 hover:underline" %>: <%= cohort[:outcome].humanize %>, <%= cohort[:runs] %> runs<%= " (still observing)" if cohort[:observing] %></li>
+    <% end %>
+  </ul>
+</div>

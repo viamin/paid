@@ -19,7 +19,6 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       provision_services: {}, cleanup_services: nil)
   end
   let(:execution_environment) { instance_double(Containers::Provision) }
-  let(:local_snapshot_patch) { "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n" }
   let(:git_operations) do
     instance_double(Containers::GitOperations, clone_and_checkout_pinned_commit: "a" * 40, checkout_commit: nil, head_sha: "b" * 40)
   end
@@ -206,6 +205,113 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
       expect(native.fetch("output_truncated")).to eq(truncated)
       expect(native.fetch("stdout").bytesize).to be <= 20_000
       expect(native.fetch("stdout").valid_encoding?).to be(true)
+    end
+  end
+
+  context "with a pinned prepared closeout environment" do
+    include PreparedCloseoutSpecHelpers
+
+    let(:dependency_build) do
+      create(:review_dependency_build, project:, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+    end
+    let(:prepared_image) do
+      create(:agent_image, architecture: "arm64", account: project.account,
+        provenance: { "review_dependencies" => dependency_build.manifest })
+    end
+    let(:container) do
+      instance_double(Docker::Container, info: { "Image" => dependency_build.receipt["local_image_id"], "Config" => { "User" => "agent" } })
+    end
+
+    before do
+      FeatureFlags.enable!(:prepared_closeout_dependencies, project: project)
+      dependency_build.update!(agent_image: prepared_image)
+      pin_prepared_closeout_fixture!(run: agent_run, image: prepared_image)
+      allow(git_operations).to receive(:head_sha).and_return(agent_run.base_commit_sha)
+      stub_compatible_host
+      stub_provisioning
+      allow(execution_environment).to receive_messages(
+        container:, execute: Containers::Provision::Result.success(exit_code: 0)
+      )
+    end
+
+    it "verifies the actual environment and records its identity with the command result" do # @spec NATIVE-CLOSEOUT-VALIDATION-003
+      stub_command_execution
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result).to be_success
+      expect(result.evidence.fetch("prepared_environment")).to include("image" => prepared_image.digest_reference,
+        "build_id" => dependency_build.id, "selection_mode" => "closeout")
+      expect(agent_run.reload.external_metadata["review_dependency_capability"]).to include("status" => "available", "exit_code" => 0)
+    end
+
+    it "ends unavailable without running the recipe when the actual image identity differs" do # @spec NATIVE-CLOSEOUT-VALIDATION-002 NATIVE-CLOSEOUT-VALIDATION-003
+      allow(execution_environment).to receive(:container)
+        .and_return(instance_double(Docker::Container, info: { "Image" => "sha256:#{'e' * 64}", "Config" => { "User" => "agent" } }))
+      allow(agent_run).to receive(:execute_in_execution_environment)
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result.status).to eq("unavailable")
+      expect(result.evidence["error"]).to match(/image mismatch/i)
+      expect(agent_run.reload.verification_result.dig("technical_prerequisite_validation", "status")).to eq("unavailable")
+      expect(agent_run.reload.external_metadata["review_dependency_capability"]["status"]).to eq("unavailable")
+      expect(agent_run).not_to have_received(:execute_in_execution_environment)
+    end
+
+    it "ends unavailable without running the recipe for a root prepared container" do # @spec NATIVE-CLOSEOUT-VALIDATION-003
+      allow(execution_environment).to receive(:container)
+        .and_return(instance_double(Docker::Container, info: { "Image" => dependency_build.receipt["local_image_id"], "Config" => { "User" => "0" } }))
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result.status).to eq("unavailable")
+      expect(result.evidence["error"]).to match(/nonroot/i)
+      expect(execution_environment).not_to have_received(:execute)
+    end
+
+    it "rejects the wrong checkout even if its dependency inputs could match" do # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      allow(git_operations).to receive(:head_sha).and_return("e" * 40)
+      allow(agent_run).to receive(:execute_in_execution_environment)
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result.status).to eq("unavailable")
+      expect(result.evidence["error"]).to include("immutable native target")
+      expect(execution_environment).not_to have_received(:execute)
+      expect(agent_run).not_to have_received(:execute_in_execution_environment)
+    end
+
+    it "ends unavailable without running the recipe when the frozen bundle check fails" do # @spec NATIVE-CLOSEOUT-VALIDATION-003
+      allow(execution_environment).to receive(:execute).and_return(Containers::Provision::Result.success(exit_code: 1))
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result.status).to eq("unavailable")
+      expect(result.evidence["error"]).to match(/dependencies unavailable/i)
+    end
+
+    it "ends unavailable when prepared selection finds no compatible registered image" do # @spec NATIVE-CLOSEOUT-VALIDATION-001 NATIVE-CLOSEOUT-VALIDATION-002
+      agent_run.update!(external_metadata: agent_run.external_metadata.except(ReviewDependencyImages::Selection::KEY))
+      allow(agent_run).to receive(:provision_execution_environment)
+        .and_raise(ReviewDependencyImages::Selection::UnavailableError, "No compatible registered image for the merged target inputs")
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result.status).to eq("unavailable")
+      expect(result.evidence["error"]).to eq("No compatible registered image for the merged target inputs")
+      expect(result.evidence.fetch("cleanup")).to include("attempted" => true)
+    end
+
+    it "keeps command failure and cleanup outcomes for a verified prepared environment" do # @spec NATIVE-CLOSEOUT-VALIDATION-003
+      stub_command_execution(exit_code: 1)
+
+      result = described_class.call(agent_run:, native_command: [ "analyzer", "--version" ], execution_runner:)
+
+      expect(result.status).to eq("failed")
+      expect(result.evidence.fetch("native").fetch("exit_code")).to eq(1)
+      expect(agent_run.reload.verification_result.dig("technical_prerequisite_validation", "cleanup")).to include("attempted" => true)
     end
   end
 
@@ -829,12 +935,20 @@ RSpec.describe TechnicalPrerequisites::ValidateExecution do
   end
 
   def stub_command_execution(stdout: "analyzer 1.0", stderr: "", exit_code: 0)
+    environment = { "PAID_TOOL_SIDECAR_ENDPOINTS" => '[{"name":"analyzer","url":"http://analyzer:8080"}]' }
+    if agent_run.external_metadata.dig(ReviewDependencyImages::Selection::KEY, "selection_mode") == "closeout"
+      environment.merge!(ReviewDependencyImages::Verify::CLOSEOUT_ENV)
+    end
     allow(agent_run).to receive(:execute_in_execution_environment).with(
       [ "analyzer", "--version" ],
       stream: false,
       timeout: described_class::COMMAND_TIMEOUT,
-      env: { "PAID_TOOL_SIDECAR_ENDPOINTS" => '[{"name":"analyzer","url":"http://analyzer:8080"}]' }
+      env: environment
     ).and_return(stdout:, stderr:, exit_code:)
+  end
+
+  def local_snapshot_patch
+    "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
   end
 
   def stub_provisioning

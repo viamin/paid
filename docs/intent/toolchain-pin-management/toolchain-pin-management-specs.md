@@ -172,16 +172,13 @@
   *Tests:* `spec/lib/agent_contract_versions_spec.rb`.
   *Code:* `scripts/lib/agent_contract_versions.rb`, `bin/update`.
 
-- [x] **TOOLCHAIN-PIN-032** — When a newer `agent-harness` release exists,
-  `bin/update` SHALL update the gem's version pin, because the gem dependency
-  is the only lever Paid controls over contract-owned versions. The version pin
-  MAY carry an immutable upstream git ref for a verified unreleased correction;
-  the pin parser SHALL still recognize its release version. Because a version
-  pin cannot be moved by a plain `bundle update`, a run that already owns
-  the lockfile SHALL reinstall so `Gemfile.lock` does not trail the rewritten
-  pin; a run that does not SHALL report that reinstall as the next step.
+- [x] **TOOLCHAIN-PIN-032** — Paid SHALL declare `agent-harness` without a
+  version constraint or Git source in `Gemfile` and record its exact published
+  version in `Gemfile.lock`. When `bin/update --lockfiles` runs, Bundler SHALL
+  resolve the gem through the normal update and package age checks. Other
+  `bin/update` runs SHALL report the installed release and any newer version.
   *Tests:* `spec/config/toolchain_pins_spec.rb`.
-  *Code:* `bin/update`, `scripts/lib/toolchain_pins.rb`.
+  *Code:* `Gemfile`, `Gemfile.lock`, `bin/update`.
 
 - [x] **TOOLCHAIN-PIN-033** — When the agent CLI contracts cannot be read,
   `bin/update` SHALL report that the check was skipped and SHALL complete its

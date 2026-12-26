@@ -1556,6 +1556,34 @@ unavailable receipt do not count as executed reviews in in-memory or database
 budgets. Actual fallback reviews and their execution failures retain normal
 accounting, even when no prepared image was available. History remains intact.
 
+## Prepared native closeout environments
+
+The default-off `prepared_closeout_dependencies` project flag authorizes
+admitted native merged-revision closeout verification runs to reuse a
+registered prepared image. It is a third, separate guard: enabling it neither
+builds nor registers images nor changes review selection, and none of the
+review flags enable closeout selection.
+
+Selection reuses the registry, snapshot and verification trust boundary with a
+`closeout` selection mode. A claimed run resolves its own merged target
+revision through the project's repository boundary, builds the dependency
+manifest for exactly that revision, and matches it against a succeeded,
+cleaned-up registered build on the admitted host; a different build source
+revision is acceptable because inputs are content-addressed. The snapshot is
+pinned per run in `external_metadata` — never as a project image default or a
+worker source change — while the run's mapping, criterion, recipe and
+merged-SHA columns stay authoritative.
+
+Because an enabled flag is an explicit environment requirement, a project with
+no compatible registered image records an actionable unavailable outcome
+instead of silently rebuilding dependencies in the ordinary container.
+Provisioning, drift, revocation, host, architecture and checkout verification
+share the review path's checks, and the resulting evidence — image, target,
+recipe identities, command result and cleanup — stays in the normal
+technical/closeout envelope. Live-target measurements and acceptance
+authority are untouched; the owning design is
+[`docs/intent/native-closeout-validation/`](../native-closeout-validation/).
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1611,12 +1639,15 @@ exit 137 alone does not prove OOM or identify who stopped the container.
 
 ### Command input diagnostics
 
-The execution boundary records argv and exec-environment override counts, byte
-sizes including terminators, and largest entry sizes. These facts accompany
-failed results and runner attempts without retaining argument or environment
-values. Override sizes do not measure inherited container environment or prove a
-platform's aggregate kernel limit. Provider-owned prompt transport remains in
-agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+The provisioned-container execution boundary records argv and exec-environment
+override counts, byte sizes including terminators, and largest entry sizes.
+Override sizes do not measure the inherited container environment. The standalone
+text executor additionally records argv bytes and the final child-environment byte
+size after credential materialization and bootstrap-variable removal. These facts
+accompany failed results and runner attempts without retaining argument or
+environment values, and do not prove a platform's aggregate kernel limit.
+Provider-owned prompt transport remains in agent-harness; Paid preserves content
+and does not truncate prompts to fit argv.
 
 Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping

@@ -60,6 +60,9 @@
                 <%= ab_test.ab_test_variants.size %>
               </td>
               <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
+                <% if ab_test.issue_cohort? %>
+                  <%= @cohort_counts.fetch(ab_test.id, 0) %> issues (delivery outcomes)
+                <% else %>
                 <% total_samples = ab_test.ab_test_variants.sum(&:sample_count) %>
                 <% target_samples = ab_test.min_samples_per_variant * ab_test.ab_test_variants.size %>
                 <%= total_samples %> / <%= target_samples %> samples
@@ -67,6 +70,7 @@
                   <div class="mt-1 h-1.5 w-24 rounded-full bg-gray-200">
                     <div class="h-1.5 rounded-full bg-indigo-600" style="width: <%= [((total_samples.to_f / target_samples) * 100).round, 100].min %>%"></div>
                   </div>
+                <% end %>
                 <% end %>
               </td>
               <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">

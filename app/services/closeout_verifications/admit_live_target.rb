@@ -54,16 +54,19 @@ module CloseoutVerifications
     end
 
     def admit(mapping)
-      history = runs_for(mapping)
-      existing = history.last
-      CloseoutVerificationJob.perform_later(existing.id) if existing&.status == "queued"
-      retry_state = RetryPolicy.for(mapping:, run: existing, history:)
+      identity_history = identity_runs_for(mapping)
+      history = identity_history.select { |run| run.closeout_mapping_id == mapping.id }
+      retry_state = RetryPolicy.for(mapping:, run: existing_run(mapping, history:), history:)
       unless retry_state.generation
         @existing_reason = retry_state.reason
         return
       end
+      generation = next_generation(identity_history)
+      unless generation < RetryPolicy::MAX_ATTEMPTS
+        @existing_reason = "retry_exhausted"
+        return
+      end
 
-      generation = [ retry_state.generation, next_identity_generation(mapping) ].max
       AgentRun.transaction do
         run = AgentRun.create!(attributes_for(mapping).merge(closeout_verification_generation: generation))
         CloseoutVerificationJob.perform_later(run.id)
@@ -72,32 +75,29 @@ module CloseoutVerifications
     rescue ActiveRecord::RecordNotUnique => error
       raise unless error.message.include?(IDENTITY_INDEX)
 
-      existing_identity_run(mapping)
+      existing_run(mapping)
       @existing_reason = "already_admitted"
       nil
     end
 
-    def existing_identity_run(mapping)
-      run = identity_scope(mapping).order(closeout_verification_generation: :desc).first
+    def existing_run(mapping, history: nil)
+      run = history&.last || runs_for(mapping).last
       CloseoutVerificationJob.perform_later(run.id) if run&.status == "queued"
       run
     end
 
     def runs_for(mapping)
-      identity_scope(mapping).where(closeout_mapping_id: mapping.id)
-        .order(:closeout_verification_generation).to_a
+      identity_runs_for(mapping).select { |run| run.closeout_mapping_id == mapping.id }
     end
 
-    def next_identity_generation(mapping)
-      maximum = identity_scope(mapping).maximum(:closeout_verification_generation)
-      maximum ? maximum + 1 : 0
-    end
-
-    def identity_scope(mapping)
+    def identity_runs_for(mapping)
       AgentRun.where(project:, issue: mapping.issue, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
         closeout_criterion_key: mapping.criterion_key, closeout_recipe_version: mapping.target_version,
         closeout_environment: mapping.environment_class, closeout_target_revision: target_revision)
+        .order(:closeout_verification_generation).to_a
     end
+
+    def next_generation(history) = (history.last&.closeout_verification_generation || -1) + 1
 
     def attributes_for(mapping)
       {

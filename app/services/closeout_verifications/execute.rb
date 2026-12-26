@@ -74,18 +74,11 @@ module CloseoutVerifications
     end
 
     def admitted_requirement
-      return stale("run is not an admitted closeout verification") unless agent_run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL && agent_run.synthetic?
-
-      mapping = StagedCloseoutMapping.find_by(id: agent_run.closeout_mapping_id)
-      return stale("reviewed mapping is unavailable") unless mapping && pinned_mapping?(mapping)
-      return stale("merged target changed or is unavailable") unless merged_target?(mapping)
-      return deferred("project authority is paused") if paused?
-      return stale("automatic release policy is no longer permitted") unless policy_permitted?(mapping)
-      return deferred("budget is unavailable: #{budget[:reason]}") unless budget[:allowed]
-      return claim_for_eligibility unless eligibility.eligible?
+      admission = Admission.call(agent_run:)
+      return Claim.new(nil, admission.reason, admission.terminal?) unless admission.admitted?
 
       requirement = PreCommitRequirement.resolve(project: agent_run.project, user: nil)
-        .find { |candidate| candidate.id.to_s == mapping.target_key }
+        .find { |candidate| candidate.id.to_s == admission.mapping.target_key }
       return stale("reviewed recipe is unavailable") unless requirement&.command.present?
 
       Claim.new(requirement, nil, false)
@@ -109,21 +102,7 @@ module CloseoutVerifications
       raise
     end
 
-    def claim_for_eligibility
-      reason = "reviewed mapping is stale: #{eligibility.reason}"
-      eligibility.reason == "closeout assessment is stale" ? deferred(reason) : stale(reason)
-    end
-
     def stale(reason) = Claim.new(nil, reason, true)
-    def deferred(reason) = Claim.new(nil, reason, false)
-
-    def pinned_mapping?(mapping)
-      mapping.issue_id == agent_run.issue_id && mapping.stage == "merged_revision" &&
-        mapping.execution_path == "technical_prerequisite" &&
-        mapping.criterion_key == agent_run.closeout_criterion_key &&
-        mapping.target_version == agent_run.closeout_recipe_version &&
-        mapping.target_digest == agent_run.closeout_recipe_digest
-    end
 
     def live_target? = agent_run.closeout_target_revision.present?
 
@@ -134,8 +113,8 @@ module CloseoutVerifications
           record_terminal!("stale", error: "run is not an admitted closeout verification")
           return
         end
-        return if paused? || !Project.active.where(id: agent_run.project_id).exists?
-        return unless budget[:allowed]
+        return if Admission.paused?(agent_run:) || !Project.active.where(id: agent_run.project_id).exists?
+        return unless Admission.budget(agent_run:)[:allowed]
 
         mapping = StagedCloseoutMapping.find_by(id: agent_run.closeout_mapping_id)
         unless mapping && mapping.stage == "live_environment" && mapping.execution_path == "trusted_measurement" &&
@@ -177,7 +156,7 @@ module CloseoutVerifications
         agent_run.update!(closeout_measurement_attempt: attempt,
           status: outcome == "observed" ? "completed" : "failed", completed_at: Time.current,
           error_message: changed_target ? "confirmed environment target changed during collection" : attempt&.failure_reason,
-          closeout_receipt_digest: Evidence.receipt_digest(evidence),
+          closeout_receipt_digest: Evidence.receipt_digest_for(evidence),
           verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence))
       end
       schedule_audit_if_new_evidence(outcome)
@@ -191,30 +170,6 @@ module CloseoutVerifications
         criterion_key: agent_run.closeout_criterion_key,
         external_issue_number: agent_run.issue.github_number,
         deployed_revision: agent_run.closeout_target_revision)
-    end
-
-    def merged_target?(mapping)
-      source_pr = agent_run.project.issues.find_by(github_number: agent_run.source_pull_request_number, is_pull_request: true)
-      source_pr&.merged_commit_sha == agent_run.base_commit_sha && mapping.issue_id == agent_run.issue_id
-    end
-
-    # @spec STAGED-CLOSEOUT-ADOPTION-016
-    def paused?
-      project = agent_run.project
-      project.paused? || project.scheduler_paused? || project.quality_paused? || project.account.scheduler_paused? ||
-        Issue.where(id: agent_run.issue_id, project_id: project.id, paused: true).exists?
-    end
-
-    def policy_permitted?(mapping)
-      Automation::EffectivePolicy.call(project: agent_run.project, phase: mapping.phase,
-        work_item: agent_run.issue, trigger: :automatic).permitted?
-    end
-
-    def budget = @budget ||= CostBudgets::Check.call(agent_run.project, agent_run:)
-
-    def eligibility
-      @eligibility ||= StagedCloseoutAdoption::Mappings.eligible_for(mapping: StagedCloseoutMapping.find(agent_run.closeout_mapping_id),
-        project: agent_run.project, issue: agent_run.issue, observed_merge: true)
     end
 
     def finish!(result, command:)
@@ -298,12 +253,16 @@ module CloseoutVerifications
         "technical_evidence" => technical_evidence,
         "error" => error
       ).compact
+      if (inputs = ImmutableInputs.capture(agent_run:, evidence:))
+        evidence["immutable_inputs"] = inputs
+      end
       agent_run.update!(
         status: outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed"),
         completed_at: now,
         error_message: error || technical_evidence&.dig("error") || (outcome == "passed" ? nil : outcome),
-        closeout_receipt_digest: Evidence.receipt_digest(evidence),
-        verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence)
+        closeout_receipt_digest: Evidence.receipt_digest_for(evidence),
+        verification_result: agent_run.verification_result.merge(EVIDENCE_KEY => evidence,
+          "closeout_verification_digest" => Evidence.receipt_digest_for(evidence))
       )
     end
 
