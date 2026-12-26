@@ -14,7 +14,7 @@ RSpec.describe GoodJob::Process, :scope_consumer_readiness do
     process = described_class.create!(id: GoodJob.capsule.tracker.process_id, state:)
 
     expect(process.reload.state["paid_scope_recovery_consumer"]).to eq(
-      "protocol" => 3, "timeout_artifacts" => true, "replacement_ranges" => true, "bounded_attempts" => true,
+      "protocol" => 4, "timeout_artifacts" => true, "replacement_ranges" => true, "bounded_attempts" => true,
       "typed_failures" => true, "shared_deadline" => true)
   end
 

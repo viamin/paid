@@ -4,7 +4,7 @@ module ConflictRepairs
   # @spec AUTO-MERGE-015
   class ScopeRecoveryConsumers
     CAPABILITY_KEY = "paid_scope_recovery_consumer"
-    PROTOCOL = 3
+    PROTOCOL = 4
     CAPABILITY = {
       "protocol" => PROTOCOL,
       "timeout_artifacts" => true,

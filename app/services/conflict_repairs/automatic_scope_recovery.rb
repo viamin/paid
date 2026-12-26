@@ -18,6 +18,8 @@ module ConflictRepairs
           actor = request.is_a?(Hash) ? User.find_by(id: request["requested_by_id"]) : run.settings_user
           return unless allowed?(run, actor)
           return unless ScopeRecoveryConsumers.ready?
+          return reconcile_finished_delivery(run, request) if request.is_a?(Hash) && request["status"] == "running"
+
           evidence_base = request.is_a?(Hash) ? request["base_sha"] : base_sha
           return unless unavailable?(run, head_sha, evidence_base)
           return recover_delivery(run, request, head_sha, base_sha) unless request.nil?
@@ -70,20 +72,43 @@ module ConflictRepairs
       evidence = ConflictRepairScopeEvidence.current_for(agent_run: run, head_sha:, integration_base_sha: base_sha)
       return evidence.status == "unavailable" if evidence
 
-      original.is_a?(Hash) && original["status"] == "unavailable" &&
-        original["head_sha"] == head_sha && original["integration_base_sha"] == base_sha
+      # An unavailable assessment can justify gathering fresh evidence for the
+      # same repair on a newer base. Only the new range can authorize merging.
+      return false unless original.is_a?(Hash) && original["status"] == "unavailable"
+      return false if original.key?("base_sha") && original["base_sha"] != run.external_metadata["pre_run_head_sha"]
+
+      return false unless original["head_sha"] == head_sha && original.key?("integration_base_sha")
+
+      original["integration_base_sha"].present? || original["base_sha"].present?
+    end
+
+    def self.finished_delivery(run, request)
+      delivery = GoodJob::Job.where.not(finished_at: nil).lock("FOR UPDATE SKIP LOCKED").find_by(
+        id: request["job_id"], active_job_id: request["job_id"], job_class: "ReassessAutomaticConflictScopeJob")
+      return unless delivery && !delivery.running?
+      return unless delivery.serialized_params["arguments"] == [ run.id ]
+
+      delivery
+    end
+
+    def self.reconcile_finished_delivery(run, request)
+      return unless request["head_sha"] == run.result_commit_sha && request["base_sha"].present?
+      return unless finished_delivery(run, request)
+
+      evidence = ConflictRepairScopeEvidence.current_for(agent_run: run, head_sha: request["head_sha"],
+        integration_base_sha: request["base_sha"])
+      resolved = request.merge("status" => evidence&.status || "failed",
+        "reason" => evidence&.explanation || "delivery_finished_without_evidence", "updated_at" => Time.current.iso8601)
+      run.update!(external_metadata: run.external_metadata.merge(METADATA_KEY => resolved))
+      nil
     end
 
     def self.recover_delivery(run, request, head_sha, base_sha)
       return unless request.is_a?(Hash) && request["status"] == "queued" && request["head_sha"] == head_sha
       return if request["delivery_recovery"].present?
 
-      delivery = GoodJob::Job.find_by(id: request["job_id"], active_job_id: request["job_id"], job_class: "ReassessAutomaticConflictScopeJob")
-      return unless delivery
-
-      delivery.lock!
-      return unless delivery.finished_at && !delivery.running?
-      return unless delivery.error.to_s.start_with?("ActiveJob::UnknownJobClassError:") && delivery.serialized_params["arguments"] == [ run.id ]
+      delivery = finished_delivery(run, request)
+      return unless delivery&.error.to_s.start_with?("ActiveJob::UnknownJobClassError:")
 
       job = ReassessAutomaticConflictScopeJob.new(run.id)
       recovered = request.merge("job_id" => job.job_id, "base_sha" => base_sha, "delivery_recovery" => {
