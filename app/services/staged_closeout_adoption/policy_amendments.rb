@@ -11,7 +11,6 @@ module StagedCloseoutAdoption
     Result = Data.define(:amendment, :preview)
     AMENDABLE_FIELDS = %w[max_attempts max_renewals retryable_outcomes].freeze
 
-    def self.preview(...) = new(...).preview
     def self.amend(...) = new(...).amend
 
     def initialize(mapping:, project:, actor: nil, retry_policy: nil)
