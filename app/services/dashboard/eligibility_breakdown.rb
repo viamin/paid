@@ -47,6 +47,8 @@ module Dashboard
           held_issues: held_issues.fetch(project.id, [])
         )
       end
+    ensure
+      drop_eligible_tables
     end
 
     # Preload everything the per-project gate and breakdown touch so a dashboard
@@ -74,25 +76,40 @@ module Dashboard
       open = Issue.where(project: project, github_state: "open", is_pull_request: false)
       eligible_scope = Automation::Strategies::AutoPick::DefaultCandidateSource
         .eligible_scope(project, tier_feasibility: tier_feasibility)
-      # The dashboard needs this authoritative decision for several independent
-      # projections below and again in HeldWorkDetails. Materialize only the
-      # project-scoped IDs for this render so those projections do not each
-      # expand the same candidate policy relation. PostgreSQL receives the IDs
-      # as one array parameter: a normal `where.not(id: eligible_ids)` expands
-      # large arrays into one bind per ID and exceeds its 65,535-bind limit.
-      eligible_ids = eligible_scope.pluck(:id)
-      excluded = open.where("issues.id != ALL(?::bigint[])", postgres_array(eligible_ids))
+      eligible = materialize_eligible_scope(eligible_scope)
+      excluded = open.where.not(id: eligible)
       row = excluded.pick(
         Arel.sql("COUNT(*)"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'in_progress')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'completed')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state IN ('new','planning','failed','analyzed'))")
       ) || [ 0, 0, 0, 0 ]
-      { eligible_count: eligible_ids.length, excluded:, row: }
+      { eligible_count: eligible.count, excluded:, row: }
     end
 
-    def postgres_array(ids)
-      PG::TextEncoder::Array.new.encode(ids)
+    # PostgreSQL temporary tables keep a render's canonical eligible set on the
+    # connection. This preserves one policy evaluation per project without
+    # putting an unbounded list of IDs in Ruby or PostgreSQL bind parameters.
+    def materialize_eligible_scope(scope)
+      table_name = "dashboard_eligible_#{SecureRandom.hex(12)}"
+      quoted_table_name = connection.quote_table_name(table_name)
+      connection.execute("CREATE TEMPORARY TABLE #{quoted_table_name} AS #{scope.select(:id).to_sql}")
+      eligible_table_names << table_name
+      Issue.unscoped.from("#{quoted_table_name} AS eligible_issues").select("eligible_issues.id")
+    end
+
+    def drop_eligible_tables
+      eligible_table_names.each do |table_name|
+        connection.execute("DROP TABLE IF EXISTS #{connection.quote_table_name(table_name)}")
+      end
+    end
+
+    def eligible_table_names
+      @eligible_table_names ||= []
+    end
+
+    def connection
+      @connection ||= Issue.connection
     end
 
     # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003

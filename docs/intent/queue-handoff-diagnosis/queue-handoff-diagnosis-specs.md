@@ -31,7 +31,8 @@
 - [x] **QUEUE-HANDOFF-005** — When the dashboard renders eligibility
   breakdowns for multiple visible Auto-Pick projects, it SHALL evaluate the
   authoritative candidate scope at most once per project for that request and
-  reuse the resulting project-scoped IDs for all breakdown counts and held-work
-  provenance. It SHALL preserve the same tenant-visible candidates, trusted
+  reuse the resulting project-scoped database set for all breakdown counts and
+  held-work provenance without unbounded Ruby ID lists or PostgreSQL bind
+  lists. It SHALL preserve the same tenant-visible candidates, trusted
   user restrictions, pause semantics, and read-only behavior; it SHALL not
   establish a persisted eligibility or admission cache.
