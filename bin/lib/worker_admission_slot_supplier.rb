@@ -12,7 +12,7 @@ module Paid
     RESERVATION_POLL_INTERVAL = 0.05
     WORKFLOW_POLLER_OPTIONS = {
       max_cached_workflows: 1000,
-      nonsticky_to_sticky_poll_ratio: 0.2
+      nonsticky_to_sticky_poll_ratio: NONSTICKY_POLL_RATIO
     }.freeze
 
     # SDK defaults may auto-enroll pollers in server-controlled autoscaling.
@@ -26,15 +26,7 @@ module Paid
     end
 
     def self.slot_pools(directory:, role:, profile:)
-      nonsticky = [ (Integer(profile.fetch("workflow_task_polls")) * WORKFLOW_POLLER_OPTIONS.fetch(:nonsticky_to_sticky_poll_ratio)).floor, 1 ].max
-      specifications = {
-        "workflow" => profile.fetch("workflow_slots"), "activity" => profile.fetch("activity_slots"),
-        "local" => profile.fetch("local_activity_slots"),
-        "workflow-nonsticky-poll" => nonsticky,
-        "workflow-sticky-poll" => [ Integer(profile.fetch("workflow_task_polls")) - nonsticky, 1 ].max,
-        "activity-poll" => profile.fetch("activity_task_polls")
-      }
-      specifications.to_h do |type, count|
+      slot_capacities(profile).to_h do |type, count|
         [ type, SlotPool.new(directory:, name: "#{role}-#{type}", capacity: count) ]
       end
     end

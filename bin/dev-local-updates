@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-exec python3 "$APP_ROOT/bin/lib/dev_local_updates.py" --workspace "$APP_ROOT" "$@"
+exec ruby "$APP_ROOT/bin/lib/dev_local_updates.rb" --workspace "$APP_ROOT" "$@"

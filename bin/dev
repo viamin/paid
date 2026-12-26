@@ -22,7 +22,7 @@ fi
 
 # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
 if [ -e "$APP_ROOT/tmp/dev-worker-generations/current.json" ] || [ -L "$APP_ROOT/tmp/dev-worker-generations/current.json" ]; then
-  if [ "${PAID_MANAGED_WORKERS_STOPPED:-0}" != 1 ] || ! python3 "$APP_ROOT/bin/lib/dev_worker_generations.py" --workspace "$APP_ROOT" --mode verify-stopped; then
+  if [ "${PAID_MANAGED_WORKERS_STOPPED:-0}" != 1 ] || ! dev_supervisor_run_clean ruby "$APP_ROOT/bin/lib/dev_worker_generations.rb" --workspace "$APP_ROOT" --mode verify-stopped; then
     echo "Managed worker generations are active. Use bin/dev-update to update or recover them." >&2
     exit 1
   fi

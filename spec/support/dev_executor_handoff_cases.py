@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from dev_executor_handoff import ExecutorHandoff, PREFLIGHT, main, status_rows
-from dev_worker_generations import Generations
+from dev_executor_generations import Generations
 from rolling_worker_handoff import HandoffError
 from worker_admission import write_json
 
@@ -31,6 +31,8 @@ class ExecutorCases(unittest.TestCase):
         self.target.mkdir()
         self.manager = Generations(self.editing)
         self.manager.environment['RAILS_ENV'] = 'development'
+        self.manager.environment['OVERMIND_SOCKET'] = str(self.editing / '.overmind.sock')
+        self.manager.environment.pop('PAID_DEV_UPDATE_OVERMIND_SOCKET', None)
         self.manager.directory.mkdir(parents=True, mode=0o700)
         self.executor = ExecutorHandoff(self.manager)
         self.revision = 'b' * 40
@@ -370,7 +372,8 @@ class ExecutorCases(unittest.TestCase):
 
         failure = subprocess.CompletedProcess(['overmind'], 1, stdout=b'', stderr=b'socket absent')
         with patch.object(self.manager, 'command', side_effect=invoke), \
-                patch('dev_worker_generations.subprocess.run', return_value=failure), \
+                patch('dev_executor_generations.subprocess.run', return_value=failure), \
+                patch.object(self.manager, 'primary_socket_path', return_value=self.editing / '.overmind.sock'), \
                 patch.object(self.manager, 'primary_socket_absent', return_value=True):
             rows = self.executor.primary_rows(self.editing)
             with self.assertRaisesRegex(HandoffError, 'primary supervisor ownership'):
@@ -524,10 +527,8 @@ class ExecutorCases(unittest.TestCase):
 
     def test_pending_transition_blocks_the_ordinary_updater(self):
         self.prepared()
-        with patch.object(self.manager, 'prepare_snapshot') as snapshot:
-            with self.assertRaisesRegex(HandoffError, 'executor transition'):
-                self.manager.run()
-            snapshot.assert_not_called()
+        with self.assertRaisesRegex(HandoffError, 'executor transition'):
+            self.manager.run()
 
     def test_retired_primary_bootstrap_cannot_restart_after_generation_is_archived(self):
         self.prepared()
@@ -572,29 +573,26 @@ class ExecutorCases(unittest.TestCase):
                 self.executor.drain()
             drain.assert_not_called()
 
-    def test_source_change_after_acknowledgement_aborts_before_any_stop(self):
-        snapshot = {'agent': {'pid': 101, 'process_start_ticks': 201, 'workspace': str(self.editing)},
-                    'poll': {'pid': 102, 'process_start_ticks': 202, 'workspace': str(self.editing)}}
-        state = {**self.state, 'local_snapshot': False}
-        with patch.object(self.manager, 'controller') as controller, \
-                patch('dev_worker_generations.cohort_check'), patch('dev_worker_generations.Drain') as drain, \
-                patch('dev_worker_generations.stop_process') as stop:
-            controller.return_value.snapshot.return_value = snapshot
-            drain.return_value.journal = self.root / 'absent-journal'
+    def test_source_change_after_acknowledgement_is_propagated_to_the_drain_owner(self):
+        events = []
+
+        def exchange(filename, operation, **kwargs):
+            self.assertEqual(filename, 'dev_worker_maintenance.rb')
+            self.assertEqual(operation, 'drain')
+            self.assertEqual(kwargs['timeout'], 120)
+            self.assertTrue(kwargs['revalidate'])
+            events.append('acknowledged')
+            kwargs['preflight'](None)
+            events.append('stop')
+
+        def reject():
+            events.append('rejected')
+            raise HandoffError('source changed')
+
+        with patch('dev_executor_generations.controller_exchange', side_effect=exchange):
             with self.assertRaisesRegex(HandoffError, 'source changed'):
-                self.manager.drain(state, before_stop=lambda: (_ for _ in ()).throw(HandoffError('source changed')))
-            drain.return_value.acquire.assert_called_once_with(120)
-            drain.return_value.abort.assert_called_once()
-            drain.return_value.checkpoint.assert_not_called()
-            stop.assert_not_called()
-        self.assertEqual(state['phase'], 'maintenance')
-        self.assertEqual(state['maintenance_snapshots'], snapshot)
-        self.assertEqual(state['stop_requested'], [])
-        self.assertEqual(json.loads(self.manager.state_path.read_text())['phase'], 'maintenance')
-        with patch.object(self.manager, 'controller') as controller, patch('dev_worker_generations.cohort_check'):
-            controller.return_value.snapshot.return_value = {**snapshot, 'poll': {**snapshot['poll'], 'pid': 999}}
-            with self.assertRaisesRegex(HandoffError, 'instances changed'):
-                self.manager.drain(state)
+                self.manager.drain(self.state, before_stop=reject)
+        self.assertEqual(events, ['acknowledged', 'rejected'])
 
     def test_real_launch_fences_survive_foreign_controller_and_release_only_their_owner(self):
         state = self.prepared()

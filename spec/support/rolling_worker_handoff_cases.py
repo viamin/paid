@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from rolling_worker_handoff import Handoff, HandoffError, cohort_check, descriptor_locks, kernel_gate_quiescent
+from rolling_worker_handoff import Handoff, HandoffError, cohort_check
 
 
 def fixture_pool(directory, role):
@@ -44,17 +44,60 @@ def fixture_pool(directory, role):
     return {'protocol': 2, 'directory': str(directory), 'identities': {role: identities}}
 
 
-class RecordingHandoff(Handoff):
+class SimulatedHandoff(Handoff):
+    """Pass simulated process observations to the Ruby controller during fixture tests."""
+
+    def __init__(self, *args, **callbacks):
+        super().__init__(*args, compatible_workflows=callbacks.pop("compatible_workflows"))
+        self.__dict__.update(callbacks)
+        self.check_gate_quiescence = lambda worker: False
+
+    def release(self):
+        pass
+
+    def snapshot(self, paths):
+        return self.fixture(paths=paths)
+
+    def run(self, timeout, rollback=False):
+        return self.fixture(timeout=timeout, rollback=rollback)
+
+    def fixture(self, **options):
+        script = Path(__file__).resolve().parents[1] / "fixtures/rolling_worker_handoff_fixture.rb"
+        options.update(directory=self.directory, old=self.old_paths, new=self.new_paths,
+                       compatible=self.compatible_workflows)
+        interrupted = None
+        with subprocess.Popen(["ruby", str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+            print(json.dumps(options, default=str), file=process.stdin, flush=True)
+            for line in process.stdout:
+                message = json.loads(line)
+                if "event" not in message:
+                    if interrupted:
+                        raise interrupted
+                    if message.get("type") == "Errno::ENOENT":
+                        raise FileNotFoundError()
+                    if "error" in message:
+                        raise HandoffError(message["error"])
+                    return message["result"]
+                try:
+                    result = getattr(self, message["event"])(*message["arguments"])
+                    response = {"result": result}
+                except (HandoffError, InterruptedError) as error:
+                    if isinstance(error, InterruptedError):
+                        interrupted = error
+                    response = {"error": str(error)}
+                print(json.dumps(response), file=process.stdin, flush=True)
+        raise HandoffError("fixture controller exited unexpectedly")
+
+
+class RecordingHandoff(SimulatedHandoff):
     """Records replacement admission releases so their ordering can be asserted."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.releases = 0
 
-    def new_requests(self, state, release=False, fence=False):
-        if release:
-            self.releases += 1
-        super().new_requests(state, release=release, fence=fence)
+    def release(self):
+        self.releases += 1
 
 
 class HandoffCases(unittest.TestCase):
@@ -99,7 +142,7 @@ class HandoffCases(unittest.TestCase):
             process_root.return_value.iterdir.return_value = [vanished]
             cohort_check([])
 
-    def make(self, factory=Handoff):
+    def make(self, factory=SimulatedHandoff):
         return factory(self.root / 'state', self.old, self.new, compatible_workflows=True,
                        inspect_process=lambda pid: self.identities.get(pid),
                        check_source=lambda snapshot, **_options: None, check_services=lambda old, new: None,
@@ -307,7 +350,8 @@ class HandoffCases(unittest.TestCase):
             self.handoff.run(.02)
             self.replace_old_poll_gate()
             state = json.loads(self.handoff.journal.read_text())
-            self.handoff.save(state, 'retiring')
+            state['phase'] = 'retiring'
+            self.handoff.journal.write_text(json.dumps(state))
             with self.assertRaises(HandoffError):
                 self.make().run(2)
             self.assertTrue(Path(str(self.new['agent']) + '.admission.request').exists())
@@ -329,13 +373,8 @@ class HandoffCases(unittest.TestCase):
         self.replace_old_poll_gate()
         before = json.loads(self.handoff.journal.read_text())
         recovery = self.make()
-        clock = [time.monotonic()]
-        def busy(snapshot, **_options):
-            clock[0] += 3
-            return False
-        recovery.check_gate_quiescence = busy
-        with patch('rolling_worker_handoff.time.monotonic', side_effect=lambda: clock[0]):
-            self.assertEqual(recovery.run(2), 'draining')
+        recovery.check_gate_quiescence = lambda snapshot: False
+        self.assertEqual(recovery.run(.1), 'draining')
         self.assertEqual(self.signals, [])
         recovery.check_gate_quiescence = lambda snapshot, **_options: True
         self.assertEqual(recovery.run(2), 'complete')
@@ -563,79 +602,6 @@ class HandoffCases(unittest.TestCase):
         self.assertFalse(Path(str(self.new['agent']) + '.admission.request').exists())
 
 
-class KernelLockObservation(unittest.TestCase):
-    # @spec TEMPORAL-ORCHESTRATION-028
-    def test_descriptor_inventory_must_stabilize_before_quiescence(self):
-        descriptor = Path('/proc') / str(os.getpid()) / 'fdinfo' / '42'
-        observations = [(), (descriptor,), (descriptor,)]
-
-        def locks(path):
-            if str(path).startswith('/proc/self/fdinfo/'):
-                info = os.fstat(int(path.name))
-                return [{'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(),
-                         'device': info.st_dev, 'inode': info.st_ino}]
-            if path.name == '42':
-                return [{'kind': 'FLOCK', 'mode': 'READ'}]
-            return []
-
-        with patch('rolling_worker_handoff.descriptor_inventory', side_effect=observations), \
-                patch('rolling_worker_handoff.descriptor_locks', side_effect=locks):
-            self.assertFalse(kernel_gate_quiescent({'pid': os.getpid()}, deadline=time.monotonic() + 1))
-
-    def test_positive_control_reports_a_shared_lock_even_after_unlink(self):
-        with tempfile.TemporaryFile() as stream:
-            fcntl.flock(stream, fcntl.LOCK_SH)
-            info = os.fstat(stream.fileno())
-            self.assertEqual(descriptor_locks(Path('/proc/self/fdinfo') / str(stream.fileno())),
-                             [{'kind': 'FLOCK', 'mode': 'READ', 'pid': os.getpid(), 'device': info.st_dev, 'inode': info.st_ino}])
-
-    def test_absent_control_cannot_authorize_quiescence(self):
-        with patch('rolling_worker_handoff.descriptor_locks', return_value=[]):
-            with self.assertRaisesRegex(HandoffError, 'control'):
-                kernel_gate_quiescent({'pid': os.getpid()}, deadline=time.monotonic() + 1)
-
-    def test_native_thread_lock_blocks_until_its_file_is_released(self):
-        program = """
-import sys,tempfile,threading,fcntl
-ready=threading.Event()
-release=threading.Event()
-def hold():
- with tempfile.TemporaryFile() as stream:
-  fcntl.flock(stream,fcntl.LOCK_SH)
-  ready.set()
-  release.wait()
-thread=threading.Thread(target=hold)
-thread.start()
-ready.wait()
-print('ready',flush=True)
-sys.stdin.readline()
-release.set()
-thread.join()
-print('released',flush=True)
-sys.stdin.readline()
-"""
-        with subprocess.Popen([sys.executable, '-c', program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
-            try:
-                self.assertEqual(process.stdout.readline().strip(), 'ready')
-                self.assertFalse(kernel_gate_quiescent({'pid': process.pid}, deadline=time.monotonic() + 1))
-                process.stdin.write('release\n')
-                process.stdin.flush()
-                self.assertEqual(process.stdout.readline().strip(), 'released')
-                self.assertTrue(kernel_gate_quiescent({'pid': process.pid}, deadline=time.monotonic() + 1))
-            finally:
-                process.stdin.close()
-                process.wait(timeout=5)
-
-    def test_malformed_and_incomplete_records_cannot_authorize_quiescence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'fdinfo'
-            for text in ('', 'pos: 0\n', 'pos: 0\nflags: 2\nmnt_id: 1\nino: 42\nlock: 1: FLOCK invalid\n'):
-                with self.subTest(text=text):
-                    path.write_text(text)
-                    with self.assertRaises(HandoffError):
-                        descriptor_locks(path)
-
-
 class SourceBinding(unittest.TestCase):
     def test_clean_tree_cannot_attest_code_loaded_from_a_dirty_boot(self):
         from rolling_worker_handoff import source_check
@@ -668,13 +634,14 @@ class RealProcessHandoff(unittest.TestCase):
         self.real_handoff(True, recover_gate=True)
 
     def real_handoff(self, replace_gate, recover_gate=False):
-        from rolling_worker_handoff import inspect_process, stop_process
         from worker_admission import read_json
         program = r"""
 import fcntl,json,os,sys,time,uuid
 from pathlib import Path
 from worker_admission import process_start_ticks,write_json
+import hashlib,subprocess
 from rolling_worker_handoff_cases import fixture_pool
+revision=subprocess.check_output(['git','rev-parse','HEAD']).decode().strip()
 role=os.environ['TEMPORAL_WORKER_MODE']
 root=Path.cwd()
 marker=Path(os.environ['MARKER'])
@@ -683,8 +650,8 @@ os.chmod(str(marker)+'.admission.lock',0o600)
 if os.environ['GENERATION']=='old' and (role=='agent' or os.environ.get('RECOVER_GATE')=='1'):
  fcntl.flock(lock,fcntl.LOCK_SH)
 profile={'workflow_slots':2,'activity_slots':2,'local_activity_slots':2,'workflow_task_polls':2,'activity_task_polls':2}
-a={'protocol':1,'scope':'paid-workflow-and-remote-activity','workspace':str(root),'revision':'a'*40,
-   'deployment_revision':'source','service_identity':'b'*64,'pid':os.getpid(),
+a={'protocol':1,'scope':'paid-workflow-and-remote-activity','workspace':str(root),'revision':revision,
+   'deployment_revision':'development:'+revision+':'+hashlib.sha256(b'').hexdigest(),'service_identity':'b'*64,'pid':os.getpid(),
    'boot_id':str(uuid.uuid4()),'process_start_ticks':process_start_ticks(os.getpid()),
    'profiles':{role:profile},'slot_pool':fixture_pool(Path(os.environ['POOL']),role),
    'admission_gate':{'readiness_file':str(marker),'device':os.fstat(lock.fileno()).st_dev,'inode':os.fstat(lock.fileno()).st_ino}}
@@ -693,7 +660,7 @@ if os.environ['GENERATION']=='old' and role=='agent':
  fcntl.flock(lease,fcntl.LOCK_EX)
 if os.environ['GENERATION']=='new':
  write_json(Path(str(marker)+'.admission.request'),{'kind':'standby','boot_id':a['boot_id']})
-write_json(marker,{'pid':os.getpid(),'revision':'a'*40,'admission':a})
+write_json(marker,{'pid':os.getpid(),'revision':revision,'admission':a})
 while True:
  if (root/'release').exists() or (role=='agent' and (root/'release-agent').exists()):
   fcntl.flock(lock,fcntl.LOCK_UN)
@@ -709,9 +676,14 @@ while True:
                     (workspace / 'bin').mkdir(parents=True)
                     script = workspace / 'bin/temporal_worker'
                     script.write_text(program)
+                    (workspace / '.gitignore').write_text('paid-worker-ready-*\nrelease*\n')
+                    subprocess.run(['git', 'init', '-q'], cwd=workspace, check=True)
+                    subprocess.run(['git', 'add', '.gitignore', 'bin/temporal_worker'], cwd=workspace, check=True)
+                    subprocess.run(['git', '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+                                    'commit', '-qm', 'fixture'], cwd=workspace, check=True)
                     paths[generation] = {}
                     for role in ('poll', 'agent'):
-                        marker = root / (generation + '-' + role)
+                        marker = workspace / ('paid-worker-ready-temporal_worker-' + role)
                         paths[generation][role] = marker
                         env = dict(os.environ, PYTHONPATH=os.environ['PYTHONPATH'] + os.pathsep + str(Path(__file__).parent), MARKER=str(marker), POOL=str(root), GENERATION=generation,
                                    TEMPORAL_WORKER_MODE=role, RECOVER_GATE='1' if recover_gate else '0')
@@ -721,9 +693,7 @@ while True:
                     if time.monotonic() > deadline:
                         self.fail('fixture workers failed readiness')
                     time.sleep(.01)
-                handoff = Handoff(root / 'state', paths['old'], paths['new'], compatible_workflows=True, inspect_process=inspect_process,
-                                  stop_process=stop_process, check_source=lambda _, **_options: None,
-                                  check_services=lambda old,new: None)
+                handoff = Handoff(root / 'state', paths['old'], paths['new'], compatible_workflows=True)
                 self.assertEqual(handoff.run(2), 'draining')
                 self.assertTrue(all(process.poll() is None for process in processes))
                 if replace_gate:
@@ -744,8 +714,6 @@ while True:
                     if recover_gate:
                         Path(str(gate) + '.held').unlink()
                         (root / 'old/release-agent').touch()
-                        poll = after['old']['poll']
-                        self.assertFalse(kernel_gate_quiescent(poll, deadline=time.monotonic() + 1))
                         self.assertEqual(handoff.run(2), 'draining')
                         self.assertTrue(all(process.poll() is None for process in processes))
                         (root / 'old/release').touch()

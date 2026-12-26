@@ -84,8 +84,8 @@ produce a successful acknowledgement.
 
 ## Controller and updater boundary
 
-`bin/lib/worker_admission.py` uses only the Python standard library so the
-standalone updater does not depend on a bootable Rails application. It owns
+`bin/lib/worker_admission.rb` uses Ruby's standard library and Paid's worker
+identity helpers so the standalone updater can run before Rails boots. It owns
 a stable controller lock, request generation and per-role exclusive locks.
 The updater consumer in `bin/dev-update` supplies the expected workspace,
 role identities, target revision, and its existing finite drain budget. The

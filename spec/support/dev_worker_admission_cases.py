@@ -19,8 +19,12 @@ class ConsumerTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         source = Path(__file__).resolve().parents[2]
         (self.root / "bin/lib").mkdir(parents=True)
-        for name in ("worker_admission.py", "worker_admission_cohort.py", "dev_worker_admission.sh", "dev_supervisor.sh"):
+        for name in ("worker_admission.rb", "worker_admission_drain.rb", "worker_admission_cohort.rb",
+                     "worker_admission_pidfd.rb", "dev_worker_admission.sh", "dev_supervisor.sh"):
             shutil.copyfile(source / "bin/lib" / name, self.root / "bin/lib" / name)
+        (self.root / "lib/paid").mkdir(parents=True)
+        for name in ("worker_admission.rb", "temporal_worker_config.rb"):
+            shutil.copyfile(source / "lib/paid" / name, self.root / "lib/paid" / name)
         shutil.copyfile(source / "bin/dev-update", self.root / "bin/dev-update")
         (self.root / "tmp").mkdir()
         self.status = self.root / "status"
@@ -40,7 +44,7 @@ path = File.join(ENV.fetch("TMPDIR"), "paid-worker-ready-temporal_worker#{suffix
 File.write(path, JSON.generate({pid: pid, revision: revision, admission: admission}))
 $stdout.sync = true
 puts pid
-sleep 30
+sleep 90
 ''')
         (self.root / "bin/overmind").write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> overmind-calls\ncat "$FIXTURE_STATUS"\n')
         (self.root / "bin/overmind").chmod(0o755)
@@ -80,7 +84,7 @@ trap worker_admission_cleanup EXIT
         return script
 
     def finish(self, script, expected=0):
-        output, errors = script.communicate(timeout=10)
+        output, errors = script.communicate(timeout=30)
         self.assertEqual(script.returncode, expected, output + errors)
         return output
 
@@ -96,10 +100,15 @@ trap worker_admission_cleanup EXIT
         return list((self.root / "tmp").glob("*.admission.request"))
 
     def wait_ready(self):
-        deadline = time.monotonic() + 5
+        # Allow for the Ruby discovery, marker and controller subprocesses
+        # to start on a busy devcontainer, returning immediately on failure.
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             if (self.root / "ready").exists():
                 return
+            if self.scripts[-1].poll() is not None:
+                output, errors = self.scripts[-1].communicate()
+                self.fail(output + errors)
             time.sleep(0.01)
         self.fail("Bash caller did not reach its owned acknowledgement")
 
@@ -168,11 +177,11 @@ WORKER_ADMISSION_STOPPING=1
         for field in ("start_ticks", "parent"):
             wrong = dict(identity)
             wrong[field] += 1
-            result = subprocess.run(["python3", str(self.root / "bin/lib/worker_admission_cohort.py"),
+            result = subprocess.run(["ruby", str(self.root / "bin/lib/worker_admission_cohort.rb"),
                                      "--workspace", str(self.root), "--reap-controller", json.dumps(wrong)],
                                     capture_output=True, text=True, timeout=2)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(json.loads(result.stdout)["original_absent"])
+            self.assertEqual(json.loads(result.stdout), {"original_absent": True, "wait_safe": False})
             self.assertIsNone(worker.poll())
 
     def test_replacement_keeps_fence_through_setup_and_resumes_only_target_boots(self):

@@ -21,11 +21,15 @@ responsible for choosing a new known-good revision (MAIN-CI-010).
 
 ## Persistent Editor Cache Retention
 
-Devcontainer startup runs `.devcontainer/prune-editor-cache.py --apply` against
-the persistent `/vscode/vscode-server` volume. Image builds cannot reclaim that
-runtime volume. Routine cleanup removes only entries older than seven days,
+Devcontainer startup runs `ruby .devcontainer/prune-editor-cache.rb --apply` against
+the persistent `/vscode/vscode-server` volume and the editor owner's
+`~/.vscode-server` directory. Image builds cannot reclaim those runtime assets.
+Routine cleanup removes only entries older than seven days,
 retaining the two newest server installations per architecture and two highest
-numeric extension versions per platform. Installed extensions, server links and
+numeric extension download versions per platform. Installed extensions may be
+removed only when explicitly marked obsolete in `.obsolete`, absent from the
+current `extensions.json` registry, and unused by live processes. Missing or
+invalid metadata preserves installed extensions. Registered extensions, server links and
 live process command lines, executable paths, mapped files and open files remain
 protected. Unknown entries, directory symlinks and user/session data stay intact.
 If a same-UID process's memory mappings or file descriptors cannot be read,
@@ -233,7 +237,7 @@ setup when that phase was recorded, and verifies a completed target without a
 new stop or pull. Unsupported journal coverage or unknown identities defer;
 recovery retains normal Git-failure-lock handling and never renews actor
 allowances. A historical acknowledged generation recorded as stopped may be
-explicitly retired through `worker_admission.py --mode retire` without
+explicitly retired through `ruby bin/lib/worker_admission.rb --mode retire` without
 controlling today's workers. Retirement requires
 serialized controller ownership, exact original-process absence, a stable
 supervisor-identified current cohort covering both roles, and no request on any
@@ -247,7 +251,9 @@ Migration-sensitive updates
 fetch and pin the exact target before draining; the later fast-forward pull
 cannot silently select a newer main. The Bash client retains its original
 CLOEXEC coprocess descriptors, reads durable completion before closing them,
-and reaps only a verified controller instance through a pidfd. A reused PID or
+and calls `bin/lib/worker_admission_cohort.rb` for discovery and cleanup.
+The Ruby helper opens a Linux pidfd before checking controller identity and
+uses that descriptor for every signal. A reused PID or
 unknown process identity never authorizes a signal. Once a stop may have begun,
 a failed setup does not automatically restart or reopen the fenced cohort.
 
@@ -331,7 +337,7 @@ worker adoption: failed admission still reports the update as deferred.
 
 Manual and automatic updates enter `bin/dev-update`. Before pulling into a
 worker's source checkout, the updater attempts a compatible rolling handoff.
-The generation manager owns private, persistent state under
+The Ruby generation manager in `bin/lib/dev_worker_generations.rb` owns private, persistent state under
 `tmp/dev-worker-generations`, detached immutable Git worktrees and separate
 Overmind supervisors. It reuses `TEMPORAL-ORCHESTRATION-028` for admission,
 shared capacity, exact process retirement and rollback. The application update
@@ -342,7 +348,7 @@ revision and the control-plane checkout with the fetched target. Only activity,
 service, model, job, presentation, documentation and test changes can roll
 automatically. Workflow commands, configuration, schemas, dependencies,
 worker infrastructure and unknown paths require drained maintenance. The updater
-and its two snapshot/generation controller scripts run outside worker execution
+and its snapshot/generation controller scripts run outside worker execution
 and may overlap; worker entrypoints, SDK/admission code and other bin/lib files
 retain the drained requirement. A capable mutable primary cohort uses the local snapshot conversion below.
 Legacy workers and supervisors that cannot isolate retirement retain the
@@ -384,10 +390,21 @@ reporting startup success, mirroring the executor transition's web boundary:
 within the startup observation budget, exactly one live descendant of the
 primary supervisor's web row must run from the primary checkout, own every IPv4
 loopback port-3000 listener, and answer `/up`, the compiled stylesheet, and the
-compiled JavaScript bundle with non-empty 200 responses. A Puma process that is
+compiled JavaScript bundle with non-empty 200 responses. The primary Rails
+asset pipeline resolves each build's fingerprinted URL and compiled content.
+The probe compares the served bytes with those compiled bytes, including
+rewrites of asset references. A Puma process that is
 merely running cannot satisfy startup while the application is unavailable;
 the bounded probe retries until the web binds, and the last concrete failure
 surfaces when the budget expires.
+
+The generation manager uses `bin/lib/dev_worker_supervisor.rb` for Overmind
+and tmux ownership, startup checks and signing environment discovery. The
+Ruby launcher reads the three signing variables directly from the supervisor.
+Only the verified digest enters the generation journal. The capacity
+check in `bin/lib/dev_worker_capacity.rb` bounds available memory by the
+container limit and uses the Rails connection pool to measure PostgreSQL
+headroom against both worker profiles.
 
 A replacement boots in standby with the operating database names and shared
 slot pool, isolated readiness, inherited operating configuration and available
@@ -406,14 +423,21 @@ update can run. Durable stop intent prevents repeated termination signals;
 unknown process visibility and incomplete maintenance require recovery. A
 verified stopped receipt is required to bypass the ordinary primary-cohort
 drain, and remains pending until target readiness is verified. Migrations
-retain the migration-before-post-pull-admission contract. `--rollback` resumes
-the current handoff in reverse before retirement; retirement requires a new
+retain the migration-before-post-pull-admission contract. The Ruby maintenance
+controller in `bin/lib/dev_worker_maintenance.rb` owns the admission locks
+through executor revalidation and stop intent. Recovery checks the original
+acknowledgement and process absence before recording a stop. The stopped
+journal is archived only after the primary cohort matches the current HEAD.
+`--rollback` resumes the current handoff in reverse before retirement; retirement requires a new
 forward update instead. Checkouts and journals are retained for diagnosis.
 
 ## Local worker snapshots
 
 `bin/dev-update --snapshot` captures the current effective source on main into
-a private local branch and worktree. Normal commit hooks remain mandatory. It
+a private local branch and worktree. The Python executor uses
+`bin/lib/dev_worker_snapshot.py` to call the Ruby snapshot tool
+in `bin/lib/dev_worker_snapshot.rb`. Only signatures, paths and receipts cross
+that boundary. Normal commit hooks remain mandatory. The capture
 preserves the primary HEAD, index, tracked edits and untracked source. Ignored
 configuration is supplied through the existing operating-configuration path;
 secret-looking paths, symlink edits, oversized captures, unresolved conflicts
@@ -427,6 +451,12 @@ An automatic upstream request requires normal integration first when its
 revision is absent from the primary checkout. Explicit snapshot requests freeze
 only the local tree, including when main is behind, without claiming upstream
 adoption.
+
+The generation manager calls `bin/lib/dev_worker_generation_snapshot.rb` for
+snapshot preparation and bootstrap recovery. The Ruby controller validates
+the source, captures the worktree and persists the generation journal. The
+manager checks supervisor and capacity requirements before capture, launches
+the recorded replacement and completes GoodJob adoption after activation.
 
 The first snapshot conversion requires a capable primary cohort whose supervisor
 allows worker-only retirement. Boot the frozen replacement in standby, validate
@@ -453,7 +483,8 @@ The repository-local Git setting `paid.autoLocalSnapshots` defaults to false and
 stays outside versioned source. `--disable` prevents
 new automatic snapshots; it does not interrupt an admitted handoff. `--status`
 reports the setting and last observed update result. The primary development
-supervisor runs `bin/dev-local-updates --watch`; an existing environment can
+supervisor runs `bin/dev-local-updates --watch` through
+`bin/lib/dev_local_updates.rb`; an existing environment can
 start that watcher independently without restarting its services.
 
 With this opt-in, normal automatic upstream updates may enter the existing
@@ -545,7 +576,11 @@ when the primary's file has gone.
 The generation records the verified key digest. Immediately before launch,
 both workspaces must still resolve that digest, including explicit environment
 and encrypted-credential sources; changed signing inputs defer.
-A started generation's signing configuration is never rewritten. Signing-key
+A started generation's signing configuration is never rewritten. The Ruby
+launcher in `bin/lib/dev_worker_launch.rb` records launch intent before invoking
+Overmind and checks fresh worker readiness against the pinned source. Recovery
+checks the existing supervisor and signing identity before reusing a launch.
+Signing-key
 rotation requires coordinated web/worker adoption.
 
 ## Pinned compatible local source
@@ -579,6 +614,11 @@ The dedicated development GoodJob worker consumes the same committed generation
 as the Temporal workers. An adopted Temporal handoff alone does not establish
 GoodJob adoption. Before updating mutable primary source, the updater requires
 a fresh process-bound GoodJob readiness receipt for the target source.
+The Ruby updater in `bin/lib/dev_worker_adoption.rb` persists the receipt
+and its process identity. A changed receipt from the same process defers
+adoption. A fresh process can establish a new baseline. The updater verifies
+the adopted Temporal source and clean primary checkout before fast-forwarding,
+syncing prompt defaults and restarting web.
 
 The worker observes the owned generation journal at `adopted` or `active`,
 validates its exact clean committed source, and boots a non-fetching preflight

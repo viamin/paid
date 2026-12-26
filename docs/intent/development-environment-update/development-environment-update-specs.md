@@ -3,10 +3,14 @@
 > Testable claims for safe automatic development-checkout updates.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-023** — When the devcontainer starts,
-  editor cleanup SHALL remove only versioned extension downloads and server
+  editor cleanup SHALL inspect both the shared runtime volume and the editor
+  owner's `~/.vscode-server`. It SHALL remove only versioned extension downloads and server
   installations older than seven days, retaining the two highest numeric versions
-  per extension/platform, two newest servers per architecture, installed versions,
+  per extension/platform, two newest servers per architecture, registered versions,
   server links and live process references, including executable and open files.
+  Installed extensions SHALL be removed only when explicitly marked obsolete,
+  unregistered and older than seven days. Missing or malformed extension metadata
+  SHALL preserve installed extensions.
   When a same-UID process has unreadable memory mappings or file descriptors,
   it SHALL skip deletion.
   It SHALL preserve unknown entries, symlinks and user data, refuse redirected
@@ -14,8 +18,8 @@
   Startup SHALL bound cleanup to 15 seconds plus two seconds termination grace
   and continue after a visible failure. Operator age overrides SHALL preserve
   the same version and active-use protections.
-  *Code:* `.devcontainer/prune-editor-cache.py`, `.devcontainer/devcontainer.json`.
-  *Tests:* `.devcontainer/test-prune-editor-cache.py`, `spec/config/devcontainer_file_spec.rb`.
+  *Code:* `.devcontainer/prune-editor-cache.rb`, `.devcontainer/devcontainer.json`.
+  *Tests:* `.devcontainer/test-prune-editor-cache.rb`, `spec/config/devcontainer_file_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-015** — When an operator prepares an
   accepted-executor transition, Paid SHALL bind a separate clean worktree in
@@ -63,9 +67,11 @@
   only by natively inactive processes SHALL remain available for recovery
   without counting as executing work. The check SHALL preserve history,
   attempts and scheduling inputs without acquiring job claims.
-  *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_executor_generations.py`,
+  `bin/lib/dev_worker_maintenance.rb`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`,
-  `spec/support/dev_worker_generations_cases.py`,
+  `spec/lib/paid/dev_worker_maintenance_spec.rb`,
+  `spec/lib/paid/dev_worker_generations_spec.rb`,
   `spec/lib/paid/dev_executor_job_preflight_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-017** — Paid SHALL complete an executor
@@ -88,7 +94,7 @@
   dependencies and operating configuration, and retain all target and retirement
   guards. Malformed, stale or racing acknowledgements SHALL NOT release fences
   or write a checkpoint. Ordinary finish SHALL continue refusing source drift.
-  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.py`.
+  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.rb`.
   *Tests:* `spec/support/dev_executor_handoff_cases.py`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-001** — When `git stash push
@@ -205,7 +211,7 @@
   *Required tests:* `spec/lib/dev_update_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
-  *Retirement tests:* `spec/support/worker_admission_retirement_cases.py`.
+  *Retirement tests:* `spec/lib/paid/worker_admission_retirement_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-018** — When the owner has accepted
   and deliberately activated the deferred-adoption policy after its bootstrap
@@ -242,9 +248,9 @@
   repeated preambles, malformed rows and unverified worker identities SHALL
   remain unavailable. Discovery failure SHALL retain its diagnostic without
   asserting that the worker lacks admission capability.
-  *Code:* `bin/lib/worker_admission_cohort.py`, `bin/lib/dev_supervisor.sh`,
+  *Code:* `bin/lib/worker_admission_cohort.rb`, `bin/lib/dev_supervisor.sh`,
   `bin/lib/dev_worker_admission.sh`, `bin/dev-update`.
-  *Tests:* `spec/support/worker_admission_cohort_cases.py`,
+  *Tests:* `spec/lib/paid/worker_admission_cohort_spec.rb`,
   `spec/lib/paid/dev_supervisor_status_spec.rb`, `spec/lib/dev_update_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
@@ -279,7 +285,9 @@
   same-boot re-runs SHALL require a bounded supervisor-owned web health check:
   the primary checkout's web descendant that owns the IPv4 loopback listener
   SHALL answer `/up` and serve non-empty compiled CSS and JavaScript responses
-  with 200. Before cold launch, startup SHALL complete both JavaScript and CSS
+  with 200. The probe SHALL use the primary asset pipeline's resolved URLs
+  and verify the served content against the corresponding compiled builds.
+  Before cold launch, startup SHALL complete both JavaScript and CSS
   builds through the primary checkout's Yarn resolution path. The worker
   supervisor SHALL run from the recorded immutable source while the primary
   supervisor SHALL run from the primary checkout advanced by later updates.
@@ -295,10 +303,18 @@
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
-  *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.py`, `bin/dev`,
+  *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.rb`, `bin/dev`,
+  `bin/lib/dev_worker_supervisor.rb`, `bin/lib/dev_worker_capacity.rb`,
+  `bin/lib/dev_worker_launch.rb`,
+  `bin/lib/dev_worker_adoption.rb`,
+  `bin/lib/dev_worker_maintenance.rb`,
   `app/temporal/activities/trigger_dev_environment_update_activity.rb`,
   `.devcontainer/start-application.sh`.
   *Test:* `spec/config/devcontainer_file_spec.rb`, `spec/lib/dev_update_spec.rb`,
+  `spec/lib/paid/dev_worker_supervisor_spec.rb`, `spec/lib/paid/dev_worker_capacity_spec.rb`,
+  `spec/lib/paid/dev_worker_launch_spec.rb`,
+  `spec/lib/paid/dev_worker_adoption_spec.rb`,
+  `spec/lib/paid/dev_worker_maintenance_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-010** — When a local worker snapshot is
@@ -311,7 +327,8 @@
   symlink checks as other source directories. The primary-only
   `in_progress_sessions.md` note SHALL remain outside the captured source while
   its edits remain part of the preservation signature.
-  *Tests:* `spec/support/dev_worker_snapshot_cases.py`.
+  *Code:* `bin/lib/dev_worker_snapshot.rb`, `bin/lib/dev_worker_snapshot.py`.
+  *Tests:* `spec/lib/paid/dev_worker_snapshot_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
   cohort to an immutable local snapshot, Paid SHALL verify standby identity,
@@ -321,7 +338,11 @@
   live primary supervisor, unchanged wrapper source and both exact pane chains
   under one owned tmux server. Launch/stop/release recovery SHALL preserve ownership and
   SHALL NOT repeat uncertain signals or restart other services.
-  *Tests:* `spec/support/dev_worker_generations_cases.py`.
+  *Code:* `bin/lib/dev_worker_supervisor.rb`, `bin/lib/dev_worker_generation_snapshot.rb`,
+  `bin/lib/dev_worker_generations.rb`.
+  *Tests:* `spec/lib/paid/dev_worker_generation_snapshot_spec.rb`,
+  `spec/lib/paid/dev_worker_supervisor_spec.rb`,
+  `spec/lib/paid/dev_worker_generations_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-012** — When immutable local snapshots
   already own workers, compatible local snapshots SHALL reuse rolling handoff
@@ -330,7 +351,8 @@
   DEVELOPMENT-ENVIRONMENT-UPDATE-021.
   Incompatible changes and uncaptured upstream updates SHALL defer explicitly;
   local snapshot operations SHALL NOT invoke setup or database pruning.
-  *Tests:* `spec/support/dev_worker_generations_cases.py`,
+  *Code:* `bin/lib/dev_worker_generation_snapshot.rb`, `bin/lib/dev_worker_generations.rb`.
+  *Tests:* `spec/lib/paid/dev_worker_generation_snapshot_spec.rb`, `spec/lib/paid/dev_worker_generations_spec.rb`,
   `spec/lib/dev_update_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-013** — When development updates run setup,
@@ -361,8 +383,9 @@
   Changed signing inputs SHALL defer. Recovery SHALL NOT rewrite signing configuration
   in a started generation. Secret values SHALL NOT enter Git, launch arguments
   or diagnostics.
-  *Code:* `bin/lib/dev_worker_generations.py`.
-  *Test:* `spec/support/dev_worker_generations_cases.py`.
+  *Code:* `bin/lib/dev_worker_launch.rb`, `bin/lib/dev_worker_signing.rb`, `bin/lib/dev_worker_supervisor.rb`.
+  *Test:* `spec/lib/paid/dev_worker_launch_spec.rb`, `spec/lib/paid/dev_worker_signing_spec.rb`,
+  `spec/lib/paid/dev_worker_supervisor_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-020** — When an explicit committed local
   worker revision is requested, Paid SHALL require a full commit SHA descending
@@ -376,10 +399,11 @@
   target. Receipts SHALL identify excluded primary changes and SHALL NOT
   authorize an adoption claim for the whole dirty primary source. Ordinary
   full-workspace snapshots SHALL retain their existing contract.
-  *Code:* `bin/dev-update`, `bin/lib/dev_worker_snapshot.py`,
-  `bin/lib/dev_worker_generations.py`.
-  *Tests:* `spec/support/dev_worker_snapshot_cases.py`,
-  `spec/support/dev_worker_generations_cases.py`, `spec/lib/dev_update_spec.rb`.
+  *Code:* `bin/dev-update`, `bin/lib/dev_worker_snapshot.rb`,
+  `bin/lib/dev_worker_generation_snapshot.rb`, `bin/lib/dev_worker_generations.rb`.
+  *Tests:* `spec/lib/paid/dev_worker_snapshot_spec.rb`,
+  `spec/lib/paid/dev_worker_generation_snapshot_spec.rb`,
+  `spec/lib/paid/dev_worker_generations_spec.rb`, `spec/lib/dev_update_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-021** — When an adopted or active committed
   development worker generation changes, the dedicated GoodJob worker SHALL
@@ -396,9 +420,10 @@
   owners, altering jobs or increasing limits. Recovery SHALL observe the same
   recorded target and drain rather than create another worker.
   *Code:* `bin/jobs`, `lib/paid/good_job_worker/source_adoption.rb`,
-  `bin/lib/dev_worker_generations.py`.
+  `bin/lib/dev_worker_adoption.rb`, `bin/lib/dev_worker_generations.rb`.
   *Tests:* `spec/lib/paid/good_job_worker/source_adoption_spec.rb`,
-  `spec/support/dev_worker_generations_cases.py`.
+  `spec/lib/paid/dev_worker_adoption_spec.rb`,
+  `spec/lib/paid/dev_worker_generations_spec.rb`.
 
 Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viamin/paid/issues/6101).
 
@@ -421,9 +446,9 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   with incomplete GoodJob adoption SHALL finish that adoption before a new
   capture; a different pinned revision SHALL remain deferred rather than claim
   success for the existing target.
-  *Code:* `bin/lib/dev_worker_generations.py`, `bin/lib/dev_local_updates.py`.
-  *Tests:* `spec/support/dev_worker_generations_cases.py`,
-  `spec/support/dev_local_updates_cases.py`.
+  *Code:* `bin/lib/dev_worker_generation_snapshot.rb`, `bin/lib/dev_worker_generations.rb`, `bin/lib/dev_local_updates.rb`.
+  *Tests:* `spec/lib/paid/dev_worker_generations_spec.rb`,
+  `spec/lib/paid/dev_local_updates_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-025** — While automatic local adoption is
   enabled in development on main, one workspace watcher SHALL coalesce source
@@ -440,8 +465,7 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   or partial pinned snapshot SHALL invalidate cached full-workspace adoption.
   Status SHALL expose watcher liveness, and disabling SHALL remain available
   when observation metadata is malformed.
-  *Code:* `bin/dev-local-updates`, `bin/lib/dev_local_updates.py`, `Procfile.dev`.
-  *Tests:* `spec/support/dev_local_updates_cases.py`,
-  `spec/lib/paid/dev_local_updates_spec.rb`.
+  *Code:* `bin/dev-local-updates`, `bin/lib/dev_local_updates.rb`, `Procfile.dev`.
+  *Tests:* `spec/lib/paid/dev_local_updates_spec.rb`.
 
 Tracking: [#6353](https://github.com/viamin/paid/issues/6353).
