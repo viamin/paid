@@ -2,7 +2,7 @@ import { Controller } from "@hotwired/stimulus"
 import consumer from "../channels/consumer"
 
 export default class extends Controller {
-  static targets = ["backToTop", "stickyJumpToLatest", "container", "messages", "input", "status", "progress", "progressText", "typingIndicator", "tokenUsage", "capabilityBadge", "capabilityPanel", "capabilityLabel", "capabilityIcon", "capabilityRepos"]
+  static targets = ["backToTop", "stickyJumpToLatest", "container", "messages", "input", "status", "progress", "progressText", "typingIndicator", "tokenUsage", "capabilityBadge", "capabilityPanel", "capabilityLabel", "capabilityIcon", "capabilityRepos", "starterQuestions"]
   static values = { accountId: Number, sessionId: Number }
 
   connect() {
@@ -159,14 +159,42 @@ export default class extends Controller {
 
   sendMessage(event) {
     const content = event.detail.content?.trim()
-    if (!content || this.streaming) return
+    if (!content || this.streaming) return false
 
     // Retained so a rejected send (e.g. a token-limit error) can restore the
     // text into the input instead of silently discarding it — the textarea
     // is already cleared optimistically by chat-input#send at this point.
     this.pendingContent = content
     this.setBusy(true)
-    this.subscription.perform("send_message", { content })
+    // ActionCable's perform returns false when the socket is closed or the
+    // subscription was rejected: the command never leaves the browser, so no
+    // server error event will arrive to release the busy lock or restore the
+    // retry affordance. Recover locally so the send stays retryable instead
+    // of stranding the UI until a reload.
+    const delivered = this.subscription.perform("send_message", { content }) !== false
+    if (!delivered) this.recoverUndeliveredSend()
+    return delivered
+  }
+
+  // Nothing reached the server, so the user message was never persisted or
+  // rendered: release the streaming lock, put the text back for a retry, and
+  // re-expose any onboarding starter questions (no-op outside onboarding).
+  recoverUndeliveredSend() {
+    this.setBusy(false)
+    this.restorePendingContent()
+    this.showStarterQuestions()
+    this.setStatus("Connection unavailable. Please try again.")
+    this.showFailure("Connection unavailable. Please try again.")
+  }
+
+  // @spec ONBOARD-CHAT-016
+  submitStarterQuestion(event) {
+    const content = event.currentTarget.dataset.chatStarterQuestionContent
+    if (!content || this.streaming) return
+
+    // Only retire the prompts once the command actually reached the server; a
+    // client-side transport failure keeps them visible so the pick is retryable.
+    if (this.sendMessage({ detail: { content } })) this.hideStarterQuestions()
   }
 
   // @spec CHAT-API-025
@@ -479,6 +507,7 @@ export default class extends Controller {
     this.streaming = false
     this.currentStreamId = null
     this.setBusy(false)
+    if (!data.message_id) this.showStarterQuestions()
     this.toggleTyping(false)
     // Only a token-limit rejection (carrying limit_type) happens before
     // persist_user_message — every other error path (provider fallback
@@ -516,6 +545,14 @@ export default class extends Controller {
     } else {
       this.hideProgress()
     }
+  }
+
+  hideStarterQuestions() {
+    if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.add("hidden")
+  }
+
+  showStarterQuestions() {
+    if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.remove("hidden")
   }
 
   // @spec CHAT-TURN-RECOVERY-009

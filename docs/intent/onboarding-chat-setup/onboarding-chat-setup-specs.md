@@ -105,6 +105,21 @@ each ships.
   runner/auth compatibility contract continues to reject globally incompatible
   models before availability filtering.
 
+- [x] **ONBOARD-CHAT-016** — When an onboarding welcome `ChatSession` is
+  incomplete, unarchived, and has no user message, Paid SHALL show the
+  keyboard-accessible starter questions “Help me set up my first project”,
+  “What can Paid do?”, and “What’s left to set up?” above the normal composer,
+  with the project question styled as the primary action. Paid SHALL identify
+  that session from `metadata["onboarding"]`, not its title, and SHALL hide the
+  questions for completed accounts, archived sessions, ordinary chats, and
+  sessions with a user message. Activating a question SHALL submit its exact
+  text once through the normal chat message path without sending on page load;
+  duplicate activation while a submission is pending SHALL not create another
+  turn, and a failed submission SHALL restore a retry affordance. The
+  onboarding interview SHALL use the existing checklist tools for project and
+  remaining-setup questions and `get_product_docs` for the product question;
+  existing explicit-confirmation requirements for writes remain unchanged.
+
 ONBOARD-CHAT-014 transition/empty-provider regressions:
 `spec/services/onboarding/configure_chat_runner_catalog_transition_spec.rb`,
 `spec/services/onboarding/configure_chat_runner_empty_catalog_spec.rb`.
