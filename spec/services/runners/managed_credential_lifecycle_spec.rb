@@ -121,7 +121,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(described_class.rotating?("codex")).to be(true)
       expect(described_class.rotating?("opencode")).to be(true)
       expect(described_class.rotating?("omp")).to be(true)
-      expect(described_class.rotating?("claude")).to be(false)
+      expect(described_class.rotating?("claude")).to be(true)
       expect(described_class.rotating?("gemini")).to be(false)
     end
   end
@@ -170,8 +170,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
 
     it "does not touch non-rotating runners" do
-      credential = create_credential(runner_key: "claude", token: "opaque")
-      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "claude", provision: true)
+      credential = create_credential(runner_key: "gemini", token: "opaque")
+      outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "gemini", provision: true)
 
       expect(outcome).to eq(:not_rotating)
     end
@@ -296,14 +296,14 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
-    it "keeps active credentials eligible when their runner cannot refresh" do
+    it "requires reconnection when a near-expiry managed credential lacks refresh material" do
       credential = create_credential(runner_key: "claude", token: "opaque", expires_at: 5.minutes.from_now)
 
-      expect(described_class.readiness(credential, runner_key: "claude")).to eq(:fresh)
+      expect(described_class.readiness(credential, runner_key: "claude")).to eq(:missing_refresh_material)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-011
-    it "keeps active Codex credentials eligible when the harness cannot refresh" do
+    it "keeps a near-expiry Codex credential usable until it expires when the harness cannot refresh it" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth, expires_at: 5.minutes.from_now)
       allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(false)
 
@@ -466,6 +466,24 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(credential.last_used_at).to be_present
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    it "persists a rotated Claude native credential back into the credential" do
+      credential = create_credential(runner_key: "claude", token: file_fixture("claude_credentials_valid.json").read)
+      rotation = JSON.parse(credential.token)
+      rotation.fetch("claudeAiOauth")["accessToken"] = "rotated-claude-access-token"
+      stub_rotation_read(Base64.strict_encode64(JSON.generate(rotation)))
+
+      result = described_class.harvest(credential: credential, runner_key: "claude",
+        backend: backend, container: container)
+
+      expect(result).to be_performed
+      expect(credential.reload.token).to eq(JSON.generate(rotation))
+      expect(credential.metadata).to include(
+        "source" => "container_rotation_harvest",
+        "storage_format" => "claude_credentials_json"
+      )
+    end
+
     it "skips without a rotated credential" do
       stub_rotation_read(nil)
 
@@ -604,9 +622,9 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(parsed["tokens"]["access_token"]).to eq("eyJrotated-opencode-access")
     end
 
-    it "returns an unsupported result for non-rotating runners" do
+    it "returns an unsupported result for runners without managed rotation" do
       allow(backend).to receive(:exec_in_container)
-      result = described_class.harvest(credential: credential, runner_key: "claude",
+      result = described_class.harvest(credential: credential, runner_key: "gemini",
         backend: backend, container: container)
 
       expect(result.supported?).to be(false)
@@ -622,6 +640,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       agent_run = create(:agent_run, project: project)
       provision = Containers::Provision.new(agent_run: agent_run, project: project,
         backend: instance_double(Containers::Backends::Base, identifier: "local"))
+      allow(provision).to receive(:codex_managed_runner_credential).and_return(credential)
 
       path = described_class.managed_auth_lockfile_path(runner_key: "codex", credential: credential)
 
@@ -668,15 +687,29 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(sorted[1][0]).to be >= sorted[0][1]
     end
 
-    it "runs without the lease after the lock times out" do
+    it "raises when the lease lock times out" do
       File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |held|
         held.flock(File::LOCK_EX | File::LOCK_NB)
 
-        ran = described_class.with_managed_auth_lease(runner_key: "codex", credential: credential,
-          timeout: 0) { :ran }
-
-        expect(ran).to eq(:ran)
+        expect {
+          described_class.with_managed_auth_lease(runner_key: "codex", credential: credential,
+            timeout: 0) { :ran }
+        }.to raise_error(described_class::CredentialBusyError)
       end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-006
+    it "closes the lockfile when the lease lock times out" do
+      file = instance_double(File, closed?: false, close: nil)
+      allow(File).to receive(:open).and_return(file)
+      allow(described_class).to receive(:acquire_lock_with_timeout).and_return(false)
+
+      expect {
+        described_class.with_managed_auth_lease(runner_key: "codex", credential: credential,
+          timeout: 0) { :ran }
+      }.to raise_error(described_class::CredentialBusyError)
+
+      expect(file).to have_received(:close)
     end
   end
 end

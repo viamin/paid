@@ -1632,7 +1632,7 @@ module Projects
     end
 
     def marketplace_auto_attach_enabled_for_current_user?
-      !!current_user.settings&.marketplace_auto_attach_enabled?
+      !!rls_safe_current_user.settings&.marketplace_auto_attach_enabled?
     end
 
     def marketplace_auto_attach_required_for_current_account?
@@ -2114,7 +2114,6 @@ module Projects
       redirect_to on_error_path, alert: "An unexpected error occurred. Please try again."
     end
 
-
     def compute_pr_priority_tiers(pull_requests)
       priority_labels = @project.effective_priority_labels
       pull_requests.each_with_object({}) do |pr, hash|
@@ -2163,7 +2162,6 @@ module Projects
       eligible_hosts ||= docker_host_selection_context(runner: runner)[:eligible_hosts]
       eligible_hosts.find { |host| host.identifier == preferred_identifier }&.identifier
     end
-
 
     def resolved_container_host_attributes(runner: nil)
       Containers::ResolveHostForRun.call(
@@ -2237,60 +2235,11 @@ module Projects
 
     def unrestricted_network_required?(runner:, auth_source:)
       runner&.requires_direct_outbound? ||
-        auth_source&.managed? ||
-        auth_source&.host_forwarded?
+        auth_source&.managed?
     end
 
     def subscription_auth_source_for(runner)
-      runner_key = runner.runner_key.to_s
-      credential = managed_subscription_credential_for(runner_key, require_active: false)
-
-      if credential
-        return Runners::SubscriptionAuthEligibility::AuthSource.new(
-          runner_key: runner_key,
-          auth_mode: :managed,
-          credential_state: managed_credential_state_for(runner_key, credential)
-        )
-      end
-
-      if api_key_proxy_subscription_auth_for?(runner_key)
-        return Runners::SubscriptionAuthEligibility::AuthSource.new(
-          runner_key: runner_key,
-          auth_mode: :api_key_proxy
-        )
-      end
-
-      Runners::SubscriptionAuthEligibility::AuthSource.new(
-        runner_key: runner_key,
-        auth_mode: :host_forwarded
-      )
-    end
-
-    API_KEY_PROXY_SUBSCRIPTION_RUNNERS = %w[codex].freeze
-
-    def api_key_proxy_subscription_auth_for?(runner_key)
-      API_KEY_PROXY_SUBSCRIPTION_RUNNERS.include?(runner_key)
-    end
-
-    def managed_subscription_credential_for(runner_key, require_active: true)
-      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: current_account, runner_key:)
-      return preferred if preferred
-
-      scope = current_account.runner_credentials.for_runner(runner_key)
-      scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
-      scope = scope.active if require_active
-      scope.order(created_at: :desc, id: :desc).first
-    end
-
-    def managed_credential_state_for(runner_key, credential)
-      return :expired if credential.revoked?
-      return :expired unless credential.active?
-
-      provider = Runners::SubscriptionAuthProviders.for_runner(runner_key)
-      status = provider&.status(secret: credential.token.to_s)
-      return :expired if status&.expired?
-
-      :active
+      Runners::SubscriptionAuthEligibility.resolve_source(account: current_account, runner_key: runner.runner_key)
     end
 
     def default_runner_for_goal(goal)

@@ -12,7 +12,7 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(claude_provider.rotation_risk).to eq("server_refresh_only")
     end
 
-    it "returns a remote-safe Codex native-file provider adapter" do
+    it "returns a remote-safe Codex provider adapter (#2962)" do
       codex_provider = described_class.for_runner("codex")
 
       expect(codex_provider).not_to be_nil

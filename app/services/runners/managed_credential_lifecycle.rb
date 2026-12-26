@@ -24,7 +24,7 @@ module Runners
   # call sites this extraction exists to unify.
   # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-005 SUBSCRIPTION-RUNNER-AUTH-006 LLM-ROUTING-005
   class ManagedCredentialLifecycle
-    ROTATING_RUNNER_KEYS = %w[codex opencode omp].freeze
+    ROTATING_RUNNER_KEYS = %w[claude codex opencode omp].freeze
     # OpenCode's canonical native auth state is parsed and persisted in the
     # identical Codex auth.json shape (see parsed_secret and
     # persist_opencode_rotation!), so its refresh exchange routes through the
@@ -44,6 +44,7 @@ module Runners
     }.freeze
 
     class Error < StandardError; end
+    class CredentialBusyError < Error; end
 
     # Raised when a refresh exchange returns a payload that is not usable
     # native auth state; the canonical credential is left untouched.
@@ -75,6 +76,10 @@ module Runners
         @transferred
       end
 
+      def ensure_owned!
+        raise CredentialBusyError unless @acquired
+      end
+
       def release!
         @file.flock(File::LOCK_UN) if @acquired
       ensure
@@ -103,8 +108,10 @@ module Runners
         return :missing unless credential
         return :revoked if credential.revoked?
         return :fresh unless near_expiry?(credential, runner_key: runner_key)
-        return :fresh if credential.active? && !refreshable?(credential, runner_key: runner_key)
-        return :unsupported_refresh unless rotating?(runner_key) && refresh_supported?(runner_key)
+        return :unsupported_refresh if expired?(credential, runner_key: runner_key) &&
+          (!rotating?(runner_key) || !refresh_supported?(runner_key))
+        return :fresh unless rotating?(runner_key)
+        return :fresh unless refresh_supported?(runner_key)
         return :missing_refresh_material unless refreshable?(credential, runner_key: runner_key)
 
         :refreshable
@@ -136,10 +143,15 @@ module Runners
       def near_expiry?(credential, runner_key:)
         return false unless credential
 
-        expiry = credential.expires_at || parsed_secret(credential, runner_key: runner_key)&.expires_at
+        expiry = credential_expiry(credential, runner_key: runner_key)
         return false if expiry.nil?
 
         expiry <= REFRESH_WINDOW_SECONDS.seconds.from_now
+      end
+
+      def expired?(credential, runner_key:)
+        expiry = credential_expiry(credential, runner_key: runner_key)
+        expiry.present? && expiry <= Time.current
       end
 
       # Refreshes the canonical credential under a per-credential row lease when
@@ -151,19 +163,22 @@ module Runners
       # a doomed exchange on every call. The provisioner rejects a run whose
       # selected credential is still not fresh after the failed exchange; other
       # callers may proceed with the existing token while it remains valid.
-      def refresh_if_near_expiry!(credential, runner_key:, provision: false)
+      def refresh_if_near_expiry!(credential, runner_key:, provision: false, lease_held: false)
         return :no_credential unless credential
         return :not_rotating unless rotating?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
         return :unsupported_refresh unless refresh_supported?(runner_key)
 
-        credential.with_lock do
+        refresh = lambda do
           if (provision && runner_key.to_s != "codex") || near_expiry?(credential.reload, runner_key: runner_key)
             exchange_refresh_token!(credential, runner_key: runner_key) ? :refreshed : :refresh_failed
           else
             :not_needed
           end
         end
+        return refresh.call if lease_held
+
+        credential.with_lock(&refresh)
       rescue AgentHarness::AuthenticationError, AgentHarness::Error, Error, ArgumentError,
              JSON::ParserError, SystemCallError => e
         Rails.logger.warn(message: "runners.managed_credential_lifecycle.refresh_failed",
@@ -183,7 +198,7 @@ module Runners
         end
 
         payload = case runner_key.to_s
-        when "omp"
+        when "claude", "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
@@ -212,6 +227,7 @@ module Runners
 
       def rotation_read_command(runner_key)
         case runner_key.to_s
+        when "claude" then [ "sh", "-lc", "base64 -w0 /home/agent/.claude/.credentials.json" ]
         when "codex" then [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ]
         when "opencode" then [ "sh", "-lc", "base64 -w0 /home/agent/.local/share/opencode/auth.json" ]
         when "omp" then [ "python3", "-c", OMP_ROTATION_READ_SCRIPT ]
@@ -231,6 +247,7 @@ module Runners
             end
 
             case runner_key.to_s
+            when "claude" then persist_claude_rotation!(credential, raw)
             when "codex" then persist_codex_rotation!(credential, raw)
             when "opencode" then persist_opencode_rotation!(credential, raw)
             when "omp" then persist_omp_rotation!(credential, raw)
@@ -259,10 +276,9 @@ module Runners
       end
 
       # Holds the per-credential lockfile lease around one container exec so
-      # concurrent runs sharing the credential cannot interleave rotations. On
-      # lock timeout the block proceeds unlocked (matching
-      # Containers::Provision#with_subscription_managed_auth_lock) and the
-      # outcome is surfaced as a warning.
+      # concurrent runs sharing the credential cannot interleave rotations.
+      # Lock contention is surfaced to the caller so it can retry rather than
+      # materializing or refreshing credentials without a lease.
       def with_managed_auth_lease(runner_key:, credential:, timeout: DEFAULT_LOCK_TIMEOUT_SECONDS)
         lockfile = managed_auth_lockfile_path(runner_key: runner_key, credential: credential)
         file = File.open(lockfile, File::WRONLY | File::CREAT, 0o600)
@@ -270,12 +286,17 @@ module Runners
         unless acquired
           Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_timeout",
             runner_key: runner_key, credential_id: credential&.id, lock_timeout_seconds: timeout)
+          raise CredentialBusyError
         end
 
         lease = ManagedAuthLease.new(file:, acquired:)
         yield lease
       ensure
-        lease&.release! unless lease&.transferred?
+        if lease
+          lease.release! unless lease.transferred?
+        else
+          file&.close unless file&.closed?
+        end
       end
 
       private
@@ -291,12 +312,16 @@ module Runners
             .order(created_at: :desc, id: :desc).first
       end
 
+      def credential_expiry(credential, runner_key:)
+        credential.expires_at || parsed_secret(credential, runner_key: runner_key)&.expires_at
+      end
+
       def parsed_secret(credential, runner_key:)
         token = credential.token.to_s
         return nil if token.blank?
 
         case runner_key.to_s
-        when "omp" then ClaudeCredentials::Secret.parse(token)
+        when "claude", "omp" then ClaudeCredentials::Secret.parse(token)
         when "codex", "opencode" then CodexCredentials::Secret.parse(token)
         end
       end
@@ -408,7 +433,6 @@ module Runners
 
         current = CodexCredentials::Secret.parse(credential.token.to_s)
         return rejection_result("rotated_credential_identity_mismatch") unless codex_account_identity_matches?(current, parsed)
-
         return rejection_result("rotated_credential_billing_mismatch") if parsed.api_key_billed?
 
         if parsed.tokens == current.tokens
@@ -417,6 +441,24 @@ module Runners
 
         update_credential_from_rotation!(credential, token: rotated,
           expires_at: parsed.expires_at || credential.expires_at, storage_format: "codex_auth_json")
+      end
+
+      def persist_claude_rotation!(credential, raw_stdout)
+        encoded = raw_stdout.to_s
+        return Result.new(supported: true, performed: false, reason: "no_rotated_credential") if encoded.blank?
+
+        token = Base64.strict_decode64(encoded)
+        parsed = ClaudeCredentials::Secret.parse(token)
+        return rejection_result("malformed_rotated_credential") unless parsed.native_credentials_json?
+        return rejection_result("rotated_credential_missing_access_token") if parsed.oauth_token.blank?
+
+        current = ClaudeCredentials::Secret.parse(credential.token.to_s)
+        return Result.new(supported: true, performed: false, reason: "no_rotated_credential") if parsed.credentials_json == current.credentials_json
+
+        update_credential_from_rotation!(credential, token: parsed.credentials_json,
+          expires_at: parsed.expires_at || credential.expires_at,
+          storage_format: "claude_credentials_json",
+          extra_metadata: { "subscription_type" => parsed.subscription_type, "scopes" => parsed.scopes.presence })
       end
 
       def persist_opencode_rotation!(credential, raw_stdout)

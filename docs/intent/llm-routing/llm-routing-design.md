@@ -27,9 +27,8 @@ that is fresh or eligible for provider-owned refresh before provisioning a
 container. An expired, unrevoked rotating credential with supported refresh
 material remains a managed candidate until its serialized refresh attempt has
 completed; failed, unsupported, revoked, or refresh-token-less credentials are
-reported as requiring reconnection. Host-forwarded agent authentication is a
-separate source and never proves isolated managed-audit readiness or imports a
-host credential. When no usable alternative exists, routing reports the
+reported as requiring reconnection. Historical host authentication never proves managed-audit readiness or imports
+a host credential. New agent runs require managed subscription credentials. When no usable alternative exists, routing reports the
 credential configuration error immediately.
 When concurrent managed records exist, an unusable newer expiry does not shadow
 an older fresh credential at any isolated-text routing or readiness surface.

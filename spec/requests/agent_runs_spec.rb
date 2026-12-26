@@ -1592,6 +1592,28 @@ RSpec.describe "AgentRuns" do
     context "when authenticated" do
       before { sign_in user }
 
+      it "keeps a refreshable managed Codex connection eligible in the host picker" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
+        create_placement_ready_remote_host(project: project, identifier: "remote-host")
+        codex = configure_codex_create_pr_default!(project)
+        project.account.runner_credentials.for_runner("codex").update_all(expires_at: 1.minute.ago)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(true)
+
+        get docker_host_options_project_agent_runs_path(project, runner: codex.routing_key, format: :json)
+
+        expect(response).to have_http_status(:ok)
+        expect(JSON.parse(response.body).fetch("options").map(&:last)).to include("remote-host")
+      end
+
+      it "does not impose the managed materializer registry on a Cursor connection" do
+        create_placement_ready_remote_host(project: project, identifier: "remote-host")
+        cursor = create(:runner, user: project.created_by, runner_key: "cursor", auth_type: "subscription")
+
+        get docker_host_options_project_agent_runs_path(project, runner: cursor.routing_key, format: :json)
+
+        expect(response).to have_http_status(:ok)
+        expect(JSON.parse(response.body).fetch("options").map(&:last)).to include("remote-host")
+      end
+
       it "returns the docker host options filtered by the supplied runner" do
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
         codex = configure_codex_create_pr_default!(project)
@@ -1627,7 +1649,7 @@ RSpec.describe "AgentRuns" do
       it "keeps proxy-restricted remote hosts eligible when only the restricted network is ready" do
         create_placement_ready_remote_host(project: project, identifier: "proxy-ready-host",
           required_infra_network_status: "unknown")
-        codex = configure_codex_create_pr_default!(project)
+        codex = configure_codex_create_pr_default!(project, auth_type: "api_key")
 
         get docker_host_options_project_agent_runs_path(project, runner: codex.routing_key, format: :json)
 
@@ -1676,9 +1698,7 @@ RSpec.describe "AgentRuns" do
         )
         owner = project.created_by
         claude_runner = owner.runners.find_by(runner_key: "claude", auth_type: "subscription")
-        # Subscription runners without managed/api-key credentials resolve to
-        # host_forwarded auth, which only backends with supports_host_paths?
-        # (local hosts) can use. The remote-only host should not be eligible.
+        # Missing managed credentials cannot authenticate on either host.
         claude_runner.runner_credentials.destroy_all
         claude_runner.update!(auth_type: "subscription")
 
@@ -2175,6 +2195,8 @@ RSpec.describe "AgentRuns" do
       end
 
       it "falls back to the first healthy compatible host when the preferred host is not placement-ready" do
+        create(:runner_credential, account: project.account, created_by: project.created_by, runner_key: "claude",
+          token: "sk-ant-oat01-managed-placement")
         create(:docker_host, :local, account: project.account,
           identifier: "preferred-host", display_name: "Preferred Host",
           fallback_eligible: true, readiness_status: "failing", image_status: "ready", required_network_status: "ready")
@@ -2206,7 +2228,7 @@ RSpec.describe "AgentRuns" do
         expect(flash[:notice]).to include("will start momentarily")
       end
 
-      it "allows explicit remote host selection for Codex when proxy auth is the available fallback" do
+      it "allows explicit remote host selection for Codex with managed auth" do
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
         codex = configure_codex_create_pr_default!(project)
 
@@ -2223,7 +2245,7 @@ RSpec.describe "AgentRuns" do
       it "allows explicit remote host selection when Codex only needs the restricted network" do
         create_placement_ready_remote_host(project: project, identifier: "proxy-ready-host",
           required_infra_network_status: "unknown")
-        codex = configure_codex_create_pr_default!(project)
+        codex = configure_codex_create_pr_default!(project, auth_type: "api_key")
 
         post project_agent_runs_path(project), params: { issue_id: issue.id, container_host: "proxy-ready-host" }
 
@@ -2231,7 +2253,7 @@ RSpec.describe "AgentRuns" do
         expect(AgentRun.last).to have_attributes(runner: codex, container_host: "proxy-ready-host")
       end
 
-      it "keeps a preferred remote host eligible for Codex when proxy auth is the available fallback" do
+      it "keeps a preferred remote host eligible for Codex with managed auth" do
         create_placement_ready_remote_host(project: project, identifier: "preferred-host")
         codex = configure_codex_create_pr_default!(project)
         project.account.tenant_setting!.update!(
@@ -3883,6 +3905,8 @@ RSpec.describe "AgentRuns" do
     it "preserves selected-only routing and explicit placement on a plain retry" do
       sign_in user
       runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      create(:runner_credential, account:, created_by: project.effective_owner,
+        runner_key: "claude", token: file_fixture("claude_credentials_valid.json").read)
       host = create(:docker_host, :local, account: account)
       original = create(:agent_run, :failed, project: project, runner: runner,
         external_metadata: {
@@ -4615,14 +4639,19 @@ RSpec.describe "AgentRuns" do
       required_infra_network_status: required_infra_network_status)
   end
 
-  def configure_codex_create_pr_default!(project)
+  def configure_codex_create_pr_default!(project, auth_type: "subscription")
     owner = project.created_by
     codex = owner.runners.create!(
       runner_key: "codex",
-      auth_type: "subscription",
+      auth_type: auth_type,
+      provider_api_key: auth_type == "api_key" ? create(:provider_api_key, user: owner, api_service_type: "openai") : nil,
       enabled_for_agent_runs: true,
       enabled_for_fallback: true
     )
+    if auth_type == "subscription"
+      create(:runner_credential, account: project.account, created_by: owner, runner_key: "codex",
+        token: file_fixture("codex_auth_valid.json").read)
+    end
     owner.settings.update!(default_agent_runners_by_goal: { "create_pr" => codex.routing_key })
     codex
   end

@@ -352,6 +352,9 @@ module Containers
       end
     rescue DeadlineExceeded
       defer_credential_harvest!(credential)
+    rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
+      log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
+        performed: false, reason: "harvest_failed"), credential)
     rescue Docker::Error::DockerError, SystemCallError
       log_harvest(Runners::ManagedCredentialLifecycle::Result.new(supported: true,
         performed: false, reason: "harvest_failed"), credential)

@@ -17,6 +17,14 @@ RSpec.describe Containers::Provision do
     ""
   end
 
+  def select_codex_api_key_runner!
+    api_key = create(:provider_api_key, user: project.created_by, api_service_type: "openai")
+    runner = create(:runner, :api_key, user: project.created_by, runner_key: "codex", provider_api_key: api_key)
+
+    agent_run.update!(runner: runner, agent_type: "codex")
+    project.created_by.settings.update!(default_agent_runner: runner.routing_key, fallback_enabled: false)
+  end
+
   def build_preparation(path: "/workspace/tmp/prepared.txt", content: "prepared")
     preparation_write = Struct.new(:path, :content, :mode).new(path, content, nil)
     preparation_class = Struct.new(:file_writes) do
@@ -108,7 +116,8 @@ RSpec.describe Containers::Provision do
   end
 
   def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
-    backend = instance_double(Containers::Backends::Base, identifier: "local")
+    backend = instance_double(Containers::Backends::Base)
+    allow(backend).to receive(:identifier).and_return("local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder&.push(environment)
@@ -133,7 +142,8 @@ RSpec.describe Containers::Provision do
   # directory so relative preparation targets resolve as they would inside a
   # container whose working directory is the checkout.
   def chdir_preparation_service(repository, env_recorder)
-    backend = instance_double(Containers::Backends::Base, identifier: "local")
+    backend = instance_double(Containers::Backends::Base)
+    allow(backend).to receive(:identifier).and_return("local")
     allow(backend).to receive(:exec_in_container) do |_container, command, **options|
       environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
       env_recorder.push(environment)
@@ -476,9 +486,7 @@ RSpec.describe Containers::Provision do
     end
 
     it "excludes unrelated subscription sources and managed credentials" do
-      allow(service).to receive(:host_only_auth_source?).and_return(true)
-
-      expect(service.send(:subscription_auth_host_sources)).to be_empty
+      expect(service.send(:subscription_auth?)).to be(false)
       expect(service.send(:managed_subscription_credential_scope_for, "claude")).to be_nil
       expect(service.send(:managed_rotating_runner_credential_for, "codex")).to be_nil
       expect(service.send(:claude_subscription_auth?)).to be(false)
@@ -490,7 +498,6 @@ RSpec.describe Containers::Provision do
       agent_run.update!(runner: subscription)
       backend = instance_double(Containers::Backends::RemoteDocker, supports_host_paths?: false, identifier: "remote")
       remote = described_class.new(agent_run: agent_run, backend: backend)
-      allow(remote).to receive(:codex_subscription_auth_host_mount_path).and_return("/host/codex")
 
       expect do
         remote.compatibility_validate_backend_mount_support!
@@ -516,7 +523,7 @@ RSpec.describe Containers::Provision do
           ]
         }
       })
-      backend = instance_double(Containers::Backends::Base, identifier: "local")
+      backend = instance_double(Containers::Backends::Base)
 
       expect(described_class).not_to receive(:new)
 
@@ -529,7 +536,7 @@ RSpec.describe Containers::Provision do
     # @spec EXEC-INGRESS-001
     it "treats an ordinary run with no ingress metadata as default-deny compatible" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
       service = instance_double(described_class)
 
       allow(described_class).to receive(:new).with(
@@ -574,7 +581,7 @@ RSpec.describe Containers::Provision do
     # @spec CONTAINER-RUNTIME-043
     it "returns an incompatible result when deriving default capability requirements hits a retired image reference" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
       service = instance_double(described_class)
       error = Containers::RuntimeImageCatalog::UnknownReferenceError.new("unknown image reference")
 
@@ -711,12 +718,12 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#make_workspace_read_only!" do
-    let(:backend) { instance_double(Containers::Backends::Base, identifier: "local") }
+    let(:backend) { instance_double(Containers::Backends::Base) }
 
     before do
       service.instance_variable_set(:@container, mock_container)
       allow(service).to receive(:backend).and_return(backend)
-      allow(backend).to receive(:get_container).and_return(mock_container)
+      allow(backend).to receive_messages(identifier: "local", get_container: mock_container)
       allow(backend).to receive(:exec_in_container).with(mock_container,
         [ "git", "config", "--global", "--add", "safe.directory", "/workspace" ], user: "agent")
         .and_return([ [], [], 0 ])
@@ -1070,14 +1077,6 @@ RSpec.describe Containers::Provision do
 
       expect(svc.options[:memory_bytes]).to eq(4 * 1024 * 1024 * 1024)
     end
-
-    it "allows credential maintenance initialization without agent_run or project" do
-      svc = described_class.new(credential_maintenance: true)
-
-      expect(svc.project).to be_nil
-      expect(svc.agent_run).to be_nil
-      expect(svc.options[:memory_bytes]).to eq(4 * 1024 * 1024 * 1024)
-    end
   end
 
   describe ".reconnect" do
@@ -1141,7 +1140,7 @@ RSpec.describe Containers::Provision do
 
   describe ".ensure_network!" do
     it "delegates to NetworkPolicy.ensure_network! so the network is created when missing" do
-      backend = instance_double(Containers::Backends::Base, identifier: "local")
+      backend = instance_double(Containers::Backends::Base)
       network = instance_double(Docker::Network)
 
       expect(NetworkPolicy).to receive(:ensure_network!)
@@ -1198,8 +1197,6 @@ RSpec.describe Containers::Provision do
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
           metadata: hash_including(dirs_count: 15)).ordered
-        expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
-          metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
           metadata: hash_including(container_id: "abc123container")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.provision.success",
@@ -1399,6 +1396,8 @@ RSpec.describe Containers::Provision do
       end
 
       it "seeds Codex with a proxy-backed config file" do
+        select_codex_api_key_runner!
+
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
@@ -1413,6 +1412,7 @@ RSpec.describe Containers::Provision do
 
       it "pins a Paid-selected top-level model so Codex does not default to an unsupported model" do
         create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
+        select_codex_api_key_runner!
 
         service.provision
 
@@ -1433,6 +1433,8 @@ RSpec.describe Containers::Provision do
       end
 
       it "seeds Codex config with the current notify command shape" do
+        select_codex_api_key_runner!
+
         service.provision
         notify_line = described_class.codex_notify_line
 
@@ -2256,126 +2258,6 @@ RSpec.describe Containers::Provision do
       end
     end
 
-    context "with subscription auth (CLAUDE_CONFIG_DIR)" do
-      let(:claude_config_dir) { Dir.mktmpdir("claude-config") }
-
-      before do
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(codex_local_config_path: nil, gemini_local_config_path: nil, copilot_local_config_path: nil)
-      end
-
-      after do
-        FileUtils.rm_rf(claude_config_dir)
-      end
-
-      it "mounts Claude config at staging path and creates writable tmpfs" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds).to include("#{claude_config_dir}:/home/agent/.claude-host:ro")
-
-          tmpfs = config["HostConfig"]["Tmpfs"]
-          expect(tmpfs).to have_key("/home/agent/.claude")
-          expect(tmpfs["/home/agent/.claude"]).to include("mode=0700")
-          expect(tmpfs["/home/agent/.claude"]).to include("size=#{256 * 1024 * 1024}")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "uses the infrastructure network" do
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config["HostConfig"]["NetworkMode"]).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "does not set ANTHROPIC_BASE_URL" do
-        expect(Docker::Container).to receive(:create) do |config|
-          env = config["Env"]
-          expect(env.none? { |e| e.start_with?("ANTHROPIC_BASE_URL=") }).to be true
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "still sets OpenAI and Google proxy vars for fallback providers" do
-        expect(Docker::Container).to receive(:create) do |config|
-          env = config["Env"]
-          expect(env).to include(
-            "OPENAI_BASE_URL=http://web:3000/api/proxy/openai",
-            "OPENAI_HEADER_X_AGENT_RUN_ID=#{agent_run.id}",
-            "OPENAI_HEADER_X_PROXY_TOKEN=#{agent_run.proxy_token}",
-            "OPENAI_API_KEY=paid-run:#{agent_run.id}:#{agent_run.proxy_token}",
-            "PAID_CLAUDE_SUBSCRIPTION_AUTH=1", "PAID_CODEX_SUBSCRIPTION_AUTH=0",
-            "PAID_COPILOT_SUBSCRIPTION_AUTH=0", "PAID_GEMINI_SUBSCRIPTION_AUTH=0",
-            "GOOGLE_GEMINI_BASE_URL=http://web:3000/api/proxy/google",
-            "GOOGLE_GENAI_BASE_URL=http://web:3000/api/proxy/google",
-            "GOOGLE_HEADER_X_AGENT_RUN_ID=#{agent_run.id}",
-            "GOOGLE_HEADER_X_PROXY_TOKEN=#{agent_run.proxy_token}",
-            "GEMINI_CLI_CUSTOM_HEADERS=X-Agent-Run-Id: #{agent_run.id}, X-Proxy-Token: #{agent_run.proxy_token}",
-            "GEMINI_API_KEY=paid-run:#{agent_run.id}:#{agent_run.proxy_token}"
-          )
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "sets PAID_PROXY_URL using compose service name" do
-        expect(Docker::Container).to receive(:create) do |config|
-          env = config["Env"]
-          expect(env).to include("PAID_PROXY_URL=http://web:3000")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "ensures the infrastructure network exists" do
-        expect(NetworkPolicy).to receive(:ensure_network!).with(
-          network: NetworkPolicy::INFRA_NETWORK_NAME,
-          backend: service.backend
-        )
-
-        service.provision
-      end
-
-      it "skips firewall rules" do
-        expect(NetworkPolicy).not_to receive(:apply_firewall_rules)
-
-        service.provision
-      end
-
-      it "does not copy settings.json into the container even when present on host" do
-        File.write(File.join(claude_config_dir, "settings.json"), '{"model":"claude-sonnet-4-20250514"}')
-
-        service.provision
-
-        exec_calls = []
-        expect(mock_container).to have_received(:exec).at_least(:once) do |cmd, **_opts|
-          exec_calls << cmd
-        end
-
-        copy_commands = exec_calls.select { |cmd| cmd.is_a?(Array) && cmd.last.to_s.include?("cp ") }
-        copy_commands.each do |cmd|
-          expect(cmd.last).not_to include("settings.json")
-        end
-      end
-    end
-
     context "with managed Claude credentials json" do
       let!(:managed_credential) do
         create(
@@ -2403,12 +2285,178 @@ RSpec.describe Containers::Provision do
         allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
         allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
         allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: nil
-        )
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "does not renew an unused expired Claude grant for a Codex run", :unselected_auth_regression do
+        selected = create(:runner, user: project.created_by, runner_key: "codex")
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
+        agent_run.update!(runner: selected)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
+
+        expect(service.provision).to be_success
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "does not renew an unused expired Claude grant for an API-key run", :unselected_auth_regression do
+        key = create(:provider_api_key, user: project.created_by, api_service_type: "anthropic")
+        selected = create(:runner, :api_key, user: project.created_by, runner_key: "claude", provider_api_key: key)
+        agent_run.update!(runner: selected)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
+
+        expect(service.provision).to be_success
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "does not wait on an unused Claude execution lease for a Codex run", :unselected_auth_regression do
+        selected = create(:runner, user: project.created_by, runner_key: "codex")
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
+        agent_run.update!(runner: selected)
+        allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease).and_wrap_original do |original, **options, &block|
+          original.call(**options.merge(timeout: 0), &block)
+        end
+        lockfile = Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(runner_key: "claude", credential: managed_credential)
+        File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+          owner.flock(File::LOCK_EX)
+          expect(service.provision).to be_success
+        end
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "renews only when a later fallback actually executes Claude" do
+        selected = create(:runner, user: project.created_by, runner_key: "codex")
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
+        agent_run.update!(runner: selected)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        claude = project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        project.created_by.settings.update!(fallback_enabled: true, fallback_runners: [ claude.routing_key ])
+        expect(service.provision).to be_success
+        expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude")).not_to exist
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential, **_|
+          credential.update!(expires_at: 8.hours.from_now)
+          true
+        end
+
+        expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
+        expect(Runners::ManagedCredentialLifecycle).to have_received(:exchange_refresh_token!).once
+        expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude", runner_credential: managed_credential)).to exist
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "does not replace a recorded host source with an unrelated managed record" do
+        service.instance_variable_set(:@container, mock_container)
+        RunnerAuthMaterialization.create!(account: project.account, project:, agent_run:,
+          runner_key: "claude", auth_source: "host_forwarded", container_id: mock_container.id, materialized_at: Time.current)
+        expect(Runners::ManagedCredentialLifecycle).not_to receive(:refresh_if_near_expiry!)
+        original = managed_credential.token
+
+        expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
+        expect(managed_credential.reload.token).to eq(original)
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "defers native Claude seeding when a warm container has no claimed run" do
+        entry = create(:container_pool_entry, :warming, project:)
+        warm = described_class.new(project:, pool_entry: entry,
+          workspace_volume: entry.workspace_volume, image: entry.image)
+        expect(warm).not_to receive(:seed_claude_credentials!)
+        expect(warm.provision).to be_success
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "refreshes an expired managed Claude grant before native materialization" do
+        expired = JSON.parse(managed_credential.token)
+        expired.fetch("claudeAiOauth")["expiresAt"] = 1.minute.ago.iso8601
+        managed_credential.update!(token: JSON.generate(expired), expires_at: 1.minute.ago)
+        rotated = JSON.parse(managed_credential.token)
+        rotated.fetch("claudeAiOauth")["accessToken"] = "refreshed-access"
+        rotated.fetch("claudeAiOauth")["expiresAt"] = 8.hours.from_now.iso8601
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential, **_|
+          credential.update!(token: JSON.generate(rotated), expires_at: 8.hours.from_now)
+          true
+        end
+        allow(service).to receive(:write_container_file).and_call_original
+
+        expect(service.provision).to be_success
+        expect(service).to have_received(:write_container_file)
+          .with("/home/agent/.claude/.credentials.json", managed_credential.reload.token)
+        provenance = RunnerAuthMaterialization.find_by!(agent_run:, runner_key: "claude")
+        expect(provenance.runner_credential_id).to eq(managed_credential.id)
+        expect(provenance.credential_updated_at).to eq(managed_credential.updated_at)
+        expect(RunnerAuthAttempt.where(agent_run:, runner_key: "claude", attempt_stage: "refresh", result: "refreshed"))
+          .to exist
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "fails closed without substituting host credentials when managed renewal fails" do
+        managed_credential.update!(expires_at: 1.minute.ago)
+        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!).and_raise(Runners::ManagedCredentialLifecycle::Error, "exchange_failed")
+        expect { service.provision }
+          .to raise_error(Containers::Provision::ProvisionError, "Managed Claude renewal is temporarily unavailable")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "reports reconnection instead of a temporary outage for a rejected refresh grant" do
+        claude_runner = project.created_by.runners.subscription.find_by!(runner_key: "claude")
+        agent_run.update!(runner: claude_runner)
+        managed_credential.update!(expires_at: 1.minute.ago)
+        expired = JSON.parse(managed_credential.token)
+        expired.fetch("claudeAiOauth")["expiresAt"] = 1.minute.ago.iso8601
+        expired.fetch("claudeAiOauth").delete("refreshToken")
+        managed_credential.update!(token: JSON.generate(expired))
+        expect { service.provision }
+          .to raise_error(Containers::Provision::ProvisionError, /expired and cannot authenticate.*Reconnect through Runner Logins/)
+        expect(managed_credential.reload).not_to be_revoked
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "keeps Claude materialization current after harvesting a native CLI rotation" do
+        service.provision
+        rotated = JSON.parse(managed_credential.token)
+        rotated.fetch("claudeAiOauth")["accessToken"] = "runtime-access"
+        rotated.fetch("claudeAiOauth")["refreshToken"] = "runtime-refresh"
+        allow(Containers.backend).to receive(:exec_in_container).and_return([ [], [], 0 ])
+        allow(Containers.backend).to receive(:exec_in_container).with(mock_container,
+          Runners::ManagedCredentialLifecycle.rotation_read_command("claude"), user: "agent")
+          .and_return([ [ Base64.strict_encode64(JSON.generate(rotated)) ], [], 0 ])
+
+        service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { true }
+
+        expect(ClaudeCredentials::Secret.parse(managed_credential.reload.token).refresh_token).to eq("runtime-refresh")
+        expect(RunnerAuthMaterialization.find_by!(agent_run:, runner_key: "claude").credential_updated_at)
+          .to eq(managed_credential.updated_at)
+        expect { service.send(:with_codex_auth_lock, [ "claude", "-p", "again" ]) { true } }.not_to raise_error
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "does not execute Claude when the native credential lease is busy" do
+        service.provision
+        allow(service).to receive(:subscription_auth_lock_timeout).and_return(0)
+        allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease)
+          .and_raise(Runners::ManagedCredentialLifecycle::CredentialBusyError)
+
+        expect do
+          service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { raise "executed without ownership" }
+        end.to raise_error(Containers::Provision::ManagedCredentialBusyError)
+      end
+
+      [ 2, nil ].each do |exit_status|
+        # @spec SUBSCRIPTION-RUNNER-AUTH-016
+        it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
+          allow(mock_container).to receive(:exec).with(
+            [ "sh", "-lc", satisfy { |cmd| cmd.include?("/home/agent/.claude/.credentials.json") } ],
+            user: "agent"
+          ).and_return([ [], [ "Permission denied" ], exit_status ])
+
+          expect { service.provision }
+            .to raise_error(Containers::Provision::ProvisionError, "Failed to write container file")
+          expect(RunnerAuthAttempt.where(agent_run_id: agent_run.id, result: "materialized")).to be_empty
+        end
       end
 
       it "treats the managed credentials json as Claude subscription auth without env token injection" do
@@ -2553,12 +2601,14 @@ RSpec.describe Containers::Provision do
         expect(described_class.new(project: project).network_name).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
       end
 
-      it "uses the infrastructure network when execution falls back from an unrunnable saved runner to a direct-outbound default" do
+      it "uses the infrastructure network when a missing subscription login has a configured direct-outbound fallback" do
         copilot_runner = create(:runner, user: project.created_by, runner_key: "copilot")
         agent_run.update!(runner: copilot_runner, agent_type: "copilot")
-        project.created_by.settings.update!(default_agent_runner: direct_outbound_runner.routing_key, fallback_enabled: false)
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).and_call_original
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).with("copilot").and_return(false)
+        project.created_by.settings.update!(
+          default_agent_runner: direct_outbound_runner.routing_key,
+          fallback_enabled: true,
+          fallback_runners: [ direct_outbound_runner.routing_key ]
+        )
 
         expect(Docker::Container).to receive(:create) do |config|
           expect(config["HostConfig"]["NetworkMode"]).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
@@ -2626,11 +2676,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "network_for matches agent container network in direct-outbound mode" do
-        copilot_runner = create(:runner, user: project.created_by, runner_key: "copilot")
-        agent_run.update!(runner: copilot_runner, agent_type: "copilot")
-        project.created_by.settings.update!(default_agent_runner: direct_outbound_runner.routing_key, fallback_enabled: false)
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).and_call_original
-        allow(RunnerSupport).to receive(:container_executable_runner_key?).with("copilot").and_return(false)
+        agent_run.update!(runner: direct_outbound_runner, agent_type: "opencode")
 
         container_network = nil
 
@@ -2647,16 +2693,17 @@ RSpec.describe Containers::Provision do
         expect(service_network).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
       end
 
+      # @spec SUBSCRIPTION-RUNNER-AUTH-022
       it "network_for matches agent container network in subscription-auth mode" do
-        claude_config_dir = Dir.mktmpdir("claude-config")
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-        %w[CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
-          allow(ENV).to receive(:[]).with(key).and_return(nil)
-        end
-        allow(service).to receive_messages(codex_local_config_path: nil, gemini_local_config_path: nil, copilot_local_config_path: nil)
+        create(
+          :runner_credential,
+          account: project.account,
+          created_by: project.created_by,
+          runner_key: "claude",
+          auth_kind: "oauth_token",
+          token: "sk-ant-oat01-managed-token"
+        )
+        allow(service).to receive(:seed_claude_credentials!)
 
         container_network = nil
 
@@ -2671,8 +2718,6 @@ RSpec.describe Containers::Provision do
 
         expect(service_network).to eq(container_network)
         expect(service_network).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
-      ensure
-        FileUtils.rm_rf(claude_config_dir)
       end
     end
 
@@ -2697,12 +2742,6 @@ RSpec.describe Containers::Provision do
         allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
         allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
         allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: nil
-        )
       end
 
       it "treats the managed token as Claude subscription auth and injects it into the container env" do
@@ -2728,495 +2767,10 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "skips seeding host-forwarded Claude credentials" do
-        expect(service).not_to receive(:seed_host_credentials!)
-        expect(service).not_to receive(:seed_local_credentials!)
-
-        service.provision
-      end
-    end
-
-    context "with Gemini subscription auth (GEMINI_CONFIG_DIR)" do
-      let(:gemini_config_dir) { Dir.mktmpdir("gemini-config") }
-
-      before do
-        File.write(File.join(gemini_config_dir, "oauth_creds.json"), "{}")
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(gemini_config_dir)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(claude_local_config_path: nil, codex_local_config_path: nil, copilot_local_config_path: nil)
-      end
-
-      after do
-        FileUtils.rm_rf(gemini_config_dir)
-      end
-
-      it "mounts Gemini config at a staging path and sets the subscription marker" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds).to include("#{gemini_config_dir}:/home/agent/.gemini-host:ro")
-          env = config["Env"]
-          expect(env).to include("PAID_GEMINI_SUBSCRIPTION_AUTH=1")
-          expect(env).to include("ANTHROPIC_BASE_URL=http://web:3000/api/proxy/anthropic")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "uses the infrastructure network and seeds cached Gemini credentials" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-c", include("/home/agent/.gemini-host/oauth_creds.json").and(include("/home/agent/.gemini/oauth_creds.json")) ],
-          user: "agent"
-        )
-      end
-    end
-
-    context "with Gemini subscription auth from the devcontainer filesystem" do
-      let(:gemini_local_dir) { Dir.mktmpdir("gemini-local") }
-
-      before do
-        # Create fixture files that seed_local_credentials! will read
-        File.write(File.join(gemini_local_dir, "oauth_creds.json"), '{"access_token":"test-token"}')
-        File.write(File.join(gemini_local_dir, "settings.json"), "{\n  \"selectedType\": \"oauth-personal\"\n}")
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: gemini_local_dir,
-          copilot_local_config_path: nil
-        )
-      end
-
-      after do
-        FileUtils.rm_rf(gemini_local_dir)
-      end
-
-      it "sets the subscription marker without requiring a host bind mount" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds.none? { |bind| bind.include?("/home/agent/.gemini-host:ro") }).to be true
-          expect(config["Env"]).to include("PAID_GEMINI_SUBSCRIPTION_AUTH=1")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "writes Gemini credentials into the agent tmpfs in a single batched exec" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-lc", satisfy { |cmd|
-            cmd.include?("/home/agent/.gemini/oauth_creds.json") &&
-              cmd.include?("/home/agent/.gemini/settings.json")
-          } ],
-          user: "agent"
-        )
-      end
-    end
-
-    context "with Codex subscription auth (CODEX_HOME)" do
-      let(:codex_config_dir) { Dir.mktmpdir("codex-config") }
-
-      before do
-        create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
-        File.write(File.join(codex_config_dir, "auth.json"), "{}")
-        File.write(File.join(codex_config_dir, "config.toml"), <<~TOML)
-          model = "gpt-5"
-          model_reasoning_effort = "medium"
-
-          [projects."/workspaces/paid"]
-          trust_level = "trusted"
-
-          [features]
-          multi_agent = true
-        TOML
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(codex_config_dir)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(claude_local_config_path: nil, gemini_local_config_path: nil, copilot_local_config_path: nil)
-      end
-
-      after do
-        FileUtils.rm_rf(codex_config_dir)
-      end
-
-      it "keeps Codex auth in tmpfs and sets the subscription marker" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds.none? { |bind| bind.include?("/home/agent/.codex/auth.json") }).to be true
-          expect(binds.none? { |bind| bind.include?("/home/agent/.codex/config.toml") }).to be true
-          env = config["Env"]
-          expect(env).to include("PAID_CODEX_SUBSCRIPTION_AUTH=1")
-          expect(env).to include("ANTHROPIC_BASE_URL=http://web:3000/api/proxy/anthropic")
-          expect(config["HostConfig"]["Tmpfs"]).to have_key("/home/agent/.codex")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "copies Codex auth into tmpfs and records the shared source path" do
-        allow(agent_run).to receive(:log!).and_call_original
-
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-lc", satisfy { |cmd|
-            cmd.include?("/home/agent/.codex/auth.json") &&
-              decoded_base64_content(cmd).include?("{")
-          } ],
-          user: "agent"
-        )
-        expect(agent_run).to have_received(:log!).with(
-          "system",
-          "container.codex_credentials_shared",
-          metadata: hash_including(source_path: codex_config_dir)
-        )
-      end
-
-      it "fails clearly when Codex auth is not actually copied into tmpfs" do
-        allow(mock_container).to receive(:exec) do |cmd, **_opts|
-          shell = cmd.last.to_s
-          if cmd.first(2) == [ "sh", "-lc" ] && shell.include?("/home/agent/.codex/auth.json")
-            [ [], [ "write failed\n" ], 1 ]
-          else
-            [ [], [], 0 ]
-          end
-        end
-
-        expect {
-          service.provision
-        }.to raise_error(
-          Containers::Provision::ProvisionError,
-          /Codex subscription auth\.json was not copied into the container/
-        )
-      end
-
-      it "writes a sanitized host Codex config into writable tmpfs before rewriting notify" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [
-            "sh",
-            "-lc",
-            satisfy { |cmd|
-              decoded = decoded_base64_content(cmd)
-              cmd.include?("/home/agent/.codex/config.toml") &&
-                decoded.include?('model = "gpt-5.1"') &&
-                !decoded.include?('model = "gpt-5"') &&
-                !decoded.include?("model_reasoning_effort") &&
-                decoded.include?("[features]") &&
-                !decoded.include?("[projects")
-            }
-          ],
-          user: "agent"
-        )
-      end
-
-      it "rewrites Codex notify command using the current CLI config shape" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [
-            "sh",
-            "-lc",
-            satisfy { |cmd|
-              cmd.include?("/home/agent/.codex/config.toml") &&
-                cmd.include?('touch "$config"') &&
-                cmd.include?("awk") &&
-                cmd.include?("notify[[:space:]]*=")
-            }
-          ],
-          user: "agent"
-        )
-      end
-
-      it "only chowns the .codex tmpfs directory entry (non-recursive) via batched script" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "/bin/sh", "-ec", satisfy { |script|
-            script.include?("chown agent:agent /home/agent/.codex") &&
-              !script.include?("chown -R agent:agent /home/agent/.codex")
-          } ],
-          hash_including(user: "root", Privileged: true)
-        )
-      end
-    end
-
-    context "with Codex subscription auth from the local filesystem" do
-      let(:codex_local_dir) { Dir.mktmpdir("codex-local") }
-
-      before do
-        create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
-        File.write(File.join(codex_local_dir, "auth.json"), '{"refresh_token":"test-token"}')
-        File.write(File.join(codex_local_dir, "config.toml"), "model = \"gpt-5\"\nmodel_reasoning_effort = \"medium\"")
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: codex_local_dir,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: nil
-        )
-      end
-
-      after do
-        FileUtils.rm_rf(codex_local_dir)
-      end
-
-      it "does not bind-mount local Codex auth directly" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds.none? { |bind| bind.include?("/home/agent/.codex/auth.json") }).to be true
-          expect(binds.none? { |bind| bind.include?(":/home/agent/.codex:rw") }).to be true
-          expect(config["Env"]).to include("PAID_CODEX_SUBSCRIPTION_AUTH=1")
-
-          tmpfs = config["HostConfig"]["Tmpfs"]
-          expect(tmpfs).to have_key("/home/agent/.codex")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "copies shared Codex auth and writes sanitized config into the writable tmpfs" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-lc", satisfy { |cmd|
-            cmd.include?("/home/agent/.codex/auth.json") &&
-              decoded_base64_content(cmd).include?("\"refresh_token\":\"test-token\"")
-          } ],
-          user: "agent"
-        )
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-lc", satisfy { |cmd|
-            cmd.include?("/home/agent/.codex/config.toml") &&
-              decoded_base64_content(cmd).include?('model = "gpt-5.1"') &&
-              !decoded_base64_content(cmd).include?('model = "gpt-5"') &&
-              !decoded_base64_content(cmd).include?("model_reasoning_effort")
-          } ],
-          user: "agent"
-        )
-      end
-
-      it "uses the mounted local Codex path as the shared source without binding auth directly" do
-        mount_source = Dir.mktmpdir("codex-host")
-        mount_destination = File.dirname(codex_local_dir)
-        current_container = instance_double(
-          Docker::Container,
-          info: { "Mounts" => [ { "Destination" => mount_destination, "Source" => mount_source } ] }
-        )
-        allow(Docker::Container).to receive(:get).with(Socket.gethostname).and_return(current_container)
-
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds.none? { |bind| bind.include?("/home/agent/.codex/auth.json") }).to be true
-          mock_container
-        end
-
-        service.provision
-      ensure
-        FileUtils.rm_rf(mount_source) if mount_source
-      end
-
-      it "fails clearly for a Codex subscription run when local auth is not bind-mountable" do
-        codex_runner = create(:runner, user: project.created_by, runner_key: "codex")
-        project.created_by.settings.update!(default_agent_runner: codex_runner.routing_key)
-        agent_run.update!(agent_type: "codex")
-        current_container = instance_double(Docker::Container, info: { "Mounts" => [] })
-        allow(Docker::Container).to receive(:get).with(Socket.gethostname).and_return(current_container)
-
-        expect {
-          service.provision
-        }.to raise_error(
-          Containers::Provision::ProvisionError,
-          /Codex subscription auth was found at .*not available as a Docker bind mount/
-        )
-      end
-
-      it "does not fail for an API-key-backed Codex default when local auth is not bind-mountable" do
-        api_key = create(:provider_api_key, user: project.created_by, api_service_type: "openai")
-        codex_runner = create(:runner, :api_key, user: project.created_by, runner_key: "codex", provider_api_key: api_key)
-        project.created_by.settings.update!(default_agent_runner: codex_runner.routing_key)
-        agent_run.update!(agent_type: "codex")
-        current_container = instance_double(Docker::Container, info: { "Mounts" => [] })
-        allow(Docker::Container).to receive(:get).with(Socket.gethostname).and_return(current_container)
-
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config["Env"]).to include("PAID_CODEX_SUBSCRIPTION_AUTH=0")
-          mock_container
-        end
-
-        expect { service.provision }.not_to raise_error
-      end
-    end
-
-    context "with Copilot subscription auth (COPILOT_CONFIG_DIR)" do
-      let(:copilot_config_dir) { Dir.mktmpdir("copilot-config") }
-
-      before do
-        File.write(File.join(copilot_config_dir, "config.json"), "{}")
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(copilot_config_dir)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(copilot_config_dir)
-        allow(service).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: nil
-        )
-      end
-
-      after do
-        FileUtils.rm_rf(copilot_config_dir)
-      end
-
-      it "mounts Copilot config at a staging path and sets the subscription marker" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds).to include("#{copilot_config_dir}:/home/agent/.copilot-host:ro")
-          env = config["Env"]
-          expect(env).to include("PAID_COPILOT_SUBSCRIPTION_AUTH=1")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "uses the infrastructure network for Copilot subscription auth" do
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config["HostConfig"]["NetworkMode"]).to eq(NetworkPolicy::INFRA_NETWORK_NAME)
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "seeds cached Copilot credentials from the host bind mount" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-c", include("/home/agent/.copilot-host/config.json").and(include("/home/agent/.copilot/config.json")) ],
-          user: "agent"
-        )
-      end
-
-      it "sets COPILOT_GITHUB_TOKEN when config.json lacks oauth_token and token resolution succeeds" do
-        allow(service).to receive(:resolve_copilot_github_token).and_return("gho_test_token_from_gh")
-
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config["Env"]).to include("COPILOT_GITHUB_TOKEN=gho_test_token_from_gh")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "omits COPILOT_GITHUB_TOKEN when config.json has oauth_token" do
-        File.write(File.join(copilot_config_dir, "config.json"), '{"oauth_token":"existing-token"}')
-
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config["Env"]).not_to include(a_string_matching("COPILOT_GITHUB_TOKEN="))
-          mock_container
-        end
-
-        service.provision
-      end
-    end
-
-    context "with Copilot subscription auth from the devcontainer filesystem" do
-      let(:copilot_local_dir) { Dir.mktmpdir("copilot-local") }
-
-      before do
-        File.write(File.join(copilot_local_dir, "config.json"), '{"oauth_token":"test-token"}')
-        File.write(File.join(copilot_local_dir, "settings.json"), '{}')
-
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(service).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: copilot_local_dir
-        )
-      end
-
-      after do
-        FileUtils.rm_rf(copilot_local_dir)
-      end
-
-      it "sets the subscription marker without requiring a host bind mount" do
-        expect(Docker::Container).to receive(:create) do |config|
-          binds = config["HostConfig"]["Binds"]
-          expect(binds.none? { |bind| bind.include?("/home/agent/.copilot-host:ro") }).to be true
-          expect(config["Env"]).to include("PAID_COPILOT_SUBSCRIPTION_AUTH=1")
-          mock_container
-        end
-
-        service.provision
-      end
-
-      it "writes Copilot credentials into the agent tmpfs from the local filesystem" do
-        service.provision
-
-        expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-lc", satisfy { |cmd| cmd.include?("/home/agent/.copilot/config.json") && decoded_base64_content(cmd).include?("oauth_token") } ],
-          user: "agent"
-        )
-      end
-
-      it "omits COPILOT_GITHUB_TOKEN when local config.json has oauth_token" do
-        expect(Docker::Container).to receive(:create) do |config|
-          expect(config["Env"]).not_to include(a_string_matching("COPILOT_GITHUB_TOKEN="))
-          mock_container
-        end
-
-        service.provision
+      it "materializes only the managed authentication source" do
+        expect(service.provision).to be_success
+        expect(RunnerAuthAttempt.where(agent_run: agent_run, attempt_stage: "materialization", runner_key: "claude")
+          .pluck(:auth_source)).to eq([ "managed" ])
       end
     end
 
@@ -4285,90 +3839,6 @@ RSpec.describe Containers::Provision do
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-009
-    context "when codex subscription auth host mount is active" do
-      let(:codex_config_dir) { Dir.mktmpdir("codex-config") }
-
-      before do
-        File.write(File.join(codex_config_dir, "auth.json"), "{}")
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(codex_config_dir)
-        # Clear memoized values so they pick up the new ENV stubs
-        service.remove_instance_variable(:@codex_subscription_auth_mount) if service.instance_variable_defined?(:@codex_subscription_auth_mount)
-        service.remove_instance_variable(:@codex_config_host_path) if service.instance_variable_defined?(:@codex_config_host_path)
-        service.remove_instance_variable(:@current_container_mounts) if service.instance_variable_defined?(:@current_container_mounts)
-        RunnerAuthMaterialization.create!(
-          account: project.account,
-          project: project,
-          agent_run: agent_run,
-          runner_key: "codex",
-          auth_source: "host_forwarded",
-          container_id: mock_container.id,
-          materialized_at: Time.current
-        )
-        allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
-          block.call(:stdout, "output\n") if block
-          [ [ "output\n" ], [], 0 ]
-        end
-        allow(mock_container).to receive(:info).and_return({ "State" => { "Running" => true, "ExitCode" => 0 } })
-      end
-
-      after do
-        FileUtils.rm_rf(codex_config_dir)
-      end
-
-      it "acquires a per-config file lock for Codex credential writeback" do
-        lockfile = service.send(:codex_auth_lockfile_path)
-        FileUtils.rm_f(lockfile)
-
-        service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
-
-        expect(File.exist?(lockfile)).to be true
-      end
-
-      it "logs lock acquisition for Codex credential writeback" do
-        allow(agent_run).to receive(:log!)
-
-        service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
-
-        expect(agent_run).to have_received(:log!).with(
-          "system", "container.codex_auth_lock.acquired", metadata: hash_including(:lockfile)
-        )
-      end
-
-      it "treats env-wrapped Codex execution as a Codex command" do
-        allow(agent_run).to receive(:log!)
-
-        service.execute([ "env", "-u", "OPENAI_API_KEY", "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
-
-        expect(agent_run).to have_received(:log!).with(
-          "system", "container.codex_auth_lock.acquired", metadata: hash_including(:lockfile)
-        )
-      end
-
-      it "does not sync shared auth back after timing out on the lock" do
-        allow(service).to receive(:acquire_lock_with_timeout).and_return(false)
-        allow(service).to receive(:sync_codex_auth_file_to_source!)
-        allow(agent_run).to receive(:log!)
-
-        service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
-
-        expect(service).not_to have_received(:sync_codex_auth_file_to_source!)
-        expect(agent_run).to have_received(:log!).with(
-          "system", "container.codex_auth_sync_skipped_without_lock", metadata: hash_including(:source_path)
-        )
-      end
-
-      it "does not lock non-Codex container commands" do
-        allow(agent_run).to receive(:log!)
-
-        service.execute("echo 'hello'")
-
-        expect(agent_run).not_to have_received(:log!).with(
-          "system", "container.codex_auth_lock.acquired", anything
-        )
-      end
-    end
 
     context "when closing stdin for codex exec inside an sh -c wrapper" do
       let(:captured) { [] }
@@ -5996,102 +5466,6 @@ RSpec.describe Containers::Provision do
     end
   end
 
-  describe "#strip_codex_project_sections" do
-    let(:service) { described_class.new(agent_run: agent_run, project: project) }
-
-    it "strips [projects.*] sections and their key-value pairs" do
-      toml = <<~TOML
-        model = "gpt-5"
-        [projects."/Users/bart/Projects/paid"]
-        trust_level = "trusted"
-        [projects."/workspaces/other"]
-        trust_level = "untrusted"
-        [notice]
-        key = "value"
-      TOML
-
-      result = service.send(:strip_codex_project_sections, toml)
-
-      expect(result).to eq("model = \"gpt-5\"\n[notice]\nkey = \"value\"\n")
-    end
-
-    it "returns content unchanged when no [projects] sections exist" do
-      toml = "model = \"gpt-5\"\n"
-
-      result = service.send(:strip_codex_project_sections, toml)
-
-      expect(result).to eq(toml)
-    end
-
-    it "handles consecutive [projects.*] sections" do
-      toml = <<~TOML
-        model = "gpt-5"
-        [projects."/a"]
-        trust_level = "trusted"
-        [projects."/b"]
-        trust_level = "trusted"
-        [features]
-        multi_agent = true
-      TOML
-
-      result = service.send(:strip_codex_project_sections, toml)
-
-      expect(result).to eq("model = \"gpt-5\"\n[features]\nmulti_agent = true\n")
-    end
-  end
-
-  describe "#sanitize_codex_host_config" do
-    let(:service) { described_class.new(agent_run: agent_run, project: project) }
-
-    it "replaces host model settings with an escaped Paid-selected Codex model" do
-      allow(service).to receive(:codex_container_model_id).and_return('gpt-"quoted"')
-
-      result = service.send(:sanitize_codex_host_config, <<~TOML)
-          model = "gpt-5.5"
-          model_reasoning_effort = "medium"
-        [features]
-        multi_agent = true
-      TOML
-
-      expect(result).to eq(<<~TOML)
-        model = "gpt-\\"quoted\\""
-        [features]
-        multi_agent = true
-      TOML
-    end
-
-    it "falls back to the active mid-tier Codex model when the run tier has no Codex default" do
-      create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
-      high_model = create(:llm_model, model_id: "claude-opus-test", provider: "anthropic", tier: "high")
-      create(:model_selection, agent_run: agent_run, llm_model: high_model, tier: "high")
-
-      result = service.send(:sanitize_codex_host_config, "model = \"gpt-5.5\"\n")
-
-      expect(result).to eq("model = \"gpt-5.1\"\n")
-    end
-
-    it "uses subscription-safe Codex defaults for subscription-auth Codex runners" do # @spec MODEL-SELECTION-005
-      codex_runner = create(:runner, user: project.created_by, runner_key: "codex", auth_type: "subscription")
-      agent_run.update!(runner: codex_runner)
-      create(:llm_model, :openai, model_id: "gpt-5.5-pro", tier: "mid", capability_score: 9.9)
-      create(:llm_model, :openai, model_id: "gpt-5.2-codex", tier: "mid", capability_score: 9.0)
-
-      result = service.send(:sanitize_codex_host_config, "model = \"gpt-5.5-pro\"\n")
-
-      expect(result).to eq("model = \"gpt-5.2-codex\"\n")
-    end
-
-    it "uses subscription-safe Codex defaults when subscription auth is active without a bound runner" do # @spec MODEL-SELECTION-005
-      create(:llm_model, :openai, model_id: "gpt-5.5-pro", tier: "mid", capability_score: 9.9)
-      create(:llm_model, :openai, model_id: "gpt-5.2-codex", tier: "mid", capability_score: 9.0)
-      allow(service).to receive(:codex_subscription_auth?).and_return(true)
-
-      result = service.send(:sanitize_codex_host_config, "model = \"gpt-5.5-pro\"\n")
-
-      expect(result).to eq("model = \"gpt-5.2-codex\"\n")
-    end
-  end
-
   describe "#codex_model_config_line" do
     let(:service) { described_class.new(agent_run: agent_run, project: project) }
 
@@ -6111,576 +5485,6 @@ RSpec.describe Containers::Provision do
       allow(service).to receive(:codex_container_model_id).and_return(nil)
 
       expect(service.send(:codex_model_config_line)).to be_nil
-    end
-  end
-
-  describe "#keep_warm_claude_credentials!" do
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
-    let(:credential_directory) { Dir.mktmpdir("claude-maintenance") }
-    let(:maintenance_service) { described_class.new(credential_maintenance: true) }
-    let(:maintenance_logs) { [] }
-
-    before do
-      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(credential_directory)
-      allow(Rails.logger).to receive(:info) { |entry| maintenance_logs << entry }
-      allow(Rails.logger).to receive(:warn)
-      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_BASE_PATH", File.join(credential_directory, "auth"))
-      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
-      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude).and_return(success: true)
-      File.write(File.join(credential_directory, ".credentials.json"), JSON.generate(
-        "claudeAiOauth" => { "accessToken" => "synthetic-access", "expiresAt" => 5.minutes.from_now.to_i * 1000 }
-      ))
-    end
-
-    after { FileUtils.rm_rf(credential_directory) }
-
-    it "refreshes projectless host credentials through the real logging and lock path" do
-      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
-
-      expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token).with(:claude)
-      expect(Rails.logger).to have_received(:info).with(hash_including(
-        message: "container_manager.container.claude_auth_lock.acquired", project_id: nil, agent_run_id: nil
-      ))
-      expect(Rails.logger).to have_received(:info).with(hash_including(
-        message: "container_manager.container.claude_auth_lock.released"
-      ))
-    end
-
-    it "retains project and run correlation in application and per-run logs" do
-      expect(service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
-
-      expect(Rails.logger).to have_received(:info).with(hash_including(
-        message: "container_manager.container.claude_auth_lock.acquired",
-        project_id: project.id, agent_run_id: agent_run.id
-      ))
-      expect(agent_run.agent_run_logs.where(content: "container.claude_auth_lock.acquired")).to exist
-    end
-
-    it "does not attempt account-bound telemetry without an owning project or run" do
-      maintenance_service.keep_warm_claude_credentials!
-
-      expect(Rails.logger).not_to have_received(:warn).with(hash_including(
-        message: "runners.auth_attempt.record_failed"
-      ))
-    end
-
-    it "reports provider rejection as a failed refresh" do
-      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
-        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
-
-      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
-    end
-
-    it "keeps provider exception contents out of maintenance logs" do
-      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
-        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
-
-      maintenance_service.keep_warm_claude_credentials!
-
-      expect(maintenance_logs.to_json).not_to include("synthetic-refresh-secret")
-      expect(maintenance_logs).to include(hash_including(
-        message: "container_manager.container.claude_auth_refresh_failed",
-        error_class: "AgentHarness::AuthenticationError"
-      ))
-    end
-
-    it "does not exchange credentials while another lease owner holds the real file lock" do
-      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_TIMEOUT", 0)
-      lockfile = maintenance_service.send(:claude_auth_lockfile_path)
-
-      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
-        owner.flock(File::LOCK_EX)
-        expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
-      end
-
-      expect(AgentHarness::Authentication).not_to have_received(:exchange_refresh_token)
-    end
-  end
-
-  describe "Claude credential keep-warm (RDR-041 Phase 3)" do
-    let(:claude_config_dir) { Dir.mktmpdir("claude-config") }
-    let(:service) { described_class.new(agent_run: agent_run, project: project) }
-
-    before do
-      allow(ENV).to receive(:[]).and_call_original
-      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-      allow(service).to receive(:claude_local_config_path).and_return(nil)
-      allow(service).to receive(:log_system)
-    end
-
-    after do
-      FileUtils.rm_rf(claude_config_dir)
-    end
-
-    describe "#claude_credentials_source_path" do
-      context "when CLAUDE_CONFIG_DIR contains .credentials.json" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-        end
-
-        it "returns the host config dir" do
-          expect(service.send(:claude_credentials_source_path)).to eq(claude_config_dir)
-        end
-      end
-
-      context "when no .credentials.json exists" do
-        it "returns nil" do
-          expect(service.send(:claude_credentials_source_path)).to be_nil
-        end
-      end
-
-      context "when CLAUDE_CONFIG_DIR is nil but local path has credentials" do
-        let(:local_dir) { Dir.mktmpdir("claude-local") }
-
-        before do
-          allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-          allow(service).to receive(:claude_local_config_path).and_return(local_dir)
-          File.write(File.join(local_dir, ".credentials.json"), "{}")
-        end
-
-        after { FileUtils.rm_rf(local_dir) }
-
-        it "returns the local config dir" do
-          expect(service.send(:claude_credentials_source_path)).to eq(local_dir)
-        end
-      end
-    end
-
-    describe "#claude_native_credential_expiry" do
-      # @spec SUBSCRIPTION-RUNNER-AUTH-010
-      it "recognizes expired native millisecond credentials for refresh" do
-        expires_at = 1.hour.ago.change(usec: 0)
-        File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-          "claudeAiOauth" => { "accessToken" => "access", "expiresAt" => expires_at.to_i * 1000 }
-        ))
-
-        expect(service.send(:claude_native_credential_expiry)).to eq(expires_at)
-        expect(service.send(:claude_credentials_near_expiry?)).to be(true)
-      end
-
-      context "when .credentials.json has native claudeAiOauth shape" do
-        let(:future_expiry) { (Time.now + 2.hours).iso8601 }
-
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "claudeAiOauth" => {
-              "accessToken" => "tok",
-              "refreshToken" => "ref",
-              "expiresAt" => future_expiry
-            }
-          ))
-        end
-
-        it "parses the expiry from the claudeAiOauth nesting" do
-          expiry = service.send(:claude_native_credential_expiry)
-          expect(expiry).to be_within(2.seconds).of(Time.parse(future_expiry))
-        end
-      end
-
-      context "when .credentials.json has flat expiresAt shape" do
-        let(:future_expiry) { (Time.now + 2.hours).iso8601 }
-
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "expiresAt" => future_expiry,
-            "oauth_token" => "tok"
-          ))
-        end
-
-        it "parses the flat expiresAt" do
-          expiry = service.send(:claude_native_credential_expiry)
-          expect(expiry).to be_within(2.seconds).of(Time.parse(future_expiry))
-        end
-      end
-
-      context "when no .credentials.json exists" do
-        it "returns nil" do
-          expect(service.send(:claude_native_credential_expiry)).to be_nil
-        end
-      end
-
-      context "when .credentials.json has no expiry field" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), '{"oauth_token":"tok"}')
-        end
-
-        it "returns nil" do
-          expect(service.send(:claude_native_credential_expiry)).to be_nil
-        end
-      end
-
-      context "when .credentials.json contains invalid JSON" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), "not-json")
-        end
-
-        it "returns nil without raising" do
-          expect(service.send(:claude_native_credential_expiry)).to be_nil
-        end
-      end
-    end
-
-    describe "#claude_credentials_near_expiry?" do
-      context "when credential expires within the refresh window" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "claudeAiOauth" => { "expiresAt" => (Time.now + 1.hour).iso8601 }
-          ))
-        end
-
-        it "returns true" do
-          expect(service.send(:claude_credentials_near_expiry?)).to be true
-        end
-      end
-
-      context "when credential expires beyond the refresh window" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "claudeAiOauth" => { "expiresAt" => (Time.now + 12.hours).iso8601 }
-          ))
-        end
-
-        it "returns false" do
-          expect(service.send(:claude_credentials_near_expiry?)).to be false
-        end
-      end
-
-      context "when credential is already expired" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "claudeAiOauth" => { "expiresAt" => (Time.now - 1.hour).iso8601 }
-          ))
-        end
-
-        it "returns true" do
-          expect(service.send(:claude_credentials_near_expiry?)).to be true
-        end
-      end
-
-      context "when expiry is unknown" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), '{"oauth_token":"tok"}')
-        end
-
-        it "returns false (don't speculate)" do
-          expect(service.send(:claude_credentials_near_expiry?)).to be false
-        end
-      end
-    end
-
-    describe "#claude_subscription_auth?" do
-      before do
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(service).to receive(:claude_local_config_path).and_return(nil)
-      end
-
-      it "returns true when an active managed Claude runner credential exists for the account" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "oauth_token"
-        )
-
-        expect(service.send(:claude_subscription_auth?)).to be(true)
-      end
-
-      it "ignores account-managed Claude runner credentials that are not OAuth tokens" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "api_key"
-        )
-
-        expect(service.send(:claude_subscription_auth?)).to be(false)
-      end
-    end
-
-    describe "#with_claude_auth_lock" do
-      before do
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-      end
-
-      it "creates a lockfile scoped to the source path" do
-        lockfile = service.send(:claude_auth_lockfile_path)
-        FileUtils.rm_f(lockfile)
-
-        yielded = false
-        service.send(:with_claude_auth_lock) { yielded = true }
-
-        expect(yielded).to be true
-        expect(File.exist?(lockfile)).to be true
-      end
-
-      it "logs lock acquisition and release" do
-        service.send(:with_claude_auth_lock) { nil }
-
-        expect(service).to have_received(:log_system).with(
-          "container.claude_auth_lock.acquired", hash_including(:lockfile)
-        )
-        expect(service).to have_received(:log_system).with(
-          "container.claude_auth_lock.released", hash_including(:lockfile)
-        )
-      end
-
-      it "does not yield when lock times out" do
-        allow(service).to receive(:acquire_lock_with_timeout).and_return(false)
-
-        yielded = false
-        service.send(:with_claude_auth_lock) { yielded = true }
-
-        expect(yielded).to be false
-        expect(service).to have_received(:log_system).with(
-          "container.claude_auth_lock.timeout", anything
-        )
-      end
-    end
-
-    describe "#exchange_claude_refresh_token!" do
-      before do
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-      end
-
-      context "when AgentHarness::Authentication does not support exchange_refresh_token" do
-        before do
-          allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?)
-            .with(:claude)
-            .and_return(false)
-        end
-
-        it "logs unsupported and returns false" do
-          result = service.send(:exchange_claude_refresh_token!)
-
-          expect(result).to be false
-          expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh.unsupported", hash_including(:note)
-          )
-        end
-      end
-
-      context "when AgentHarness::Authentication supports exchange_refresh_token" do
-        before do
-          allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?)
-            .with(:claude)
-            .and_return(true)
-        end
-
-        it "calls exchange_refresh_token with the source path in CLAUDE_CONFIG_DIR and returns true on success" do
-          allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
-            .with(:claude)
-            .and_return({ success: true })
-
-          result = service.send(:exchange_claude_refresh_token!)
-
-          expect(result).to be true
-          expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token)
-            .with(:claude)
-          expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refreshed", hash_including(:source_path)
-          )
-        end
-
-        it "logs and returns false on AgentHarness::AuthenticationError" do
-          allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
-            .and_raise(AgentHarness::AuthenticationError.new("refresh_token_reused"))
-
-          result = service.send(:exchange_claude_refresh_token!)
-
-          expect(result).to be false
-          expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::AuthenticationError")
-          )
-        end
-
-        it "logs and returns false on AgentHarness::Error" do
-          allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
-            .and_raise(AgentHarness::Error.new("network error"))
-
-          result = service.send(:exchange_claude_refresh_token!)
-
-          expect(result).to be false
-          expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::Error")
-          )
-        end
-      end
-    end
-
-    describe "#refresh_claude_credentials_if_near_expiry!" do
-      context "when credential is not near expiry" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "claudeAiOauth" => { "expiresAt" => (Time.now + 12.hours).iso8601 }
-          ))
-        end
-
-        it "does not call exchange_claude_refresh_token!" do
-          allow(service).to receive(:exchange_claude_refresh_token!)
-
-          service.send(:refresh_claude_credentials_if_near_expiry!)
-
-          expect(service).not_to have_received(:exchange_claude_refresh_token!)
-        end
-      end
-
-      context "when credential is near expiry" do
-        before do
-          File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
-            "claudeAiOauth" => { "expiresAt" => (Time.now + 1.hour).iso8601 }
-          ))
-          allow(service).to receive(:exchange_claude_refresh_token!).and_return(true)
-        end
-
-        it "calls exchange_claude_refresh_token! under a lock" do
-          service.send(:refresh_claude_credentials_if_near_expiry!)
-
-          expect(service).to have_received(:exchange_claude_refresh_token!)
-        end
-
-        it "does not call exchange after another process already refreshed while waiting for lock" do
-          call_count = 0
-          allow(service).to receive(:claude_credentials_near_expiry?) do
-            call_count += 1
-            # First call: near expiry; second call (post-lock): already refreshed
-            call_count == 1
-          end
-
-          service.send(:refresh_claude_credentials_if_near_expiry!)
-
-          # exchange not called because second near_expiry? check returned false
-          expect(service).not_to have_received(:exchange_claude_refresh_token!)
-        end
-      end
-
-      context "when no subscription auth is present" do
-        before do
-          allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-          allow(service).to receive(:claude_local_config_path).and_return(nil)
-          allow(service).to receive(:exchange_claude_refresh_token!)
-        end
-
-        it "is a no-op" do
-          service.send(:refresh_claude_credentials_if_near_expiry!)
-          expect(service).not_to have_received(:exchange_claude_refresh_token!)
-        end
-      end
-    end
-
-    describe "#seed_claude_credentials! with keep-warm preflight" do
-      before do
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-        allow(service).to receive(:refresh_claude_credentials_if_near_expiry!)
-        allow(service).to receive(:seed_host_credentials!)
-        allow(service).to receive(:seed_local_credentials!)
-      end
-
-      it "calls refresh_claude_credentials_if_near_expiry! before seeding" do
-        service.send(:seed_claude_credentials!)
-        expect(service).to have_received(:refresh_claude_credentials_if_near_expiry!)
-      end
-
-      it "does not call refresh when no subscription auth is present" do
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(service).to receive(:claude_local_config_path).and_return(nil)
-
-        service.send(:seed_claude_credentials!)
-
-        expect(service).not_to have_received(:refresh_claude_credentials_if_near_expiry!)
-      end
-
-      it "skips host and local credential seeding when a managed token is present" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "oauth_token"
-        )
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(service).to receive(:claude_local_config_path).and_return(nil)
-
-        service.send(:seed_claude_credentials!)
-
-        expect(service).not_to have_received(:refresh_claude_credentials_if_near_expiry!)
-        expect(service).not_to have_received(:seed_host_credentials!)
-        expect(service).not_to have_received(:seed_local_credentials!)
-      end
-
-      [ 2, nil ].each do |exit_status|
-        # @spec SUBSCRIPTION-RUNNER-AUTH-016
-        it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
-        create(:runner_credential, account: project.account, created_by: project.created_by,
-          runner_key: "claude", auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read)
-        backend = instance_double(Containers::Backends::Base, identifier: "local")
-        allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
-        provisioner = described_class.new(agent_run: agent_run, backend: backend)
-
-        expect { provisioner.send(:seed_claude_credentials!) }
-          .to raise_error(Containers::Provision::ProvisionError, "Failed to write container file")
-        expect(RunnerAuthAttempt.where(agent_run_id: agent_run.id, result: "materialized")).to be_empty
-        end
-      end
-
-      it "materializes expired but refreshable managed native credentials into the container" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read
-        )
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(service).to receive(:claude_local_config_path).and_return(nil)
-        allow(service).to receive(:write_container_file)
-        allow(service).to receive(:log_system)
-
-        service.send(:seed_claude_credentials!)
-
-        expect(service).not_to have_received(:refresh_claude_credentials_if_near_expiry!)
-        expect(service).not_to have_received(:seed_host_credentials!)
-        expect(service).not_to have_received(:seed_local_credentials!)
-        expect(service).to have_received(:write_container_file).with(
-          "/home/agent/.claude/.credentials.json",
-          include("expired-access-token")
-        )
-      end
-
-      it "tags host and local credential seeding with auth_source: host_forwarded (#2959)" do
-        allow(service).to receive(:seed_host_credentials!).and_return(true)
-
-        service.send(:seed_claude_credentials!)
-
-        expect(service).to have_received(:seed_host_credentials!).with(
-          hash_including(auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED)
-        )
-      end
-
-      it "tags the managed credential materialization log with auth_source: managed (#2959)" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read
-        )
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(service).to receive(:claude_local_config_path).and_return(nil)
-        allow(service).to receive(:write_container_file)
-        allow(service).to receive(:log_system)
-
-        service.send(:seed_claude_credentials!)
-
-        expect(service).to have_received(:log_system).with(
-          "container.claude_credentials_seeded",
-          hash_including(auth_source: RunnerAuthAttempt::AUTH_SOURCE_MANAGED)
-        )
-      end
     end
   end
 
@@ -6764,11 +5568,6 @@ RSpec.describe Containers::Provision do
         supports_host_paths?: false
       )
     end
-    let(:claude_config_dir) { Dir.mktmpdir("claude-host") }
-
-    after do
-      FileUtils.rm_rf(claude_config_dir) if claude_config_dir && Dir.exist?(claude_config_dir)
-    end
 
     def remote_service
       described_class.new(agent_run: agent_run, project: project, backend: remote_backend)
@@ -6790,95 +5589,22 @@ RSpec.describe Containers::Provision do
             }
           )
         )
-        # A host .credentials.json also exists, but the managed credential is
-        # remote-safe so it must NOT be rejected on remote Docker.
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("PAID_PROXY_EXTERNAL_URL").and_return("http://paid.example:3000")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
+      it "keeps expired refreshable managed Claude eligible on remote Docker" do
+        credential = project.account.runner_credentials.for_runner("claude").first!
+        credential.update!(expires_at: 1.minute.ago)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+        svc = remote_service
+
+        expect { svc.send(:validate_backend_mount_support!) }.not_to raise_error
       end
 
       it "does not reject the run on the host-path-incapable backend" do
         svc = remote_service
-        allow(svc).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: nil,
-          codex_subscription_auth_host_mount_path: nil
-        )
 
         expect { svc.send(:validate_backend_mount_support!) }.not_to raise_error
-      end
-    end
-
-    context "when only host-forwarded Claude auth exists" do
-      before do
-        File.write(File.join(claude_config_dir, ".credentials.json"), "{}")
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(claude_config_dir)
-        allow(ENV).to receive(:[]).with("CODEX_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-      end
-
-      it "rejects with a named requires_host_bind_mount reason and managed-auth guidance" do
-        svc = remote_service
-        allow(svc).to receive_messages(
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          gemini_local_config_path: nil,
-          copilot_local_config_path: nil,
-          codex_subscription_auth_host_mount_path: nil
-        )
-
-        expect {
-          svc.send(:validate_backend_mount_support!)
-        }.to raise_error(
-          Containers::Provision::ProvisionError,
-          /requires_host_bind_mount.*Configure a managed claude credential/
-        )
-      end
-    end
-
-    context "when only host-forwarded Codex auth exists" do
-      before do
-        allow(ENV).to receive(:fetch).and_call_original
-        allow(ENV).to receive(:[]).and_call_original
-        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("GEMINI_CONFIG_DIR").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_HOME").and_return(nil)
-        allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
-      end
-
-      it "rejects with requires_host_bind_mount and directs to a host-path backend" do
-        svc = remote_service
-        allow(svc).to receive_messages(
-          claude_config_host_path: nil,
-          claude_local_config_path: nil,
-          codex_local_config_path: nil,
-          codex_subscription_auth_host_mount_path: "/host/codex",
-          gemini_config_host_path: nil,
-          gemini_local_config_path: nil,
-          copilot_config_host_path: nil,
-          copilot_local_config_path: nil
-        )
-
-        expect {
-          svc.send(:validate_backend_mount_support!)
-        }.to raise_error(
-          Containers::Provision::ProvisionError,
-          /Codex subscription auth \(requires_host_bind_mount\).*host-path-capable backend/
-        )
       end
     end
   end

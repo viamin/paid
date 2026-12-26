@@ -68,10 +68,10 @@ class NetworkPolicy
     # firewall rules. Subscription-auth and direct-outbound runs use
     # paid_internal because provider CLIs must reach upstream provider APIs.
     #
-    # @param subscription_auth [Boolean] whether host-backed provider auth is present
+    # @param subscription_auth [Boolean] whether this run uses managed subscription auth
     # @param direct_outbound [Boolean] whether this run uses a provider that bypasses Paid's proxy
     # @return [NetworkContract]
-    def contract(subscription_auth: subscription_auth?, direct_outbound: false)
+    def contract(subscription_auth: false, direct_outbound: false)
       if subscription_auth
         unrestricted_contract(:subscription_auth)
       elsif direct_outbound
@@ -121,24 +121,6 @@ class NetworkPolicy
     # @return [String] Docker network name
     def agent_network(direct_outbound: false)
       contract(direct_outbound: direct_outbound).network
-    end
-
-    # Returns true when any provider CLI config is available for
-    # subscription-based authentication (e.g. from `claude login`,
-    # `gemini auth login`, Codex `auth.json`, or Copilot `config.json`).
-    #
-    # Mirrors the detection logic in Containers::Provision#subscription_auth?
-    # so that service containers are always placed on the same network as the
-    # agent container.
-    #
-    # @return [Boolean]
-    def subscription_auth?
-      claude_subscription_auth? ||
-        codex_subscription_auth? ||
-        gemini_subscription_auth? ||
-        copilot_subscription_auth? ||
-        opencode_subscription_auth? ||
-        omp_subscription_auth?
     end
 
     # Ensures the agent Docker network exists. Creates it if missing.
@@ -272,168 +254,6 @@ class NetworkPolicy
       )
     end
 
-    # Per-provider subscription auth checks mirror
-    # Containers::Provision#claude_subscription_auth? etc.
-    # Each looks for the specific credential file that proves a real login.
-
-    def claude_subscription_auth?
-      dir = claude_config_dir
-      dir.present? && File.file?(File.join(dir, ".credentials.json"))
-    end
-
-    def codex_subscription_auth?
-      dir = codex_config_dir
-      dir.present? && File.file?(File.join(dir, "auth.json"))
-    end
-
-    def gemini_subscription_auth?
-      dir = gemini_config_dir
-      dir.present? && File.file?(File.join(dir, "oauth_creds.json"))
-    end
-
-    def copilot_subscription_auth?
-      dir = copilot_config_dir
-      dir.present? && File.file?(File.join(dir, "config.json"))
-    end
-
-    def opencode_subscription_auth?
-      dir = opencode_config_dir
-      dir.present? && File.file?(File.join(dir, "auth.json"))
-    end
-
-    def omp_subscription_auth?
-      # OMP brokers its Claude-style credentials; a file-backed
-      # `.config/omp/agent/agent.db` or `~/.local/share/omp/agent/agent.db` is
-      # the runtime signal that omp is running in subscription mode rather than
-      # host-forwarded mode.
-      paths = [ omp_config_dir, omp_data_dir ].compact
-      paths.any? { |base| credential_present?(base, omp_agent_db_path) }
-    end
-
-    # Returns the Claude config directory path, checking the explicit
-    # environment variable first, then auto-detecting standard locations.
-    def claude_config_dir
-      if ENV["CLAUDE_CONFIG_DIR"].present?
-        return ENV["CLAUDE_CONFIG_DIR"] if credential_present?(ENV["CLAUDE_CONFIG_DIR"], ".credentials.json")
-      end
-
-      home = home_dir
-      if home.present?
-        dot_claude = File.join(home, ".claude")
-        return dot_claude if credential_present?(dot_claude, ".credentials.json")
-
-        config_claude = File.join(home, ".config", "claude")
-        return config_claude if credential_present?(config_claude, ".credentials.json")
-      end
-
-      "/.claude" if credential_present?("/.claude", ".credentials.json")
-    end
-
-    # Returns the Codex config directory path.
-    def codex_config_dir
-      [ ENV["CODEX_CONFIG_DIR"], ENV["CODEX_HOME"] ].each do |env_path|
-        return env_path if env_path.present? && credential_present?(env_path, "auth.json")
-      end
-
-      home = home_dir
-      if home.present?
-        dot_codex = File.join(home, ".codex")
-        return dot_codex if credential_present?(dot_codex, "auth.json")
-      end
-
-      "/.codex" if credential_present?("/.codex", "auth.json")
-    end
-
-    # Returns the Gemini config directory path.
-    def gemini_config_dir
-      if ENV["GEMINI_CONFIG_DIR"].present?
-        return ENV["GEMINI_CONFIG_DIR"] if credential_present?(ENV["GEMINI_CONFIG_DIR"], "oauth_creds.json")
-      end
-
-      home = home_dir
-      if home.present?
-        dot_gemini = File.join(home, ".gemini")
-        return dot_gemini if credential_present?(dot_gemini, "oauth_creds.json")
-      end
-
-      "/.gemini" if credential_present?("/.gemini", "oauth_creds.json")
-    end
-
-    # Returns the GitHub Copilot config directory path.
-    def copilot_config_dir
-      [ ENV["COPILOT_HOME"], ENV["COPILOT_CONFIG_DIR"] ].each do |env_path|
-        return env_path if env_path.present? && credential_present?(env_path, "config.json")
-      end
-
-      home = home_dir
-      if home.present?
-        dot_copilot = File.join(home, ".copilot")
-        return dot_copilot if credential_present?(dot_copilot, "config.json")
-      end
-
-      "/.copilot" if credential_present?("/.copilot", "config.json")
-    end
-
-    # Returns the OpenCode auth config directory path.
-    def opencode_config_dir
-      if ENV["OPENCODE_CONFIG_DIR"].present?
-        return ENV["OPENCODE_CONFIG_DIR"] if credential_present?(ENV["OPENCODE_CONFIG_DIR"], "auth.json")
-      end
-
-      home = home_dir
-      if home.present?
-        xdg = File.join(home, ".local", "share", "opencode")
-        return xdg if credential_present?(xdg, "auth.json")
-      end
-
-      nil
-    end
-
-    # Returns the OMP config directory (XDG_CONFIG_HOME path).
-    def omp_config_dir
-      if ENV["OMP_CONFIG_DIR"].present?
-        return ENV["OMP_CONFIG_DIR"] if credential_present?(ENV["OMP_CONFIG_DIR"], omp_agent_db_path)
-      end
-
-      home = home_dir
-      return nil unless home.present?
-
-      xdg = File.join(home, ".config", "omp")
-      xdg if credential_present?(xdg, omp_agent_db_path)
-    end
-
-    # Returns the OMP data directory (XDG_DATA_HOME path).
-    def omp_data_dir
-      if ENV["OMP_DATA_DIR"].present?
-        return ENV["OMP_DATA_DIR"] if credential_present?(ENV["OMP_DATA_DIR"], omp_agent_db_path)
-      end
-
-      home = home_dir
-      return nil unless home.present?
-
-      xdg = File.join(home, ".local", "share", "omp")
-      xdg if credential_present?(xdg, omp_agent_db_path)
-    end
-
-    # Returns true when the directory exists and contains the given credential file.
-    def credential_present?(dir, filename)
-      Dir.exist?(dir) && File.file?(File.join(dir, filename))
-    end
-
-    def omp_agent_db_path
-      File.join("agent", "agent.db")
-    end
-
-    def home_dir
-      ENV["HOME"].presence || (Dir.respond_to?(:home) ? Dir.home : nil)
-    end
-
-    # Remote backends are excluded from the production Docker-internal
-    # config: remote proxy-mode containers must call back to
-    # PAID_PROXY_EXTERNAL_URL on the Paid control plane, and a
-    # Docker-internal bridge network blocks that callback. The in-container
-    # firewall still provides the egress restriction layer (issue #3545).
-    # @spec CONTAINER-RUNTIME-047
     def create_network(backend:, deadline: nil)
       Rails.logger.info(
         message: "network_policy.create_network",

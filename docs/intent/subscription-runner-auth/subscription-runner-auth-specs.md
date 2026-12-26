@@ -8,13 +8,11 @@
 - [x] **SUBSCRIPTION-RUNNER-AUTH-001** — The managed subscription-auth
   registry SHALL expose canonical provider facts for materialization mode,
   rotation risk, and remote-safety, including remote-safe managed Codex
-  native-file credentials. Host-forwarded Codex credentials SHALL remain
-  restricted to host-path-capable backends. Remote eligibility SHALL reject
-  expired, revoked or refresh-failed credentials; managed Codex
-  materialization SHALL reject canonical auth state without the selected
-  subscription account or with API-key billing; materialization and
-  generation-checked harvest SHALL preserve the selected canonical identity
-  without copying host credential directories.
+  native-file credentials. Host-forwarded
+  credentials SHALL NOT authenticate new runs on any backend.
+  Remote eligibility SHALL reject expired, revoked or refresh-failed credentials;
+  materialization and generation-checked harvest SHALL preserve the selected
+  canonical identity without copying host credential directories.
   *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
   `spec/services/runners/subscription_auth_materializers_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`,
@@ -27,16 +25,10 @@
   and API-key billing substitution in harvested state, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
-  When a run's selected auth source is the managed credential and its pre-run
-  materialization fails — including a near-expiry credential whose serialized
-  refresh fails — provisioning SHALL reject that run with
-  `credential_refresh_failed` materialization telemetry instead of falling
-  through to host-forwarded or API-key/proxy auth.
   Codex credential leases SHALL cover only login preparation (refresh and native
   materialization), and SHALL be released before preflight or command execution.
   Coding and standalone text sessions sharing a Codex credential SHALL execute
-  concurrently. Host-forwarded Codex file leases SHALL cover only setup and
-  writeback. Harvest SHALL be attempted after execution even when it raises.
+  concurrently. Harvest SHALL be attempted after execution even when it raises.
   Standalone Codex materialization SHALL bind the selected credential and its
   captured generation in the signed identity. Materialization and harvest
   SHALL NOT reselect a newer credential for that execution.
@@ -56,10 +48,9 @@
   `Containers::StandaloneTextExecutor`, `Api::StandaloneTextCredentialsController`.
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-003** — When Gemini or Copilot managed
-  subscription auth is enabled, the system SHALL materialize the minimal native
-  config from the managed credential and record managed telemetry, while
-  preserving the legacy host-forwarded path when rollout is disabled or no
-  managed credential exists.
+  subscription credentials are available, the system SHALL materialize the minimal native
+  config from the managed credential and record managed telemetry, regardless of the retired rollout flag. Missing credentials SHALL direct
+  operators to Runner Logins without consulting host files.
   *Tests:* `spec/services/containers/provision_managed_subscription_auth_2964_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`, `Containers::Provision`.
 
@@ -194,7 +185,7 @@
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-010** — Claude credential expiry SHALL interpret
   native Unix milliseconds, Unix seconds, and ISO 8601 dates consistently across
-  managed credential classification, host refresh scheduling, and auth health.
+  managed credential classification, refresh scheduling, and auth health.
   Expired native credentials SHALL NOT appear fresh because their expiry unit
   was ignored or misread. Unknown or malformed expiry SHALL remain unknown.
   *Tests:* `spec/services/claude_credentials/secret_spec.rb`,
@@ -285,8 +276,7 @@
   expired but recoverable connection SHALL explain that refresh is required
   before use; rendering SHALL NOT perform a provider refresh. They SHALL direct
   expired or revoked connections to Runner Logins, and explain that
-  host-forwarded credentials are a separate fallback used only when no eligible
-  managed credential exists and neither reads nor updates the managed record.
+  subscription runs require managed credentials from Runner Logins.
   *Tests:* `spec/requests/claude_login_sessions_spec.rb`,
   `spec/requests/codex_login_sessions_spec.rb`,
   `spec/requests/integration_credentials_spec.rb`,
@@ -307,17 +297,19 @@
   *Tests:* `spec/services/runners/managed_credential_lifecycle_spec.rb`.
   *Code:* `Runners::ManagedCredentialLifecycle`, `AgentHarness::Authentication`.
 
-- [x] **SUBSCRIPTION-RUNNER-AUTH-019** — Scheduled host-forwarded Claude
-  maintenance SHALL support an absent project and agent run without aborting
-  diagnostic logging. Project-bound execution SHALL retain its correlation IDs
-  and per-run logs. Projectless maintenance SHALL NOT attempt account-scoped
-  auth telemetry writes. Refresh success SHALL reflect the provider exchange
-  outcome independently of telemetry. Exchange SHALL require exclusive source
-  lease ownership; contention SHALL defer it. Provider exception contents SHALL
-  NOT appear in refresh failure logs.
-  *Tests:* `spec/services/containers/provision_spec.rb`,
-  `spec/services/runners/subscription_auth_providers_spec.rb`.
-  *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.
+- [x] **SUBSCRIPTION-RUNNER-AUTH-019** — Managed Claude native credentials
+  SHALL refresh before execution, retain their shared execution lease through
+  generation-checked harvest, and bind provenance to the selected credential
+  and container. An unselected Claude fallback SHALL NOT renew or wait on a
+  busy lease during another runner's provisioning; renewal occurs when that
+  fallback executes. Warm containers SHALL defer native credential seeding until
+  claim. Scheduled maintenance SHALL refresh only account-scoped managed
+  credentials under their existing leases. Provider exception contents SHALL NOT
+  appear in refresh failure logs.
+  *Tests:* `spec/jobs/claude_credential_keep_warm_job_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ClaudeCredentialKeepWarmJob`, `Containers::Provision`,
+  `Runners::ManagedCredentialLifecycle`.
 
 - [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — When a Gemini managed credential's
   access token is expired, Paid SHALL renew it through the provider-owned
@@ -351,3 +343,34 @@
   `spec/services/runners/subscription_auth_providers_spec.rb`.
   *Code:* `CopilotCredentials::Secret`,
   `Runners::SubscriptionAuthProviders`.
+
+- [x] **SUBSCRIPTION-RUNNER-AUTH-022** — New subscription runs using the managed
+  provider registry SHALL use only account-scoped managed credentials. Runners
+  outside that registry SHALL retain their separate supported auth contracts;
+  they SHALL NOT gain host credential forwarding. Host files, environment tokens, host CLI
+  sessions, and mounted credential directories SHALL NOT supply or receive
+  subscription credentials. Missing or unusable credentials SHALL require Runner
+  Logins without silently substituting API billing. Historical auth telemetry
+  SHALL remain readable. Managed refresh, leases, generation checks, harvest,
+  tenant isolation, and explicitly configured API-key runners SHALL retain their
+  contracts. Host selection and provisioning SHALL use the same fresh-before-
+  refreshable credential selection and reject malformed managed payloads.
+  A changed Claude materialization generation SHALL require reprovisioning
+  before refresh or execution. Secondary shared-lease or logging failures SHALL
+  NOT replace the execution failure. Auth notifications SHALL select the usable
+  connection and ignore refresh attempts from earlier credential generations.
+  Explicit API-key runners SHALL NOT inherit managed subscription credentials
+  for the same CLI. Provisioning SHALL limit managed credentials to the selected
+  runner and its authorized fallback chain; unused connections SHALL NOT delay
+  provisioning or expose their secrets in another runner's environment. A missing primary login SHALL NOT block backend admission when
+  an explicitly configured usable fallback exists; selected-only runs SHALL NOT
+  use that exception. Unusable Claude credentials SHALL NOT be injected into the
+  execution environment. Unregistered provider login flows SHALL NOT be advertised.
+  *Tests:* `spec/services/runners/subscription_auth_eligibility_managed_only_spec.rb`,
+  `spec/services/containers/provision_managed_subscription_auth_2964_spec.rb`,
+  `spec/services/containers/provision_managed_auth_review_spec.rb`,
+  `spec/services/containers/resolve_host_for_run_spec.rb`,
+  `spec/services/notifications/rules/runner_subscription_auth_ineligible_spec.rb`.
+  *Code:* `Containers::Provision`, `Containers::ResolveHostForRun`,
+  `Runners::SubscriptionAuthEligibility`, `Runners::AuthHealth`,
+  `Activities::RunAgentActivity`, `Runners::TestAgent`.

@@ -71,11 +71,11 @@ module Runners
     end
 
     def runner_state
-      user.user_setting&.runner_state_for(runner.state_key)
+      user.settings.runner_state_for(runner.state_key)
     end
 
     def circuit_breaker_timeout
-      user.user_setting&.circuit_breaker_timeout_seconds ||
+      user.settings.circuit_breaker_timeout_seconds ||
         RunnerState::DEFAULT_RECOVERY_TIMEOUT
     end
   end

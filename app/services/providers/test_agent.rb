@@ -373,7 +373,7 @@ module Providers
     # direct-outbound, this builds a runtime with the upstream API key env
     # (config file bootstrap is handled by prepare_kilocode_config!).
     # For subscription-auth providers, this strips the Paid proxy credential
-    # env vars so the CLI uses its mounted local auth state, matching the
+    # env vars so the CLI uses its managed native auth state, matching the
     # behavior of RunAgentActivity.subscription_auth_command.
     def container_provider_runtime
       return kilocode_provider_runtime if kilocode_direct_outbound?
@@ -389,10 +389,6 @@ module Providers
 
     def subscription_provider_runtime
       unset_vars = ProviderSupport.subscription_auth_unset_vars_for(effective_provider.provider_key)
-
-      if effective_provider.provider_key == "copilot"
-        unset_vars.delete("COPILOT_GITHUB_TOKEN")
-      end
 
       AgentHarness::ProviderRuntime.new(unset_env: unset_vars)
     end

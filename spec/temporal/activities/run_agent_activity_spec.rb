@@ -1242,7 +1242,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(env).to include("COPILOT_ALLOW_ALL" => "true")
       end
 
-      it "does not unset COPILOT_GITHUB_TOKEN in subscription auth wrapper" do
+      it "unsets host Copilot tokens in the subscription auth wrapper" do
         context = described_class::CommandContext.new(
           runner_candidate: "copilot",
           runner: "copilot",
@@ -1252,7 +1252,7 @@ RSpec.describe Activities::RunAgentActivity do
 
         script = command[2]
         expect(script).to include("PAID_COPILOT_SUBSCRIPTION_AUTH")
-        expect(script).not_to include("-u COPILOT_GITHUB_TOKEN")
+        expect(script).to include("-u COPILOT_GITHUB_TOKEN")
         expect(script).to include("-u GH_TOKEN")
       end
     end

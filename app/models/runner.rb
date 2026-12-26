@@ -348,8 +348,6 @@ class Runner < ApplicationRecord
     unset_vars = RunnerSupport.subscription_auth_unset_vars_for(runner_key)
     return nil if unset_vars.empty?
 
-    unset_vars = unset_vars.dup
-    unset_vars.delete("COPILOT_GITHUB_TOKEN") if runner_key == "copilot"
     AgentHarness::ProviderRuntime.new(unset_env: unset_vars)
   end
   def opencode_api_provider

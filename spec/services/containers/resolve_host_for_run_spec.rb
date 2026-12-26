@@ -2,30 +2,59 @@
 
 require "rails_helper"
 
-RSpec.describe Containers::ResolveHostForRun do
-  let(:account) { create(:account) }
-  let(:user) { create(:user, account: account) }
-  let(:project) { create(:project, account: account, created_by: user) }
-  let(:runner) { create(:runner, user: user, runner_key: "codex", auth_type: "subscription") }
-  let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
+RSpec.describe Containers::ResolveHostForRun do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+  let(:user) { create(:user) }
+  let(:account) { user.account }
+  let(:project) { create(:project, created_by: user, account:) }
+  let(:runner) { user.runners.find_by!(runner_key: "claude") }
+  let(:host) { create(:docker_host, account:) }
 
-  def create_codex_credential(token:, expires_at: nil)
-    create(:runner_credential, account: account, created_by: user, runner_key: "codex",
-      auth_kind: "oauth_token", token: token, expires_at: expires_at)
+  def credential(expiry:, refresh: "refresh")
+    create(:runner_credential, account:, runner:, expires_at: expiry,
+      token: JSON.generate("claudeAiOauth" => { "accessToken" => "access",
+        "refreshToken" => refresh, "expiresAt" => expiry.iso8601 }))
   end
 
-  # @spec SUBSCRIPTION-RUNNER-AUTH-006
-  it "keeps a remote host eligible with an older fresh credential when a newer expired Codex credential cannot refresh" do
-    create(:docker_host, account: account, identifier: "remote-codex", backend_type: "remote",
-      readiness_status: "ready", image_status: "ready", required_network_status: "ready")
-    fresh = create_codex_credential(token: valid_codex_auth)
-    create_codex_credential(token: valid_codex_auth, expires_at: 1.minute.ago)
-    allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(false)
+  def resolve
+    described_class.call(project:, runner:, account:, requested_container_host: host.identifier)
+  end
 
-    result = described_class.call(project: project, runner: runner, account: account,
-      requested_container_host: "remote-codex")
+  before do
+    allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+  end
 
-    expect(result).to include(container_host: "remote-codex")
-    expect(Runners::ManagedCredentialLifecycle.credential_for(account: account, runner_key: "codex")).to eq(fresh)
+  it "allows a remote host when an expired native credential can renew before provisioning" do
+    credential(expiry: 1.minute.ago)
+    expect(resolve.fetch(:container_host)).to eq(host.identifier)
+  end
+
+  it "rejects an expired native credential without a refresh grant" do
+    credential(expiry: 1.minute.ago, refresh: nil)
+    expect { resolve }.to raise_error(described_class::InvalidDockerHostSelectionError)
+  end
+
+  it "does not let a newer unusable expiry shadow a fresh credential" do
+    credential(expiry: 8.hours.from_now)
+    credential(expiry: 1.minute.ago, refresh: nil)
+    expect(resolve.fetch(:container_host)).to eq(host.identifier)
+  end
+
+  context "with a Codex subscription" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
+    let(:runner) { create(:runner, user: user, runner_key: "codex", auth_type: "subscription") }
+
+    it "allows a recoverable expiry on the same hosts as provisioning" do
+      create(:runner_credential, account: account, runner: runner,
+        token: file_fixture("codex_auth_valid.json").read, expires_at: 1.minute.ago)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(true)
+      expect(resolve.fetch(:container_host)).to eq(host.identifier)
+    end
+
+    it "uses an older fresh credential instead of a newer revoked connection" do
+      create(:runner_credential, account: account, runner: runner,
+        token: file_fixture("codex_auth_valid.json").read, expires_at: 8.hours.from_now)
+      create(:runner_credential, account: account, runner: runner,
+        token: file_fixture("codex_auth_valid.json").read, revoked_at: Time.current)
+      expect(resolve.fetch(:container_host)).to eq(host.identifier)
+    end
   end
 end
