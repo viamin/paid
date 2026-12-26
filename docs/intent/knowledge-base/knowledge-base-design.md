@@ -157,7 +157,11 @@ and available command output so operators can diagnose the collection failure.
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.
 This makes a failed setup diagnosable without logging repository contents or
-environment values.
+environment values. A Docker exec fault during that setup (ownership,
+permissions, or the database.yml stub) is classified and retried the same way
+as a container provisioning failure, since both represent the same transient
+Docker-infrastructure fault class; a local filesystem fault (e.g. a missing
+host binary) is not.
 
 ### Derived vector indexing
 

@@ -309,21 +309,26 @@ module Knowledge
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
     rescue ContainerError
       raise
-    rescue Docker::Error::DockerError, Errno::ENOENT => e
+    rescue Docker::Error::DockerError => e
+      raise ProvisionError, "Failed to seed workspace: #{e.message}"
+    rescue Errno::ENOENT => e
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 
-    # Runs a workspace setup command as root and raises ContainerError on
-    # non-zero exit. Centralizes the exec+check pattern so the order and
-    # error shape of seed_workspace! is easy to read at a glance.
-    # @spec KNOWLEDGE-018
+    # Runs a workspace setup command as root and raises ProvisionError on
+    # non-zero exit, so a transient Docker exec fault retries through the
+    # same bounded collector-job policy as container provisioning (@spec
+    # KNOWLEDGE-017) instead of terminally failing the collection.
+    # Centralizes the exec+check pattern so the order and error shape of
+    # seed_workspace! is easy to read at a glance.
+    # @spec KNOWLEDGE-017 KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
       message = "Failed to #{failing_action}: #{e.message}"
       message << " stderr: #{stderr}" if stderr.present?
-      raise ContainerError, message
+      raise ProvisionError, message
     end
 
     def write_database_yml_stub!(workspace)

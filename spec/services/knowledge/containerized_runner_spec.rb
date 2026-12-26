@@ -275,7 +275,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    it "raises ContainerError when mkdir of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Permission denied" ], 1 ])
@@ -283,12 +284,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to create Rails writable directories/
       )
     end
 
-    it "raises ContainerError when chown of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chown of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -296,12 +298,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set Rails writable directory ownership/
       )
     end
 
-    it "raises ContainerError when chmod of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chmod of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -309,12 +312,16 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to grant Rails writable directory permissions/
       )
     end
 
-    it "raises ContainerError when chown fails during seeding" do
+    # Regression for #6520: a Docker exec fault setting workspace ownership
+    # terminally failed collection instead of retrying, because it raised
+    # the broader ContainerError rather than ProvisionError.
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chown fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -322,12 +329,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace ownership/
       )
     end
 
-    it "raises ContainerError when chmod fails during seeding" do
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -335,7 +343,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace permissions/
       )
     end
@@ -358,7 +366,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-018
+    # @spec KNOWLEDGE-017 KNOWLEDGE-018
     it "reports the Docker failure when database.yml stub writing fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/bin/sh", "-c", a_string_including("database.yml") ], hash_including(user: "root", Privileged: true))
@@ -367,7 +375,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         "Failed to write database.yml stub: Trusted setup exited with 1 stderr: write error"
       )
     end
@@ -386,16 +394,32 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       ).ordered
     end
 
-    it "wraps Docker errors from seed_workspace! as ContainerError" do
+    # @spec KNOWLEDGE-017
+    it "wraps Docker errors from seed_workspace! as ProvisionError" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to seed workspace.*daemon error/
       )
+    end
+
+    it "wraps a missing host binary from seed_workspace! as plain ContainerError, not the retryable ProvisionError" do
+      allow(mock_container).to receive(:archive_in_stream)
+        .and_raise(Errno::ENOENT, "No such file or directory - tar")
+
+      error = nil
+      begin
+        described_class.new(project: project, commit_sha: commit_sha).run
+      rescue Knowledge::ContainerizedRunner::ContainerError => e
+        error = e
+      end
+
+      expect(error.class).to eq(Knowledge::ContainerizedRunner::ContainerError)
+      expect(error.message).to include("Failed to seed workspace")
     end
 
     it "raises ContainerError when tar fails" do
