@@ -4,7 +4,7 @@
 # @spec REPO-DEPENDENCY-AUDIT-001, REPO-DEPENDENCY-AUDIT-002,
 # @spec REPO-DEPENDENCY-AUDIT-003, REPO-DEPENDENCY-AUDIT-004,
 # @spec REPO-DEPENDENCY-AUDIT-005, REPO-DEPENDENCY-AUDIT-007,
-# @spec REPO-DEPENDENCY-AUDIT-008
+# @spec REPO-DEPENDENCY-AUDIT-008, REPO-DEPENDENCY-AUDIT-010
 #
 # Runs `yarn audit --json`, parses the JSON event stream, and exits with
 # the same status the surrounding `bin/audit` suite expects: zero when
@@ -14,6 +14,11 @@
 # malformed or expired, or when an advisory is reported that no entry
 # covers. Note that `yarn audit` exits 1 on its normal advisory-report
 # path, so events are parsed before the exit status is classified.
+#
+# The wrapper reports the audit failure contract: 0 passed, 1 completed
+# findings, 2 the scan did not complete, 3 a malformed or expired
+# allowlist, 4 an unclassified failure. The wrapper performs a single
+# attempt; the phase runner in `bin/audit` owns the retry.
 #
 # When YARN_AUDIT_ACCEPTED_REPORT points at a writable path, the
 # accepted (allowlisted) findings are also written there as structured
@@ -26,6 +31,19 @@ require "open3"
 require "time"
 
 module Security
+  # Raised when the scanner output cannot be interpreted at all.
+  class UnusableOutputError < StandardError; end
+
+  # Raised when the scanner cannot be started because of its configuration.
+  class AuditConfigurationError < StandardError
+    attr_reader :status
+
+    def initialize(message)
+      @status = 3
+      super(message)
+    end
+  end
+
   # Runs Yarn audit with a structured-allowlist failure policy. See
   # docs/intent/repo-dependency-audit/repo-dependency-audit-design.md.
   class YarnAuditCheck
@@ -34,9 +52,6 @@ module Security
     ALLOWLIST_PATH = File.expand_path("../config/security/yarn-audit-allowlist.yml", __dir__)
     ACCEPTED_REPORT_ENV_KEY = "YARN_AUDIT_ACCEPTED_REPORT"
     SCANNER_ERROR_TYPES = %w[error].freeze
-    MAX_SCANNER_ATTEMPTS = 3
-    RETRY_DELAY_ENV_KEY = "YARN_AUDIT_RETRY_DELAY_SECONDS"
-    DEFAULT_RETRY_DELAY_SECONDS = 1
 
     Result = Struct.new(:exit_status, :summary, keyword_init: true)
 
@@ -50,43 +65,43 @@ module Security
 
     def run
       allowlist = load_allowlist!
-      findings, scanner_error = audit_findings
+      findings, scanner_error = audit_attempt
       return scanner_failure(scanner_error) if scanner_error
 
       accepted, blocking = classify(findings, allowlist)
       write_accepted_report(accepted)
       print_summary(findings: findings, accepted: accepted, blocking: blocking)
       blocking.empty? ? ok : blocking_failure(blocking)
+    rescue UnusableOutputError => e
+      unusable_output(e.message)
+    rescue AuditConfigurationError => e
+      $stderr.puts "yarn audit failed: #{e.message}"
+      Result.new(exit_status: e.status, summary: e.message)
     end
 
     private
 
-    def audit_findings
-      attempt = 1
-
-      loop do
-        findings, scanner_error = audit_attempt
-        return [ findings, nil ] unless scanner_error
-        return [ nil, scanner_error ] if attempt == MAX_SCANNER_ATTEMPTS
-
-        $stderr.puts "yarn audit scanner failed on attempt #{attempt}/#{MAX_SCANNER_ATTEMPTS}; retrying"
-        sleep(retry_delay_seconds * attempt)
-        attempt += 1
-      end
-    end
-
-    def retry_delay_seconds
-      value = Float(ENV.fetch(RETRY_DELAY_ENV_KEY, DEFAULT_RETRY_DELAY_SECONDS))
-      value.finite? && value >= 0 ? value : DEFAULT_RETRY_DELAY_SECONDS
-    rescue ArgumentError
-      DEFAULT_RETRY_DELAY_SECONDS
-    end
-
+    # An explicit scanner error event and a non-zero exit without an
+    # advisory report mean the scan did not complete, so the phase runner
+    # may retry it. Output that cannot be interpreted is neither: it fails
+    # visibly instead of being assumed transient.
     def audit_attempt
       raw_events, stderr, status = run_yarn_audit
-      findings, scanner_error = parse_events(raw_events)
-      scanner_error = process_failure_detail(stderr, status) if failure_without_report?(status, findings)
-      [ findings, scanner_error ]
+      findings, scanner_error, unusable = parse_events(raw_events)
+
+      return [ findings, scanner_error ] if scanner_error
+
+      raise UnusableOutputError, unusable if unusable && !raw_events.strip.empty?
+
+      if failure_without_report?(status, findings)
+        return [ nil, process_failure_detail(stderr, status) ]
+      end
+
+      raise UnusableOutputError, unusable if unusable
+
+      [ findings, nil ]
+    rescue Errno::ENOENT => e
+      raise AuditConfigurationError, "yarn audit could not be started: #{e.message}"
     rescue SystemCallError => e
       [ nil, "could not run yarn audit: #{e.message}" ]
     end
@@ -180,6 +195,7 @@ module Security
     def parse_events(raw)
       findings = []
       scanner_error = nil
+      unusable = nil
       audit_summary = nil
 
       raw.each_line do |line|
@@ -187,13 +203,13 @@ module Security
         next if line.empty?
 
         unless line.start_with?("{")
-          scanner_error ||= "could not parse yarn audit JSON output: expected a JSON event"
+          unusable ||= "could not parse yarn audit JSON output: expected a JSON event"
           next
         end
 
         event = JSON.parse(line)
         unless event.is_a?(Hash)
-          scanner_error ||= "could not parse yarn audit JSON output: expected a JSON event object"
+          unusable ||= "could not parse yarn audit JSON output: expected a JSON event object"
           next
         end
 
@@ -207,15 +223,15 @@ module Security
         when *SCANNER_ERROR_TYPES
           scanner_error = event["data"].to_s
         else
-          scanner_error ||= "could not parse yarn audit JSON output: unexpected event #{type.inspect}"
+          unusable ||= "could not parse yarn audit JSON output: unexpected event #{type.inspect}"
         end
       rescue JSON::ParserError => e
-        scanner_error ||= "could not parse yarn audit JSON output: #{e.message}"
+        unusable ||= "could not parse yarn audit JSON output: #{e.message}"
       end
 
-      scanner_error ||= "could not parse yarn audit JSON output: missing audit summary" unless audit_summary
+      unusable ||= "could not parse yarn audit JSON output: missing audit summary" unless audit_summary
 
-      [ findings, scanner_error ]
+      [ findings, scanner_error, unusable ]
     end
 
     def build_finding(event)
@@ -319,6 +335,12 @@ module Security
       Result.new(exit_status: 2, summary: message)
     end
 
+    def unusable_output(detail)
+      message = "yarn audit output could not be used: #{detail}"
+      $stderr.puts message
+      Result.new(exit_status: 4, summary: message)
+    end
+
     def abort_allowlist(detail)
       $stderr.puts "yarn-audit allowlist invalid: #{detail}"
       exit 3
@@ -326,5 +348,11 @@ module Security
   end
 end
 
-result = Security::YarnAuditCheck.run(argv: ARGV)
+result = begin
+  Security::YarnAuditCheck.run(argv: ARGV)
+rescue StandardError => e
+  warn "yarn-audit-check failed: #{e.class}: #{e.message}"
+  Security::YarnAuditCheck::Result.new(exit_status: 4, summary: "unclassified failure")
+end
+
 exit result.exit_status

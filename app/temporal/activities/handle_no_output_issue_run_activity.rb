@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module Activities
   # Handles issue-based agent runs that complete without producing a PR or commit.
   #
@@ -87,14 +89,19 @@ module Activities
       /Model not found:/i
     ].freeze
 
-    TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS = [
-      /no space left on device/i,
-      /permission requested: .*auto-rejecting/i
-    ].freeze
+    TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS = {
+      "disk_full" => /no space left on device/i,
+      "permission_rejected" => /permission requested: .*auto-rejecting/i
+    }.freeze
+    DIAGNOSTIC_EXCERPT_LIMIT = 2000
+    DIAGNOSTIC_MATCH_LIMIT = 20
+
+    class ExecutionChanged < StandardError; end
+    class RunStateChanged < StandardError; end
     PERMISSION_REQUESTED_PATTERN = /permission requested:/i
     TOOL_PERMISSION_REJECTED_PATTERN = /the user rejected permission to use this specific tool call/i
 
-    def execute(input) # @spec NO-OUTPUT-ISSUE-001 NO-OUTPUT-ISSUE-002 NO-OUTPUT-ISSUE-003 NO-OUTPUT-ISSUE-004 NO-OUTPUT-ISSUE-005 NO-OUTPUT-ISSUE-008
+    def execute(input) # @spec NO-OUTPUT-ISSUE-001 NO-OUTPUT-ISSUE-002 NO-OUTPUT-ISSUE-003 NO-OUTPUT-ISSUE-004 NO-OUTPUT-ISSUE-005 NO-OUTPUT-ISSUE-008 NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011 NO-OUTPUT-ISSUE-012
       agent_run_id = input[:agent_run_id]
       output_present = input.fetch(:output_present, false)
 
@@ -113,9 +120,10 @@ module Activities
       # Classification reads a wider recent-log window so it never turns on
       # where output landed.
       agent_summary = agent_run.agent_summary_with_stderr_fallback(limit: 100)
-      diagnostic_output = classification_text_for(agent_run)
-      no_code_required_rationale = parse_no_code_required_rationale(diagnostic_output)
-      outcome = classify_outcome(agent_run, output_present, diagnostic_output, no_code_required_rationale)
+      evidence = classification_evidence_for(agent_run)
+      no_code_required_rationale = parse_no_code_required_rationale(evidence.fetch(:output))
+      outcome = classify_outcome(agent_run, output_present, evidence, no_code_required_rationale)
+      outcome = revalidate_classification(agent_run, evidence, outcome)
 
       track_phase(agent_run_id: agent_run_id, phase_key: "handle_no_output_issue_run", phase_group: "post", agent_run: agent_run, metadata: { outcome: outcome }) do
         case outcome
@@ -128,15 +136,37 @@ module Activities
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         when "needs_input"
-          handle_needs_input(client, agent_run, agent_summary)
+          if terminal_failure_needs_inspection?(agent_run)
+            Containers::RetainFailedWorkspace.call(agent_run: agent_run, container_id: agent_run.container_id,
+              reason: "terminal_failure_inspection") if agent_run.container_id.present?
+            handle_needs_input(client, agent_run, agent_summary, no_output_next_action(agent_run))
+            agent_run.fail!(error: "No-output post-processing could not be completed; inspect the terminal assessment.")
+            agent_run.log!("system", "Terminal assessment requires inspection; workspace recovery remains policy-bound")
+          else
+            handle_needs_input(client, agent_run, agent_summary, no_output_next_action(agent_run))
+            agent_run.complete!
+            agent_run.log!("system", "Completed without PR: #{outcome}")
+          end
+        when "continue"
+          record_no_progress_outcome(agent_run, issue, outcome:)
+          agent_run.complete!
+          agent_run.log!("system", "Completed without PR: #{outcome}")
+        when "delivered"
+          handle_recommend_close(client, agent_run, agent_summary, delivered: true)
+          agent_run.complete!
+          agent_run.log!("system", "Completed without PR: #{outcome}")
+        when "blocked"
+          handle_technical_block(client, agent_run)
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         else
           handle_recommend_close(client, agent_run, agent_summary)
-          record_no_progress_outcome(agent_run, issue)
+          record_no_progress_outcome(agent_run, issue, outcome:)
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         end
+
+        resolve_obsolete_technical_block(agent_run, outcome)
 
         logger.info(
           message: "agent_execution.no_output_issue_run",
@@ -149,15 +179,19 @@ module Activities
 
         { agent_run_id: agent_run_id, outcome: outcome }
       end
+    rescue ExecutionChanged, RunStateChanged => error
+      outcome = error.is_a?(ExecutionChanged) ? "execution_changed" : "run_state_changed"
+      logger.info(message: "agent_execution.no_output_run_changed", agent_run_id: agent_run_id, outcome: outcome)
+      { agent_run_id: agent_run_id, outcome: outcome, skipped: true }
     end
 
     private
 
     # @spec NO-OUTPUT-ISSUE-009
-    def record_no_progress_outcome(agent_run, issue)
+    def record_no_progress_outcome(agent_run, issue, outcome:)
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "no_progress" => {
-          "outcome" => "recommend_close",
+          "outcome" => outcome,
           "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
           "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue)
         }
@@ -168,8 +202,17 @@ module Activities
     # and evidence that the agent actually performed work. Defense in depth:
     # even if RunAgentActivity failed to detect a provider error, this check
     # prevents credit/quota errors from being misclassified as recommend_close.
-    def classify_outcome(agent_run, output_present, diagnostic_output, no_code_required_rationale)
-      return "infrastructure_error" if terminal_infrastructure_error_output?(diagnostic_output)
+    def classify_outcome(agent_run, output_present, evidence, no_code_required_rationale)
+      diagnostic_output = evidence.fetch(:output)
+      diagnostics = evidence.fetch(:diagnostics)
+      supersede_stale_terminal_failure(agent_run, evidence)
+      if diagnostics.any?
+        return "infrastructure_error" unless output_present && agent_run.observable_main_agent_work?
+
+        assessment = assess_terminal_failure(agent_run, evidence)
+        return "needs_input" unless assessment && assessment["outcome"] != "inconclusive"
+        return "infrastructure_error" unless assessment.fetch("outcome") == "not_terminal"
+      end
 
       unless output_present
         return "provider_error" if provider_error_output?(diagnostic_output)
@@ -191,7 +234,77 @@ module Activities
 
       return "no_code_required" if no_code_required_rationale.present?
 
-      "recommend_close"
+      no_output_disposition_for(agent_run, diagnostic_output).fetch("disposition")
+    end
+
+    # A run's prose is untrusted semantic input: output presence can establish
+    # that work was attempted, never that the source issue is resolved. Persist
+    # the typed assessment before acting so retries do not make a second request
+    # or turn an unchanged run into a different decision.
+    def no_output_disposition_for(agent_run, diagnostic_output) # @spec NO-OUTPUT-ISSUE-010 NO-OUTPUT-ISSUE-011 NO-OUTPUT-ISSUE-012
+      persisted = agent_run.reconciliation.to_h["no_output_disposition"]
+      continuation_authorized = continuation_authorized?(agent_run)
+      revision = no_output_disposition_revision(agent_run.issue, diagnostic_output)
+      return persisted if valid_no_output_disposition?(persisted, continuation_authorized:) &&
+        agent_run.reconciliation.to_h["no_output_disposition_revision"] == revision
+
+      assessment = Llm::AssessNoOutputDisposition.call(
+        agent_run:, diagnostic_output:, continuation_authorized:
+      )
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "no_output_disposition" => assessment,
+        "no_output_disposition_revision" => revision,
+        "no_output_disposition_source" => "assessment"
+      ))
+      assessment
+    rescue Llm::AssessNoOutputDisposition::DispositionFailure, AgentHarness::ConfigurationError
+      fallback_no_output_disposition(agent_run, diagnostic_output)
+    end
+
+    def valid_no_output_disposition?(assessment, continuation_authorized:)
+      Llm::AssessNoOutputDisposition.valid_disposition?(assessment, continuation_authorized:)
+    end
+
+    def continuation_authorized?(agent_run)
+      decision = Automation::EffectivePolicy.call(
+        project: agent_run.project,
+        phase: Automation::Phases::CODING,
+        work_item: agent_run.issue,
+        trigger: :automatic
+      )
+      return false unless decision.permitted?
+      return true if decision.source == :continuation_grant
+
+      Issues::AutoPickProjectGate.call(agent_run.project) &&
+        Automation::FeatureActivation.issue_auto_pick_trigger(
+          project: agent_run.project, issue: agent_run.issue
+        ).present?
+    end
+
+    def fallback_no_output_disposition(agent_run, diagnostic_output)
+      assessment = {
+        "disposition" => "needs_input",
+        "rationale" => "Paid could not validate whether this no-PR run resolved the issue.",
+        "next_action" => "Review the run output and state the remaining work or closure rationale before re-triggering."
+      }
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "no_output_disposition" => assessment,
+        "no_output_disposition_revision" => no_output_disposition_revision(agent_run.issue, diagnostic_output),
+        "no_output_disposition_source" => "unavailable"
+      ))
+      assessment
+    end
+
+    def no_output_disposition_revision(issue, diagnostic_output)
+      Llm::AssessNoOutputDisposition.input_revision(issue:, diagnostic_output:)
+    end
+
+    def no_output_next_action(agent_run)
+      if terminal_failure_needs_inspection?(agent_run)
+        return terminal_failure_inspection_action(agent_run)
+      end
+
+      agent_run.reconciliation.to_h.dig("no_output_disposition", "next_action")
     end
 
     # Parses the agent's declared no-code-required rationale from the
@@ -225,33 +338,167 @@ module Activities
       INFRASTRUCTURE_ERROR_PATTERNS.any? { |pattern| text.match?(pattern) }
     end
 
-    def terminal_infrastructure_error_output?(text)
-      return false if text.blank?
-
-      TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS.any? { |pattern| text.match?(pattern) } ||
-        auto_rejected_tool_permission_output?(text)
-    end
-
     def auto_rejected_tool_permission_output?(text)
       text.match?(TOOL_PERMISSION_REJECTED_PATTERN) &&
         text.match?(PERMISSION_REQUESTED_PATTERN)
     end
 
-    def classification_text_for(agent_run)
-      normalized_text(recent_log_content(agent_run, %w[stdout stderr]))
+    # @spec NO-OUTPUT-ISSUE-013
+    def terminal_failure_diagnostics(logs)
+      permission_pair = auto_rejected_tool_permission_output?(normalized_text(logs.map(&:content).join("\n")))
+      patterns = TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS.transform_values { |pattern| [ pattern ] }
+      patterns["permission_rejected"] += [ PERMISSION_REQUESTED_PATTERN, TOOL_PERMISSION_REJECTED_PATTERN ] if permission_pair
+      logs.filter_map do |log|
+        text = normalized_text(log.content)
+        relevant = patterns.select { |_kind, entries| entries.any? { |pattern| text.match?(pattern) } }
+        next if relevant.empty?
+
+        excerpt, complete = diagnostic_excerpt(text, relevant.values.flatten)
+        { id: log.id, stream: log.log_type, content: excerpt, kinds: relevant.keys, complete: complete }
+      end
     end
 
-    # Most recent CLASSIFICATION_LOG_LIMIT entries, restored to chronological
-    # order so multi-line agent output reads the way the agent emitted it.
-    def recent_log_content(agent_run, log_types)
-      agent_run.agent_run_logs
-        .where(log_type: log_types)
-        .order(created_at: :desc, id: :desc)
-        .limit(CLASSIFICATION_LOG_LIMIT)
-        .pluck(:content)
-        .reverse
-        .join("\n")
-        .strip
+    def diagnostic_excerpt(text, patterns)
+      return [ text, true ] if text.length <= DIAGNOSTIC_EXCERPT_LIMIT
+
+      ranges = []
+      complete = true
+      patterns.each do |pattern|
+        matches = 0
+        text.scan(pattern) do
+          match = Regexp.last_match
+          matches += 1
+          if matches > DIAGNOSTIC_MATCH_LIMIT
+            complete = false
+            break
+          end
+          ranges << [ [ match.begin(0) - 120, 0 ].max, [ match.end(0) + 120, text.length ].min ]
+        end
+      end
+      merged = []
+      ranges.sort.each do |start, finish|
+        if merged.any? && start <= merged.last.last
+          merged.last[1] = [ merged.last.last, finish ].max
+        else
+          merged << [ start, finish ]
+        end
+      end
+      excerpt = merged.map { |start, finish| text[start...finish] }.join("\n[…]\n")
+      [ excerpt.first(DIAGNOSTIC_EXCERPT_LIMIT), complete && excerpt.length <= DIAGNOSTIC_EXCERPT_LIMIT ]
+    end
+
+    def classification_evidence_for(agent_run)
+      logs = agent_run.agent_run_logs
+      start = logs.where(log_type: "system").where("content LIKE ?", "Starting % agent in container")
+        .order(created_at: :desc, id: :desc).first
+      logs = if start
+        logs.where("id > ?", start.id)
+      elsif agent_run.started_at
+        logs.where(created_at: agent_run.started_at..)
+      else
+        logs
+      end
+      entries = logs.where(log_type: %w[stdout stderr]).order(created_at: :desc, id: :desc)
+        .limit(CLASSIFICATION_LOG_LIMIT).to_a.reverse
+      output = normalized_text(entries.map(&:content).join("\n"))
+      diagnostics = terminal_failure_diagnostics(entries)
+      boundary = [ agent_run.started_at&.utc&.iso8601(6), start&.id, agent_run.status ]
+      revision = Digest::SHA256.hexdigest([ boundary.first(2), diagnostics, output, agent_run.runners_attempted ].to_json)
+      { output: output, diagnostics: diagnostics, boundary: boundary, revision: revision }
+    end
+
+    def assert_same_execution!(expected, current)
+      raise ExecutionChanged unless expected.fetch(:boundary).first(2) == current.fetch(:boundary).first(2)
+      raise RunStateChanged unless expected.fetch(:boundary).last == current.fetch(:boundary).last
+    end
+
+    def revalidate_classification(agent_run, evidence, outcome)
+      agent_run.with_lock do
+        current = classification_evidence_for(agent_run)
+        assert_same_execution!(evidence, current)
+        next outcome if current.fetch(:revision) == evidence.fetch(:revision)
+
+        persist_terminal_failure(agent_run, current, assessment: nil, source: "unavailable", reason: "evidence_changed")
+        "needs_input"
+      end
+    end
+
+    def supersede_stale_terminal_failure(agent_run, evidence)
+      saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      return if saved.empty? || saved["source"] == "superseded" || saved["revision"] == evidence.fetch(:revision)
+
+      agent_run.with_lock do
+        assert_same_execution!(evidence, classification_evidence_for(agent_run))
+        saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+        next if saved["revision"] == evidence.fetch(:revision)
+
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+          "terminal_failure" => saved.merge("source" => "superseded")
+        ))
+      end
+    end
+
+    def cached_terminal_assessment(agent_run, evidence)
+      saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      return unless saved["revision"] == evidence.fetch(:revision) && saved["source"] == "assessment"
+
+      saved["assessment"] if Llm::AssessTerminalFailure.valid_assessment?(saved["assessment"], diagnostics: evidence.fetch(:diagnostics))
+    end
+
+    def assess_terminal_failure(agent_run, evidence)
+      cached = cached_terminal_assessment(agent_run, evidence)
+      return cached if cached
+
+      assessment = Llm::AssessTerminalFailure.call(agent_run:, diagnostics: evidence.fetch(:diagnostics), diagnostic_output: evidence.fetch(:output))
+      unless Llm::AssessTerminalFailure.valid_assessment?(assessment, diagnostics: evidence.fetch(:diagnostics))
+        raise Llm::AssessTerminalFailure::AssessmentFailure.new(reason: "invalid_response")
+      end
+
+      record_terminal_failure(agent_run, evidence, assessment: assessment, source: "assessment")
+    rescue Llm::AssessTerminalFailure::AssessmentFailure => error
+      record_terminal_failure(agent_run, evidence, assessment: nil, source: "unavailable", reason: error.reason)
+    end
+
+    def record_terminal_failure(agent_run, evidence, assessment:, source:, reason: nil)
+      agent_run.with_lock do
+        current = classification_evidence_for(agent_run)
+        assert_same_execution!(evidence, current)
+        if current.fetch(:revision) != evidence.fetch(:revision)
+          next persist_terminal_failure(agent_run, current, assessment: nil, source: "unavailable", reason: "evidence_changed")
+        end
+        cached = cached_terminal_assessment(agent_run, current)
+        next cached if cached
+
+        persist_terminal_failure(agent_run, evidence, assessment: assessment, source: source, reason: reason)
+      end
+    end
+
+    def persist_terminal_failure(agent_run, evidence, assessment:, source:, reason: nil)
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "terminal_failure" => {
+          "revision" => evidence.fetch(:revision), "assessment" => assessment, "source" => source, "reason" => reason,
+          "logs" => evidence.fetch(:diagnostics).map { |entry| entry.slice(:id, :stream, :kinds, :complete) }
+        }
+      ))
+      assessment
+    end
+
+    def terminal_failure_inspection_action(agent_run)
+      case agent_run.reconciliation.to_h.dig("terminal_failure", "reason")
+      when "authentication_unavailable"
+        "Reconnect an eligible assessment runner credential, then inspect the terminal failure evidence."
+      when "configuration_unavailable"
+        "Configure an eligible assessment runner, then inspect the terminal failure evidence."
+      when "evidence_budget_exceeded"
+        "Review the current terminal failure logs manually; the evidence exceeds automated assessment capacity."
+      else
+        "Inspect the current attempt's terminal failure evidence before deciding whether to resume or close this issue."
+      end
+    end
+
+    def terminal_failure_needs_inspection?(agent_run)
+      saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      saved["source"] == "unavailable" || (saved["source"] == "assessment" && saved.dig("assessment", "outcome") == "inconclusive")
     end
 
     def provider_error_classification_patterns
@@ -293,14 +540,23 @@ module Activities
     def handle_provider_error(client, agent_run, agent_summary)
       agent_run.fail!(error: "Provider error detected in output: #{agent_summary.to_s.truncate(500)}")
       agent_run.log!("system", "Failed: provider error detected in output (not a real agent response)")
-      transition_issue_to_failed(agent_run)
+      return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
     end
 
     def handle_infrastructure_error(client, agent_run, agent_summary)
-      agent_run.fail!(error: "Infrastructure error detected in output: #{agent_summary.to_s.truncate(500)}")
+      record = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      failure = record["assessment"] if record["source"] == "assessment"
+      error = if failure && failure["outcome"] != "not_terminal"
+        stream = agent_run.reconciliation.dig("terminal_failure", "logs")
+          .find { |log| log["id"] == failure["log_id"] }&.fetch("stream")
+        "Infrastructure failure: #{failure.fetch('outcome')} (#{stream} log ##{failure.fetch('log_id')})"
+      else
+        "Infrastructure error detected in output: #{agent_summary.to_s.truncate(500)}"
+      end
+      agent_run.fail!(error: error)
       agent_run.log!("system", "Failed: infrastructure error detected in output (container/sandbox failure)")
-      transition_issue_to_failed(agent_run)
+      return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
     end
 
@@ -312,17 +568,25 @@ module Activities
       issue = agent_run.issue
       return unless issue
 
-      issue.update!(paid_state: "failed") if issue.paid_state != "failed"
+      transition_issue_unless_manual_review(issue) do
+        issue.update!(paid_state: "failed") if issue.paid_state != "failed"
+        true
+      end
     end
 
-    def handle_needs_input(client, agent_run, agent_summary)
+    def handle_needs_input(client, agent_run, agent_summary, next_action = nil)
       project = agent_run.project
       issue = agent_run.issue
-      issue.update!(paid_state: "needs_input")
+      guidance = next_action.presence || "A trusted collaborator should reply with the details required to continue."
+      transitioned = transition_issue_unless_manual_review(issue) do
+        issue.update!(paid_state: "needs_input", needs_input_questions: [ guidance ])
+      end
+      return unless transitioned
+
       add_needs_input_label(client, project, issue)
       remove_recommend_close_label(client, project, issue, agent_run.id)
       remove_trigger_labels(client, project, issue, agent_run.id)
-      post_needs_input_comment(client, agent_run, agent_summary)
+      post_needs_input_comment(client, agent_run, agent_summary, guidance)
     end
 
     # The agent explicitly declared this issue's work complete without a code
@@ -343,7 +607,10 @@ module Activities
     def handle_no_code_required(client, agent_run, rationale) # @spec NO-OUTPUT-ISSUE-006
       project = agent_run.project
       issue = agent_run.issue
-      return unless issue.complete_unless_reopen_review_pending!(no_code_required_at: Time.current)
+      completed = transition_issue_unless_manual_review(issue) do
+        issue.complete_unless_reopen_review_pending!(no_code_required_at: Time.current)
+      end
+      return unless completed
 
       remove_trigger_labels(client, project, issue, agent_run.id)
       remove_needs_input_label(client, project, issue, agent_run.id)
@@ -351,14 +618,77 @@ module Activities
       post_no_code_required_comment(client, agent_run, rationale)
     end
 
-    def handle_recommend_close(client, agent_run, agent_summary)
+    # @spec NO-OUTPUT-ISSUE-012
+    def handle_recommend_close(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       issue = agent_run.issue
-      issue.update!(paid_state: "recommend_close")
-      remove_trigger_labels(client, project, issue, agent_run.id)
-      remove_needs_input_label(client, project, issue, agent_run.id)
-      add_recommend_close_label(client, project, issue)
-      post_recommend_close_comment(client, agent_run, agent_summary)
+      transitioned = transition_issue_unless_manual_review(issue) do
+        next false if issue.paused? && issue.paid_state != "needs_input"
+
+        attributes = { paid_state: "recommend_close" }
+        attributes[:needs_input_questions] = nil if issue.paid_state == "needs_input"
+        issue.update!(attributes)
+        true
+      end
+      if transitioned
+        remove_trigger_labels(client, project, issue, agent_run.id) unless issue.paused?
+        remove_needs_input_label(client, project, issue, agent_run.id)
+        add_recommend_close_label(client, project, issue)
+      end
+      post_recommend_close_comment(client, agent_run, agent_summary, delivered:)
+    end
+
+    def transition_issue_unless_manual_review(issue)
+      issue.with_lock do
+        next false if issue.paid_state == "manual_review"
+
+        yield
+      end
+    end
+
+    def handle_technical_block(client, agent_run) # @spec NO-OUTPUT-ISSUE-012
+      blocker = agent_run.reconciliation.dig("no_output_disposition", "blocker")
+      issue = agent_run.issue
+      return unless blocker && issue
+
+      issue.with_lock do
+        if issue.paid_state == "needs_input"
+          issue.update!(paused: true, paid_state: "in_progress", needs_input_questions: nil)
+        elsif !issue.paused?
+          issue.update!(paused: true)
+        end
+      end
+      remove_needs_input_label(client, agent_run.project, issue, agent_run.id) unless issue.paid_state == "manual_review"
+      Notifications::Publish.call(
+        account: agent_run.project.account,
+        source: "no_output_technical_block",
+        subject: issue,
+        severity: :error,
+        blocking: true,
+        nav_section: "projects",
+        title: "No-output work is technically blocked",
+        description: blocker.fetch("prerequisite"),
+        metadata: {
+          "blocker_kind" => blocker.fetch("kind"),
+          "prerequisite" => blocker.fetch("prerequisite"),
+          "release_condition" => blocker.fetch("release_condition"),
+          "remediation_steps" => [ blocker.fetch("prerequisite"), blocker.fetch("release_condition") ]
+        }
+      )
+    end
+
+    # @spec NO-OUTPUT-ISSUE-012
+    def resolve_obsolete_technical_block(agent_run, outcome)
+      return unless %w[delivered recommend_close continue needs_input no_code_required].include?(outcome)
+      return if outcome == "needs_input" && terminal_failure_needs_inspection?(agent_run)
+      return if outcome == "needs_input" && agent_run.reconciliation["no_output_disposition_source"] != "assessment"
+      return if outcome == "no_code_required" && agent_run.issue.paid_state != "completed"
+
+      Notifications::Resolve.call(
+        account: agent_run.project.account,
+        source: "no_output_technical_block",
+        subject: agent_run.issue
+      )
     end
 
     def mark_complete_without_issue(agent_run)
@@ -467,7 +797,7 @@ module Activities
       text.each_line.reject { |line| provider_error_redaction_line?(line) }.join.strip
     end
 
-    def post_needs_input_comment(client, agent_run, agent_summary)
+    def post_needs_input_comment(client, agent_run, agent_summary, exact_next_action = nil)
       project = agent_run.project
       automation_label = triggering_label_for(project)
       needs_input_label = project.label_for_stage("needs_input") || PAID_NEEDS_INPUT_LABEL
@@ -492,7 +822,7 @@ module Activities
 
       next_steps = [
         "**Next steps:**",
-        "1. A trusted collaborator should reply to this issue with clarifying details.",
+        "1. #{exact_next_action.presence || "A trusted collaborator should reply to this issue with clarifying details."}",
         "2. Remove the `#{needs_input_label}` label."
       ]
 
@@ -515,7 +845,7 @@ module Activities
       )
     end
 
-    def post_recommend_close_comment(client, agent_run, agent_summary)
+    def post_recommend_close_comment(client, agent_run, agent_summary, delivered: false)
       project = agent_run.project
       automation_label = triggering_label_for(project)
       sanitized_summary = sanitize_summary_for_github(agent_summary)
@@ -524,8 +854,8 @@ module Activities
         RECOMMEND_CLOSE_COMMENT_MARKER,
         "**Recommend Close**",
         "",
-        "The agent completed but did not create a pull request. " \
-          "This issue may already be resolved, obsolete, or not actionable.",
+        delivered ? "Current delivery evidence was found. Paid has not accepted the source issue; use the normal acceptance and closure path." :
+          "The agent completed but did not create a pull request. This issue may already be resolved, obsolete, or not actionable.",
         ""
       ]
 
@@ -544,7 +874,11 @@ module Activities
         "add clarifying details and re-trigger the automation."
       end
 
-      lines.concat([
+      lines.concat(delivered ? [
+        "**Next steps:**",
+        "- Review current acceptance evidence and close through the normal closure path only if it is sufficient.",
+        ""
+      ] : [
         "**Next steps:**",
         "- If this issue is resolved, close it.",
         "- If more work is needed, #{retrigger_instruction}",

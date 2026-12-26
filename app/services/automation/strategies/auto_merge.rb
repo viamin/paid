@@ -72,6 +72,7 @@ module Automation
       # not feature PRs bound to an approved design.
       HUMAN_SIGNAL_DEFINITIONS = [
         [ :intent_conformance_ok, "intent_conformance_blocked" ],
+        [ :conflict_repair_scope_ok, "conflict_repair_scope_unresolved" ],
         [ :owner_approved, "owner_approval_missing" ],
         [ :checks_green, "checks_not_green" ],
         [ :mergeable, "not_mergeable" ],
@@ -84,6 +85,7 @@ module Automation
       BOT_SIGNAL_DEFINITIONS = [
         [ :dependabot_eligible, "dependabot_auto_merge_disabled" ],
         [ :merge_executor_supported, "unsupported_dependency_update_bot" ],
+        [ :conflict_repair_scope_ok, "conflict_repair_scope_unresolved" ],
         [ :checks_green, "checks_not_green" ],
         [ :mergeable, "not_mergeable" ],
         [ :dependencies_resolved, "dependencies_unresolved" ]
@@ -109,6 +111,9 @@ module Automation
       def analyze(signals, owner_reviewer_login:)
         blockers = skip_auto_merge_blockers(signals, owner_reviewer_login:)
         blockers.concat(hold_for_review_blockers(signals, owner_reviewer_login:))
+        unless signals.technical_merge_clear?
+          blockers << blocker_for(:technical_merge_clear, SIGNAL_STATUS_FAILED, "technical_merge_blocked", owner_reviewer_login:)
+        end
         signal_definitions = signals.bot_authored? ? BOT_SIGNAL_DEFINITIONS : HUMAN_SIGNAL_DEFINITIONS
         blockers.concat(signal_blockers(signals, signal_definitions, owner_reviewer_login:))
 
@@ -181,8 +186,12 @@ module Automation
         return "Dependency resolution was not evaluated because an earlier auto-merge gate already failed." if status == SIGNAL_STATUS_NOT_EVALUATED
 
         case signal_name
+        when :technical_merge_clear
+          "Paid has unresolved technical work before this pull request can merge."
         when :intent_conformance_ok
           "This pull request's conformance with the approved design has not been confirmed."
+        when :conflict_repair_scope_ok
+          "Automatic conflict-repair scope evidence for the current HEAD is unresolved."
         when :owner_approved
           "The required owner approval is missing."
         when :checks_green
@@ -211,6 +220,8 @@ module Automation
       end
 
       def next_action_for(signal_name, status, owner_reviewer_login:)
+        return "Complete the recorded technical work and verify its release condition; no human approval is requested." if signal_name == :technical_merge_clear
+
         return "Resolve the earlier auto-merge blockers first, then let Paid re-evaluate dependency resolution." if status == SIGNAL_STATUS_NOT_EVALUATED
 
         reviewer_handle = owner_reviewer_login.present? ? "@#{owner_reviewer_login}" : "the configured owner reviewer"
@@ -218,6 +229,8 @@ module Automation
         case signal_name
         when :intent_conformance_ok
           "Review the intent-conformance decision in the Inbox and choose fix PR, a bounded exception, or a design amendment."
+        when :conflict_repair_scope_ok
+          "Review the automatic conflict-repair scope blocker in the Inbox; retry or complete the bounded repair assessment for this HEAD without broadening the pull request."
         when :owner_approved
           "Ask #{reviewer_handle} to approve this pull request, then wait for the next automatic merge evaluation."
         when :checks_green
@@ -231,7 +244,7 @@ module Automation
         when :reviews_fresh
           "Ask #{reviewer_handle} to re-approve this pull request for the current HEAD commit, then wait for the next automatic merge evaluation."
         when :dependencies_resolved
-          "Merge or remove the blocking dependencies, then let Paid evaluate this pull request again."
+          "Verify, merge, or remove each declared dependency source (for example, owner/repo#N), then let Paid evaluate this pull request again."
         when :dependabot_eligible
           "Enable dependency auto-merge for this project or merge this pull request manually."
         when :merge_executor_supported
@@ -239,7 +252,7 @@ module Automation
         when :skip_auto_merge
           "Remove the paid-skip-auto-merge label or merge this pull request manually."
         when :hold_for_review
-          "Review the pull request, then remove the paid-hold-review label when it may be auto-merged."
+          "Resolve the recorded human-only decision, then remove the paid-hold-review label."
         else
           "Resolve the blocker, then let Paid evaluate this pull request again."
         end

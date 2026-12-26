@@ -40,7 +40,7 @@
 ## Clearing an escalation
 
 - [x] **PR-ESCALATION-005** — When an escalation is cleared by an owner-initiated
-  path (the owner removing `paid-escalated`, the pull request being converted to
+  path (the owner removing `paid-escalated`, a verified owner conversion to
   draft while escalated, or an operator Unblock action), the system SHALL apply
   one clearing operation that clears the escalated phase and the escalation
   reason, removes `paid-escalated` from the pull request's labels, zeroes
@@ -53,9 +53,35 @@
   `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
-- [x] **PR-ESCALATION-006** — When an escalation is cleared, the system SHALL
-  set the pull request's review phase to `restarted` if the pull request is a
-  draft and to `ready` otherwise.
+- [x] **PR-ESCALATION-033** — A ready or escalated pull request SHALL restart
+  from a draft conversion only when provider-neutral timeline history records a
+  `converted_to_draft` event by a trusted owner after the current cycle began
+  and the live draft PR HEAD equals the HEAD recorded for that cycle. An
+  escalated pull request's cycle begins at its escalation. A ready cycle SHALL
+  retain the timestamp and HEAD first observed ready, independently of ordinary
+  scan timestamps. A HEAD first observed while already draft SHALL NOT acquire
+  a ready-cycle grant. Concurrent scans SHALL consume that transition once only.
+  Label integration mode SHALL NOT itself deny a ready-phase owner conversion.
+  In ignored mode, escalated PRs SHALL retain the local `PullRequests::Unblock`
+  contract instead of accepting provider conversion as escalation dismissal.
+  Provider history and label calls SHALL occur outside the issue row lock; the
+  atomic state transition SHALL reject changed cycle identity. Ready activities SHALL reject an already
+  escalated source phase before changing the provider PR; scanners SHALL stop
+  ready-phase dispatch when its conditional state transition is refused. Draft
+  recovery SHALL reject missing cycle evidence or changed HEAD before fetching
+  provider history.
+  The system SHALL fail closed and preserve the escalation, counters, reset
+  markers, token allowance, and holds when the PR was already draft, history is
+  unavailable, the actor is untrusted, the event is old, or the HEAD changed.
+  *Code:* `MarkEscalatedActivity#execute`, `Issue#mark_pr_ready!`,
+  `MarkPrReadyActivity#execute`, `ScanPaidPrsActivity#maybe_restart_draft`.
+  *Test:* `spec/temporal/activities/scan_paid_prs_activity_restart_label_spec.rb`.
+
+- [x] **PR-ESCALATION-006** — When an escalation is cleared with a live draft
+  observation, the system SHALL set the pull request's review phase to
+  `restarted` if the pull request is a draft and to `ready` otherwise. The
+  owner-initiated unblock carries no such observation and always clears to
+  `restarted` (PR-ESCALATION-014).
   *Code:* `Issue#clear_escalation!`.
   *Test:* `spec/models/issue_spec.rb`.
 
@@ -84,6 +110,29 @@
   `DismissEscalationActivity#execute`.
   *Test:* `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **PR-ESCALATION-032** — When a fresh pull-request scanner pass has
+  established the exact current head and exact-current-head review provenance
+  shows a `failure_streak` is recovered, the system SHALL dismiss only that obsolete
+  system escalation. It SHALL preserve all follow-up and review counters,
+  reset markers, token allowance/spend, attempts, and unrelated technical
+  blockers; it SHALL record the system-initiated dismissal with the exact head
+  SHA and establishing review run ID and completion time; and it SHALL not
+  queue replacement work, approve, or merge. Completed
+  `create_pr` runs, old-head review evidence, unresolved current failure
+  signals, owner holds, other escalation reasons, and failed live retrieval SHALL NOT manufacture
+  recovery. System dismissal SHALL require a successful live review-feedback
+  evaluation; owner-initiated dismissal SHALL retain its existing follow-up path. A delayed escalation transition SHALL revalidate the governing
+  streak so it cannot overwrite a recovered state.
+  *Code:* `PullRequests::ProgressState`,
+  `ScanPaidPrsActivity#escalation_dismissal_details`,
+  `MarkEscalatedActivity#escalation_still_applies?`,
+  `GitHubPollWorkflow#handle_dismiss_escalation`.
+  *Test:* `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/dismiss_escalation_activity_spec.rb`,
+  `spec/temporal/activities/mark_escalated_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`.
 
 - [x] **PR-ESCALATION-009** — When a trusted GitHub user removes the
   `paid-escalated` label from an escalated pull request, the next scan of that
@@ -126,12 +175,15 @@
 - [x] **PR-ESCALATION-014** — When an authorized user unblocks a listed pull
   request, the system SHALL apply the escalation clearing operation under a row
   lock on the pull request and remove `paid-escalated` from the pull request on
-  GitHub, and SHALL NOT enqueue an agent run. The unblock SHALL NOT release the
+  GitHub, and SHALL NOT enqueue an agent run. The unblock SHALL return the pull
+  request to the `restarted` phase, so the next scan advances it to `ready` only
+  when the provider reports it non-draft. The unblock SHALL NOT release the
   operator's per-PR auto-continue pause on a pull request that also holds it.
   *Code:* `PullRequests::Unblock`,
   `Projects::AgentRunsController#unblock_escalation`.
   *Test:* `spec/services/pull_requests/unblock_spec.rb`,
-  `spec/requests/agent_runs_spec.rb`.
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **PR-ESCALATION-015** — If an unblock is requested for a pull request
   that is no longer open, then the system SHALL refuse the unblock, leave the
@@ -234,3 +286,39 @@ have failed for long enough.
   unchanged on every other pull request.
   *Code:* `db/migrate/20260819042625_release_escalation_set_auto_continue_pause.rb`.
   *Test:* `spec/migrations/release_escalation_set_auto_continue_pause_spec.rb`.
+
+## Temporary suspension
+
+- [x] **PR-ESCALATION-028** — While a project's suspension deadline is in the
+  future, the system SHALL admit automatic PR work without applying ready-phase
+  follow-up count/failure-streak or cumulative PR token limits at scanner and
+  execution boundaries. Other escalation and merge gates SHALL remain active.
+  *Code:* `Project`, `Activities::ScanPaidPrsActivity`,
+  `Activities::CheckQualityGateActivity`, `Activities::MarkEscalatedActivity`.
+  *Test:* `spec/models/project_escalation_suspension_spec.rb`,
+  `spec/temporal/activities/check_quality_gate_activity_spec.rb`,
+  `spec/temporal/activities/mark_escalated_activity_spec.rb`.
+- [x] **PR-ESCALATION-029** — When the deadline is absent, cleared or reached,
+  the system SHALL enforce the configured limits using retained history and
+  allowances, without requiring a scheduled restoration action. A suspension
+  SHALL apply only to its project and SHALL NOT clear existing escalations.
+  *Code:* `Project`, `Activities::ScanPaidPrsActivity`.
+  *Test:* `spec/models/project_escalation_suspension_spec.rb`.
+- [x] **PR-ESCALATION-030** — The system SHALL expose the deadline through
+  authorized project settings and the project settings tool and SHALL audit
+  the accepted UTC deadline or explicit clearing using their existing actor-bound
+  settings audit.
+  *Code:* `ProjectsController#update`, `Tools::UpdateProjectSettings#perform`,
+  `app/views/projects/edit.html.erb`.
+  *Test:* `spec/requests/projects_spec.rb`,
+  `spec/mcp/tools/update_project_settings_spec.rb`.
+
+- [x] **PR-ESCALATION-031** — When a submitted suspension deadline has an
+  invalid type, calendar date or missing time zone, the system SHALL reject
+  it before saving and SHALL preserve the input in the settings error form,
+  leaving the previously stored deadline unchanged.
+  *Code:* `Project`, `ProjectsController#update`, `Tools::UpdateProjectSettings#perform`,
+  `app/views/projects/edit.html.erb`.
+  *Test:* `spec/models/project_escalation_suspension_spec.rb`,
+  `spec/requests/projects_spec.rb`,
+  `spec/mcp/tools/update_project_settings_spec.rb`.

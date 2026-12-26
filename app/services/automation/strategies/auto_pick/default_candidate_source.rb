@@ -249,6 +249,9 @@ module Automation
             infeasible_tiers = tier_feasibility.infeasible_tiers(project.effective_owner)
             return [] if infeasible_tiers.empty?
 
+            # Avoid planning the nested candidate relation when this project has no history.
+            return [] unless ModelSelection.joins(:agent_run).where(agent_runs: { project_id: project.id }).exists?
+
             tiers_by_issue = latest_requested_tier_by_issue_id(candidate_scope)
             tiers_by_issue.select { |_issue_id, tier| infeasible_tiers.include?(tier) }.keys
           end
@@ -448,10 +451,27 @@ module Automation
           # SecurityAlerts::ProcessCodeScanningAlerts pass is (#4052). An
           # ordinary GitHub issue's merged PR keeps blocking it forever, same
           # as before.
-          def merged_block_issue_ids(project) # @spec EAGER-QUEUE-011
+          def merged_block_issue_ids(project) # @spec EAGER-QUEUE-011 PARTIAL-CLOSEOUT-064
             merged_ids = (
               merged_linked_pr_parent_issue_ids(project).pluck(:parent_issue_id) +
-              Issue.merged_paid_generated_pull_request_source_issue_ids(project: project).pluck(:issue_id)
+              Issue.merged_paid_generated_pull_request_source_issue_ids(project: project).pluck(:issue_id) +
+              SharedDeliveryEvidenceAssociation.where(project:, revoked_at: nil)
+                .joins("INNER JOIN issues shared_prs ON shared_prs.id = shared_delivery_evidence_associations.pull_request_id")
+                .joins("INNER JOIN projects shared_pr_projects ON shared_pr_projects.id = shared_prs.project_id")
+                .joins("INNER JOIN users shared_delivery_authorizers ON shared_delivery_authorizers.id = shared_delivery_evidence_associations.authorized_by_id")
+                .where("shared_prs.project_id = shared_delivery_evidence_associations.project_id")
+                .where("shared_delivery_authorizers.account_id = shared_delivery_evidence_associations.account_id")
+                .where("shared_prs.github_state = 'closed' AND shared_prs.pr_review_phase = 'merged' AND shared_prs.github_html_url = shared_delivery_evidence_associations.pull_request_url AND shared_prs.merged_commit_sha = shared_delivery_evidence_associations.revision")
+                .where(<<~SQL.squish)
+                  shared_delivery_evidence_associations.pull_request_url = CASE
+                    WHEN shared_prs.source = '#{Issue::UPSTREAM_PULL_REQUEST_SOURCE}'
+                      THEN CONCAT('https://github.com/', shared_pr_projects.upstream_full_name,
+                        '/pull/', shared_prs.github_number)
+                    ELSE CONCAT('https://github.com/', shared_pr_projects.owner, '/',
+                      shared_pr_projects.repo, '/pull/', shared_prs.github_number)
+                  END
+                SQL
+                .pluck(:issue_id)
             ).uniq
             return [] if merged_ids.empty?
 
@@ -533,7 +553,7 @@ module Automation
               source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE,
               subject_type: "Issue"
             ).where.not("resolved_at IS NOT NULL AND COALESCE(metadata->>'released_by', '') IN (?)",
-              %w[reconciled_attribution reconciled_evidence external_prerequisite facet_confidence_evaluation])
+              Notification::PREREQUISITE_RELEASE_REASONS)
               .where("subject_id IN (?)", project.issues.select(:id))
               .pluck(:subject_id)
           end
@@ -662,14 +682,21 @@ module Automation
               .maximum(Arel.sql("COALESCE(closed_at, parent_issue_linked_at, created_at)"))
             dependency_times = IssueDependency.joins(:depends_on_issue)
               .where(issue_id: issue_ids)
-              .where("issues.github_state = 'closed' OR issues.paid_state IN (?)", Issue::NON_BLOCKING_OPEN_DEPENDENCY_STATES)
+              .where(<<~SQL.squish, Issue::NON_BLOCKING_OPEN_DEPENDENCY_STATES)
+                (issues.is_pull_request = FALSE AND
+                  (issues.github_state = 'closed' OR issues.paid_state IN (?))) OR
+                (issues.is_pull_request = TRUE AND issues.github_state = 'closed' AND issues.pr_review_phase = 'merged')
+              SQL
               .group(:issue_id)
               .maximum(Arel.sql("COALESCE(issues.closed_at, issue_dependencies.created_at)"))
             external_dependency_times = IssueDependency
               .external_resolved_for_account(project.account_id)
               .where(issue_id: issue_ids)
-              .where("ext_issue.github_state = 'closed' OR ext_issue.paid_state IN (?)",
-                Issue::NON_BLOCKING_OPEN_DEPENDENCY_STATES)
+              .where(<<~SQL.squish, Issue::NON_BLOCKING_OPEN_DEPENDENCY_STATES)
+                (ext_issue.is_pull_request = FALSE AND
+                  (ext_issue.github_state = 'closed' OR ext_issue.paid_state IN (?))) OR
+                (ext_issue.is_pull_request = TRUE AND ext_issue.github_state = 'closed' AND ext_issue.pr_review_phase = 'merged')
+              SQL
               .group(:issue_id)
               .maximum(Arel.sql("COALESCE(ext_issue.closed_at, issue_dependencies.created_at)"))
 

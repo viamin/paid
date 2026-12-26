@@ -1040,6 +1040,13 @@ RSpec.describe Project do
       end
     end
 
+    describe "#github_security_settings_url" do
+      it "returns the repository security analysis settings URL" do # @spec DEPENDABOT-COVERAGE-002
+        project = build(:project, owner: "viamin", repo: "paid")
+        expect(project.github_security_settings_url).to eq("https://github.com/viamin/paid/settings/security_analysis")
+      end
+    end
+
     describe "#confidential?" do
       it "returns true for confidential projects" do
         expect(build(:project, data_classification: "confidential")).to be_confidential
@@ -1505,6 +1512,23 @@ RSpec.describe Project do
     it "excludes queued manual runs" do
       create(:agent_run, :queued, :manual, project: project,
         source_pull_request_number: 42, custom_prompt: "Fix PR")
+
+      expect(project.pr_numbers_with_queued_auto_continue).to be_empty
+    end
+
+    # @spec QUEUE-TIER-008
+    it "excludes queued automatic runs with an existing coding priority request" do
+      create(:agent_run, :queued, :automatic, project: project,
+        source_pull_request_number: 42, custom_prompt: "Fix PR",
+        operator_coding_priority_requested_at: Time.current)
+
+      expect(project.pr_numbers_with_queued_auto_continue).to be_empty
+    end
+
+    # @spec QUEUE-TIER-008
+    it "excludes queued automatic review runs" do
+      create(:agent_run, :queued, :automatic, project: project, goal: "review",
+        source_pull_request_number: 42)
 
       expect(project.pr_numbers_with_queued_auto_continue).to be_empty
     end
@@ -3851,6 +3875,28 @@ RSpec.describe Project do
 
       expect { project.update!(tdd_mode: "strict") }
         .to have_enqueued_job(EvaluateProjectReadinessJob).with(project.id)
+    end
+
+    it "queues a readiness evaluation when the repository profile changes" do # @spec PROJECT-READINESS-014
+      project = create(:project, tdd_mode: "strict", repo_profile: {})
+
+      expect { project.update!(repo_profile: { "languages" => [ "elixir" ] }) }
+        .to have_enqueued_job(EvaluateProjectReadinessJob).with(project.id)
+    end
+
+    it "does not queue a readiness evaluation when only profile scan metadata refreshes" do # @spec PROJECT-READINESS-014
+      profile = { "languages" => %w[elixir], "detected_at" => "2026-11-01T00:00:00Z" }
+      project = create(:project, tdd_mode: "strict", repo_profile: profile)
+
+      expect { project.update!(repo_profile: profile.merge("detected_at" => "2026-11-02T00:00:00Z")) }
+        .not_to have_enqueued_job(EvaluateProjectReadinessJob)
+    end
+
+    it "does not queue a readiness evaluation when a profile changes but no capability is enabled" do # @spec PROJECT-READINESS-014
+      project = create(:project, tdd_mode: "off", screenshot_settings: { "verification_enabled" => false }, repo_profile: {})
+
+      expect { project.update!(repo_profile: { "languages" => [ "elixir" ] }) }
+        .not_to have_enqueued_job(EvaluateProjectReadinessJob)
     end
 
     # @spec PROJECT-READINESS-006

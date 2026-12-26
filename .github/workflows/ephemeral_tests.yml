@@ -16,6 +16,12 @@ name: Ephemeral PR Tests
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    # @spec EPHEMERAL-CI-001
+    paths:
+      - '.ephemeral-tests/**/*_spec.rb'
+      - '.ephemeral-tests/**/*_test.js'
+      - '.ephemeral-tests/**/*_test.ts'
+      - '.github/workflows/ephemeral_tests.yml'
 
 permissions:
   contents: read
@@ -61,7 +67,7 @@ jobs:
       needs.detect.outputs.has_tests == 'true'
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -72,8 +78,10 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
 
@@ -122,14 +130,17 @@ jobs:
       - name: Prepare workspace cache directories
         run: mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
+      - name: Install Temporal native build tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: 'yarn'
@@ -253,7 +264,7 @@ jobs:
     name: Reconcile ephemeral test PR comment
     needs: [detect, run-tests]
     if: >-
-      always()
+      always() && !cancelled()
       && (
         contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
         || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
@@ -270,6 +281,8 @@ jobs:
           HAS_TESTS: ${{ needs.detect.outputs.has_tests }}
           RUN_TESTS_RESULT: ${{ needs.run-tests.result }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           marker="<!-- ephemeral-tests-result -->"
           existing_comment_id=$(gh api \
@@ -299,6 +312,11 @@ jobs:
 
           Ephemeral tests did not complete successfully. Check the logs for details."
           fi
+
+          # @spec EPHEMERAL-CI-002
+          body="${body}
+
+          Tested revision: \`$HEAD_SHA\`. [Workflow run]($RUN_URL)."
 
           if [ -n "$existing_comment_id" ]; then
             gh api \

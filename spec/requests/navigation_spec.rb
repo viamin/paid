@@ -5,9 +5,28 @@ require "rails_helper"
 # @spec OPERATOR-INBOX-010
 RSpec.describe "Navigation" do
   let(:account) { create(:account) }
-  let(:user) { create(:user, account: account) }
+  let(:user) { create(:user, :member, account: account) }
 
   before { sign_in user }
+
+  # @spec CONTAINER-RUNTIME-057
+  it "lets an authorized account member reach Docker Hosts from Operations on desktop and mobile" do
+    get dashboard_path
+
+    document = Nokogiri::HTML(response.body)
+    desktop_link = document.at_css("#operations-menu").at_css(%(a[href="#{docker_hosts_path}"]))
+    mobile_link = document.at_css("#mobile-menu").at_css(%(a[href="#{docker_hosts_path}"]))
+
+    expect(desktop_link.text.strip).to eq("Docker Hosts")
+    expect(mobile_link.text.strip).to eq("Docker Hosts")
+    expect(mobile_link["data-action"]).to eq("mobile-menu#close")
+    expect(document.at_css("#operations-menu").at_css(%(a[href="#{runners_path}"]))).to be_present
+    expect(document.at_css("#mobile-menu").at_css(%(a[href="#{runners_path}"]))).to be_present
+
+    get docker_hosts_path
+
+    expect(response).to have_http_status(:ok)
+  end
 
   it "places Inbox as a top-level desktop nav item right after Dashboard and before Projects" do
     get dashboard_path

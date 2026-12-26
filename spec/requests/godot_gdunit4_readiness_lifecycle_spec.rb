@@ -15,6 +15,7 @@ RSpec.describe "Godot/gdUnit4 readiness lifecycle" do
   let(:ready_fixture) { Pathname(ENV.fetch("GODOT_GDUNIT4_FIXTURE_PATH", Rails.root.join("spec/fixtures/projects/godot-gdunit4-ready"))) }
 
   it "moves from pending bootstrap to a cleared Inbox entry after merged target-branch evidence" do
+    stub_empty_closing_issue_references
     Projects::Readiness::Record.call(project:, repo_path: missing_fixture)
 
     expect(Inbox::Queue.call(user:, kind: Inbox::Queue::PROJECT_SETUP_PENDING_KIND).map(&:project)).to eq([ project ])
@@ -38,6 +39,22 @@ RSpec.describe "Godot/gdUnit4 readiness lifecycle" do
   end
 
   private
+
+  def stub_empty_closing_issue_references
+    stub_request(:post, "https://api.github.com/graphql").to_return(
+      status: 200,
+      headers: { "Content-Type" => "application/json" },
+      body: {
+        data: {
+          repository: {
+            pullRequest: {
+              closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } }
+            }
+          }
+        }
+      }.to_json
+    )
+  end
 
   def merged_pull_request
     OpenStruct.new(

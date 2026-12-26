@@ -1,12 +1,31 @@
 # frozen_string_literal: true
 
+require "objspace"
+require "weakref"
+
 module Llm
   # Routes application text through owned, configured runners and credentials.
   class Request
+    MAX_ATTEMPTS = 5
+    DEADLINE_PROTOCOL = 1
+    FROZEN_ATTEMPT_TRACES = {}
+    IMMEDIATE_ATTEMPT_TRACES = ObjectSpace::WeakMap.new
+    FROZEN_ATTEMPT_TRACES_LOCK = Mutex.new
+
     def self.call(...) = new(...).call
 
+    def self.attempt_trace_for(subject)
+      return unless subject
+
+      subject.instance_variable_get(:@llm_request_attempt_trace) ||
+        FROZEN_ATTEMPT_TRACES_LOCK.synchronize do
+          FROZEN_ATTEMPT_TRACES[subject.__id__]&.last&.[](subject) || IMMEDIATE_ATTEMPT_TRACES[subject]
+        end
+    end
+
     def initialize(prompt:, timeout:, agent_run: nil, project: nil, account: nil, user: nil, model: nil, runner: nil,
-      fallback_runner_identifiers: [], per_runner_timeout: nil, response_validator: nil)
+      fallback_runner_identifiers: [], per_runner_timeout: nil, response_validator: nil, request_id: nil, attempt_id: nil,
+      clock: Process.method(:clock_gettime), deadline: nil, cleanup_deadline: nil)
       @runner_identifier = runner
       @model = model
       @agent_run = agent_run
@@ -24,25 +43,32 @@ module Llm
       @invalid_response = nil
       @eligible_route = false
       @missing_managed_credential = false
+      @request_id = request_id
+      @attempt_id = attempt_id
+      @attempts = []
+      @clock = clock
+      @enclosing_deadline = deadline
+      @cleanup_deadline = cleanup_deadline
     end
 
-    def call # @spec LLM-ROUTING-001 LLM-ROUTING-002 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-008 LLM-ROUTING-009 MODEL-POLICY-015 MODEL-POLICY-016 MODEL-POLICY-024 PARTIAL-CLOSEOUT-031 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-049 PARTIAL-CLOSEOUT-058
+    def call # @spec LLM-ROUTING-001 LLM-ROUTING-002 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-008 LLM-ROUTING-009 LLM-ROUTING-012 LLM-ROUTING-013 MODEL-POLICY-015 MODEL-POLICY-016 MODEL-POLICY-024 PARTIAL-CLOSEOUT-031 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-049 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059
+      @deadline = [ monotonic_now + @timeout, @enclosing_deadline ].compact.min
       unless @user && (!@account || @user.account_id == @account.id)
-        raise AgentHarness::ConfigurationError, "No owning user for this LLM request"
+        raise configuration_error("No owning user for this LLM request")
       end
       runners = candidate_runners
-      raise AgentHarness::ConfigurationError, "No eligible configured runner for this LLM request" if runners.empty?
+      raise configuration_error("No eligible configured runner for this LLM request") if runners.empty?
 
       @required_zdr = @project&.restricted? || agent_run&.external_metadata.to_h["zdr_required"] == true ||
         runners.first.zero_data_retention?
 
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @timeout
       runners.each do |runner|
-        remaining = (deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)).ceil
+        remaining = @deadline - monotonic_now
         if remaining <= 0
           # The overall budget is spent: no later candidate can be attempted.
           # The timeout is recorded rather than raised so an earlier permanent
           # failure still outranks it (#5002 review).
+          skipped_attempt(runner, allocated_ms: 0, reason: "deadline_exhausted")
           record_failure(AgentHarness::TimeoutError.new("LLM request timeout exhausted"))
           break
         end
@@ -57,7 +83,18 @@ module Llm
 
     # The run's pinned runner first, then the configured fallback runners.
     # Identifiers that do not resolve to a runner the caller owns are dropped.
+    # @spec RUNNER-FALLBACK-016
     def candidate_runners
+      if agent_run&.selected_runner_only?
+        selected = agent_run.runner
+        raise configuration_error("The selected runner no longer exists. Choose a runner and retry.") unless selected
+        if @runner_identifier && Runner.for_identifier(@user, @runner_identifier)&.id != selected.id
+          raise configuration_error("A selected-only run cannot use another text runner")
+        end
+
+        return [ selected ]
+      end
+
       if @runner_identifier
         [ Runner.for_identifier(@user, @runner_identifier) ].compact
       elsif agent_run&.effective_runner_record
@@ -73,49 +110,68 @@ module Llm
     # candidate produced no usable answer; every failure is recorded for the
     # final outcome.
     def attempt_runner(runner, remaining:)
+      timeout = @per_runner_timeout ? [ remaining.ceil, @per_runner_timeout ].min : remaining.ceil
+      attempt = start_attempt(runner, allocated_ms: timeout * 1000)
+      candidate_deadline = [ @deadline, attempt.fetch(:started_at) + timeout ].min
       candidate_required_zdr = @required_zdr || runner.zero_data_retention?
       policy = runner.effective_privacy_policy(project: @project, required_zdr: candidate_required_zdr)
-      return unless policy.eligible
+      return skipped(attempt, "privacy_policy") unless policy.eligible
 
       @eligible_route = true
       @required_zdr = candidate_required_zdr
       # A candidate that cannot serve this request at all is skipped, not
       # failed: it must never mask another runner's failure (#5002 review).
-      return unless runner_available?(runner)
+      return skipped(attempt, "unavailable") unless runner_available?(runner)
       unless runner.api_key? || managed_credential_available?(runner)
         @missing_managed_credential = true
-        return
+        return skipped(attempt, "missing_managed_credential")
       end
 
-      response = perform_request(runner, timeout: @per_runner_timeout ? [ remaining, @per_runner_timeout ].min : remaining)
+      response = perform_request(runner, timeout:, deadline: candidate_deadline, attempt:)
       if !response.respond_to?(:success?) || response.success?
-        return response if valid_response?(response)
+        if valid_response?(response)
+          finish_attempt(attempt, "success")
+          return attach_trace(response, attempt_trace)
+        end
 
         # A transport-successful response can still be unusable for a caller's
         # public response contract. Keep only the response object in memory so
         # the caller can safely classify it after all authorized candidates
         # have been exhausted; never log or persist its output here.
         @invalid_response = response
+        @invalid_attempt = attempt
+        finish_attempt(attempt, "invalid_response")
         return
       end
 
       @unsuccessful_response ||= response
+      @unsuccessful_attempt ||= attempt
+      finish_attempt(attempt, "unsuccessful_response")
       nil
     rescue AgentHarness::Error => failure
       Rails.logger.warn(message: "llm.request_runner_failed", runner_id: runner.id,
         project_id: @project&.id, agent_run_id: agent_run&.id, error_class: failure.class.name)
-      record_failure(failure)
+      finish_attempt(attempt, normalized_outcome(failure))
+      record_failure(failure, attempt:)
       nil
+    ensure
+      finish_attempt(attempt, "unknown") if attempt && attempt[:outcome].nil?
     end
 
     # A permanent failure — an expired credential or a violated model policy —
     # is tracked apart from a transport failure so that it can outrank it
     # (#5002 review).
-    def record_failure(failure)
+    def record_failure(failure, attempt: nil)
       if retryable_failure?(failure)
-        @transient_failure ||= failure
+        # The final eligible transport attempt is the terminal transient route.
+        # Keep an earlier permanent failure separately; it still wins below.
+        @transient_failure = failure
+        @transient_attempt = attempt
       else
-        @permanent_failure ||= failure
+        unless @permanent_failure
+          @permanent_failure = failure
+          @permanent_attempt = attempt
+        end
       end
     end
 
@@ -124,20 +180,20 @@ module Llm
     # reconnects a credential or fixes the model policy, so a later transient
     # failure must not hide it (#5002 review).
     def resolve_outcome
-      raise @permanent_failure if @permanent_failure
+      raise attach_trace(@permanent_failure, attempt_trace(selected_attempt: @permanent_attempt)) if @permanent_failure
       # A later transport-successful response rejected by the caller contract
       # is more actionable than an earlier transport interruption. Return it
       # so the caller can retain its bounded structural diagnostics; a valid
       # later response would already have returned from the routing loop.
-      return @invalid_response if @invalid_response
-      raise @transient_failure if @transient_failure
-      return @unsuccessful_response if @unsuccessful_response
+      return attach_trace(@invalid_response, attempt_trace(selected_attempt: @invalid_attempt)) if @invalid_response
+      raise attach_trace(@transient_failure, attempt_trace(selected_attempt: @transient_attempt)) if @transient_failure
+      return attach_trace(@unsuccessful_response, attempt_trace(selected_attempt: @unsuccessful_attempt)) if @unsuccessful_response
       if @missing_managed_credential
-        raise AgentHarness::ConfigurationError, "No managed subscription credential is available for isolated text requests"
+        raise configuration_error("No managed subscription credential is available for isolated text requests")
       end
-      raise AgentHarness::ConfigurationError, "No eligible configured runner for this LLM request" if @eligible_route
-      raise AgentHarness::ConfigurationError,
-        "No eligible configured runner can satisfy the required zero data retention policy"
+      raise configuration_error("No eligible configured runner for this LLM request") if @eligible_route
+
+      raise configuration_error("No eligible configured runner can satisfy the required zero data retention policy")
     end
 
     def retryable_failure?(failure)
@@ -167,25 +223,146 @@ module Llm
       Runners::ManagedCredentialLifecycle.credential_for(account: runner.user.account, runner_key: runner.runner_key).present?
     end
 
-    def perform_request(runner, timeout:)
+    def perform_request(runner, timeout:, deadline:, attempt:)
+      attempt[:phase] = "setup"
+      phase_started = monotonic_now
       if runner.api_key? && runner.effective_api_secret.blank?
         raise AgentHarness::ConfigurationError, "Selected runner is missing its API credential"
       end
       key = RunnerSupport.harness_runner_key_for(runner.runner_key).to_sym
       config = AgentHarness.build_config(key)
       config.externally_sandboxed = true
-      executor = executor_for(runner, timeout: timeout)
+      executor = executor_for(runner, timeout: timeout, deadline: deadline)
       provider = AgentHarness.provider_class(key).new(config: config, executor: executor)
       runtime = runtime_for(runner)
       runtime = subscription_runtime(provider, runtime) unless runner.api_key?
+      attempt[:provider] = runtime.api_provider.presence || runner.runner_key
+      attempt[:model] = runtime.model
       validate_model_policy!(runner, @policy_model_id || runtime.model)
-      provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
-        mcp_servers: [], provider_runtime: runtime)
+      text_transport_options = runner.api_key? ? {} : { text_transport: :cli }
+      timeout = [ timeout, deadline - monotonic_now ].min
+      raise AgentHarness::TimeoutError, "LLM request timeout exhausted during setup" unless timeout.positive?
+
+      finish_request_phase(attempt, phase_started)
+      attempt[:phase] = "provider"
+      phase_started = monotonic_now
+      response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
+        mcp_servers: [], provider_runtime: runtime, **text_transport_options)
+      raise AgentHarness::TimeoutError, "LLM request timeout exhausted during provider work" if monotonic_now >= deadline
+      attempt[:provider] = response.provider.to_s if response.respond_to?(:provider) && response.provider.present?
+      attempt[:model] = response.model if response.respond_to?(:model) && response.model.present?
+      response
     ensure
-      executor&.close
+      original_error = $!
+      if executor&.respond_to?(:diagnostics)
+        attempt.merge!(executor.diagnostics.to_h.slice(*Containers::StandaloneTextExecutor::DIAGNOSTIC_FIELDS))
+      end
+      failed_phase = attempt[:phase] if original_error
+      finish_request_phase(attempt, phase_started) if phase_started
+      attempt[:phase] = "cleanup"
+      cleanup_started = monotonic_now
+      begin
+        executor&.close
+      rescue StandardError => cleanup_error
+        raise unless original_error
+
+        Rails.logger.warn(message: "llm.request_cleanup_failed", agent_run_id: agent_run&.id,
+          error_class: cleanup_error.class.name, original_error_class: original_error.class.name)
+      ensure
+        finish_request_phase(attempt, cleanup_started)
+        attempt[:phase] = failed_phase if failed_phase
+      end
+    end
+
+    def finish_request_phase(attempt, started)
+      elapsed_ms = ((monotonic_now - started) * 1000).round
+      (attempt[:phase_elapsed_ms] ||= {})[attempt[:phase]] = elapsed_ms
+      Rails.logger.info(message: "llm.request_phase", agent_run_id: agent_run&.id,
+        runner_id: attempt[:runner_id], ordinal: attempt[:ordinal], phase: attempt[:phase], elapsed_ms:,
+        remaining_ms: [ ((@deadline - monotonic_now) * 1000).round, 0 ].max)
     end
 
     attr_reader :agent_run
+
+    def start_attempt(runner, allocated_ms:)
+      attempt = {
+        ordinal: @attempts.size + 1,
+        runner_id: runner.id,
+        runner: runner.routing_key,
+        allocated_ms: allocated_ms,
+        phase: "unknown",
+        started_at: monotonic_now
+      }
+      @attempts << attempt
+      attempt
+    end
+
+    def skipped_attempt(runner, allocated_ms:, reason:)
+      attempt = start_attempt(runner, allocated_ms:)
+      finish_attempt(attempt, "skipped", skip_reason: reason)
+      attempt
+    end
+
+    def skipped(attempt, reason)
+      finish_attempt(attempt, "skipped", skip_reason: reason)
+      nil
+    end
+
+    def finish_attempt(attempt, outcome, skip_reason: nil)
+      return if attempt[:outcome]
+
+      attempt[:outcome] = outcome
+      attempt[:skip_reason] = skip_reason if skip_reason
+      started_at = attempt.delete(:started_at)
+      attempt[:elapsed_ms] = ((monotonic_now - started_at) * 1000).round if started_at
+    end
+
+    def normalized_outcome(failure)
+      return "timeout" if failure.is_a?(AgentHarness::TimeoutError)
+      return "configuration_error" if failure.is_a?(AgentHarness::AuthMismatchError)
+      return "authentication_unavailable" if failure.is_a?(AgentHarness::AuthenticationError)
+      return "configuration_error" if failure.is_a?(AgentHarness::ConfigurationError)
+
+      "transport_error"
+    end
+
+    def attempt_trace(selected_attempt: nil)
+      {
+        request_id: @request_id,
+        attempt_id: @attempt_id,
+        selected_attempt_ordinal: selected_attempt&.fetch(:ordinal),
+        attempts: @attempts.first(MAX_ATTEMPTS).map { |attempt| attempt.except(:started_at).compact }
+      }.compact
+    end
+
+    def attach_trace(subject, trace)
+      subject.instance_variable_set(:@llm_request_attempt_trace, trace) if subject
+      subject
+    rescue FrozenError
+      FROZEN_ATTEMPT_TRACES_LOCK.synchronize do
+        FROZEN_ATTEMPT_TRACES.delete_if { |_id, (reference, _store)| !reference.weakref_alive? }
+        entry = frozen_trace_entry(subject, trace)
+        if entry
+          FROZEN_ATTEMPT_TRACES[subject.__id__] = entry
+        else
+          IMMEDIATE_ATTEMPT_TRACES[subject] = trace
+        end
+      end
+      subject
+    end
+
+    # One native map per identity avoids WeakKeyMap's value-equal key aliasing.
+    def frozen_trace_entry(subject, trace)
+      store = ObjectSpace::WeakKeyMap.new
+      store[subject] = trace
+      [ WeakRef.new(subject), store ]
+    rescue ArgumentError
+      nil
+    end
+
+    def configuration_error(message)
+      attach_trace(AgentHarness::ConfigurationError.new(message), attempt_trace)
+    end
 
     def validate_model_policy!(runner, model_id)
       return unless @project
@@ -212,14 +389,20 @@ module Llm
       RunnerSelection.available_candidates(user: @user)
     end
 
-    def executor_for(runner, timeout:)
-      Containers::StandaloneTextExecutor.new(account: @account || runner.user.account, runner: runner, timeout: timeout)
+    def executor_for(runner, timeout:, deadline:)
+      cleanup_options = @cleanup_deadline ? { cleanup_deadline: @cleanup_deadline } : {}
+      Containers::StandaloneTextExecutor.new(account: @account || runner.user.account, runner: runner, timeout: timeout,
+        deadline: deadline, **cleanup_options)
+    end
+
+    def monotonic_now
+      @clock.call(Process::CLOCK_MONOTONIC)
     end
 
     def subscription_runtime(provider, runtime)
       AgentHarness::ProviderRuntime.new(model: runtime.model, api_provider: runtime.api_provider,
         base_url: runtime.base_url, env: runtime.env, unset_env: runtime.unset_env | provider.subscription_unset_vars,
-        flags: runtime.flags, metadata: runtime.metadata)
+        flags: runtime.flags, metadata: runtime.metadata, privacy_routing: runtime.privacy_routing)
     end
 
     def runtime_for(runner)
@@ -253,7 +436,8 @@ module Llm
         model: runner.qualified_model_for(resolved.model_id),
         api_provider: configured&.api_provider, base_url: configured&.base_url,
         env: env, unset_env: configured&.unset_env || [],
-        flags: configured&.flags || [], metadata: configured&.metadata || {}
+        flags: configured&.flags || [], metadata: configured&.metadata || {},
+        privacy_routing: configured&.privacy_routing
       )
     end
   end

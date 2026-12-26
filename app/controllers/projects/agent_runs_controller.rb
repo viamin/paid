@@ -13,7 +13,7 @@ module Projects
     before_action :set_project
     before_action :set_agent_run, only: [
       :show, :cancel, :retry, :retry_source_closure, :refresh_auth, :diagnose_error, :resume, :terminate, :provenance,
-      :promote_session_summary
+      :promote_session_summary, :reassess_conflict_repair_scope
     ]
 
     def index
@@ -51,6 +51,8 @@ module Projects
       @egress_security_events = egress_audit_events.recent.limit(50).load
       @egress_denied_event_count = egress_audit_events.count
       @session_summary = @agent_run.agent_run_session_summary
+      @first_implementation_priority_available = policy(@project).run_agent? &&
+        AgentRuns::PrioritizeFirstImplementation.eligible?(agent_run: @agent_run)
       load_continuation_authority
     end
 
@@ -322,7 +324,7 @@ module Projects
       redirect_to inbox_path, alert: error.message
     end
 
-    # @spec AGENT-RUNS-INDEX-002
+    # @spec QUEUE-TIER-008
     def bump_priority
       authorize @project, :run_agent?
 
@@ -332,22 +334,38 @@ module Projects
         return
       end
 
-      runs = @project.agent_runs
-        .where(source_pull_request_number: pr.github_number, trigger_type: "automatic")
+      run = @project.agent_runs
+        .where(source_pull_request_number: pr.github_number, trigger_type: "automatic", goal: "create_pr")
         .where(status: "queued", temporal_workflow_id: nil)
+        .order(:created_at, :id)
+        .first
 
-      affected = runs.update_all(trigger_type: "manual", updated_at: Time.current)
-
-      if affected.zero?
+      unless run && AgentRuns::PrioritizeCodingRetry.call(agent_run: run, actor: current_user)
         redirect_to project_path(@project), alert: "No queued auto-continue runs for this pull request."
         return
       end
 
-      AgentRun.invalidate_filter_options_cache(account_id: @project.account_id, project_id: @project.id)
       @project.broadcast_pull_requests_update
-      ProcessRunQueueJob.perform_later
 
-      redirect_to project_path(@project), notice: "Priority bumped for PR ##{pr.github_number}."
+      redirect_to project_path(@project), notice: "Priority requested for PR ##{pr.github_number}."
+    end
+
+    # @spec QUEUE-TIER-010
+    def prioritize_first_implementation
+      authorize @project, :run_agent?
+
+      unless ActiveModel::Type::Boolean.new.cast(params[:confirmed])
+        redirect_to project_path(@project), alert: "Explicit confirmation is required to request priority."
+        return
+      end
+
+      run = @project.agent_runs.find_by(id: params[:agent_run_id])
+      unless run && AgentRuns::PrioritizeFirstImplementation.call(agent_run: run, actor: current_user)
+        redirect_to project_path(@project), alert: "That first implementation is no longer eligible for priority."
+        return
+      end
+
+      redirect_to project_agent_run_path(@project, run), notice: "Priority requested for this first implementation."
     end
 
     # Deliberate continuation of an issue stalled behind terminal closeout
@@ -411,6 +429,7 @@ module Projects
            LayeredVerification::Audits::Request::EmptyScopeError,
            LayeredVerification::Audits::Request::InvalidBudgetError,
            LayeredVerification::Audits::Request::InvalidTargetRevisionError,
+           LayeredVerification::Audits::Request::DuplicateAuditError,
            ActiveRecord::RecordInvalid,
            ArgumentError => error
       redirect_to project_path(@project), alert: error.message
@@ -450,6 +469,35 @@ module Projects
       result = TechnicalPrerequisites::StartValidation.call(source_run:, requirement:, actor: current_user,
         criterion: params[:criterion].presence, tool_name: selected_tool_name,
         authorization_id: action&.criterion&.fetch("technical_authorization_id", nil))
+      if result.success?
+        redirect_to project_agent_run_path(@project, result.agent_run), notice: result.message
+      else
+        redirect_to safe_return_target || dashboard_path, alert: result.message
+      end
+    rescue ActiveRecord::RecordInvalid => e
+      redirect_to safe_return_target || dashboard_path, alert: e.message
+    rescue ActiveRecord::RecordNotUnique
+      redirect_to safe_return_target || dashboard_path,
+        alert: "A prerequisite validation is already in progress for this issue."
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    def validate_local_snapshot
+      authorize @project, :run_agent?
+
+      issue = @project.issues.find_by(id: params[:issue_id])
+      requirement = PreCommitRequirement.resolve(project: @project, user: current_user)
+        .find { |candidate| candidate.id == params[:requirement_id].to_i }
+      unless issue && requirement
+        redirect_to safe_return_target || dashboard_path, alert: "Select an issue and enabled validation recipe."
+        return
+      end
+
+      result = TechnicalPrerequisites::StartLocalSnapshotValidation.call(
+        project: @project, issue:, actor: current_user, requirement:,
+        parent_revision: params[:parent_revision], patch: params[:patch], patch_sha256: params[:patch_sha256],
+        criterion: params[:criterion], prepared_image_id: params[:prepared_image_id]
+      )
       if result.success?
         redirect_to project_agent_run_path(@project, result.agent_run), notice: result.message
       else
@@ -752,20 +800,50 @@ module Projects
         alert: "Another agent run is already queued or in progress for this target."
     end
 
-    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045
+    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-066
       authorize @agent_run, :retry?
       unless @agent_run.waiting_recovery?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
         return
       end
 
-      job = SourceClosureRecoveryJob.perform_later(@agent_run.id)
-      unless job && job.successfully_enqueued?
+      result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: @agent_run, actor: current_user, boundary: "ui")
+      if result.not_waiting?
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
+        return
+      end
+      if result.enqueue_failed?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "Source-closure recovery could not be queued. Please try again."
         return
       end
-      audit_event("agent_run.source_closure_recovery_requested", metadata: { agent_run_id: @agent_run.id, project_name: @project.name })
+      if result.not_admitted?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Source-closure recovery was not admitted: #{result.reason.to_s.humanize}."
+        return
+      end
+      if result.queued_without_audit?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Source-closure recovery was queued, but its audit record could not be saved. Do not retry the request."
+        return
+      end
       redirect_to project_agent_run_path(@project, @agent_run), notice: "Source-closure recovery was queued without rerunning coding."
+    end
+
+    # @spec AUTO-MERGE-011
+    def reassess_conflict_repair_scope
+      authorize @agent_run, :retry?
+      unless ConflictRepairs::ReassessScope.reassessable_producer?(@agent_run)
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not an immutable failed automatic conflict-repair artifact."
+        return
+      end
+
+      job = ReassessConflictRepairScopeJob.perform_later(@agent_run.id, requested_by_id: current_user.id)
+      unless job && job.successfully_enqueued?
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "Scope reassessment could not be queued. Please try again."
+        return
+      end
+      audit_event("agent_run.conflict_repair_scope_reassessment_requested", metadata: { agent_run_id: @agent_run.id, project_name: @project.name })
+      redirect_to project_agent_run_path(@project, @agent_run), notice: "Conflict-repair scope reassessment was queued without rerunning coding."
     end
 
     def terminate
@@ -822,8 +900,7 @@ module Projects
       end
 
       if @agent_run.layered_verification_goal?
-        redirect_to project_agent_run_path(@project, @agent_run),
-          alert: "Layered-verification runs must be started again from their dedicated entry point."
+        resume_layered_verification_run
         return
       end
 
@@ -836,6 +913,12 @@ module Projects
       unless @agent_run.finished?
         redirect_to project_agent_run_path(@project, @agent_run),
           alert: "Only finished runs can be retried."
+        return
+      end
+
+      if @agent_run.selected_runner_only? && @agent_run.runner.nil? && params[:runner].blank?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "The selected runner no longer exists. Choose a replacement runner to retry."
         return
       end
 
@@ -870,7 +953,7 @@ module Projects
         reconciliation: Issues::NoProgressCreatePrHold.release_fact_for(@agent_run.issue),
         # @spec MAINT-015 — retries preserve the maintenance context snapshot.
         **@agent_run.maintenance_context_attributes,
-        **resolved_container_host_attributes(runner: retry_runner),
+        **retry_container_host_attributes(runner: retry_runner),
         trigger_type: "manual",
         status: "queued"
       )
@@ -908,6 +991,36 @@ module Projects
       redirect_to project_agent_run_path(@project, @agent_run), alert: alert
     rescue InvalidDockerHostSelectionError => e
       redirect_to project_agent_run_path(@project, @agent_run), alert: e.message
+    end
+
+    # The dedicated retry/resume entry point for layered-verification runs: an
+    # interrupted run is re-admitted through the freshness, authorization, and
+    # budget checks before a successor dispatches; a completed run is rejected
+    # because a fresh audit request is the entry point for new work.
+    # @spec LAYERED-VERIFY-020
+    def resume_layered_verification_run
+      new_run = LayeredVerification::Audits::Resume.call(agent_run: @agent_run, user: current_user)
+      impact = new_run.external_metadata.dig("layered_verification", "impact")
+
+      @agent_run.retry!(
+        decision_point: "layered_verification_resume",
+        signals: { goal: @agent_run.goal, reusable_check_results: impact.fetch("reused_check_result_ids").size,
+                   invalidated_check_results: impact.fetch("invalidated_check_result_ids").size },
+        result: { new_agent_run_id: new_run.id }
+      )
+      audit_event("agent_run.retried",
+        metadata: { agent_run_id: @agent_run.id, new_agent_run_id: new_run.id, project_name: @project.name })
+
+      redirect_to project_agent_run_path(@project, new_run),
+        notice: "Agent run queued as a resume of run ##{@agent_run.id}."
+    rescue LayeredVerification::AuditAccess::FeatureDisabledError,
+           LayeredVerification::AuditAccess::UnauthorizedError,
+           LayeredVerification::Audits::Request::DuplicateAuditError,
+           LayeredVerification::Audits::Request::InvalidBudgetError,
+           ActiveRecord::RecordInvalid,
+           ArgumentError,
+           KeyError => error
+      redirect_to project_agent_run_path(@project, @agent_run), alert: error.message
     end
 
     # @spec LAYERED-VERIFY-011 @spec LAYERED-VERIFY-013
@@ -1308,6 +1421,9 @@ module Projects
 
       host_attributes = resolved_container_host_attributes(runner: resolved_runner)
       external_metadata = host_attributes[:external_metadata] || {}
+      if ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
+        external_metadata = external_metadata.merge("runner_selection_mode" => "selected_only")
+      end
       external_metadata = external_metadata.merge("plan_docs" => plan_docs) if plan_docs.any?
 
       ActiveRecord::Base.transaction do
@@ -1594,7 +1710,8 @@ module Projects
       audit_event("agent_run.created", metadata: { agent_run_id: agent_run.id, project_name: @project.name, goal: goal })
 
       capacity_user = settings_owner || current_user
-      admission = Capacity::RunAdmission.call(user: capacity_user, project: @project, goal: goal)
+      admission = Capacity::RunAdmission.call(user: capacity_user, project: @project, goal: goal,
+        agent_run: agent_run, selected_host: agent_run.container_host)
       notice = if admission[:allowed] && AgentRun.queued.count <= 1
         "Agent run created and will start momentarily."
       else
@@ -2057,6 +2174,25 @@ module Projects
       )
     end
 
+    def retry_container_host_attributes(runner:)
+      requested_host = if params.key?(:container_host)
+        params[:container_host].to_s.presence
+      else
+        @agent_run.container_host_selection["explicit_host"].presence
+      end
+      attributes = Containers::ResolveHostForRun.call(
+        project: @project, runner: runner, account: current_account, requested_container_host: requested_host)
+      selected_only = if params.key?(:selected_runner_only)
+        ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
+      else
+        @agent_run.selected_runner_only?
+      end
+      if selected_only
+        attributes[:external_metadata] = attributes.fetch(:external_metadata, {}).merge("runner_selection_mode" => "selected_only")
+      end
+      attributes
+    end
+
     def docker_host_selection_context(runner: nil)
       @docker_host_selection_contexts ||= {}
       cache_key = runner&.id || runner&.runner_key || :none
@@ -2137,6 +2273,9 @@ module Projects
     end
 
     def managed_subscription_credential_for(runner_key, require_active: true)
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: current_account, runner_key:)
+      return preferred if preferred
+
       scope = current_account.runner_credentials.for_runner(runner_key)
       scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
       scope = scope.active if require_active

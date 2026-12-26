@@ -9,6 +9,61 @@ RSpec.describe GithubClient do
   let(:client) { described_class.new(token: token, health_endpoint: health_endpoint) }
   let(:api_base) { "https://api.github.com" }
 
+  describe "#pull_request_closing_issue_references" do
+    let(:closing_issue_nodes) do
+      [
+        { number: 12, repository: { nameWithOwner: "owner/repo" } },
+        { number: 34, repository: { nameWithOwner: "other/repo" } }
+      ]
+    end
+
+    it "returns repository-qualified closing and manually linked issues" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: {
+          data: {
+            repository: {
+              pullRequest: {
+                closingIssuesReferences: {
+                  nodes: closing_issue_nodes,
+                  pageInfo: { hasNextPage: false }
+                }
+              }
+            }
+          }
+        }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_closing_issue_references("owner/repo", 42)).to eq([
+        { repository: "owner/repo", number: 12 },
+        { repository: "other/repo", number: 34 }
+      ])
+    end
+
+    it "reads every page before returning closing issue evidence" do
+      stub_request(:post, "#{api_base}/graphql")
+        .with(body: hash_including("variables" => hash_including("after" => nil)))
+        .to_return(status: 200, body: {
+          data: { repository: { pullRequest: { closingIssuesReferences: {
+            nodes: [ closing_issue_nodes.first ], pageInfo: { hasNextPage: true, endCursor: "next" }
+          } } } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+      stub_request(:post, "#{api_base}/graphql")
+        .with(body: hash_including("variables" => hash_including("after" => "next")))
+        .to_return(status: 200, body: {
+          data: { repository: { pullRequest: { closingIssuesReferences: {
+            nodes: [ closing_issue_nodes.second ], pageInfo: { hasNextPage: false, endCursor: nil }
+          } } } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.pull_request_closing_issue_references("owner/repo", 42)).to contain_exactly(
+        { repository: "owner/repo", number: 12 },
+        { repository: "other/repo", number: 34 }
+      )
+    end
+  end
+
   describe "HTTP cache configuration" do
     let(:other_token) { "ghp_other_test_token_1234567890123456789012" }
     let(:other_client) { described_class.new(token: other_token, health_endpoint: health_endpoint) }
@@ -550,6 +605,28 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#all_issues" do
+    let(:repo) { "owner/repo" }
+
+    it "follows every page while preserving issue filters" do
+      headers = { "Content-Type" => "application/json" }
+      first_page_headers = headers.merge(
+        "Link" => %(<#{api_base}/repos/#{repo}/issues?state=open&labels=pghero-overview&per_page=100&page=2>; rel="next")
+      )
+      stub_request(:get, "#{api_base}/repos/#{repo}/issues")
+        .with(query: { state: "open", labels: "pghero-overview", per_page: "100" })
+        .to_return(status: 200, body: [ { number: 1 } ].to_json, headers: first_page_headers)
+      stub_request(:get, "#{api_base}/repos/#{repo}/issues")
+        .with(query: { state: "open", labels: "pghero-overview", per_page: "100", page: "2" })
+        .to_return(status: 200, body: [ { number: 101 } ].to_json, headers: headers)
+
+      result = client.all_issues(repo, labels: "pghero-overview")
+
+      expect(result.map(&:number)).to eq([ 1, 101 ])
+      expect(client.client.auto_paginate).to be(false)
+    end
+  end
+
   describe "#issue_events" do
     let(:repo) { "owner/repo" }
 
@@ -592,6 +669,66 @@ RSpec.describe GithubClient do
 
       expect(result.size).to eq(200)
       expect(page3_stub).not_to have_been_requested
+    end
+  end
+
+  describe "#recent_issue_events" do # @spec TDD-PR-009
+    let(:events_url) { "#{api_base}/repos/owner/repo/issues/42/events" }
+
+    it "reads the newest page without walking the intervening history" do
+      stub_request(:get, events_url).with(query: { per_page: 100, page: 1 })
+        .to_return(status: 200, body: [ { id: 1 } ].to_json, headers: {
+          "Content-Type" => "application/json",
+          "Link" => "<#{events_url}?per_page=100&page=36>; rel=\"last\""
+        })
+      tail = stub_request(:get, events_url).with(query: { per_page: 100, page: 36 })
+        .to_return(status: 200, body: [ { id: 3601 } ].to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.recent_issue_events("owner/repo", 42).map(&:id)).to eq([ 3601 ])
+      expect(tail).to have_been_requested.once
+    end
+
+    it "returns the first page when there is no later page" do
+      stub_request(:get, events_url).with(query: { per_page: 100, page: 1 })
+        .to_return(status: 200, body: [ { id: 1 } ].to_json, headers: { "Content-Type" => "application/json" })
+      expect(client.recent_issue_events("owner/repo", 42).map(&:id)).to eq([ 1 ])
+    end
+  end
+
+  describe "#recent_repository_label_events" do # @spec TDD-PR-009
+    let(:events_url) { "#{api_base}/repos/owner/repo/issues/events" }
+
+    def stub_repository_event_page(page, events, has_next: false)
+      headers = { "Content-Type" => "application/json" }
+      headers["Link"] = "<#{events_url}?per_page=100&page=#{page + 1}>; rel=\"next\"" if has_next
+      stub_request(:get, events_url).with(query: { per_page: 100, page: })
+        .to_return(status: 200, body: events.to_json, headers:)
+    end
+
+    def approval_event(id, number:, action: "labeled")
+      { id:, issue: { number: }, event: action, label: { name: "paid-tests-approved" },
+        created_at: "2026-12-11T07:45:21Z" }
+    end
+
+    it "indexes each issue separately across both pages" do
+      stub_repository_event_page(1, [ approval_event(2, number: 43) ], has_next: true)
+      stub_repository_event_page(2, [ approval_event(1, number: 42) ])
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved").transform_values(&:id)).to eq(42 => 1, 43 => 2)
+    end
+
+    it "keeps the latest label transition when a prior approval was removed" do
+      stub_repository_event_page(1, [ approval_event(2, number: 42, action: "unlabeled"),
+        approval_event(1, number: 42) ])
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved").fetch(42).event).to eq("unlabeled")
+    end
+
+    it "stops after two pages when there is no matching event" do
+      stub_repository_event_page(1, [], has_next: true)
+      stub_repository_event_page(2, [], has_next: true)
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved")).to be_empty
     end
   end
 
@@ -988,7 +1125,7 @@ RSpec.describe GithubClient do
       let(:check_runs_payload) do
         [
           {
-            id: 1, name: "rspec", status: "completed", conclusion: "failure",
+            id: 1, head_sha: "abc123", app: { slug: "github-actions" }, name: "rspec", status: "completed", conclusion: "failure",
             html_url: "https://github.com/owner/repo/runs/1",
             details_url: "https://github.com/owner/repo/actions/runs/100/job/1",
             output: { title: "RSpec", summary: "1 failure", text: "role root does not exist" }
@@ -1024,13 +1161,35 @@ RSpec.describe GithubClient do
         expect(result.first).to include(
           id: 1,
           name: "rspec",
+          head_sha: "abc123",
+          app_slug: "github-actions",
           conclusion: "failure",
+          workflow_run_id: 100,
           job_id: "1"
         )
         expect(result.first[:output_text]).to include("1 failure")
         expect(result.second).to include(job_id: nil)
         expect(result.third).to include(output_text: "")
       end
+    end
+
+    # @spec STAGED-CI-010
+    it "does not infer an Actions run from foreign or malformed job URLs" do
+      urls = [
+        "https://github.com/other/repo/actions/runs/100/job/1",
+        "https://github.com.evil.example/owner/repo/actions/runs/100/job/1",
+        "http://github.com/owner/repo/actions/runs/100/job/1",
+        "https://github.com/owner/repo/actions/runs/100/job/1/extra",
+        "https://github.com/owner/repo/actions/runs/0/job/1", nil
+      ]
+      stub_request(:get, "#{api_base}/repos/#{repo}/commits/#{ref}/check-runs")
+        .with(query: hash_including("per_page" => "100", "page" => "1"))
+        .to_return(status: 200, body: {
+          total_count: urls.size,
+          check_runs: urls.map.with_index { |url, id| { id: id, details_url: url } }
+        }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.check_runs_for_ref(repo, ref).map { |check| check[:workflow_run_id] }).to all(be_nil)
     end
 
     context "when ref does not exist" do
@@ -1107,9 +1266,9 @@ RSpec.describe GithubClient do
 
         expect(result).to eq([
           { id: 11, workflow_id: 1, name: "CI", status: "completed", conclusion: "success",
-            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/11" },
+            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/11", superseded_run_ids: [] },
           { id: 12, workflow_id: 2, name: "Lint", status: "completed", conclusion: "failure",
-            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/12" }
+            head_sha: sha, html_url: "https://github.com/owner/repo/actions/runs/12", superseded_run_ids: [] }
         ])
       end
     end
@@ -1131,7 +1290,216 @@ RSpec.describe GithubClient do
         result = client.workflow_runs_for_sha(repo, sha)
 
         expect(result.size).to eq(1)
-        expect(result.first).to include(id: 22, conclusion: "success")
+        expect(result.first).to include(id: 22, conclusion: "success", superseded_run_ids: [ 11 ])
+      end
+    end
+
+    # @spec STAGED-CI-010
+    it "proves only same-workflow and exact-head supersession regardless of response order" do
+      stub_workflow_runs([
+        { id: 11, workflow_id: 1, head_sha: sha },
+        { id: 12, workflow_id: 1, head_sha: "other" },
+        { id: 13, workflow_id: 2, head_sha: sha },
+        { id: 22, workflow_id: 1, head_sha: sha }
+      ])
+
+      runs = client.workflow_runs_for_sha(repo, sha)
+
+      expect(runs.find { |run| run[:workflow_id] == 1 }).to include(id: 22, superseded_run_ids: [ 11 ])
+      expect(runs.find { |run| run[:workflow_id] == 2 }).to include(superseded_run_ids: [])
+    end
+
+    # @spec STAGED-CI-010
+    it "does not prove supersession from an incomplete response below the page limit" do
+      stub_workflow_runs([
+        { id: 11, workflow_id: 1, head_sha: sha },
+        { id: 22, workflow_id: 1, head_sha: sha }
+      ], total_count: 3)
+
+      runs = client.workflow_runs_for_sha(repo, sha)
+
+      expect(runs.first).to include(superseded_run_ids: [])
+      expect(runs.last).to include(name: "truncated_results_sentinel", conclusion: "failure")
+    end
+
+    # @spec AUTO-MERGE-016
+    context "with optional screenshot startup failures" do
+      let(:repo) { "viamin/paid" }
+      let(:workflow_path) { ".github/workflows/pr-screenshots-publish.yml" }
+      let(:screenshot_run) do
+        { id: 22, workflow_id: 2, name: "PR Screenshots Publish", path: workflow_path,
+          status: "completed", conclusion: "startup_failure", head_sha: sha }
+      end
+      let(:ci_run) { { id: 11, workflow_id: 1, name: "CI", status: "completed", conclusion: "success", head_sha: sha } }
+      let(:workflow_metadata) { { id: 2, path: workflow_path, state: "disabled_manually" } }
+
+      def stub_workflow_state(body:, status: 200)
+        stub_request(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+          .with(headers: { "Cache-Control" => "no-cache" })
+          .to_return(status: status, body: body.to_json, headers: { "Content-Type" => "application/json" })
+      end
+
+      before do
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        stub_workflow_state(body: workflow_metadata)
+      end
+
+      %w[pr-screenshots.yml pr-screenshots-publish.yml].each do |filename|
+        context "with disabled #{filename}" do
+          let(:workflow_path) { ".github/workflows/#{filename}" }
+
+          it "excludes only the startup failure after an uncached identity-bound read" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11))
+            expect(WebMock).to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").once
+          end
+        end
+      end
+
+      it "normalizes the observed ref suffix without changing provider workflow identity" do
+        screenshot_run[:path] += "@refs/heads/main"
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11))
+        expect(WebMock).to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").once
+      end
+
+      context "with another repository" do
+        let(:repo) { "owner/repo" }
+
+        it "retains the failure even when the workflow path matches" do
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      [ "active", "disabled_inactivity", "disabled_fork", nil ].each do |state|
+        context "with provider state #{state.inspect}" do
+          let(:workflow_metadata) { { id: 2, path: workflow_path, state: state } }
+
+          it "retains the blocking run" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22, conclusion: "startup_failure"))
+          end
+        end
+      end
+
+      [ nil, [], "invalid" ].each do |value|
+        context "with malformed workflow metadata #{value.inspect}" do
+          let(:workflow_metadata) { value }
+
+          it "retains the blocking run" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+          end
+        end
+      end
+
+      [ 999, "2", 2.0, nil ].each do |id|
+        context "with provider workflow identity #{id.inspect}" do
+          let(:workflow_metadata) { { id: id, path: workflow_path, state: "disabled_manually" } }
+
+          it "retains the failure" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+          end
+        end
+      end
+
+      it "retains mismatched provider paths" do
+        workflow_metadata[:path] = ".github/workflows/security.yml"
+        stub_workflow_state(body: workflow_metadata)
+        expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+      end
+
+      [ 403, 404, 503 ].each do |status|
+        it "retains the complete inventory when optional metadata returns #{status}" do
+          stub_workflow_state(body: { message: "Unavailable" }, status: status)
+          expect(GithubHealthState).not_to receive(:current)
+          expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11), hash_including(id: 22))
+        end
+      end
+
+      it "preserves global authentication handling for expired credentials" do
+        stub_workflow_state(body: { message: "Bad credentials" }, status: 401)
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::AuthenticationError)
+      end
+
+      it "preserves global rate-limit handling for HTTP 403" do
+        reset_at = 30.minutes.from_now
+        stub_workflow_state(body: { message: "API rate limit exceeded" }, status: 403)
+        allow(client.client).to receive(:rate_limit)
+          .and_return(instance_double(Octokit::RateLimit, resets_at: reset_at, remaining: 0, limit: 5000))
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::RateLimitError)
+        expect(GithubHealthState.find_by(endpoint: health_endpoint)).to be_rate_limited
+      end
+
+      it "preserves global HTTP 429 errors with the installed Octokit classification" do
+        stub_workflow_state(body: { message: "API rate limit exceeded" }, status: 429)
+        expect { client.workflow_runs_for_sha(repo, sha) }.to raise_error(GithubClient::ApiError) { |error| expect(error.status).to eq(429) }
+      end
+
+      it "retains the inventory on optional transport failure without opening the shared circuit" do
+        stub_request(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").to_raise(Faraday::ConnectionFailed.new("unavailable"))
+        expect(GithubHealthState).not_to receive(:current)
+        expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11), hash_including(id: 22))
+      end
+
+      %w[failure cancelled action_required success].each do |conclusion|
+        it "retains actual #{conclusion} observations" do
+          screenshot_run[:conclusion] = conclusion
+          stub_workflow_runs([ ci_run, screenshot_run ])
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22, conclusion: conclusion))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      %w[ci.yml system_tests.yml security.yml unknown.yml].each do |filename|
+        context "with #{filename}" do
+          let(:workflow_path) { ".github/workflows/#{filename}" }
+
+          it "retains the workflow regardless of disabled state" do
+            expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+            expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+          end
+        end
+      end
+
+      it "retains mismatched HEAD observations" do
+        screenshot_run[:head_sha] = "other"
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+        expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+      end
+
+      [ [ :id, 0 ], [ :workflow_id, "2" ], [ :status, "queued" ] ].each do |field, value|
+        it "retains malformed or incomplete run #{field}" do
+          screenshot_run[field] = value
+          stub_workflow_runs([ ci_run, screenshot_run ])
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(conclusion: "startup_failure"))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      [ 1, 3, "2", 2.0, nil ].each do |count|
+        it "retains all evidence with incomplete or invalid total #{count.inspect}" do
+          stub_request(:get, "#{api_base}/repos/#{repo}/actions/runs")
+            .with(query: hash_including("head_sha" => sha, "per_page" => "100"))
+            .to_return(status: 200, body: { total_count: count, workflow_runs: [ ci_run, screenshot_run ] }.to_json,
+              headers: { "Content-Type" => "application/json" })
+          expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22), hash_including(name: "truncated_results_sentinel"))
+          expect(WebMock).not_to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2")
+        end
+      end
+
+      it "does not make failed CI green when an optional startup is excluded" do
+        ci_run[:conclusion] = "failure"
+        stub_workflow_runs([ ci_run, screenshot_run ])
+        runs = client.workflow_runs_for_sha(repo, sha)
+        expect(runs).to contain_exactly(hash_including(id: 11, conclusion: "failure"))
+        expect(Reviews::ChecksStatus.all_green?(runs)).to be(false)
+      end
+
+      it "restores ordinary handling immediately after re-enablement" do
+        expect(client.workflow_runs_for_sha(repo, sha)).to contain_exactly(hash_including(id: 11))
+        stub_workflow_state(body: workflow_metadata.merge(state: "active"))
+        expect(client.workflow_runs_for_sha(repo, sha)).to include(hash_including(id: 22))
+        expect(WebMock).to have_requested(:get, "#{api_base}/repos/#{repo}/actions/workflows/2").twice
       end
     end
 
@@ -1704,6 +2072,33 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "Dependabot vulnerability-alert configuration" do
+    let(:repo) { "owner/repo" }
+    let(:path) { "#{api_base}/repos/#{repo}/vulnerability-alerts" }
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "checks whether vulnerability alerts are already enabled" do
+      stub_request(:get, path).to_return(status: 204)
+
+      expect(client.dependabot_alerts_enabled?(repo)).to be(true)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    # @spec GITHUB-SYNC-017
+    it "raises on 404 so a fallback wrapper can retry the read before callers conclude alerts are disabled" do
+      stub_request(:get, path).to_return(status: 404, body: { message: "Not Found" }.to_json)
+
+      expect { client.dependabot_alerts_enabled?(repo) }.to raise_error(GithubClient::NotFoundError)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "enables vulnerability alerts through GitHub's repository endpoint" do
+      stub_request(:put, path).to_return(status: 204)
+
+      expect(client.enable_dependabot_alerts(repo)).to be(true)
+    end
+  end
+
   describe "#review_threads" do
     let(:repo) { "owner/repo" }
 
@@ -1721,18 +2116,34 @@ RSpec.describe GithubClient do
                         {
                           id: "thread_1",
                           isResolved: false,
-                          comments: {
+                          firstComment: {
                             nodes: [
-                              { body: "Fix this", path: "app/model.rb", line: 10, author: { login: "reviewer" } }
+                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10, createdAt: "2026-12-07T12:00:00Z",
+                                author: { login: "reviewer" } }
+                            ]
+                          },
+                          recentComments: {
+                            totalCount: 1,
+                            nodes: [
+                              { id: "comment_1", body: "Fix this", path: "app/model.rb", line: 10, createdAt: "2026-12-07T12:00:00Z",
+                                author: { login: "reviewer" } }
                             ]
                           }
                         },
                         {
                           id: "thread_2",
                           isResolved: true,
-                          comments: {
+                          firstComment: {
                             nodes: [
-                              { body: "Done", path: "app/view.rb", line: 5, author: { login: "author" } }
+                              { id: "comment_2", body: "Done", path: "app/view.rb", line: 5,
+                                author: { login: "author" } }
+                            ]
+                          },
+                          recentComments: {
+                            totalCount: 1,
+                            nodes: [
+                              { id: "comment_2", body: "Done", path: "app/view.rb", line: 5,
+                                author: { login: "author" } }
                             ]
                           }
                         }
@@ -1746,18 +2157,182 @@ RSpec.describe GithubClient do
           )
       end
 
+      it "preserves existing review-thread receipt digests" do # @spec FOCUSED-RUN-011
+        thread = client.review_threads(repo, 42).first
+        legacy_thread = thread.merge(comments: thread.fetch(:comments).map { |comment|
+          comment.merge(created_at: "2026-12-07T12:00:00Z")
+        })
+
+        expect(ReviewThreads::ContentDigest.call(thread)).to eq(ReviewThreads::ContentDigest.call(legacy_thread))
+      end
+
       it "returns threads with resolution status and comments" do
         result = client.review_threads(repo, 42)
 
         expect(result.size).to eq(2)
         expect(result.first[:id]).to eq("thread_1")
         expect(result.first[:is_resolved]).to be false
+        expect(result.first).to include(comment_count: 1, original_comment_id: "comment_1")
+        expect(result.first[:comments].first[:id]).to eq("comment_1")
         expect(result.first[:comments].first[:body]).to eq("Fix this")
         expect(result.first[:comments].first[:path]).to eq("app/model.rb")
         expect(result.first[:comments].first[:line]).to eq(10)
-        expect(result.first[:comments].first[:author]).to eq("reviewer")
+        expect(result.first[:comments].first).to include(
+          author: "reviewer",
+          created_at: "2026-12-07T12:00:00Z"
+        )
 
         expect(result.last[:is_resolved]).to be true
+      end
+    end
+
+    # @spec FOCUSED-RUN-011
+    context "when a thread has more comments than the recent-comment window" do
+      it "paginates the complete thread instead of treating it as incomplete" do
+        stub_long_thread_response(api_base, first_comments: [ { id: "original", body: "Original finding" } ])
+        stub_review_thread_comment_page(api_base)
+
+        comments = client.review_threads(repo, 42).first[:comments]
+
+        expect(comments.size).to eq(52)
+        expect(comments.first[:id]).to eq("original")
+        expect(comments.last[:id]).to eq("reply_51")
+      end
+
+      it "fails closed when GitHub omits the original finding" do
+        stub_long_thread_response(api_base, first_comments: [])
+
+        expect { client.review_threads(repo, 42) }
+          .to raise_error(GithubClient::IncompleteTreeError, /omitted its original comment/)
+      end
+
+      # @spec FOCUSED-RUN-011
+      it "fails closed when comment pagination repeats a cursor" do
+        stub_long_thread_response(api_base, first_comments: [ { id: "original", body: "Original finding" } ])
+        pagination = stub_repeated_review_thread_cursor(api_base)
+
+        expect { client.review_threads(repo, 42) }
+          .to raise_error(GithubClient::IncompleteTreeError, /repeated cursor/)
+        expect(pagination).to have_been_requested.twice
+      end
+
+      # @spec FOCUSED-RUN-011
+      it "fails closed when complete thread evidence exceeds the finite comment budget" do
+        stub_long_thread_response(api_base, first_comments: [ { id: "original", body: "Original finding" } ])
+        stub_oversized_review_thread_page(api_base)
+
+        expect { client.review_threads(repo, 42) }
+          .to raise_error(GithubClient::IncompleteTreeError, /evidence budget/)
+      end
+
+      # @spec FOCUSED-RUN-011
+      it "fails closed without issuing a request beyond the page budget" do
+        stub_long_thread_response(api_base, first_comments: [ { id: "original", body: "Original finding" } ])
+        pagination = stub_review_thread_pages_to_limit(api_base)
+
+        expect { client.review_threads(repo, 42) }
+          .to raise_error(GithubClient::IncompleteTreeError, /page budget/)
+        expect(pagination).to have_been_requested.times(GithubClient::REVIEW_THREAD_MAX_PAGES)
+      end
+
+      # @spec FOCUSED-RUN-011
+      it "fails closed when serialized thread evidence exceeds the byte budget" do
+        stub_long_thread_response(api_base, first_comments: [ { id: "original", body: "Original finding" } ])
+        stub_oversized_review_thread_body(api_base)
+
+        expect { client.review_threads(repo, 42) }
+          .to raise_error(GithubClient::IncompleteTreeError, /evidence budget/)
+      end
+
+      def stub_long_thread_response(api_base, first_comments:)
+        stub_request(:post, "#{api_base}/graphql").to_return(
+          status: 200,
+          body: { data: { repository: { pullRequest: { reviewThreads: { nodes: [
+            {
+              id: "thread_1", isResolved: false, firstComment: { nodes: first_comments },
+              recentComments: { totalCount: 52, nodes: [ { id: "reply_2", body: "Latest reply" } ] }
+            }
+          ] } } } } }.to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+      end
+
+      def stub_review_thread_comment_page(api_base)
+        comments = [ { id: "original", body: "Original finding" } ] +
+          Array.new(51) { |index| { id: "reply_#{index + 1}", body: "More context" } }
+
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| request.body.include?("PullRequestReviewThread") }
+          .to_return(
+            status: 200,
+            body: { data: { node: { comments: {
+              nodes: comments,
+              pageInfo: { hasNextPage: false, endCursor: nil }
+            } } } }.to_json,
+            headers: { "Content-Type" => "application/json" }
+          )
+      end
+
+      def stub_repeated_review_thread_cursor(api_base)
+        page = lambda do |cursor|
+          {
+            status: 200,
+            body: { data: { node: { comments: {
+              nodes: [ { id: "comment_#{cursor}", body: "Context" } ],
+              pageInfo: { hasNextPage: true, endCursor: "same-cursor" }
+            } } } }.to_json,
+            headers: { "Content-Type" => "application/json" }
+          }
+        end
+
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| request.body.include?("PullRequestReviewThread") }
+          .to_return(page.call("first"), page.call("second"))
+      end
+
+      def stub_oversized_review_thread_page(api_base)
+        comments = Array.new(GithubClient::REVIEW_THREAD_MAX_COMMENTS + 1) do |index|
+          { id: "comment_#{index}", body: "Context" }
+        end
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| request.body.include?("PullRequestReviewThread") }
+          .to_return(
+            status: 200,
+            body: { data: { node: { comments: {
+              nodes: comments,
+              pageInfo: { hasNextPage: false, endCursor: nil }
+            } } } }.to_json,
+            headers: { "Content-Type" => "application/json" }
+          )
+      end
+
+      def stub_review_thread_pages_to_limit(api_base)
+        pages = Array.new(GithubClient::REVIEW_THREAD_MAX_PAGES) do |index|
+          {
+            status: 200,
+            body: { data: { node: { comments: {
+              nodes: [ { id: "comment_#{index}", body: "Context" } ],
+              pageInfo: { hasNextPage: true, endCursor: "cursor_#{index}" }
+            } } } }.to_json,
+            headers: { "Content-Type" => "application/json" }
+          }
+        end
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| request.body.include?("PullRequestReviewThread") }
+          .to_return(*pages)
+      end
+
+      def stub_oversized_review_thread_body(api_base)
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| request.body.include?("PullRequestReviewThread") }
+          .to_return(
+            status: 200,
+            body: { data: { node: { comments: {
+              nodes: [ { id: "original", body: "x" * (GithubClient::REVIEW_THREAD_MAX_BYTES + 1) } ],
+              pageInfo: { hasNextPage: false, endCursor: nil }
+            } } } }.to_json,
+            headers: { "Content-Type" => "application/json" }
+          )
       end
     end
 
@@ -1785,10 +2360,179 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#detailed_pull_request_files" do
+    # @spec REVIEW-VERIFY-007
+    it "compares current immutable refs instead of the historical PR file list" do
+      allow(client).to receive(:pull_request_ref_oids).with("owner/repo", 42, named_base: true)
+        .and_return(base: "current-base", head: "current-head")
+      expect(client).to receive(:detailed_compare_evidence).with(
+        "owner/repo", "current-base", "current-head", max_files: 100
+      ).and_return(files: [ { filename: "only-feature.rb" } ], merge_base_sha: "merge-base")
+
+      expect(client.detailed_pull_request_files("owner/repo", 42, base_sha: "current-base", head_sha: "current-head"))
+        .to eq([ { filename: "only-feature.rb" } ])
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses a moved head before using comparison evidence" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: "current-base", head: "new-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "admitted-head") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses a moved base before using comparison evidence" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: "new-base", head: "current-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect do
+        client.detailed_pull_request_files("owner/repo", 42, base_sha: "admitted-base", head_sha: "current-head")
+      end.to raise_error(GithubClient::ComparisonMovedError)
+    end
+
+    # @spec REVIEW-VERIFY-007
+    it "refuses comparison evidence when the current base branch is unavailable" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(base: nil, head: "current-head")
+      expect(client).not_to receive(:detailed_compare_files)
+
+      expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: "current-head") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    context "with a fork head commit" do
+      let(:base_sha) { "a" * 40 }
+      let(:fork_head) { "b" * 40 }
+      let(:file_metadata) do
+        { filename: "only-feature.rb", sha: "c" * 40, status: "modified",
+          additions: 1, deletions: 1, changes: 2, patch: "@@ -1 +1\n-old\n+new" }
+      end
+
+      before do
+        stub_request(:post, "#{api_base}/graphql")
+          .with { |request| JSON.parse(request.body)["variables"] == { "owner" => "owner", "name" => "repo", "number" => 42 } }
+          .to_return(status: 200,
+            body: { data: { repository: { pullRequest: {
+              baseRefOid: "d" * 40, headRefOid: fork_head, baseRef: { target: { oid: base_sha } }
+            } } } }.to_json, headers: { "Content-Type" => "application/json" })
+      end
+
+      # @spec REVIEW-VERIFY-007
+      it "retrieves the complete feature comparison in the base repository using the fork commit" do
+        stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
+          .to_return(status: 200, body: {
+            merge_base_commit: { sha: "merge-base" }, files: [ file_metadata ]
+          }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        files = client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head)
+
+        expect(files.size).to eq(1)
+        expect(files.first).to include(filename: "only-feature.rb", patch: file_metadata[:patch])
+      end
+
+      # @spec REVIEW-VERIFY-007
+      it "refuses a genuinely oversized feature comparison instead of truncating it" do
+        files = 101.times.map { |index| file_metadata.merge(filename: "feature-#{index}.rb") }
+        stub_request(:get, "#{api_base}/repos/owner/repo/compare/#{base_sha}...#{fork_head}")
+          .to_return(status: 200, body: { files: files }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        expect { client.detailed_pull_request_files("owner/repo", 42, head_sha: fork_head) }
+          .to raise_error(GithubClient::IncompleteComparisonError)
+      end
+    end
+  end
+
+  describe "#pull_request_ref_oids" do
+    let(:repo) { "owner/repo" }
+
+    it "retains the recorded PR base identity for existing ref consumers" do # @spec FOCUSED-RUN-011
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "recorded-base", headRefOid: "current-head",
+          baseRef: { target: { oid: "named-base" } }
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42)).to eq(base: "recorded-base", head: "current-head")
+    end
+
+
+    # @spec FOCUSED-RUN-011
+    it "uses the named base branch when GitHub retains a historical PR base" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "historical-base", headRefOid: "current-head",
+          baseRef: { target: { oid: "current-base" } }
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42, named_base: true)).to eq(base: "current-base", head: "current-head")
+    end
+
+    # @spec FOCUSED-RUN-011
+    it "does not substitute a historical base when the named branch is unavailable" do
+      stub_request(:post, "#{api_base}/graphql").to_return(
+        status: 200,
+        body: { data: { repository: { pullRequest: {
+          baseRefOid: "historical-base", headRefOid: "current-head", baseRef: nil
+        } } } }.to_json,
+        headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(client.pull_request_ref_oids("owner/repo", 42, named_base: true)).to eq(base: nil, head: "current-head")
+    end
+
+
+    it "reads current base and head refs over uncached GraphQL" do
+      request = stub_request(:post, "#{api_base}/graphql")
+        .to_return(
+          status: 200,
+          body: {
+            data: { repository: { pullRequest: {
+              baseRefOid: "base-sha", headRefOid: "head-sha", baseRef: { target: { oid: "different-named-base" } }
+            } } }
+          }.to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+
+      expect(client.pull_request_ref_oids(repo, 42)).to eq(base: "base-sha", head: "head-sha")
+      expect(request).to have_been_requested.once
+    end
+  end
+
   describe "#pull_request_reviews", :no_db do
     let(:repo) { "owner/repo" }
 
     context "when reviews exist" do
+      def stub_review_pages(repo:, number:, page_count:, remaining: nil)
+        (1..page_count).each do |page|
+          headers = { "Content-Type" => "application/json" }
+          headers["X-RateLimit-Remaining"] = remaining.to_s if remaining
+          if page < page_count
+            headers["Link"] = "<#{api_base}/repos/#{repo}/pulls/#{number}/reviews?page=#{page + 1}>; rel=\"next\""
+          end
+
+          request = stub_request(:get, "#{api_base}/repos/#{repo}/pulls/#{number}/reviews")
+          request = if page == 1
+            request.with(query: hash_including("per_page" => "100"))
+          else
+            request.with(query: hash_including("page" => page.to_s))
+          end
+          request.to_return(
+            status: 200,
+            body: [ { id: page, user: { login: "reviewer#{page}" }, state: "COMMENTED" } ].to_json,
+            headers: headers
+          )
+        end
+      end
+
       before do
         stub_request(:get, "#{api_base}/repos/#{repo}/pulls/42/reviews")
           .with(query: hash_including("per_page" => "100"))
@@ -1849,6 +2593,68 @@ RSpec.describe GithubClient do
         client.pull_request_reviews(repo, 42)
 
         expect(client.client.auto_paginate).to be false
+      end
+
+      # @spec PROMPT-ASSEMBLY-026
+      it "refuses incomplete review pagination after an exhausted rate budget" do
+        stub_review_pages(repo: repo, number: 44, page_count: 2, remaining: 0)
+
+        expect { client.pull_request_reviews(repo, 44) }
+          .to raise_error(GithubClient::IncompleteReviewsError)
+        expect(a_request(:get, "#{api_base}/repos/#{repo}/pulls/44/reviews")
+          .with(query: hash_including("page" => "2"))).not_to have_been_requested
+      end
+
+      # @spec PROMPT-ASSEMBLY-026
+      it "accepts a complete review listing after an exhausted rate budget" do
+        stub_review_pages(repo: repo, number: 44, page_count: 1, remaining: 0)
+
+        expect(client.pull_request_reviews(repo, 44).map { |review| review[:id] }).to eq([ 1 ])
+      end
+
+      # @spec PROMPT-ASSEMBLY-026
+      it "accepts a complete tenth review page without losing its latest state" do
+        max_pages = GithubClient::PULL_REQUEST_REVIEWS_MAX_PAGES
+        stub_review_pages(repo: repo, number: 43, page_count: max_pages)
+
+        result = client.pull_request_reviews(repo, 43)
+
+        expect(result.map { |review| review[:id] }).to eq((1..max_pages).to_a)
+        expect(a_request(:get, "#{api_base}/repos/#{repo}/pulls/43/reviews")
+          .with(query: hash_including("page" => max_pages.to_s))).to have_been_requested.once
+        expect(a_request(:get, "#{api_base}/repos/#{repo}/pulls/43/reviews")
+          .with(query: hash_including("page" => (max_pages + 1).to_s))).not_to have_been_requested
+      end
+
+      # @spec PROMPT-ASSEMBLY-026
+      it "refuses incomplete review pagination without requesting page eleven" do
+        max_pages = GithubClient::PULL_REQUEST_REVIEWS_MAX_PAGES
+        stub_review_pages(repo: repo, number: 43, page_count: max_pages + 1)
+
+        expect(Rails.logger).to receive(:warn).with(hash_including(
+          message: "github_client.pull_request_reviews_pagination_truncated",
+          max_pages: max_pages
+        ))
+
+        expect { client.pull_request_reviews(repo, 43) }
+          .to raise_error(GithubClient::Error, /incomplete/)
+
+        expect(a_request(:get, "#{api_base}/repos/#{repo}/pulls/43/reviews")
+          .with(query: hash_including("page" => max_pages.to_s))).to have_been_requested.once
+        expect(a_request(:get, "#{api_base}/repos/#{repo}/pulls/43/reviews")
+          .with(query: hash_including("page" => (max_pages + 1).to_s))).not_to have_been_requested
+      end
+
+      # @spec PROMPT-ASSEMBLY-026
+      it "does not report truncation when the configured final page has no successor" do
+        max_pages = GithubClient::PULL_REQUEST_REVIEWS_MAX_PAGES
+        stub_review_pages(repo: repo, number: 44, page_count: max_pages)
+
+        expect(Rails.logger).not_to receive(:warn).with(hash_including(
+          message: "github_client.pull_request_reviews_pagination_truncated"
+        ))
+
+        expect(client.pull_request_reviews(repo, 44).map { |review| review[:id] }).to eq((1..max_pages).to_a)
       end
     end
 
@@ -1953,11 +2759,13 @@ RSpec.describe GithubClient do
             files: [
               {
                 filename: "app/models/provider.rb",
+                sha: "d5e2f1a9blobsha01",
                 status: "modified",
                 additions: 3,
                 deletions: 1,
                 changes: 4,
-                patch: "@@ -1 +1\n-old\n+new"
+                patch: "@@ -1 +1\n-old\n+new",
+                previous_filename: "app/models/legacy_provider.rb"
               }
             ]
           }.to_json,
@@ -1975,13 +2783,160 @@ RSpec.describe GithubClient do
       expect(result[:files]).to eq([
         {
           filename: "app/models/provider.rb",
+          sha: "d5e2f1a9blobsha01",
           status: "modified",
           additions: 3,
           deletions: 1,
           changes: 4,
-          patch: "@@ -1 +1\n-old\n+new"
+          patch: "@@ -1 +1\n-old\n+new",
+          previous_filename: "app/models/legacy_provider.rb"
         }
       ])
+    end
+  end
+
+  describe "#detailed_compare_files" do
+    let(:repo) { "owner/repo" }
+
+    before do
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(
+          status: 200,
+          body: {
+            status: "ahead",
+            merge_base_commit: { sha: "merge-base" },
+            files: [
+              { filename: "app/models/provider.rb", sha: "b" * 40, status: "modified",
+                additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
+            ]
+          }.to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+    end
+
+
+    {
+      filename: { filename: nil }, status: { status: nil }, blob: { sha: nil },
+      counts: { additions: "3" }, rename: { status: "renamed", previous_filename: nil }
+    }.each do |field, invalid|
+      it "refuses malformed comparison file metadata for #{field}" do
+        metadata = { filename: "app/models/provider.rb", status: "modified", sha: "b" * 40,
+          additions: 3, deletions: 1, changes: 4, patch: "+fixed" }.merge(invalid)
+        stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+          .to_return(status: 200, body: { files: [ metadata ] }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        expect { client.detailed_compare_files(repo, "base123", "head456") }
+          .to raise_error(GithubClient::IncompleteComparisonError)
+      end
+    end
+
+    it "refuses malformed comparison file metadata for a non-object entry" do
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(status: 200, body: { files: [ nil ] }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect { client.detailed_compare_files(repo, "base123", "head456") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    [ [ 101, 100 ], [ 300, 500 ] ].each do |file_count, limit|
+      it "refuses incomplete comparison evidence at #{file_count} files with limit #{limit}" do
+        files = file_count.times.map { |index| { filename: "file_#{index}.rb", status: "modified", patch: "+fixed" } }
+        stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+          .to_return(status: 200, body: { files: }.to_json, headers: { "Content-Type" => "application/json" })
+
+        expect { client.detailed_compare_files(repo, "base123", "head456", max_files: limit) }
+          .to raise_error(GithubClient::Error)
+      end
+    end
+
+
+    it "returns detailed file metadata bound to the immutable commit range" do
+      expect(client.detailed_compare_files(repo, "base123", "head456")).to eq([
+        { filename: "app/models/provider.rb", previous_filename: "", sha: "b" * 40, status: "modified",
+          additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
+      ])
+    end
+
+    it "returns the merge base with files from the same comparison read" do # @spec REVIEW-VERIFY-007
+      expect(client.detailed_compare_evidence(repo, "base123", "head456")).to include(
+        merge_base_sha: "merge-base",
+        status: "ahead",
+        files: [ hash_including(filename: "app/models/provider.rb") ]
+      )
+    end
+
+    it "refuses evidence without a merge base" do # @spec REVIEW-VERIFY-007
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(status: 200, body: { files: [] }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect { client.detailed_compare_evidence(repo, "base123", "head456") }
+        .to raise_error(GithubClient::IncompleteComparisonError)
+    end
+
+    it "preserves blob identity and rename provenance for the immutable commit range" do
+      metadata = { filename: "app/models/provider.rb", previous_filename: "app/models/old_provider.rb",
+        sha: "b" * 40, status: "renamed", additions: 3, deletions: 1, changes: 4, patch: "@@ -1 +1\n-old\n+new" }
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(status: 200, body: { files: [ metadata ] }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect(client.detailed_compare_files(repo, "base123", "head456")).to eq([ metadata ])
+    end
+
+    it "accepts complete binary-file metadata without a textual patch" do
+      metadata = { filename: "image.png", sha: "b" * 40, status: "modified",
+        additions: 0, deletions: 0, changes: 0 }
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(status: 200, body: { files: [ metadata ] }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect(client.detailed_compare_files(repo, "base123", "head456"))
+        .to eq([ metadata.merge(previous_filename: "", patch: "") ])
+    end
+
+    %w[added removed modified renamed copied changed unchanged].each do |status|
+      it "accepts declared comparison file status #{status}" do
+        metadata = { filename: "file.rb", sha: "b" * 40, status:,
+          additions: 1, deletions: 0, changes: 1, previous_filename: "original.rb", patch: "+fixed" }
+        stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+          .to_return(status: 200, body: { files: [ metadata ] }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        expect(client.detailed_compare_files(repo, "base123", "head456").sole[:status]).to eq(status)
+      end
+    end
+
+    [ "unknown", "MODIFIED", " modified" ].each do |status|
+      it "refuses undeclared comparison file status #{status.inspect}" do
+        metadata = { filename: "file.rb", sha: "b" * 40, status:,
+          additions: 1, deletions: 0, changes: 1, patch: "+fixed" }
+        stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+          .to_return(status: 200, body: { files: [ metadata ] }.to_json,
+            headers: { "Content-Type" => "application/json" })
+
+        expect { client.detailed_compare_files(repo, "base123", "head456") }
+          .to raise_error(GithubClient::IncompleteComparisonError)
+      end
+    end
+
+    it "refuses to return a partial comparison at max_files" do
+      stub_request(:get, "#{api_base}/repos/#{repo}/compare/base123...head456")
+        .to_return(
+          status: 200,
+          body: {
+            files: [
+              { filename: "a.rb", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "+a" },
+              { filename: "b.rb", status: "modified", additions: 1, deletions: 0, changes: 1, patch: "+b" }
+            ]
+          }.to_json,
+          headers: { "Content-Type" => "application/json" }
+        )
+
+      expect { client.detailed_compare_files(repo, "base123", "head456", max_files: 1) }
+        .to raise_error(GithubClient::IncompleteComparisonError)
     end
   end
 

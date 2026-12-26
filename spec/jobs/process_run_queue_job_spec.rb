@@ -17,8 +17,179 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     allow(Paid).to receive_messages(temporal_client: temporal_client, agent_task_queue: "paid-agent-tasks")
     allow(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
+  end
+
+  describe "post-start provisioning bookkeeping" do
+    # @spec CONTAINER-RUNTIME-027
+    it "records the admitted resources before dispatch even if the host default changes" do
+      run = create(:agent_run, :queued)
+      host = create(:docker_host, account: run.project.account, default_agent_memory_gib: 3)
+      request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes }
+      host.update!(default_agent_memory_gib: 4)
+      allow(temporal_client).to receive(:start_workflow) do
+        expect(run.reload.external_metadata["requested_resources"]).to eq(
+          request.stringify_keys.merge("workload_requested" => false)
+        )
+        expect(run.provisioning_started_at).to be_nil
+        workflow_handle
+      end
+
+      job.send(:start_claimed_run, run, planned_container_host: host.identifier, requested_resources: request)
+      expect(Capacity::RequestedResources.for_agent_run(run.reload)[:memory_bytes]).to eq(3.gigabytes)
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "fails a missing selected-only runner before admission or rebinding" do
+      run = create(:agent_run)
+      runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
+      run.update!(runner: runner, external_metadata: { "runner_selection_mode" => "selected_only" })
+      run.update_column(:runner_id, nil)
+
+      expect(AgentRuns::BindRunner).not_to receive(:call)
+      job.perform
+
+      expect(run.reload.status).to eq("failed")
+      expect(run.error_message).to include("selected runner")
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "does not rebind a selected-only run when its runner is unavailable" do
+      run = create(:agent_run)
+      selected_runner = create(:runner, user: run.project.effective_owner, runner_key: "codex")
+      run.update!(runner: selected_runner, external_metadata: { "runner_selection_mode" => "selected_only" })
+      skipped = Set.new
+
+      expect(AgentRuns::BindRunner).not_to receive(:call)
+      job.send(:reroute_unavailable_runner, run, [ selected_runner.id ], skipped, {})
+
+      expect(run.reload.runner_id).to eq(selected_runner.id)
+      expect(skipped).to include(run.id)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-019
+    it "preserves a resume claim written after the scheduler loaded the run" do
+      run = create(:agent_run, :running, external_metadata: { "existing" => "retained" })
+      scheduler_run = AgentRun.find(run.id)
+      run.update!(external_metadata: run.external_metadata.merge(
+        "queued_run_resume" => { "attempt" => 2 }, "activity_evidence" => "retained"
+      ))
+
+      job.send(:record_provisioning_start!, scheduler_run, "local")
+
+      expect(run.reload.external_metadata).to include(
+        "existing" => "retained", "queued_run_resume" => { "attempt" => 2 },
+        "activity_evidence" => "retained", "provisioning_started_at" => be_present
+      )
+      expect do
+        Activities::CreateAgentRunActivity.new.send(:ensure_queued_resume_attempt_current!, run, 2)
+      end.not_to raise_error
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-019
+    it "preserves a newer terminal result while recording accepted provisioning" do
+      run = create(:agent_run, :running)
+      scheduler_run = AgentRun.find(run.id)
+      completed_at = Time.current.change(usec: 0)
+      run.update!(status: "failed", completed_at: completed_at,
+        external_metadata: run.external_metadata.merge("terminal_evidence" => "retained"))
+
+      job.send(:record_provisioning_start!, scheduler_run, "local")
+
+      expect(run.reload).to have_attributes(status: "failed", completed_at: completed_at)
+      expect(run.external_metadata).to include("terminal_evidence" => "retained")
+      expect do
+        Activities::CreateAgentRunActivity.new.send(:ensure_queued_resume_attempt_current!, run, 1)
+      end.to raise_error(Temporalio::Error::ApplicationError, "Queued run resume attempt is no longer current")
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-067
+  describe "native validation in the main queue" do
+    let(:project) { create(:project) }
+    let(:issue) { create(:issue, project:) }
+    let(:native_run) do
+      create(:agent_run, project:, issue:, initiating_user: project.effective_owner,
+        agent_type: "internal_agent", goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
+        synthetic: true, trigger_type: "manual", base_commit_sha: "a" * 40,
+        external_metadata: { TechnicalPrerequisites::RECIPE_KEY => {
+          "source_kind" => "project_revision", "source_run_id" => nil,
+          "command" => "true", "commit_sha" => "a" * 40
+        } })
+    end
+
+    before do
+      project.effective_owner.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 1)
+      stub_const("ProcessRunQueueJob::MAX_STARTS_PER_PERFORM", 1)
+      allow(Containers::BackendScheduler).to receive(:call).and_return(
+        Containers::BackendScheduler::Result.new(candidate_hosts: [ "local" ],
+          fallback_policy: "disabled", selection_source: "default", requested_host: "local",
+          compatibility_failures: {}, health_failures: {}))
+      allow(Capacity::RunAdmission).to receive(:preview).and_return(
+        allowed: true, mode: "manual", estimated_memory_per_run_bytes: 1.gigabyte)
+      allow(Capacity::InfrastructureSpendGuard).to receive(:call).and_return(allowed: true)
+    end
+
+    it "ranks a manual native request ahead of automatic coding through the shared queue" do
+      ordinary = create(:agent_run, project:, trigger_type: "automatic", created_at: 1.hour.ago)
+      native_run
+
+      expect(AgentRun.peek_next_queued_run&.id).to eq(native_run.id)
+      expect(AgentRun.unclaimed_with_priority.pluck(:id)).to include(ordinary.id, native_run.id)
+    end
+
+    it "includes merged native checks but excludes preview and live-observation operations" do
+      merged = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+        synthetic: true, agent_type: "internal_agent", base_commit_sha: "b" * 40)
+      live = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+        synthetic: true, agent_type: "internal_agent", closeout_target_revision: "c" * 40)
+      preview = create(:agent_run, project:, synthetic: true)
+      invalid_role = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: false)
+
+      candidates = AgentRun.unclaimed_with_priority.pluck(:id)
+      expect(candidates).to include(merged.id)
+      expect(candidates).not_to include(live.id, preview.id, invalid_role.id)
+    end
+
+    it "reserves the admitted host and hands native work off without a runner or agent workflow" do
+      native_run
+      expect(AgentRuns::BindRunner).not_to receive(:call)
+      expect(temporal_client).not_to receive(:start_workflow)
+
+      expect { job.perform }
+        .to have_enqueued_job(TechnicalPrerequisiteValidationJob).with(native_run.id, kind_of(String))
+
+      expect(native_run.reload).to have_attributes(status: "running", started_at: nil,
+        temporal_workflow_id: nil, container_host: nil)
+      expect(native_run.external_metadata["planned_container_host"]).to eq("local")
+      expect(AgentRun.active_count_for_project(project)).to eq(1)
+    end
+
+    it "keeps the same native request queued when shared capacity denies it" do
+      native_run
+      inputs = native_run.external_metadata.deep_dup
+      allow(Capacity::RunAdmission).to receive(:preview).and_return(allowed: false, reason: "project_hard_ceiling")
+
+      expect { job.perform }.not_to have_enqueued_job(TechnicalPrerequisiteValidationJob)
+
+      expect(native_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(native_run.external_metadata.fetch(TechnicalPrerequisites::RECIPE_KEY)).to eq(inputs.fetch(TechnicalPrerequisites::RECIPE_KEY))
+      expect(native_run.external_metadata.dig("technical_prerequisite_capacity", "reason")).to eq("project_hard_ceiling")
+    end
+
+    it "releases a failed handoff without failing or replacing the native request" do
+      native_run
+      allow(TechnicalPrerequisiteValidationJob).to receive(:perform_later).and_raise(ActiveJob::EnqueueError, "fixture handoff failure")
+
+      expect { job.perform }.not_to change(AgentRun, :count)
+
+      expect(native_run.reload).to have_attributes(status: "queued", started_at: nil, provisioning_started_at: nil)
+      expect(native_run.external_metadata.dig("technical_prerequisite_capacity", "reason")).to eq("native_job_handoff_failed")
+      expect(native_run.external_metadata).not_to have_key(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY)
+    end
   end
 
   def temporal_priority_for(run)
@@ -96,12 +267,16 @@ RSpec.describe ProcessRunQueueJob do
     [ first_run, second_run ]
   end
 
-  def build_host_registry(fallback_policy: "first_healthy")
-    local_backend = instance_double(Containers::Backends::LocalDocker, identifier: "local", all_host_identifiers: [ "local" ], remote?: false, ping: true)
-    elguapo_backend = instance_double(Containers::Backends::RemoteDocker, identifier: "elguapo", all_host_identifiers: [ "elguapo" ], remote?: true, ping: true)
-    aws_backend = instance_double(Containers::Backends::RemoteDocker, identifier: "aws-runner-1", all_host_identifiers: [ "aws-runner-1" ], remote?: true, ping: true)
+  def build_host_registry(fallback_policy: "first_healthy", api_key_default_host: nil)
+    local_backend = instance_double(Containers::Backends::LocalDocker, identifier: "local", all_host_identifiers: [ "local" ], remote?: false, ping: true,
+      backing_storage_observation: { reason: "backing_storage_probe_unconfigured" })
+    elguapo_backend = instance_double(Containers::Backends::RemoteDocker, identifier: "elguapo", all_host_identifiers: [ "elguapo" ], remote?: true, ping: true,
+      backing_storage_observation: { reason: "backing_storage_unsupported" })
+    aws_backend = instance_double(Containers::Backends::RemoteDocker, identifier: "aws-runner-1", all_host_identifiers: [ "aws-runner-1" ], remote?: true, ping: true,
+      backing_storage_observation: { reason: "backing_storage_unsupported" })
     registry = Containers::HostRegistry::Registry.new(
       default_host: "local",
+      api_key_default_host: api_key_default_host,
       fallback_policy: fallback_policy,
       hosts: [
         Containers::HostRegistry::HostDefinition.new(identifier: "local", backend: local_backend, max_concurrent_runs: 2, fallback_enabled: true),
@@ -232,6 +407,50 @@ RSpec.describe ProcessRunQueueJob do
     end
   end
 
+  def stub_policy_limited_remote_memory
+    remote_snapshot = capacity_policy_snapshot(identifier: "elguapo", kind: "remote", shared: true)
+    exhausted_local_snapshot = remote_snapshot.dup.tap do |snapshot|
+      snapshot.backend_identifier = "local"
+      snapshot.backend_kind = "local"
+      snapshot.backend_shared = false
+      snapshot.available_memory_bytes = 0
+    end
+    allow(Capacity::DockerSnapshot).to receive(:call) do |backend:|
+      backend.identifier == "local" ? exhausted_local_snapshot : remote_snapshot
+    end
+    allow(Capacity::Policy).to receive(:call).and_call_original
+    allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+      auto_mode_snapshot.merge(effective_agent_budget_bytes: 0, backend_identifier: "elguapo")
+    )
+  end
+
+  def stub_policy_limited_candidates
+    local_snapshot = capacity_policy_snapshot(identifier: "local", kind: "local", shared: false,
+      usage_buckets: { other_docker: Capacity::DockerSnapshot::Bucket.new(memory_bytes: 1.gigabyte) })
+    remote_snapshot = local_snapshot.dup.tap do |snapshot|
+      snapshot.backend_identifier = "elguapo"
+      snapshot.backend_kind = "remote"
+      snapshot.backend_shared = true
+      snapshot.usage_buckets = {}
+    end
+    allow(Capacity::DockerSnapshot).to receive(:call) do |backend:|
+      backend.identifier == "local" ? local_snapshot : remote_snapshot
+    end
+    allow(Capacity::Policy).to receive(:call).and_call_original
+    allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+      auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes, backend_identifier: "local")
+    )
+  end
+
+  def capacity_policy_snapshot(identifier:, kind:, shared:, usage_buckets: {})
+    Capacity::DockerSnapshot::Snapshot.new(
+      backend_identifier: identifier, backend_kind: kind, backend_shared: shared,
+      docker_cpu_count: 8, docker_memory_bytes: 16.gigabytes, usage_buckets: usage_buckets,
+      available_memory_bytes: 8.gigabytes, agent_container_count: 0,
+      snapshot_at: Time.current, confidence: 1.0, degraded: false, degraded_reasons: []
+    )
+  end
+
   def expect_capacity_aware_decision(queued_run, planned_host:, decision_mode:)
     expect(queued_run.reload.external_metadata["planned_container_host"]).to eq(planned_host)
     expect(queued_run.reload.external_metadata.dig("host_placement_decision", "decision_mode")).to eq(decision_mode)
@@ -254,6 +473,17 @@ RSpec.describe ProcessRunQueueJob do
       available_memory_bytes: 16.gigabytes,
       estimated_memory_per_run_bytes: 4.gigabytes,
       reserved_agent_memory_bytes: 0,
+      rate_limited_until: available_at
+    }
+  end
+
+  def backing_storage_reserve_denied_admission(available_at:)
+    {
+      allowed: false,
+      reason: "backing_storage_reserve_exhausted",
+      mode: "auto",
+      selected_host: "local",
+      available_slots: 0,
       rate_limited_until: available_at
     }
   end
@@ -358,6 +588,202 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   describe "#perform" do
+    # @spec LLM-ROUTING-015
+    context "with an API default for lightweight work" do
+      let(:project) { create(:project) }
+      let(:api_runner) do
+        create(:runner, :api_key, user: project.created_by, runner_key: "opencode",
+          provider_api_key: create(:provider_api_key, user: project.created_by, api_service_type: "openrouter"),
+          config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      end
+
+      before do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      end
+
+      it "retains automatic analysis fallback and the text executor's default host" do
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_present
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("local")
+      end
+
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      it "retains automatic analysis fallback with only an account API preference" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy"))
+        create(:docker_host, account: project.account, identifier: "elguapo")
+        project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_present
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("local")
+      end
+
+      it "retains automatic enhancement fallback on its ordinary host" do
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "enhance_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_present
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
+      it "binds an unbound enhancement before placement so the API host is used" do
+        project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
+        run = create(:agent_run, :queued, project:, runner: nil, goal: "enhance_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.runner_id).to eq(api_runner.id)
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      # @spec LLM-ROUTING-015
+      it "keeps an unbound analysis on the text executor's default backend" do
+        project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
+        run = create(:agent_run, :queued, project:, runner: nil, goal: "analyze_issue")
+
+        described_class.new.perform
+
+        expect(run.reload.runner_id).to eq(api_runner.id)
+        expect(run).not_to be_selected_runner_only
+        expect(run.external_metadata["planned_container_host"]).to eq("local")
+      end
+
+      it "does not admit preferred-host analysis when its actual text backend is full" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
+        create_host_saturation_runs("local" => 2)
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue", external_metadata: {
+          "container_host_selection" => { "preferred_host" => "elguapo", "fallback" => "first_healthy" }
+        })
+
+        described_class.new.perform
+
+        expect(run.reload.temporal_workflow_id).to be_nil
+      end
+
+      it "dispatches remote coding without scanning a saturated text backlog" do
+        stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+        stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
+        create_host_saturation_runs("local" => 2)
+        project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
+        6.times do |index|
+          create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue", created_at: (10 - index).minutes.ago)
+        end
+        eligible = create(:agent_run, :queued, project:, runner: api_runner, created_at: 1.minute.ago)
+
+        described_class.new.perform
+
+        expect(eligible.reload.temporal_workflow_id).to be_present
+        expect(eligible.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      it "preserves an explicitly selected-only analysis runner" do
+        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue",
+          external_metadata: { "runner_selection_mode" => "selected_only" })
+
+        described_class.new.perform
+
+        expect(run.reload).to be_selected_runner_only
+        expect(run.runner_id).to eq(api_runner.id)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "selects the API host after binding a runner-agnostic queued run" do
+      project = create(:project)
+      user = project.created_by
+      runner = create(:runner, :api_key, user: user, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user: user, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
+      run = create(:agent_run, :queued, project: project, runner: nil)
+      create(:docker_host, account: project.account, identifier: "elguapo")
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+      project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
+
+      described_class.new.perform
+
+      expect(run.reload.runner_id).to eq(runner.id)
+      expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      expect(run.container_host).to be_nil
+      expect(run).to be_selected_runner_only
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "reroutes unclaimed API-default work when its tentative runner fails preflight" do
+      project = create(:project)
+      user = project.created_by
+      subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      runner = create(:runner, :api_key, user: user, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user: user, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      user.runners.where.not(id: [ runner.id, subscription.id ]).update_all(enabled_for_agent_runs: false)
+      create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
+      run = create(:agent_run, :queued, project: project, runner: runner)
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+
+      described_class.new.perform
+
+      expect(run.reload.runner_id).to eq(subscription.id)
+      expect(run).not_to be_selected_runner_only
+      expect(run.external_metadata["planned_container_host"]).to eq("local")
+      expect(run.container_host_selection).not_to have_key("preferred_host")
+      expect(run.temporal_workflow_id).to be_present
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "preserves the admitted API pair when account placement changes after the claim" do
+      project = create(:project)
+      user = project.created_by
+      runner = create(:runner, :api_key, user:, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user:, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      run = create(:agent_run, :queued, project:, runner:)
+      create(:docker_host, account: project.account, identifier: "aws-runner-1")
+      stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
+      allow(AgentRun).to receive(:claim_next_queued_run).and_wrap_original do |original, **args|
+        claimed = original.call(**args)
+        project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "aws-runner-1")
+        claimed
+      end
+
+      described_class.new.perform
+
+      expect(run.reload).to be_selected_runner_only
+      expect(run.container_host_selection).to include("preferred_host" => "elguapo", "fallback" => "disabled")
+      expect(run.external_metadata["planned_container_host"]).to eq("elguapo")
+      expect(run.temporal_workflow_id).to be_present
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "does not persist a strict runner or derived host when API admission is deferred" do
+      project = create(:project)
+      user = project.created_by
+      runner = create(:runner, :api_key, user:, runner_key: "opencode",
+        provider_api_key: create(:provider_api_key, user:, api_service_type: "openrouter"),
+        config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
+      run = create(:agent_run, :queued, project:, runner:)
+      stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
+      allow(Capacity::RunAdmission).to receive(:preview).and_return(
+        backing_storage_reserve_denied_admission(available_at: 1.minute.from_now))
+
+      described_class.new.perform
+
+      expect(run.reload).not_to be_selected_runner_only
+      expect(run.container_host_selection).not_to have_key("preferred_host")
+      expect(run.temporal_workflow_id).to be_nil
+    end
+
     it "falls back to another host with free slots when the preferred host is full" do
       project = create(:project)
       project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
@@ -410,6 +836,153 @@ RSpec.describe ProcessRunQueueJob do
         fallback_policy: "first_healthy",
         fallback_chain: [ "elguapo", "local", "aws-runner-1" ]
       )
+    end
+
+    # @spec CONTAINER-RUNTIME-075
+    %w[project user memory].each do |constraint|
+      it "uses fallback after a host-local #{constraint} denial" do
+        stub_multi_host_registry(build_host_registry)
+        project = create(:project)
+        user = project.created_by
+        user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
+          max_concurrent_runs: constraint == "user" ? 1 : 10,
+          max_parallel_agents_per_project: constraint == "project" ? 1 : 10)
+        create(:agent_run, :running, project: project, container_host: "local")
+        queued = create_preferred_host_run(project: project, host: "local")
+        if constraint == "memory"
+          stub_policy_decision(local_auto_decision)
+          allow(Capacity::DockerSnapshot).to receive(:fetch) do |backend:|
+            auto_mode_snapshot.merge(effective_agent_budget_bytes: backend.identifier == "local" ? 0 : 16.gigabytes)
+          end
+        end
+
+        described_class.new.perform
+
+        expect(queued.reload.temporal_workflow_id).to be_present
+        expect(queued.external_metadata["planned_container_host"]).to eq("elguapo")
+      end
+
+      context "when every host denies its #{constraint} budget" do
+        let(:project) { create(:project) }
+        let(:other_user) { constraint == "project" ? project.created_by : create(:user, account: project.account) }
+        let(:other_project) { create(:project, account: project.account, created_by: other_user) }
+        let(:eligible) { create_host_selected_run(project: other_project, host: "local", created_at: 1.minute.ago) }
+
+        before do
+          stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+          stub_multi_host_registry(build_host_registry)
+          user = project.created_by
+          project.account.tenant_setting!.update!(queue_fairness_mode: "strict_priority")
+          user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
+            max_concurrent_runs: constraint == "user" ? 1 : 10,
+            max_parallel_agents_per_project: constraint == "project" ? 1 : 10)
+          %w[local elguapo aws-runner-1].each do |host|
+            create(:agent_run, :running, project: project, container_host: host)
+          end
+          6.times do |index|
+            create(:agent_run, :queued, project: project, created_at: (20 - index).minutes.ago,
+              external_metadata: { "container_host_selection" => { "preferred_host" => "local", "fallback" => "first_healthy" } })
+          end
+          unless other_user == user
+            other_user.settings.update!(max_concurrent_runs: 1, container_memory_bytes: 1.gigabyte,
+              run_concurrency_mode: constraint == "memory" ? "auto" : "manual")
+          end
+          eligible
+          if constraint == "memory"
+            stub_policy_decision(local_auto_decision)
+            allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+              auto_mode_snapshot.merge(effective_agent_budget_bytes: 2.gigabytes, agent_memory_bytes: 4.gigabytes))
+          end
+        end
+
+        it "bulk-skips the denied fallback backlog" do
+          described_class.new.perform
+
+          expect(eligible.reload.temporal_workflow_id).to be_present
+        end
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-074
+    it "does not use fallback to evade a tenant owner quota" do
+      stub_multi_host_registry(build_host_registry)
+      project = create(:project)
+      project.account.tenant_setting!.update!(max_concurrent_runs: 1)
+      project.created_by.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+      create(:agent_run, :running, project: project, container_host: "local")
+      queued = create_preferred_host_run(project: project, host: "local")
+
+      expect(temporal_client).not_to receive(:start_workflow)
+      described_class.new.perform
+      expect(queued.reload.temporal_workflow_id).to be_nil
+    end
+
+    # @spec CONTAINER-RUNTIME-074
+    it "blocks the saturated tenant owner for the pass instead of exhausting the iteration budget on their backlog" do
+      stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+      stub_multi_host_registry(build_host_registry)
+      project = create(:project)
+      project.account.tenant_setting!.update!(max_concurrent_runs: 1)
+      project.created_by.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+      create(:agent_run, :running, project: project, container_host: "local")
+      6.times do |index|
+        create_preferred_host_run(project: project, host: "local").tap do |run|
+          run.update!(created_at: (20 - index).minutes.ago)
+        end
+      end
+      eligible = create_preferred_host_run(project: create(:project), host: "local")
+      allow(Rails.logger).to receive(:info)
+
+      described_class.new.perform
+
+      expect(eligible.reload.temporal_workflow_id).to be_present
+      expect(Rails.logger).to have_received(:info).with(
+        hash_including(message: "process_run_queue.capacity_denied", reason: "tenant_user_hard_ceiling")
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-075
+    %w[project user memory legacy].each do |constraint|
+      context "with a saturated local #{constraint} backlog" do
+        let(:project) { create(:project) }
+        let(:eligible) { create_host_selected_run(project: project, host: "elguapo", created_at: 1.minute.ago) }
+        let(:blocked) do
+          Array.new(6) do |index|
+            if constraint == "legacy"
+              create(:agent_run, :queued, project: project, container_host: "elguapo",
+                external_metadata: {}, created_at: (20 - index).minutes.ago)
+            else
+              create_host_selected_run(project: project, host: "local", created_at: (20 - index).minutes.ago)
+            end
+          end
+        end
+
+        before do
+          stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
+          stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+          user = project.created_by
+          user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
+            max_concurrent_runs: constraint == "user" ? 1 : 10,
+            max_parallel_agents_per_project: %w[project legacy].include?(constraint) ? 1 : 10)
+          create(:agent_run, :running, project: project, container_host: "local")
+          blocked
+          eligible
+          if constraint == "memory"
+            stub_policy_decision(local_auto_decision)
+            allow(Capacity::DockerSnapshot).to receive(:fetch) do |backend:|
+              auto_mode_snapshot.merge(effective_agent_budget_bytes: backend.identifier == "local" ? 0 : 16.gigabytes)
+            end
+          end
+        end
+
+        it "starts the same owner's remote work without scanning the backlog" do
+          described_class.new.perform
+
+          expect(eligible.reload.temporal_workflow_id).to be_present
+          expect(eligible.external_metadata["planned_container_host"]).to eq("elguapo")
+          expect(blocked.map { |run| run.reload.temporal_workflow_id }).to all(be_nil)
+        end
+      end
     end
 
     it "keeps a host-saturated run queued without blocking other host candidates for the user" do
@@ -627,7 +1200,7 @@ RSpec.describe ProcessRunQueueJob do
       user = project.created_by
       user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
       queued_run = create(:agent_run, :queued, project: project)
-      allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(auto_mode_snapshot)
+      stub_auto_mode_capacity(auto_mode_snapshot)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -650,7 +1223,7 @@ RSpec.describe ProcessRunQueueJob do
       eligible_project = create(:project)
       eligible_run = create(:agent_run, :queued, project: eligible_project, created_at: 1.minute.ago)
 
-      allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(auto_mode_snapshot)
+      stub_auto_mode_capacity(auto_mode_snapshot)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -671,7 +1244,7 @@ RSpec.describe ProcessRunQueueJob do
       create(:agent_run, :queued, project: blocked_project, created_at: 2.minutes.ago)
       eligible_project = create(:project, account: blocked_project.account, created_by: blocked_user)
       eligible_run = create(:agent_run, :queued, project: eligible_project, created_at: 1.minute.ago)
-      allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(available: false, reason: "docker_timeout",
+      stub_auto_mode_capacity(available: false, reason: "docker_timeout",
         snapshot_at: Time.current, confidence: "low")
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -688,7 +1261,7 @@ RSpec.describe ProcessRunQueueJob do
       user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
       create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
       create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
-      allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+      stub_auto_mode_capacity(
         available: true,
         effective_agent_budget_bytes: 16 * 1024 * 1024 * 1024,
         snapshot_at: Time.current,
@@ -709,7 +1282,7 @@ RSpec.describe ProcessRunQueueJob do
       create(:container_metric, agent_run: running_run, memory_limit_bytes: 6.gigabytes, recorded_at: 1.minute.ago)
       create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
       create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
-      allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+      stub_auto_mode_capacity(
         available: true,
         effective_agent_budget_bytes: 20.gigabytes,
         snapshot_at: Time.current,
@@ -727,21 +1300,19 @@ RSpec.describe ProcessRunQueueJob do
     it "accounts for manual-mode run memory within an auto-mode queue pass" do
       # Scenario: auto-mode user A has two queued runs; manual-mode user B has one.
       # Docker budget is exactly 2 × DEFAULT_ESTIMATED_MEMORY_BYTES (4 GB each = 8 GB).
-      # After A's first run starts (4 GB reserved) and B's manual run starts
-      # (4 GB — now also reserved with fix), A's second run must be blocked.
+      # Once both runs reserve 4 GB each, A's second run must be blocked.
       auto_project = create(:project)
       auto_user = auto_project.created_by
       auto_user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
 
       manual_project = create(:project)
-      manual_user = manual_project.created_by
-      manual_user.settings.update!(max_concurrent_runs: 10)
+      manual_project.created_by.settings.update!(max_concurrent_runs: 10)
 
       auto_run1 = create(:agent_run, :queued, project: auto_project, created_at: 5.minutes.ago)
       manual_run  = create(:agent_run, :queued, project: manual_project, created_at: 3.minutes.ago)
       auto_run2   = create(:agent_run, :queued, project: auto_project, created_at: 1.minute.ago)
 
-      allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+      stub_auto_mode_capacity(
         available: true,
         effective_agent_budget_bytes: 2 * Capacity::RunAdmission::DEFAULT_ESTIMATED_MEMORY_BYTES,
         snapshot_at: Time.current,
@@ -791,6 +1362,57 @@ RSpec.describe ProcessRunQueueJob do
       ).and_return(workflow_handle)
 
       job.perform
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-019
+    it "allows the queued-run activity to resume the scheduler-admitted running run" do
+      queued_run = create(:agent_run, :queued, :automatic)
+      resumed_result = nil
+
+      allow(temporal_client).to receive(:start_workflow) do |_workflow, input, **_options|
+        expect(queued_run.reload.status).to eq("running")
+        resumed_result = Activities::CreateAgentRunActivity.new.execute(input)
+        workflow_handle
+      end
+
+      job.perform
+
+      expect(resumed_result).to include(agent_run_id: queued_run.id)
+      expect(queued_run.reload.status).to eq("running")
+      expect(queued_run.temporal_workflow_id).to be_present
+    end
+
+    it "dispatches an operator-prioritized coding retry with its Temporal priority" do # @spec QUEUE-TIER-009
+      project = create(:project, auto_pick_enabled: true)
+      issue = create(:issue, project:, github_state: "open")
+      queued_run = create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
+        operator_coding_priority_requested_at: Time.current)
+      priority = Temporalio::Priority.new(priority_key: 2, fairness_key: queued_run.project.account_id.to_s)
+
+      expect(temporal_client).to receive(:start_workflow).with(
+        Workflows::AgentExecutionWorkflow,
+        hash_including(agent_run_id: queued_run.id),
+        hash_including(priority:)
+      ).and_return(workflow_handle)
+
+      job.perform
+    end
+
+    it "selects an explicit prerequisite before an ordinary PR in the same fair-share cohort" do # @spec QUEUE-TIER-009
+      project = create(:project, auto_pick_enabled: true)
+      project.created_by.settings.update!(max_concurrent_runs: 1)
+      prerequisite_issue = create(:issue, project:, github_state: "open")
+      ordinary_issue = create(:issue, project:, github_state: "open")
+      prerequisite = create(:agent_run, :queued, :automatic, project:, issue: prerequisite_issue,
+        goal: "create_pr", auto_pick: true, operator_coding_priority_requested_at: Time.current)
+      ordinary_pr = create(:agent_run, :queued, :automatic, :existing_pr, project:, issue: ordinary_issue,
+        goal: "create_pr", created_at: 1.minute.ago)
+
+      job.perform
+
+      expect(prerequisite.reload).to have_attributes(status: "running")
+      expect(prerequisite.temporal_workflow_id).to be_present
+      expect(ordinary_pr.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
     end
 
     it "keeps the account id as the Temporal fairness key for strict-priority accounts" do
@@ -1123,6 +1745,7 @@ RSpec.describe ProcessRunQueueJob do
         expect(run.provisioning_started_at).to be_nil
         expect(run.external_metadata["provisioning_started_at"]).to be_nil
         expect(run.external_metadata["infrastructure_spend"]).to be_nil
+        expect(run.external_metadata["requested_resources"]).to be_present
 
         workflow_handle
       end
@@ -1602,6 +2225,19 @@ RSpec.describe ProcessRunQueueJob do
         expect(run.reload.status).to eq("running")
       end
 
+      it "does not dispatch an operator-prioritized coding retry while its project is paused" do # @spec QUEUE-TIER-009
+        project = create(:project, auto_pick_enabled: true, paused: true)
+        issue = create(:issue, project:, github_state: "open")
+        run = create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
+          operator_coding_priority_requested_at: Time.current)
+
+        expect(temporal_client).not_to receive(:start_workflow)
+
+        described_class.new.perform
+
+        expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+      end
+
       # Delegated-work boundary recheck at dequeue: a bounded authorization
       # that was revoked after the run was queued must not begin a new
       # action, no matter which path queued the run (retries included).
@@ -1654,6 +2290,22 @@ RSpec.describe ProcessRunQueueJob do
           notification = Notification.find_by(source: Automation::DelegatedWorkBoundary::NOTIFICATION_SOURCE)
           expect(notification.metadata).to include("boundary" => "dequeue")
           expect(notification.metadata["reasons"]).to include("authorization_lifecycle")
+        end
+
+        it "passes persisted proposed repair evidence into the dequeue recheck" do # @spec BOUNDED-PHASE-AUTHORIZATION-006
+          project = create(:project, :with_github_installation, auto_pick_enabled: true)
+          audit = create(:agent_run, :completed, project: project, goal: "layered_verification_audit")
+          evidence = { "cycle_evidence" => [ "failed_check" ], "proposed_repair" => "Repair the failed check" }
+          run = create(:agent_run, :queued, :automatic, project: project, goal: "layered_verification_repair",
+            originating_audit_run: audit, external_metadata: { "action_evidence" => evidence })
+          blocked_recheck = instance_double(Automation::DelegatedWorkBoundary::Result,
+            permitted?: false, boundary: :dequeue, reasons: [ :scope_correspondence ])
+          allow(Automation::DelegatedActionAdmission).to receive(:call).and_return(blocked_recheck)
+
+          expect(job.send(:delegated_boundary_blocked?, run)).to be(true)
+          expect(Automation::DelegatedActionAdmission).to have_received(:call).with(
+            hash_including(goal: "layered_verification_repair", action_evidence: evidence)
+          )
         end
 
         it "cancels a user-triggered PR retry at the same dequeue boundary" do # @spec PROJECT-DELEGATION-004 PROJECT-DELEGATION-005
@@ -1855,6 +2507,7 @@ RSpec.describe ProcessRunQueueJob do
         issue: issue,
         custom_prompt: "Fix the bug",
         source_pull_request_number: 42)
+      stub_policy_decision(remote_backend_decision)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -2486,9 +3139,174 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     context "with Capacity::Policy gating" do
+      # @spec CONTAINER-RUNTIME-090
+      %w[memory sampling].each do |failure|
+        %w[local elguapo].each do |blocked_host|
+          context "with #{blocked_host} #{failure} policy failure" do
+            let(:project) { create(:project) }
+            let(:blocked) { create_host_selected_run(project: project, host: blocked_host, created_at: 2.minutes.ago) }
+            let(:healthy_host) { blocked_host == "local" ? "elguapo" : "local" }
+            let(:eligible) { create_host_selected_run(project: project, host: healthy_host, created_at: 1.minute.ago) }
+
+            before do
+              stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+              project.created_by.settings.update!(run_concurrency_mode: "auto",
+                max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+              blocked
+              eligible
+              denied_policy = failure == "memory" ? capacity_blocked_decision : sampling_budget_blocked_decision
+              healthy_policy = local_auto_decision
+              allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
+              allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
+                snapshot == blocked_host ? denied_policy : healthy_policy
+              end
+              allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+                auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+              )
+            end
+
+            it "dispatches only the healthy host and caches each policy" do
+              described_class.new.perform
+
+              expect(blocked.reload.temporal_workflow_id).to be_nil
+              expect(eligible.reload.temporal_workflow_id).to be_present
+              event = ExecutionAuditEvent.for_agent_run(blocked).by_event_name("execution.rejected").last
+              expect(event.backend).to eq(blocked_host)
+              expect(event.metadata).to include("reason" => "insufficient_docker_capacity")
+              expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for(blocked_host)).once
+              expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for(healthy_host)).once
+            end
+          end
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      %w[first_healthy capacity_aware].each do |fallback|
+        context "with #{fallback} policy fallback" do
+          let(:project) { create(:project) }
+          let(:queued) { create_preferred_host_run(project: project, host: "local", fallback: fallback) }
+
+          before do
+            stub_multi_host_registry(build_host_registry(fallback_policy: fallback))
+            project.created_by.settings.update!(run_concurrency_mode: "auto",
+              max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
+            queued
+            denied_policy = sampling_budget_blocked_decision
+            healthy_policy = local_auto_decision
+            allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
+            allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
+              snapshot == "local" ? denied_policy : healthy_policy
+            end
+            allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+              auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+            )
+          end
+
+          it "preserves host safety without downgrading the healthy host" do
+            described_class.new.perform
+
+            expect(queued.reload.temporal_workflow_id).to be_present
+            expect(queued.external_metadata["planned_container_host"]).not_to eq("local")
+            expect(queued.external_metadata.dig("host_placement_decision", "decision_mode")).to eq(fallback)
+            expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for("local")).once
+          end
+
+          if fallback == "capacity_aware"
+            it "retains the denied host when missing remote metrics trigger manual fallback" do
+              allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(available: false, reason: "docker_unavailable")
+
+              described_class.new.perform
+
+              expect(queued.reload.temporal_workflow_id).to be_present
+              expect(queued.external_metadata["planned_container_host"]).not_to eq("local")
+              expect(queued.external_metadata.dig("host_placement_decision", "decision_mode")).to eq("capacity_aware_fallback")
+            end
+
+            it "keeps a policy downgrade local to the measured host" do
+              manual_policy = remote_backend_decision
+              healthy_policy = local_auto_decision
+              allow(Capacity::DockerSnapshot).to receive(:call) { |backend:| backend.identifier }
+              allow(Capacity::Policy).to receive(:call) do |snapshot:, ci:|
+                snapshot == "local" ? manual_policy : healthy_policy
+              end
+
+              described_class.new.perform
+
+              expect(queued.reload.temporal_workflow_id).to be_present
+              expect(queued.external_metadata["planned_container_host"]).not_to eq("local")
+              expect(queued.external_metadata.dig("host_placement_decision", "decision_mode")).to eq("capacity_aware")
+            end
+
+            # @spec CONTAINER-RUNTIME-090
+            it "keeps the measured memory ceiling when a remote host is policy-limited" do
+              registry_bundle = build_host_registry(fallback_policy: "capacity_aware")
+              stub_multi_host_registry(registry_bundle)
+              queued.update!(external_metadata: {
+                "container_host_selection" => { "preferred_host" => "elguapo", "fallback" => "capacity_aware" }
+              })
+              stub_policy_limited_remote_memory
+
+              expect(temporal_client).not_to receive(:start_workflow)
+
+              described_class.new.perform
+
+              expect(queued.reload.status).to eq("queued")
+              event = ExecutionAuditEvent.for_agent_run(queued).by_event_name("execution.rejected").last
+              expect(event).to have_attributes(backend: be_in([ "elguapo", "aws-runner-1" ]),
+                metadata: hash_including("reason" => "insufficient_docker_capacity"))
+            end
+
+            # @spec CONTAINER-RUNTIME-090
+            it "records a policy fallback when all candidate snapshots are healthy but policy-limited" do
+              stub_policy_limited_candidates
+              allow(Rails.logger).to receive(:info)
+
+              described_class.new.perform
+
+              decision = queued.reload.external_metadata.fetch("host_placement_decision")
+              expect(decision).to include("decision_mode" => "capacity_aware_fallback", "fallback_reason" => "policy_limited")
+              expect(Rails.logger).to have_received(:info).with(
+                hash_including(message: "process_run_queue.host_selected", selection_reason: "policy_fallback")
+              )
+            end
+          end
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      it "keeps all-host policy exhaustion blocked with capacity-aware placement" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "capacity_aware"))
+        project = create(:project)
+        project.created_by.settings.update!(run_concurrency_mode: "auto")
+        queued = create_preferred_host_run(project: project, host: "local", fallback: "capacity_aware")
+        stub_policy_decision(capacity_blocked_decision)
+        expect(temporal_client).not_to receive(:start_workflow)
+
+        described_class.new.perform
+
+        expect(queued.reload.temporal_workflow_id).to be_nil
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      it "retains a cached host-safety denial for a later manual owner" do
+        stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
+        auto_project = create(:project)
+        auto_project.created_by.settings.update!(run_concurrency_mode: "auto")
+        auto_run = create_host_selected_run(project: auto_project, host: "local", created_at: 2.minutes.ago)
+        manual_run = create_host_selected_run(project: create(:project), host: "local", created_at: 1.minute.ago)
+        stub_policy_decision(capacity_blocked_decision)
+        expect(temporal_client).not_to receive(:start_workflow)
+
+        described_class.new.perform
+
+        expect(auto_run.reload.temporal_workflow_id).to be_nil
+        expect(manual_run.reload.temporal_workflow_id).to be_nil
+        expect(Capacity::DockerSnapshot).to have_received(:call).with(backend: Containers.backend_for("local")).once
+      end
+
       it "skips the Docker snapshot round trip for manual-only deployments" do
         # Resolving the deployment capacity policy requires a Docker system_info
-        # + per-container stats round trip via current_capacity_policy. For
+        # + per-container stats round trip via policy_decision_for. For
         # pure-manual deployments the legacy run-count gate already bounds
         # admission, so the policy must stay lazy and never invoke
         # DockerSnapshot.call or Capacity::Policy.call on a pass with no
@@ -2507,7 +3325,9 @@ RSpec.describe ProcessRunQueueJob do
         queued_run = create_queued_run_with_policy(max_concurrent_runs: 5)
         queued_run.project.created_by.settings.update!(run_concurrency_mode: "auto")
         stub_policy_decision(remote_backend_decision)
-        expect(Capacity::DockerSnapshot).not_to receive(:fetch)
+        allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+          auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+        )
 
         expect(temporal_client).to receive(:start_workflow)
 
@@ -2525,7 +3345,9 @@ RSpec.describe ProcessRunQueueJob do
         create(:agent_run, :running, project: project)
         queued_run = create(:agent_run, :queued, project: project)
         stub_policy_decision(remote_backend_decision)
-        expect(Capacity::DockerSnapshot).not_to receive(:fetch)
+        allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+          auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+        )
 
         expect(temporal_client).not_to receive(:start_workflow)
 
@@ -2540,6 +3362,9 @@ RSpec.describe ProcessRunQueueJob do
         # auto-mode user; manual-only deployments skip the snapshot entirely.
         queued_run.project.created_by.settings.update!(run_concurrency_mode: "auto")
         stub_policy_decision(missing_snapshot_decision)
+        allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
+          auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+        )
         allow(Rails.logger).to receive(:info)
 
         described_class.new.perform
@@ -2558,11 +3383,11 @@ RSpec.describe ProcessRunQueueJob do
         # signal only reaches Capacity::Policy when an auto-mode run is queued.
         queued_run.project.created_by.settings.update!(run_concurrency_mode: "auto")
         snapshot = ci_policy_snapshot
-        allow(Capacity::DockerSnapshot).to receive(:call).and_return(snapshot)
-        allow(ENV).to receive(:[]).and_call_original
+        sampled_snapshot = auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
+        allow(Capacity::DockerSnapshot).to receive_messages(call: snapshot, fetch: sampled_snapshot)
         allow(ENV).to receive(:[]).with("CI").and_return("true")
+        allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
         expect(Capacity::Policy).to receive(:call).with(snapshot: snapshot, ci: true).and_return(ci_policy_decision)
-        expect(Capacity::DockerSnapshot).not_to receive(:fetch)
         expect(temporal_client).to receive(:start_workflow)
 
         described_class.new.perform
@@ -2620,7 +3445,7 @@ RSpec.describe ProcessRunQueueJob do
         expect(queued_run.reload.status).to eq("queued")
       end
 
-      it "denies admission when Docker memory is exhausted even with run-count headroom" do
+      it "records a denial when Docker memory is exhausted even with run-count headroom" do # @spec QUEUE-TIER-012
         # RDR-043: a healthy local user with max_concurrent_runs = 5 must not
         # dispatch when available_memory_bytes is 0, even though the count
         # limit still has room. The policy's docker_memory_exhausted reason
@@ -2635,6 +3460,11 @@ RSpec.describe ProcessRunQueueJob do
         described_class.new.perform
 
         expect(queued_run.reload.status).to eq("queued")
+        event = ExecutionAuditEvent.for_agent_run(queued_run).by_event_name("execution.rejected").last
+        expect(event.metadata).to include("reason" => "insufficient_docker_capacity")
+        expect(queued_run.queue_admission_explanation[:admission]).to include(
+          state: "denied", reason: "insufficient_docker_capacity"
+        )
       end
 
       it "logs the capacity block reason when admission is denied" do
@@ -2696,6 +3526,33 @@ RSpec.describe ProcessRunQueueJob do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-055
+      it "parks backing-storage-reserve-exhausted runs until the bounded recheck" do
+        queued_run = create_queued_run_with_policy(max_concurrent_runs: 5)
+        queued_run.project.created_by.settings.update!(run_concurrency_mode: "auto")
+        stub_policy_decision(local_auto_decision)
+        allow(Rails.logger).to receive(:info)
+        available_at = Time.utc(2026, 8, 17, 12, 5, 0)
+        allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(auto_mode_snapshot)
+        allow(Containers::BackendScheduler).to receive(:call).and_return(default_local_host_selection_result)
+        allow(Capacity::RunAdmission).to receive(:preview).and_return(
+          backing_storage_reserve_denied_admission(available_at:)
+        )
+
+        expect(temporal_client).not_to receive(:start_workflow)
+
+        described_class.new.perform
+
+        queued_run.reload
+        expect(queued_run).to have_attributes(status: "rate_limited", rate_limited_until: available_at)
+        expect(queued_run.external_metadata["capacity_park_reason"]).to eq("backing_storage_reserve_exhausted")
+        expect_execution_rejected_event(
+          queued_run,
+          reason: "backing_storage_reserve_exhausted",
+          rate_limited_until: available_at
+        )
+      end
+
       shared_examples "parks spend-limited admission" do |scope:, blocked_scope: nil|
         # @spec INFRA-SPEND-002
         it "parks #{scope} spend denials until the spend window resets" do
@@ -2738,6 +3595,11 @@ RSpec.describe ProcessRunQueueJob do
 
   def stub_policy_decision(decision)
     allow(Capacity::Policy).to receive(:call).and_return(decision)
+  end
+
+  def stub_auto_mode_capacity(snapshot)
+    stub_policy_decision(local_auto_decision)
+    allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(snapshot)
   end
 
   def remote_backend_decision
@@ -2924,8 +3786,9 @@ RSpec.describe ProcessRunQueueJob do
     let(:expected_temporal_keys) do
       {
         manual: 1,
-        pr_p1: 2,
-        pr_p2: 2,
+        operator_coding: 2,
+        pr_p1: 3,
+        pr_p2: 3,
         pr_p3: 3,
         pr_continue: 3,
         issue_p1: 4,
@@ -2948,6 +3811,8 @@ RSpec.describe ProcessRunQueueJob do
     def runs_by_tier
       {
         manual: create(:agent_run, :queued, project: project, trigger_type: "manual"),
+        operator_coding: create(:agent_run, :queued, :automatic, project: project, goal: "create_pr",
+          auto_pick: true, operator_coding_priority_requested_at: Time.current),
         pr_p1: pr_run(github_number: 101, label: "P1"),
         pr_p2: pr_run(github_number: 102, label: "P2"),
         pr_p3: pr_run(github_number: 103, label: "P3"),

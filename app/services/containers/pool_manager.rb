@@ -19,13 +19,14 @@ module Containers
       DEFAULT_TARGET_SIZE
     end
 
-    def self.cleanup_claimed_container(agent_run:, force: false)
+    # Retained and superseded results are handled without clearing the run handle.
+    def self.cleanup_claimed_container(agent_run:, force: false, container_id: agent_run.container_id)
       # Scoped by container_id, not just agent_run: if the run has since been
       # re-dispatched (e.g. a stale-snapshot cleanup racing with
       # ExecutionControls::RunImpact#resume_parked_runs!), a newly claimed
       # entry can share the same agent_run association with a different
       # container_id. Matching on both prevents tearing down that new entry.
-      entry = ContainerPoolEntry.claimed.find_by(agent_run: agent_run, container_id: agent_run.container_id)
+      entry = ContainerPoolEntry.claimed.find_by(agent_run: agent_run, container_id: container_id)
       return false unless entry
 
       # @container_host is intentionally ignored by remove_entry — it resolves
@@ -35,7 +36,6 @@ module Containers
       # read it (e.g. tests asserting default scoping), but remove_entry never
       # consults it.
       new(project: agent_run.project).remove_entry(entry, force: force)
-      true
     end
 
     def self.metrics(projects:)
@@ -97,6 +97,7 @@ module Containers
         pool_entry: entry,
         **options.slice(*RECONNECT_OPTIONS)
       )
+      service.materialize_claimed_runner_credentials!
       PoolReplenishmentJob.perform_later(project.id)
       record_runtime_image_selection(entry, agent_run)
       Provision::Result.success(
@@ -132,13 +133,34 @@ module Containers
     end
 
     def remove_entry(entry, force: false)
-      backend = Containers.backend_for(entry.container_host)
-      remove_container(entry.container_id, force: force, backend: backend)
-      remove_volume(entry.workspace_volume, backend: backend, host: entry.container_host)
-      entry.destroy!
+      owner = entry.agent_run
+      if owner
+        observed_owner = [ owner.container_id, owner.started_at, owner.status ]
+        owner.with_lock do
+          return :superseded unless observed_owner == [ owner.container_id, owner.started_at, owner.status ]
+          return :superseded if owner.container_id.present? && owner.container_id != entry.container_id
+
+          remove_entry_resources(entry, owner:, force:)
+        end
+      else
+        remove_entry_resources(entry, owner: nil, force:)
+      end
     end
 
     private
+
+    def remove_entry_resources(entry, owner:, force:)
+      return :retained if owner&.container_retained? && !owner.workspace_only_retention?
+
+      backend = Containers.backend_for(entry.container_host)
+      RetainFailedWorkspace.before_workspace_cleanup(agent_run: owner, volume_name: entry.workspace_volume, backend:) if owner
+      return false unless remove_container(entry.container_id, force: force, backend: backend)
+      return true if owner&.container_retained?
+
+      remove_volume(entry.workspace_volume, backend: backend, host: entry.container_host)
+      entry.destroy!
+      true
+    end
 
     attr_reader :project, :target_size, :container_host
 
@@ -334,15 +356,17 @@ module Containers
     end
 
     def remove_container(container_id, force:, backend: Containers.backend)
-      return if container_id.blank?
+      return true if container_id.blank?
 
       container = backend.get_container(container_id)
       backend.stop_container(container, timeout: force ? 0 : 10) if container.info.dig("State", "Running")
       backend.delete_container(container, force: force, v: true)
+      true
     rescue Docker::Error::NotFoundError
-      nil
+      true
     rescue Docker::Error::DockerError => e
       Rails.logger.warn(message: "container_manager.pool_container_remove_failed", container_id: container_id, error: e.message)
+      false
     end
 
     def remove_volume(volume_name, backend: Containers.backend, host: nil)

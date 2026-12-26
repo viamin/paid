@@ -13,6 +13,7 @@ class Avo::Resources::PreCommitRequirement < Avo::BaseResource
     field :measurement_recipe, as: :code, language: "json", pretty_generated: true
     field :failure_behavior, as: :select, options: PreCommitRequirement::FAILURE_BEHAVIORS.index_with(&:itself), sortable: true
     field :enabled, as: :boolean, sortable: true
+    field :run_before_commit, as: :boolean, name: "Run before commits"
     field :position, as: :number, sortable: true
     field :account_id, as: :number
     field :project_id, as: :number

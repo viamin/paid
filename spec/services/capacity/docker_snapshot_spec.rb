@@ -12,7 +12,6 @@ RSpec.describe Capacity::DockerSnapshot do
       :agent_run,
       :running,
       project: project,
-      id: 2731,
       container_id: "agent-run-2731",
       container_host: "local",
       mcp_sidecar_container_ids: [ "mcp-sidecar-2731" ]
@@ -36,7 +35,12 @@ RSpec.describe Capacity::DockerSnapshot do
     )
   end
   let(:system_info) { load_fixture("system_info.json") }
-  let(:container_rows) { load_fixture("containers.json") }
+  let(:container_rows) do
+    load_fixture("containers.json").each do |row|
+      labels = row.fetch("info").fetch("Labels")
+      labels["paid.agent_run_id"] = agent_run.id.to_s if labels.key?("paid.agent_run_id")
+    end
+  end
   let(:containers) do
     container_rows.map do |row|
       instance_double(
@@ -57,11 +61,29 @@ RSpec.describe Capacity::DockerSnapshot do
     allow(backend).to receive_messages(
       capacity_snapshot_list_container_options: {},
       system_info: system_info,
-      list_containers: containers
+      list_containers: containers,
+      backing_storage_observation: { reason: "backing_storage_probe_unconfigured" }
     )
+    allow(backend).to receive(:get_container) { |id| containers.find { |container| container.id == id } }
   end
 
   describe ".call" do
+    # @spec CONTAINER-RUNTIME-064
+    it "counts a running build's owned sampled memory toward its reservation in both headroom limits" do
+      build = create(:review_dependency_build, project: project, status: "running", container_id: "prepared-build",
+        receipt: { "ownership_token" => "owned-build", "limits" => { "memory_bytes" => 3_000 } })
+      container = build_container(id: build.container_id,
+        labels: { "dev.paid.review-dependency-build" => build.id.to_s, "dev.paid.review-dependency-owner" => "owned-build" })
+      allow(backend).to receive(:list_containers).and_return(containers + [ container ])
+      allow(backend).to receive(:container_stats).with(container, stream: false)
+        .and_return(stats_payload(memory_bytes: 1_000, cpu_percent: 0))
+
+      [ [ nil, 4_400 ], [ 4_500, 2_500 ] ].each do |host_available, expected|
+        system_info["PaidHostMemAvailable"] = host_available
+        expect(described_class.call(backend:, now:, cache:, force_refresh: true).available_memory_bytes).to eq(expected)
+      end
+    end
+
     # @spec CONTAINER-RUNTIME-049
     it "caps Docker headroom by available VM memory without double-counting usage" do
       system_info["PaidHostMemAvailable"] = 2_000
@@ -128,6 +150,93 @@ RSpec.describe Capacity::DockerSnapshot do
       expect(snapshot.backend_shared).to be(true)
       expect(snapshot).to be_remote
       expect(snapshot).to be_shared
+      expect(snapshot.to_run_admission_h(now: now)).to include(
+        backing_storage_available: false,
+        backing_storage_reason: "backing_storage_unsupported"
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "keeps fresh physical backing-store evidence separate from Docker memory" do
+      allow(backend).to receive(:backing_storage_observation).with(now: now).and_return(
+        scope: "configured_docker_backing_store_probe",
+        available_bytes: 6.gigabytes,
+        observed_at: now
+      )
+
+      snapshot = described_class.call(backend: backend, now: now, cache: cache)
+
+      expect(snapshot.to_run_admission_h(now: now)).to include(
+        backing_storage_available: true,
+        backing_storage_scope: "configured_docker_backing_store_probe",
+        backing_storage_available_bytes: 6.gigabytes,
+        backing_storage_observed_at: now,
+        backing_storage_reason: nil
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "marks an old backing-store reading stale without treating it as known headroom" do
+      allow(backend).to receive(:backing_storage_observation).with(now: now).and_return(
+        scope: "configured_docker_backing_store_probe",
+        available_bytes: 1.gigabyte,
+        observed_at: now - described_class::BACKING_STORAGE_STALE_AFTER - 1.second
+      )
+
+      snapshot = described_class.call(backend: backend, now: now, cache: cache)
+
+      expect(snapshot.to_run_admission_h).to include(
+        backing_storage_available: false,
+        backing_storage_reason: "backing_storage_stale"
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    [ nil, "not-a-byte-count", -1 ].each do |available_bytes|
+      it "keeps #{available_bytes.inspect} backing-store measurements unavailable" do
+        allow(backend).to receive(:backing_storage_observation).with(now: now).and_return(
+          scope: "configured_docker_backing_store_probe",
+          available_bytes: available_bytes,
+          observed_at: now
+        )
+
+        snapshot = described_class.call(backend:, now:, cache:)
+
+        expect(snapshot.to_run_admission_h(now: now)).to include(
+          backing_storage_available: false,
+          backing_storage_reason: "backing_storage_measurement_invalid"
+        )
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "keeps malformed cached backing-store measurements unavailable" do
+      cached_snapshot = described_class.call(backend:, now:, cache:)
+      cached_data = described_class.serialize(cached_snapshot).merge(
+        backing_storage_scope: "configured_docker_backing_store_probe",
+        backing_storage_available_bytes: "not-a-byte-count",
+        backing_storage_observed_at: now,
+        backing_storage_reason: nil
+      )
+
+      deserialized = described_class.deserialize(cached_data)
+
+      expect(deserialized.to_run_admission_h(now: now)).to include(
+        backing_storage_available: false,
+        backing_storage_reason: "backing_storage_measurement_invalid"
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "handles an Excon failure from backing-store observation as unavailable" do
+      allow(backend).to receive(:backing_storage_observation).with(now: now).and_raise(Excon::Error, "backend unavailable")
+
+      snapshot = described_class.call(backend:, now:, cache:)
+
+      expect(snapshot.to_run_admission_h(now: now)).to include(
+        backing_storage_available: false,
+        backing_storage_reason: "backing_storage_unavailable"
+      )
     end
 
     it "tags the swarm backend as backend_kind 'swarm'" do
@@ -186,6 +295,40 @@ RSpec.describe Capacity::DockerSnapshot do
         snapshot.degraded_reasons & %w[container_sample_failed container_sampling_budget_exceeded]
       ).not_to be_empty
       expect(snapshot.usage_buckets.values.sum(&:container_count)).to eq(container_rows.size)
+    end
+
+    # @spec CONTAINER-RUNTIME-005
+    it "treats a missing per-container stats sample as degraded without losing its classification" do
+      agent_container = containers.first
+      allow(backend).to receive(:container_stats).with(agent_container, stream: false).and_return(nil)
+
+      snapshot = described_class.call(backend: backend, now: now, cache: cache)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.degraded_reasons).to include("container_sample_failed")
+      expect(snapshot.available_memory_bytes).to eq(0)
+      expect(snapshot.bucket(:paid_agents)).to have_attributes(container_count: 2, memory_bytes: 500)
+    end
+
+    # @spec CONTAINER-RUNTIME-005, CONTAINER-RUNTIME-006
+    it "retains valid samples and degraded admission when one nested stats payload is malformed" do
+      agent_container = containers.first
+      project.created_by.settings.update!(run_concurrency_mode: "auto")
+      allow(backend).to receive(:container_stats).with(agent_container, stream: false).and_return(
+        { "cpu_stats" => { "cpu_usage" => "invalid" } }
+      )
+
+      snapshot = described_class.call(backend: backend, now: now, cache: cache)
+      admission = Capacity::RunAdmission.call(
+        user: project.created_by,
+        project: project,
+        docker_snapshot: described_class.fetch(backend: backend, now: now, cache: cache)
+      )
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.degraded_reasons).to include("container_sample_failed")
+      expect(snapshot.bucket(:paid_agents)).to have_attributes(container_count: 2, memory_bytes: 500)
+      expect(admission).to include(degraded: true, docker_reason: "container_sample_failed", snapshot_available: false)
     end
 
     it "cuts off remaining containers once the shared sampling budget is exhausted" do
@@ -272,6 +415,81 @@ RSpec.describe Capacity::DockerSnapshot do
       )
     end
 
+    it "excludes a missing sample only after independently confirming container removal" do # @spec CONTAINER-RUNTIME-005
+      removed = containers.first
+      allow(backend).to receive(:container_stats).with(removed, stream: false).and_return(nil)
+      allow(backend).to receive(:get_container).with(removed.id).and_raise(Docker::Error::NotFoundError.new("gone"))
+      allow(backend).to receive(:list_containers).and_return(containers, containers.drop(1))
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).not_to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(10_400)
+      expect(snapshot.bucket(:paid_agents)).to have_attributes(container_count: 1, memory_bytes: 500)
+    end
+
+    it "excludes a timed-out container only after confirming it stopped" do # @spec CONTAINER-RUNTIME-005
+      stopped = containers.first
+      allow(backend).to receive(:container_stats).with(stopped, stream: false).and_raise(Timeout::Error)
+      inspected = instance_double(Docker::Container, info: { "State" => { "Running" => false } })
+      allow(backend).to receive(:get_container).with(stopped.id).and_return(inspected)
+      allow(backend).to receive(:list_containers).and_return(containers, containers.drop(1))
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).not_to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(10_400)
+    end
+
+    it "retains degradation when a failed sample's terminal state cannot be confirmed" do # @spec CONTAINER-RUNTIME-005
+      failed = containers.first
+      allow(backend).to receive(:container_stats).with(failed, stream: false).and_return(nil)
+      allow(backend).to receive(:get_container).with(failed.id).and_raise(Timeout::Error)
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
+    it "retains degradation when an inspected container is still running" do # @spec CONTAINER-RUNTIME-005
+      running = containers.first
+      allow(backend).to receive(:container_stats).with(running, stream: false).and_return(nil)
+      inspected = instance_double(Docker::Container, info: { "State" => { "Running" => true } })
+      allow(backend).to receive(:get_container).with(running.id).and_return(inspected)
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
+    it "invalidates an excluded container that restarts before final inventory" do # @spec CONTAINER-RUNTIME-005
+      restarted = containers.first
+      allow(backend).to receive(:container_stats).with(restarted, stream: false).and_return(nil)
+      inspected = instance_double(Docker::Container, info: { "State" => { "Running" => false } })
+      allow(backend).to receive(:get_container).with(restarted.id).and_return(inspected)
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+      expect(snapshot.degraded_reasons).to include("container_list_changed_during_sampling")
+    end
+
+    it "still invalidates new arrivals after excluding a removed container" do # @spec CONTAINER-RUNTIME-005
+      removed = containers.first
+      arrival = build_container(id: "new-arrival", labels: {})
+      allow(backend).to receive(:container_stats).with(removed, stream: false).and_return(nil)
+      allow(backend).to receive(:get_container).with(removed.id).and_raise(Docker::Error::NotFoundError.new("gone"))
+      allow(backend).to receive(:list_containers).and_return(containers, containers.drop(1) + [ arrival ])
+
+      snapshot = described_class.call(backend:, now:, cache:, force_refresh: true)
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
     it "does not re-list containers when the sample is already degraded" do
       stub_const("Capacity::DockerSnapshot::DOCKER_SAMPLING_BUDGET", 0.05)
       stub_const("Capacity::ConcurrentStatsSampler::MAX_THREADS", 1)
@@ -351,6 +569,39 @@ RSpec.describe Capacity::DockerSnapshot do
       expect(snapshot.confidence).to eq(0.0)
       expect(snapshot.available_memory_bytes).to eq(0)
       expect(snapshot.degraded_reasons).to eq([ "docker_unavailable" ])
+    end
+
+    # @spec CONTAINER-RUNTIME-005
+    it "uses a degraded cached snapshot for supported Excon transport failures" do
+      described_class.call(backend: backend, now: now, cache: cache)
+      allow(backend).to receive(:system_info).and_raise(Excon::Error::Socket.new(SocketError.new("down")))
+
+      snapshot = described_class.call(
+        backend: backend,
+        now: now + described_class::CACHE_TTL + 1.second,
+        cache: cache
+      )
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.degraded_reasons).to include("stale_cache", "docker_unavailable")
+      expect(snapshot.available_memory_bytes).to eq(0)
+    end
+
+    # @spec CONTAINER-RUNTIME-005
+    it "uses a degraded cached snapshot when collection raises unexpectedly" do
+      described_class.call(backend: backend, now: now, cache: cache)
+      original_error = NoMethodError.new("missing stats")
+      allow(backend).to receive(:system_info).and_raise(original_error)
+
+      snapshot = described_class.call(
+        backend: backend,
+        now: now + described_class::CACHE_TTL + 1.second,
+        cache: cache
+      )
+
+      expect(snapshot).to be_degraded
+      expect(snapshot.degraded_reasons).to include("stale_cache", "snapshot_failed")
+      expect(snapshot.available_memory_bytes).to eq(0)
     end
 
     it "uses backend host identifiers for DB-backed swarm classification when labels are absent" do
@@ -459,6 +710,19 @@ RSpec.describe Capacity::DockerSnapshot do
       expect(snapshot[:reason]).to eq("docker_timeout")
       expect(snapshot[:effective_agent_budget_bytes]).to eq(0)
     end
+
+    # @spec CONTAINER-RUNTIME-005
+    it "returns an explicit capacity denial when a container stats sample is unavailable" do
+      allow(backend).to receive(:container_stats).with(containers.first, stream: false).and_return(nil)
+
+      snapshot = described_class.fetch(backend: backend, now: now, cache: cache)
+
+      expect(snapshot).to include(
+        available: false,
+        reason: "container_sample_failed",
+        effective_agent_budget_bytes: 0
+      )
+    end
   end
 
   def load_fixture(name)
@@ -498,8 +762,10 @@ RSpec.describe Capacity::DockerSnapshot do
     allow(backend_double).to receive_messages(
       capacity_snapshot_list_container_options: {},
       system_info: system_info,
-      list_containers: containers
+      list_containers: containers,
+      backing_storage_observation: { reason: "backing_storage_unsupported" }
     )
+    allow(backend_double).to receive(:get_container) { |id| containers.find { |container| container.id == id } }
     backend_double
   end
 

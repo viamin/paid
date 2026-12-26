@@ -2,7 +2,9 @@
 
 require "open3"
 require "rails_helper"
+require "socket"
 require "tmpdir"
+require "timeout"
 
 RSpec.describe Containers::StandaloneTextExecutor do
   let(:account) { create(:account) }
@@ -11,19 +13,26 @@ RSpec.describe Containers::StandaloneTextExecutor do
   let(:backend) { instance_double(Containers::Backends::LocalDocker) }
   let(:container) { instance_double(Docker::Container) }
   let(:agent_owner) { "1001:1001\n" }
-  let(:captured_inputs) { [] }
+  let(:transport_state) { { inputs: [] } }
+
+  def captured_inputs
+    transport_state[:inputs]
+  end
 
   before do
     allow(Containers).to receive(:backend).and_return(backend)
-    allow(backend).to receive(:remote?).and_return(false)
+    allow(backend).to receive_messages(remote?: false, get_container: container)
+    allow(container).to receive_messages(id: "standalone-text-container", info: { "Config" => { "Env" => [] } })
     allow(NetworkPolicy).to receive(:ensure_network!)
     allow(backend).to receive_messages(create_container: container, start_container: true,
       stop_container: true, delete_container: true)
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ],
+      hash_including(user: "root"))
       .and_return([ [ agent_owner ], [], 0 ])
     allow(backend).to receive(:exec_in_container_with_stdin) do |_selected, _command, **options|
       captured_inputs << options.fetch(:stdin).string
+      capture_materialization(options)
       [ [], [], 0 ]
     end
   end
@@ -31,13 +40,27 @@ RSpec.describe Containers::StandaloneTextExecutor do
   def stub_text_exec
     allow(backend).to receive(:exec_in_container) do |selected, command, options = {}, &stream|
       next [ [ agent_owner ], [], 0 ] if options[:user] == "root"
+      next [ [ transport_state[:receipt] ], [], 0 ] if command == [ "sh", "-lc", "cat /home/agent/.paid-standalone-credential" ]
 
       yield(selected, command, options, stream)
     end
     allow(backend).to receive(:exec_in_container_with_stdin) do |selected, command, **options, &stream|
       captured_inputs << options.fetch(:stdin).string
+      capture_materialization(options)
       yield(selected, command, options, stream)
     end
+  end
+
+  def capture_materialization(options)
+    encoded = Array(options[:Env]).find { |entry| entry.start_with?("PAID_CREDENTIAL_IDENTITY=") }
+    identity = Containers::StandaloneTextCredential.verify(encoded.to_s.split("=", 2).last)
+    return unless identity && identity[:credential_id]
+
+    source = account.runner_credentials.find(identity.fetch(:credential_id))
+    receipt = identity.slice(:account_id, :runner_id, :materialization_id)
+      .merge(credential_id: source.id, credential_generation: source.updated_at.iso8601(6))
+    transport_state[:receipt] = Rails.application.message_verifier("standalone-text-credential")
+      .generate(receipt, purpose: "standalone-text-materialization")
   end
 
   def input_header_of(payload)
@@ -48,8 +71,234 @@ RSpec.describe Containers::StandaloneTextExecutor do
     inputs.find { |options| options.key?(:Env) }
   end
 
+  def environment_bytes(environment)
+    environment.sum { |name, value| name.bytesize + value.bytesize + 2 }
+  end
+
   def captured_payload
     -> { captured_inputs.last }
+  end
+
+  def with_credential_server(payload)
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      socket = server.accept
+      loop do
+        line = socket.gets
+        break if line.nil? || line == "\r\n"
+      end
+      body = payload.to_json
+      socket.write("HTTP/1.1 200 OK\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+    ensure
+      socket&.close
+      server.close
+    end
+    yield "http://127.0.0.1:#{server.addr[1]}"
+  ensure
+    server.close unless server.closed?
+    thread&.join
+  end
+
+  # @spec LLM-ROUTING-014
+  it "distinguishes a killed child from a program that exits with numeric status 247" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      [ [ "import os,signal; os.kill(os.getpid(),signal.SIGKILL)", -9, 9 ],
+        [ "raise SystemExit(247)", 247, nil ] ].each_with_index do |(command, child_code, signal), index|
+        path = File.join(directory, "receipt-#{index}.json")
+        header = { command: [ "python3", "-c", command ], stdin_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+        stdout, _stderr, status = Open3.capture3(
+          { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+          "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\n")
+
+        expect(status.exitstatus).to eq(247)
+        expect(stdout).to be_empty
+        expect(JSON.parse(File.read(path))).to include("process_exit_code" => child_code, "termination_signal" => signal)
+      end
+    end
+  end
+
+  # @spec LLM-ROUTING-014 LLM-ROUTING-016
+  it "collects bounded failure diagnostics before cleanup without changing exit 247" do
+    receipt = { exec_exit_code: 247, process_exit_code: -9, termination_signal: 9,
+      oom_killed: true, memory_peak_bytes: 1_073_741_824, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      memory_observed_peak_file_bytes: 80_000, memory_observed_peak_shmem_bytes: 7_000,
+      command_bytes: 123, argv_bytes: 123, environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
+      secret: "must not escape" }.to_json
+    stub_text_exec do |_selected, command, _options, _stream|
+      command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    result = executor.execute([ "provider", "request" ])
+
+    expect(result.exit_code).to eq(247)
+    expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: -9,
+      termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
+      memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
+      command_bytes: 123, argv_bytes: 123, environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789)
+    expect(executor.diagnostics.to_json).not_to include("secret", "must not escape")
+    executor.close
+    expect(backend).to have_received(:delete_container).with(container, force: true)
+  end
+
+  # @spec LLM-ROUTING-016
+  it "records bounded cgroup component observations and input sizes without content" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33, argv_bytes: 33,
+        environment_bytes: 27, stdin_bytes: 3,
+        preparation_bytes: 8, preparation: [ { path: "/tmp/input", content: "prepared", mode: 0o600 } ], diagnostic_path: path }.to_json
+      _stdout, _stderr, status = Open3.capture3(
+        { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+        "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\nabc")
+
+      receipt = JSON.parse(File.read(path))
+      nullable_memory_bytes = be_nil.or(be_an(Integer).and(be >= 0))
+      expected_environment_bytes = environment_bytes(ENV.to_h.except("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES"))
+      expect(status.exitstatus).to eq(247)
+      expect(receipt).to include("stdin_bytes" => 3, "command_bytes" => 33, "argv_bytes" => 33,
+        "environment_bytes" => expected_environment_bytes, "preparation_bytes" => 8)
+      expect(receipt).to include("memory_baseline_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_anon_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_file_bytes" => nullable_memory_bytes,
+        "memory_observed_peak_shmem_bytes" => nullable_memory_bytes)
+      expect(receipt.to_json).not_to include("prepared", "abc", "raise SystemExit")
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-077
+  it "records the final materialized child environment size without its values" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      materialized = { "PROVIDER_API_KEY" => "materialized-secret" }
+      with_credential_server("env" => materialized) do |url|
+        header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33,
+          argv_bytes: 36, stdin_bytes: 0, preparation_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+        execution_env = ENV.to_h.merge("PAID_CREDENTIAL_URL" => url, "PAID_CREDENTIAL_IDENTITY" => "identity",
+          "PAID_MAX_OUTPUT_BYTES" => "4096").merge(materialized)
+          .except("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES")
+
+        _stdout, _stderr, status = Open3.capture3(
+          { "PAID_CREDENTIAL_URL" => url, "PAID_CREDENTIAL_IDENTITY" => "identity", "PAID_MAX_OUTPUT_BYTES" => "4096" },
+          "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\n"
+        )
+
+        receipt = JSON.parse(File.read(path))
+        expect(status.exitstatus).to eq(247)
+        expect(receipt.fetch("environment_bytes")).to eq(environment_bytes(execution_env))
+        expect(receipt.to_json).not_to include("materialized-secret")
+      end
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-077
+  it "measures child environment bytes that are not valid UTF-8" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33,
+        argv_bytes: 36, stdin_bytes: 0, preparation_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+      launcher = <<~PYTHON
+        import os, subprocess, sys
+        os.environb[b"BINARY_VALUE"] = b"\\xff"
+        result = subprocess.run([sys.executable, "-c", sys.argv[1]], input=sys.argv[2] + "\\n", text=True)
+        raise SystemExit(result.returncode)
+      PYTHON
+
+      _stdout, _stderr, status = Open3.capture3(
+        { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+        "python3", "-c", launcher, described_class::MATERIALIZE_COMMAND, header
+      )
+
+      expect(status.exitstatus).to eq(247)
+      expect(JSON.parse(File.read(path)).fetch("environment_bytes")).to be_positive
+    end
+  end
+
+  # @spec LLM-ROUTING-014
+  it "preserves the original failure when diagnostic collection times out" do
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise Docker::Error::TimeoutError, "private backend diagnostic" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+    expect(executor.diagnostics).to eq(diagnostic_status: "unavailable")
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not diagnose OOM from an ordinary exit code or an absent kernel observation" do
+    receipt = { exec_exit_code: 247, process_exit_code: 247, termination_signal: nil }.to_json
+    stub_text_exec do |_selected, command, _options, _stream|
+      command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+    executor.execute([ "provider" ])
+
+    expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: 247)
+    expect(executor.diagnostics).not_to have_key(:termination_signal)
+    expect(executor.diagnostics).not_to have_key(:oom_killed)
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not spend another diagnostic allowance after the execution deadline" do
+    now = 0.0
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise "Diagnostic read exceeded deadline" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      now = 30.0
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30, clock: ->(*) { now })
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+    expect(executor.diagnostics).to eq(diagnostic_status: "deadline_exhausted")
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "rejects oversized and malformed diagnostic receipts without masking failure" do
+    [ "not json", "x" * 4097, { exec_exit_code: 247, process_exit_code: -8 }.to_json ].each do |receipt|
+      stub_text_exec do |_selected, command, _options, _stream|
+        command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
+      end
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+      expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+      expect(executor.diagnostics).to eq(diagnostic_status: "unavailable")
+      executor.close
+    end
+  end
+
+  # @spec LLM-ROUTING-014
+  it "does not let diagnostic logging replace the original exit code" do
+    stub_text_exec { [ [], [], 247 ] }
+    allow(Rails.logger).to receive(:info).and_raise(IOError, "log unavailable")
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect(executor.execute([ "provider" ]).exit_code).to eq(247)
+  ensure
+    executor&.close
+  end
+
+  # @spec LLM-ROUTING-014
+  it "propagates cancellation during diagnostic collection" do
+    stub_text_exec do |_selected, command, _options, _stream|
+      raise AgentHarness::CancelledError, "cancelled" if command.include?(described_class::READ_DIAGNOSTIC)
+
+      [ [], [], 247 ]
+    end
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+    expect { executor.execute([ "provider" ]) }.to raise_error(AgentHarness::CancelledError)
+    expect(backend).to have_received(:delete_container).with(container, force: true)
   end
 
   # @spec LLM-ROUTING-003 LLM-ROUTING-005
@@ -68,7 +317,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(input_header_of(payload.call)).to include("command" => [ "codex", "exec", "hello" ])
     expect(text_options(inputs).fetch(:stdin)).to be_a(StringIO)
     expect(backend).to have_received(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
   end
 
   # @spec LLM-ROUTING-006
@@ -78,7 +327,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
 
-    expect(backend).to have_received(:create_container).with(hash_including("ReadonlyRootfs" => true))
+    expect(backend).to have_received(:create_container).with(hash_including("HostConfig" => hash_including("ReadonlyRootfs" => true)))
     expect(input_header_of(captured_inputs.last)).to include("command" => [ "codex", "exec", "hello" ])
   end
 
@@ -91,6 +340,133 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect { executor.execute([ "codex", "exec", "hello" ]) }.to raise_error(AgentHarness::TimeoutError)
 
     expect(backend).not_to have_received(:exec_in_container_with_stdin)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "reserves bounded cleanup time after slow setup before execution" do
+    clock_values = [ 100.0, 154.0, 154.0 ]
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 160.0,
+      clock: ->(_) { clock_values.shift || 154.0 })
+    issued = nil
+    allow(Containers::StandaloneTextCredential).to receive(:issue) do |**options|
+      issued = options
+      "scoped-identity"
+    end
+
+    executor.execute([ "codex", "exec", "hello" ])
+
+    expect(backend).to have_received(:exec_in_container_with_stdin).with(container, anything,
+      hash_including(wait: 1.0))
+    expect(issued.fetch(:expires_in)).to eq(6.0)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "does not extend a credential identity past the candidate deadline" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+      clock: ->(_) { now })
+    issued = nil
+    allow(Containers::StandaloneTextCredential).to receive(:issue) do |**options|
+      issued = options
+      now = 105.5
+      "scoped-identity"
+    end
+
+    expect { executor.execute([ "codex", "exec", "hello" ]) }.to raise_error(AgentHarness::TimeoutError)
+
+    expect(issued.fetch(:expires_in)).to eq(6.0)
+    expect(backend).not_to have_received(:exec_in_container_with_stdin)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "passes the candidate's remaining deadline to every setup operation" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 107.0,
+      clock: ->(_) { now })
+    allow(backend).to receive(:start_container) { now = 101.0 }
+    stub_text_exec { [ [], [], 0 ] }
+
+    executor.execute([ "codex", "exec", "hello" ])
+
+    expect(backend).to have_received(:create_container).with(anything, deadline: 7.0)
+    expect(backend).to have_received(:start_container).with(container, deadline: 7.0)
+    expect(backend).to have_received(:exec_in_container).with(container, anything,
+      hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(6.0)))
+  end
+
+  # @spec LLM-ROUTING-013
+  it "preserves cleanup allocation across network setup and upgraded execution" do
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 107.0,
+      clock: ->(_) { 100.0 })
+    stub_text_exec { [ [], [], 0 ] }
+
+    executor.execute([ "codex", "exec", "hello" ])
+
+    expect(NetworkPolicy).to have_received(:ensure_network!).with(
+      network: NetworkPolicy::INFRA_NETWORK_NAME, backend: backend, deadline: 7.0
+    )
+    expect(backend).to have_received(:exec_in_container_with_stdin).with(container, anything,
+      hash_including(wait: 2.0, deadline: 2.0))
+
+    executor.close
+
+    expect(backend).to have_received(:stop_container).with(container, timeout: 0, deadline: 7.0)
+    expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 7.0)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "supports the deadline contract when isolated text uses the Swarm backend" do
+    swarm_backend = instance_double(Containers::Backends::Swarm, remote?: false, get_container: container)
+    allow(Containers).to receive(:backend).and_return(swarm_backend)
+    allow(swarm_backend).to receive_messages(create_container: container, start_container: true,
+      stop_container: true, delete_container: true,
+      exec_in_container: [ [ agent_owner ], [], 0 ], exec_in_container_with_stdin: [ [], [], 0 ])
+
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 107.0,
+      clock: ->(_) { 100.0 })
+    executor.execute([ "codex", "exec", "hello" ])
+    executor.close
+
+    expect(swarm_backend).to have_received(:create_container).with(anything, deadline: 7.0)
+    expect(swarm_backend).to have_received(:start_container).with(container, deadline: 7.0)
+    expect(swarm_backend).to have_received(:exec_in_container).with(container, anything,
+      hash_including(user: "root", Privileged: true, deadline: a_value_within(0.1).of(7.0)))
+    expect(swarm_backend).to have_received(:stop_container).with(container, deadline: 7.0, timeout: 0)
+    expect(swarm_backend).to have_received(:delete_container).with(container, deadline: 7.0, force: true)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "uses the cleanup reserve after the candidate deadline expires" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+      cleanup_deadline: 114.0, clock: ->(_) { now })
+    executor.execute([ "codex", "exec", "hello" ])
+    now = 106.0
+    allow(backend).to receive(:stop_container) { now = 108.0 }
+
+    executor.close
+
+    expect(backend).to have_received(:stop_container).with(container, timeout: 0, deadline: 8.0)
+    expect(backend).to have_received(:delete_container).with(container, force: true, deadline: 6.0)
+  end
+
+  # @spec LLM-ROUTING-013
+  it "does not block close past the remaining candidate deadline" do
+    now = 100.0
+    executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+      clock: ->(_) { now })
+    executor.execute([ "codex", "exec", "hello" ])
+    now = 105.9
+    allow(backend).to receive(:stop_container) do
+      now = 107.0
+      raise Docker::Error::TimeoutError, "deadline reached"
+    end
+
+    expect { executor.close }.not_to raise_error
+
+    expect(backend).to have_received(:stop_container).with(container,
+      hash_including(timeout: 0, deadline: be_within(0.001).of(0.1)))
+    expect(backend).not_to have_received(:delete_container)
   end
 
   # @spec LLM-ROUTING-003 LLM-ROUTING-005
@@ -169,7 +545,11 @@ RSpec.describe Containers::StandaloneTextExecutor do
       .execute([ "cursor", "-p" ], stdin_data: "private prompt")
 
     header, body = payload.call.split("\n", 2)
-    expect(JSON.parse(header).fetch("stdin_bytes")).to eq("private prompt".bytesize)
+    diagnostic = JSON.parse(header)
+    expect(diagnostic).to include("stdin_bytes" => "private prompt".bytesize,
+      "argv_bytes" => [ "cursor", "-p" ].sum { |argument| argument.bytesize + 1 })
+    expect(diagnostic).not_to have_key("environment_bytes")
+    expect(diagnostic.to_json).not_to include("private prompt")
     expect(body).to eq("private prompt")
     expect(text_options(inputs).fetch(:stdin)).to be_a(StringIO)
     expect(text_options(inputs).fetch(:Env)).not_to include(a_string_including("PAID_TEXT_STDIN"))
@@ -260,8 +640,8 @@ RSpec.describe Containers::StandaloneTextExecutor do
     described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
 
     expect(backend).to have_received(:create_container).with(hash_including(
-      "ReadonlyRootfs" => true,
       "HostConfig" => hash_including(
+        "ReadonlyRootfs" => true,
         "Tmpfs" => {
           "/tmp" => "exec,size=#{64 * 1024 * 1024},mode=1777",
           "/home/agent" => "size=#{256 * 1024 * 1024},mode=0700,uid=1000,gid=1000"
@@ -305,12 +685,12 @@ RSpec.describe Containers::StandaloneTextExecutor do
   # @spec LLM-ROUTING-006
   it "classifies incomplete home preparation as a transport failure and removes the container" do
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
       .and_return([ [], [], nil ])
 
     expect do
       described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
-    end.to raise_error(AgentHarness::Error, /home preparation exit status unavailable/)
+    end.to raise_error(AgentHarness::ConfigurationError, /Trusted setup failed/)
 
     expect(backend).to have_received(:delete_container).with(container, force: true)
   end
@@ -318,7 +698,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
   # @spec LLM-ROUTING-006
   it "classifies a Docker home preparation timeout as a request timeout" do
     allow(backend).to receive(:exec_in_container).with(container,
-      [ "sh", "-c", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], user: "root")
+      [ "/bin/sh", "-ec", "chown agent:agent /home/agent && stat -c '%u:%g' /home/agent" ], hash_including(user: "root", Privileged: true))
       .and_raise(Docker::Error::TimeoutError, "read timeout")
 
     expect do
@@ -437,6 +817,20 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(backend).to have_received(:stop_container).with(container, timeout: 0).at_least(:once)
   end
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-002
+  it "skips Codex harvest when no managed credential was captured" do
+    stub_text_exec { [ [], [], 0 ] }
+    executor = described_class.new(account: account, runner: runner, timeout: 30)
+    executor.execute([ "codex", "exec", "hello" ])
+    create(:runner_credential, account: account, runner: runner,
+      token: file_fixture("codex_auth_valid.json").read)
+
+    executor.close
+
+    expect(backend).not_to have_received(:exec_in_container).with(container,
+      [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ], hash_including(user: "agent"))
+  end
+
   describe "rotating managed credentials" do
     let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
     let(:credential) do
@@ -461,6 +855,32 @@ RSpec.describe Containers::StandaloneTextExecutor do
       end
     end
 
+    def stub_blocked_rotation_persistence(started:, release:, completed:)
+      allow(Runners::ManagedCredentialLifecycle).to receive(:persist_rotation!) do
+        started << true
+        release.pop
+        completed << true
+        Runners::ManagedCredentialLifecycle::Result.new(supported: true, performed: true, reason: "harvested")
+      end
+    end
+
+    def stub_rotation_deadline
+      allow(backend).to receive(:exec_in_container) do |_selected, command, options = {}|
+        next [ [ agent_owner ], [], 0 ] if options[:user] == "root"
+        next [ [ transport_state[:receipt] ], [], 0 ] if command == [ "sh", "-lc", "cat /home/agent/.paid-standalone-credential" ]
+        next [ [], [], 0 ] unless command.include?("base64 -w0 /home/agent/.codex/auth.json")
+
+        yield
+        raise Docker::Error::TimeoutError, "deadline reached"
+      end
+    end
+
+    def expect_credential_lease_released
+      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |file|
+        expect { Timeout.timeout(0.5) { file.flock(File::LOCK_EX) } }.not_to raise_error
+      end
+    end
+
     around do |example|
       File.delete(lockfile) if File.exist?(lockfile)
       example.run
@@ -470,6 +890,204 @@ RSpec.describe Containers::StandaloneTextExecutor do
     before do
       captured_payload
       credential.update!(token: valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "includes signed Codex provenance in the credential identity" do
+      inputs = []
+      stub_text_exec do |_selected, _command, options|
+        inputs << options
+        [ [], [], 0 ]
+      end
+
+      described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
+      identity = text_options(inputs).fetch(:Env).find { |entry| entry.start_with?("PAID_CREDENTIAL_IDENTITY=") }.split("=", 2).last
+
+      expect(Containers::StandaloneTextCredential.verify(identity)).to include(
+        credential_id: credential.id, credential_generation: credential.updated_at.iso8601(6))
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "harvests a rotation after refreshed Codex materialization" do
+      refreshed = JSON.parse(valid_codex_auth)
+      refreshed["tokens"]["refresh_token"] = "v1.endpoint-refreshed-token"
+      stub_text_exec do |_selected, command, options|
+        next [ [ Base64.strict_encode64(rotated_codex_auth) ], [], 0 ] if command.include?("base64 -w0 /home/agent/.codex/auth.json")
+
+        if options[:Env]
+          credential.update!(token: JSON.generate(refreshed), updated_at: credential.updated_at + 1.second)
+          capture_materialization(options)
+        end
+        [ [], [], 0 ]
+      end
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+
+      executor.execute([ "codex", "exec", "hello" ])
+      executor.close
+
+      expect(JSON.parse(credential.reload.token)).to eq(JSON.parse(rotated_codex_auth))
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "leases the captured Codex credential for harvest after a newer login is added" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      newer = create(:runner_credential, account: account, runner: runner, token: valid_codex_auth)
+      allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease).and_call_original
+
+      executor.close
+
+      expect(Runners::ManagedCredentialLifecycle).to have_received(:with_managed_auth_lease)
+        .with(runner_key: "codex", credential: credential, timeout: anything)
+      expect(JSON.parse(credential.reload.token)).to eq(JSON.parse(rotated_codex_auth))
+      expect(newer.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects a receipt left by a different Codex execution" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      first_receipt = transport_state[:receipt]
+      executor.execute([ "codex", "exec", "again" ])
+      transport_state[:receipt] = first_receipt
+
+      executor.close
+
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "preserves a credential changed after Codex materialization" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      credential.update!(updated_at: credential.updated_at + 1.second)
+
+      executor.close
+
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    it "rejects an unsigned Codex materialization receipt" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      transport_state[:receipt] = "unsigned"
+
+      executor.close
+
+      expect(credential.reload.token).to eq(valid_codex_auth)
+    end
+
+    # @spec LLM-ROUTING-013
+    it "executes Codex without waiting for another session credential lease" do
+      stub_execs
+      now = 100.0
+      lease_timeouts = []
+      executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+        clock: ->(_) { now })
+      allow(Runners::ManagedCredentialLifecycle).to receive(:acquire_lock_with_timeout) do |_file, timeout|
+        lease_timeouts << timeout
+        now += timeout
+        false
+      end
+
+      expect { executor.execute([ "codex", "exec", "hello" ]) }.not_to raise_error
+
+      expect(backend).to have_received(:exec_in_container_with_stdin)
+      expect(lease_timeouts).to be_empty
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
+    it "binds the materialization identity to the credential it will harvest" do
+      stub_execs
+      issued = nil
+      allow(Containers::StandaloneTextCredential).to receive(:issue) do |**options|
+        issued = options
+        create(:runner_credential, account: account, created_by: user, runner: runner)
+        "scoped-identity"
+      end
+
+      described_class.new(account: account, runner: runner, timeout: 30).execute([ "codex", "exec", "hello" ])
+
+      expect(issued).to include(credential: credential)
+    end
+
+    # @spec LLM-ROUTING-013
+    it "defers a blocked post-command credential harvest at the candidate deadline" do
+      stub_execs
+      now = 100.0
+      executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+        clock: ->(_) { now })
+      executor.execute([ "codex", "exec", "hello" ])
+      now = 105.9
+      stub_rotation_deadline { now = 106.0 }
+
+      expect { executor.close }.not_to raise_error
+
+      expect(backend).to have_received(:exec_in_container).with(container,
+        [ "sh", "-lc", "base64 -w0 /home/agent/.codex/auth.json" ],
+        hash_including(user: "agent", deadline: be_within(0.001).of(0.1)))
+      expect(backend).to have_received(:exec_in_container).with(container,
+        [ "sh", "-lc", "cat /home/agent/.paid-standalone-credential" ],
+        hash_including(user: "agent", deadline: be_within(0.001).of(0.1)))
+      expect(backend).not_to have_received(:delete_container)
+    end
+
+    # @spec LLM-ROUTING-013
+    it "returns at the candidate deadline while a captured rotation persists in recovery" do
+      now = 100.0
+      executor = described_class.new(account: account, runner: runner, timeout: 60, deadline: 106.0,
+        clock: ->(_) { now })
+      executor.execute([ "codex", "exec", "hello" ])
+      now = 105.9
+      started = Queue.new
+      release = Queue.new
+      completed = Queue.new
+      stub_blocked_rotation_persistence(started:, release:, completed:)
+      stub_text_exec do |_c, command, _options = {}|
+        next [ [ Base64.strict_encode64(rotated_codex_auth) ], [], 0 ] if command.include?("base64 -w0 /home/agent/.codex/auth.json")
+
+        [ [], [], 0 ]
+      end
+
+      expect { Timeout.timeout(0.5) { executor.close } }.not_to raise_error
+      expect { Timeout.timeout(0.5) { started.pop } }.not_to raise_error
+
+      release << true
+      expect { Timeout.timeout(0.5) { completed.pop } }.not_to raise_error
+      expect_credential_lease_released
+    ensure
+      release << true if release && release.empty?
+    end
+
+    # @spec LLM-ROUTING-013
+    it "releases a transferred credential lease when recovery admission fails" do
+      executor = described_class.new(account: account, runner: runner, timeout: 60,
+        deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 1)
+      captured_lease = nil
+
+      Dir.mktmpdir do |directory|
+        recovery_lockfile = File.join(directory, "rotation.lock")
+        allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_lockfile_path).and_return(recovery_lockfile)
+        allow(Thread).to receive(:new).and_raise(ThreadError)
+
+        expect do
+          Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "codex", credential: nil, timeout: 0.1) do |lease|
+            captured_lease = lease
+            executor.send(:persist_captured_rotation, nil, "synthetic-captured-rotation", lease)
+          end
+        end.to raise_error(ThreadError)
+
+        File.open(recovery_lockfile, File::WRONLY | File::CREAT, 0o600) do |file|
+          expect(file.flock(File::LOCK_EX | File::LOCK_NB)).to eq(0)
+        end
+      end
+    ensure
+      captured_lease&.release! unless captured_lease&.instance_variable_get(:@file)&.closed?
     end
 
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005

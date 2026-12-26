@@ -8,12 +8,13 @@ class AgentRunsController < ApplicationController
 
   def index
     # @spec AGENT-RUNS-INDEX-001 AGENT-RUNS-INDEX-004 AGENT-RUNS-INDEX-005
-    # Synthetic operational runs (e.g. live-preview provisioning) reuse the
-    # agent-run lifecycle but never execute a real agent. They are excluded from
-    # this account-wide view for consistency with the project-scoped run list.
-    base_scope = policy_scope(AgentRun).excluding_synthetic.excluding_list_payload
+    # @spec DASHBOARD-LIVE-STATS-004
+    runs = policy_scope(AgentRun).excluding_list_payload
       .includes(:runner, project: [ :created_by, :account ], issue: :project)
-    @q = base_scope.ransack(params[:q])
+    base_scope = runs.excluding_synthetic
+    show_checks = params.dig(:q, :status_eq) == "queued" || Array(params.dig(:q, :status_in)).include?("queued")
+    list_scope = show_checks ? runs.including_queued_checks : base_scope
+    @q = list_scope.ransack(params[:q])
     queue_fairness_mode = current_account.tenant_setting!.resolved_queue_fairness_mode
 
     if params[:sort] == "queue" && queue_sort_compatible?
@@ -30,8 +31,8 @@ class AgentRunsController < ApplicationController
     AgentRun.preload_created_issue_records(@agent_runs)
     cache_key = AgentRun.runner_options_cache_key_for(account_id: current_account.id)
     @runner_options = base_scope.distinct_effective_runner_options(account_id: current_account.id, cache_key: cache_key)
-    filter_options_cache_key = AgentRun.filter_options_cache_key_for(account_id: current_account.id)
-    @filter_options = available_filter_options(base_scope, cache_key: filter_options_cache_key)
+    filter_options_cache_key = AgentRun.filter_options_cache_key_for(account_id: current_account.id, show_checks: show_checks)
+    @filter_options = available_filter_options(list_scope, cache_key: filter_options_cache_key)
   end
 
   def pause_scheduler
@@ -43,7 +44,9 @@ class AgentRunsController < ApplicationController
   def resume_scheduler
     authorize current_account, :update?
     if current_account.scheduler_paused?
+      paused_since = current_account.scheduler_paused_at
       current_account.update!(scheduler_paused_at: nil)
+      AgentRuns::RearmManualIssueRecovery.call(projects: current_account.projects, paused_since:)
       ProcessRunQueueJob.perform_later
     end
     redirect_to agent_runs_path, notice: "Scheduler resumed."

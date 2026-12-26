@@ -7,19 +7,19 @@ require Rails.root.join("db/migrate/20260927061548_create_intent_conformance_rev
 RSpec.describe CreateIntentConformanceReviewSchedules, :aggregate_failures do
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
+  let(:migration) { described_class.new("CreateIntentConformanceReviewSchedules", 20260927061548) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    table_existed = connection.table_exists?(:intent_conformance_review_schedules)
+    connection.transaction(requires_new: true) do
+      drop_schedules_table
+      clear_schema_metadata
 
-    drop_schedules_table
-    clear_schema_metadata
-
-    example.run
+      example.run
+      raise ActiveRecord::Rollback
+    end
   ensure
-    drop_schedules_table
-    migration.migrate(:up) if table_existed
     clear_schema_metadata
   end
 

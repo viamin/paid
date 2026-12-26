@@ -40,5 +40,17 @@ RSpec.describe Tools::ListAgentRuns do
       expect(result.size).to eq(1)
       expect(result.first[:status]).to eq("running")
     end
+
+    # @spec FOCUSED-RUN-018
+    it "projects existing-PR no-change evidence without changing its recorded status" do
+      run = create(:agent_run, project: project, status: "no_output", error_message: "no_changes",
+        source_pull_request_number: 42, runners_attempted: [ { "success" => true, "execution_kind" => "main_agent" } ],
+        external_metadata: { "review_thread_assessment" => { "status" => "inconclusive" } })
+
+      result = tool.call
+
+      expect(result.sole).to include(id: run.id, status: "no_output",
+        existing_pr_outcome: include(git_changes: "none", agent_answer: "missing", verification: "inconclusive"))
+    end
   end
 end

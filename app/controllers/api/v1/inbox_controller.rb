@@ -6,7 +6,7 @@ module Api
       DEFAULT_LIMIT = 50
       MAX_LIMIT = 100
 
-      before_action -> { require_scope!(:inbox) }, only: %i[index count show resolve_reopen_review remove_entry restore_entry]
+      before_action -> { require_scope!(:inbox) }, only: %i[index count show resolve_reopen_review resolve_verified_layered_verification_finding remove_entry restore_entry]
       before_action -> { require_scope!(:chat) }, only: :chat
 
       # @spec MOBILE-API-006 MOBILE-API-010
@@ -82,6 +82,28 @@ module Api
         return render_reopen_review_error(result.message) unless result.success?
 
         render json: { issue_id: issue.id, status: issue.reload.paid_state }
+      end
+
+      # @spec LAYERED-VERIFY-012 LAYERED-VERIFY-033 OPERATOR-INBOX-029 MOBILE-API-021
+      def resolve_verified_layered_verification_finding
+        authorize :inbox, policy_class: InboxPolicy
+        entry = entry_for_mutation
+        return render_entry_not_found unless entry&.layered_verification_finding?
+
+        authorize entry.project, :manage_issues?, policy_class: ProjectPolicy
+        unless FeatureFlags.enabled?(:layered_verification_add_on, project: entry.project)
+          return render_error(:unprocessable_entity, :layered_verification_unavailable,
+            "layered verification is not enabled for this project")
+        end
+
+        finding = Inbox::ResolveVerifiedLayeredVerificationFinding.call(
+          finding: entry.record, user: current_user,
+          **params.permit(:code_revision, :source_revision, :reason, check_result_ids: []).to_h.symbolize_keys
+        )
+        render json: { finding_id: finding.id, status: finding.status }
+      rescue Inbox::ResolveVerifiedLayeredVerificationFinding::StaleRevisionError,
+        Inbox::ResolveVerifiedLayeredVerificationFinding::InvalidEvidenceError, ArgumentError => error
+        render_error(:unprocessable_entity, :invalid_resolution, error.message)
       end
 
       # RDR-077: removal hides the request for this user only; the request,

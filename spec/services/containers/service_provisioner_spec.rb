@@ -5,6 +5,15 @@ require "rails_helper"
 RSpec.describe Containers::ServiceProvisioner do
   let(:provisioner) { described_class.new }
 
+  # @spec CONTAINER-RUNTIME-004
+  it "uses the runtime host for cleanup after active container ownership is cleared" do
+    runtime = build(:service_container, runtime_host: "hetzner-trial", container_host: nil, status: "stopped")
+    backend = instance_double(Containers::Backends::RemoteDocker)
+    allow(Containers).to receive(:backend_for).with("hetzner-trial").and_return(backend)
+
+    expect(provisioner.send(:resolve_backend, service_container: runtime)).to eq(backend)
+  end
+
   def application_database_url(service_container, host, database)
     credentials = Containers::PostgresApplicationRole.credentials_for(service_container, database)
     "postgres://#{credentials[:user]}:#{credentials[:password]}@#{host}:5432/#{database}"
@@ -25,7 +34,7 @@ RSpec.describe Containers::ServiceProvisioner do
   end
 
   def stub_healthy_created_container(id)
-    instance_double(Docker::Container, id: id).tap do |container|
+    instance_double(Docker::Container, id: id, info: {}).tap do |container|
       allow(container).to receive_messages(
         start: nil,
         exec: [ [ "(0 rows)" ], [], 0 ],
@@ -103,25 +112,6 @@ RSpec.describe Containers::ServiceProvisioner do
     [ agent_network, infra_network ]
   end
 
-  def stub_legacy_conflict_recreate(service_host:, running_container:, new_container:, legacy_json:)
-    call_count = 0
-
-    allow(Docker::Image).to receive(:create)
-    allow(Docker::Container).to receive(:create) do
-      call_count += 1
-      raise Docker::Error::ConflictError, "Conflict. The container name is already in use" if call_count == 1
-
-      new_container
-    end
-    allow(Docker::Container).to receive(:get).with(service_host).and_return(running_container)
-    allow(running_container).to receive_messages(json: legacy_json, stop: nil, delete: nil)
-    allow(new_container).to receive(:start)
-    allow(provisioner).to receive(:docker_healthcheck_status).and_return(nil)
-    allow(Containers::TcpHealthProbe).to receive(:open?).and_return(true)
-    allow(Docker::Container).to receive(:get).with(new_container.id).and_return(new_container)
-    allow(new_container).to receive(:exec).and_return([ [ "(0 rows)" ], [], 0 ])
-  end
-
   def stub_legacy_conflict_adopt(service_host:, running_container:, legacy_json:)
     allow(Docker::Image).to receive(:create)
     allow(Docker::Container).to receive(:create)
@@ -135,7 +125,7 @@ RSpec.describe Containers::ServiceProvisioner do
   end
 
   def stub_postgres_container_start(container_id)
-    docker_container = instance_double(Docker::Container, id: container_id)
+    docker_container = instance_double(Docker::Container, id: container_id, info: {}, json: {})
     allow(Docker::Image).to receive(:create)
     allow(Docker::Container).to receive(:create).and_return(docker_container)
     allow(docker_container).to receive(:start)
@@ -196,6 +186,72 @@ RSpec.describe Containers::ServiceProvisioner do
         expect(agent_run.service_container_ids).to eq([])
         expect(agent_run.service_environment).to eq({})
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "provisions a separate remote runtime while preserving the local service" do
+      source = create(:service_container, :redis, :running, account: project.account)
+      project.service_containers << source
+      agent_run.update!(container_host: "remote")
+      backend = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+      provisioned = []
+      allow(provisioner).to receive(:ensure_running!) { |sc, **| provisioned << sc }
+
+      result = provisioner.provision(agent_run)
+
+      runtime = ServiceContainer.find(agent_run.reload.service_container_ids.sole)
+      expect(runtime.id).not_to eq(source.id)
+      expect(runtime).to have_attributes(source_service_container_id: source.id, runtime_host: "remote")
+      expect(source.reload).to have_attributes(container_host: "local", status: "running")
+      expect(provisioned.map(&:id)).to eq([ runtime.id ])
+      expect(result.fetch("REDIS_URL")).to include(runtime.id.to_s)
+      expect(agent_run.service_declaration_snapshot.fetch("declarations").sole.fetch("name")).to eq(source.name)
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "provisions a runtime when another configured service uses its former display name" do
+      source = create(:service_container, :redis, :running, account: project.account, name: "redis")
+      configured = create(:service_container, :redis, account: project.account, name: "redis [remote]")
+      project.service_containers << source
+      agent_run.update!(container_host: "remote")
+      backend = instance_double(Containers::Backends::RemoteDocker, identifier: "remote")
+      allow(Containers).to receive(:backend_for).with("remote").and_return(backend)
+      allow(provisioner).to receive(:ensure_running!)
+
+      environment = provisioner.provision(agent_run)
+
+      runtime = ServiceContainer.find(agent_run.reload.service_container_ids.sole)
+      expect(runtime).to have_attributes(source_service_container_id: source.id, runtime_host: "remote")
+      expect(runtime.name).not_to eq(configured.name)
+      expect(configured.reload).to have_attributes(name: "redis [remote]", source_service_container_id: nil)
+      expect(environment.fetch("REDIS_URL")).to include(runtime.id.to_s)
+      expect(agent_run.service_declaration_snapshot.fetch("declarations").sole.fetch("name")).to eq("redis")
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "reuses the remote runtime identity after its container has stopped" do
+      source = create(:service_container, :redis, :running, account: project.account)
+      first = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
+
+      second = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
+
+      expect(second.id).to eq(first.id)
+      expect(second).to have_attributes(container_host: nil, runtime_host: "remote")
+      expect(source.host_runtimes.count).to eq(1)
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "rejects changed runtime configuration without replacing the existing service" do
+      source = create(:service_container, :redis, :running, account: project.account)
+      runtime = provisioner.send(:service_runtimes_for_host, [ source ], "remote").sole
+      source.update!(env: { "REQUIREPASS" => "changed" })
+
+      expect do
+        provisioner.send(:service_runtimes_for_host, [ source ], "remote")
+      end.to raise_error(described_class::Error, /drain and recreate/)
+      expect(runtime.reload.env).to eq({})
+      expect(source.reload.status).to eq("running")
     end
 
     context "when a service container is only linked to a different project" do
@@ -271,12 +327,12 @@ RSpec.describe Containers::ServiceProvisioner do
       it "reuses running legacy containers until cleanup can retire them safely" do
         # @spec CONTAINER-RUNTIME-040
         service_container.update!(status: "running", docker_container_id: "legacy123")
-        legacy_container = instance_double(Docker::Container, id: "legacy123")
+        legacy_container = instance_double(Docker::Container, id: "legacy123", info: {})
         legacy_json = legacy_hardening_json(provisioner: provisioner, service_container: service_container)
 
         stub_recreated_running_container(
           legacy_container: legacy_container,
-          new_container: instance_double(Docker::Container, id: "unused456"),
+          new_container: instance_double(Docker::Container, id: "unused456", info: {}),
           service_host: service_host,
           legacy_json: legacy_json
         )
@@ -395,7 +451,7 @@ RSpec.describe Containers::ServiceProvisioner do
         allow(Docker::Container).to receive(:get).with("dead123")
           .and_raise(Docker::Error::NotFoundError)
 
-        new_container = instance_double(Docker::Container, id: "new456")
+        new_container = instance_double(Docker::Container, id: "new456", info: {}, json: {})
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create).and_return(new_container)
         allow(new_container).to receive(:start)
@@ -427,7 +483,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       it "cleans up the Docker container on failure" do
-        docker_container = instance_double(Docker::Container, id: "leak123")
+        docker_container = instance_double(Docker::Container, id: "leak123", info: {}, json: {})
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create).and_return(docker_container)
         allow(docker_container).to receive(:start)
@@ -444,14 +500,14 @@ RSpec.describe Containers::ServiceProvisioner do
         expect { provisioner.provision(agent_run) }
           .to raise_error(Containers::ServiceProvisioner::Error, /Failed to start/)
 
-        expect(docker_container).to have_received(:stop).with(timeout: 10)
+        expect(docker_container).to have_received(:stop).with("timeout" => 10)
         expect(docker_container).to have_received(:delete).with(force: true, v: true)
         expect(service_container.reload.status).to eq("error")
         expect(service_container.docker_container_id).to be_nil
       end
 
       it "still deletes the container when stop raises ClientError during cleanup" do
-        docker_container = instance_double(Docker::Container, id: "leak456")
+        docker_container = instance_double(Docker::Container, id: "leak456", info: {}, json: {})
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create).and_return(docker_container)
         allow(docker_container).to receive(:start)
@@ -545,7 +601,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       def stub_stale_container_retry(service_host, stale_json, new_container, provisioner)
-        stale = instance_double(Docker::Container, id: "stale789")
+        stale = instance_double(Docker::Container, id: "stale789", info: {})
         allow(Docker::Image).to receive(:create)
 
         call_count = 0
@@ -570,7 +626,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       it "removes stale stopped container and retries" do
-        new_container = instance_double(Docker::Container, id: "new789")
+        new_container = instance_double(Docker::Container, id: "new789", info: {}, json: {})
         stale = stub_stale_container_retry(service_host, stale_json, new_container, provisioner)
 
         result = provisioner.provision(agent_run)
@@ -666,7 +722,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       it "raises when stale container is not managed by Paid" do
-        stale = instance_double(Docker::Container, id: "foreign789")
+        stale = instance_double(Docker::Container, id: "foreign789", info: {})
 
         allow(Docker::Image).to receive(:create)
         allow(Docker::Container).to receive(:create)
@@ -679,7 +735,7 @@ RSpec.describe Containers::ServiceProvisioner do
       end
 
       it "raises when container belongs to a different service_container" do
-        stale = instance_double(Docker::Container, id: "wrong789")
+        stale = instance_double(Docker::Container, id: "wrong789", info: {})
         wrong_labels = { "paid.service_container" => "true", "paid.service_container_id" => "9999" }
 
         allow(Docker::Image).to receive(:create)
@@ -695,7 +751,7 @@ RSpec.describe Containers::ServiceProvisioner do
 
     context "with environment variable generation" do
       let(:docker_container) do
-        instance_double(Docker::Container, id: "test123").tap do |c|
+        instance_double(Docker::Container, id: "test123", info: {}, json: {}).tap do |c|
           allow(c).to receive(:start)
           allow(c).to receive(:exec).and_return([ [ "(0 rows)" ], [], 0 ])
         end
@@ -949,7 +1005,7 @@ RSpec.describe Containers::ServiceProvisioner do
     end
 
     it "passes resource limits to Docker::Container.create" do
-      docker_container = instance_double(Docker::Container, id: "abc123")
+      docker_container = instance_double(Docker::Container, id: "abc123", info: {})
       allow(Docker::Image).to receive(:create)
       allow(Docker::Container).to receive(:create).and_return(docker_container)
       allow(docker_container).to receive_messages(
@@ -995,11 +1051,9 @@ RSpec.describe Containers::ServiceProvisioner do
 
       expect(Docker::Container).to have_received(:create).with(
         hash_including(
-          "ReadonlyRootfs" => true,
           "User" => "postgres",
-          "CapDrop" => [ "ALL" ],
-          "SecurityOpt" => [ "no-new-privileges:true" ],
           "HostConfig" => hash_including(
+            "ReadonlyRootfs" => true,
             "CapDrop" => [ "ALL" ],
             "SecurityOpt" => [ "no-new-privileges:true" ]
           )
@@ -1017,7 +1071,6 @@ RSpec.describe Containers::ServiceProvisioner do
       expect(Docker::Container).to have_received(:create).with(
         hash_including(
           "User" => "postgres",
-          "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ],
           "HostConfig" => hash_including(
             "CapAdd" => [ "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID" ],
             "Tmpfs" => hash_including(
@@ -1127,11 +1180,8 @@ RSpec.describe Containers::ServiceProvisioner do
 
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
-            "ReadonlyRootfs" => false,
-            "CapDrop" => [ "ALL" ],
-            "CapAdd" => [],
-            "SecurityOpt" => [ "no-new-privileges:true" ],
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => false,
               "CapDrop" => [ "ALL" ],
               "CapAdd" => [],
               "SecurityOpt" => [ "no-new-privileges:true" ],
@@ -1153,10 +1203,9 @@ RSpec.describe Containers::ServiceProvisioner do
         expect(Docker::Container).to have_received(:create).with(
           hash_including(
             "Env" => [ "APP_MODE=test" ],
-            "ReadonlyRootfs" => true,
             "User" => "1000:1000",
-            "CapAdd" => [ "NET_BIND_SERVICE" ],
             "HostConfig" => hash_including(
+              "ReadonlyRootfs" => true,
               "CapAdd" => [ "NET_BIND_SERVICE" ],
               "Tmpfs" => {
                 "/var/lib/custom" => "size=65536,mode=0750,uid=1000,gid=1000"
@@ -1265,7 +1314,7 @@ RSpec.describe Containers::ServiceProvisioner do
       create(:project_service_container, project: project, service_container: service_container)
       allow(Containers::Provision).to receive(:ensure_network!)
       allow(Docker::Image).to receive(:create)
-      docker_container = instance_double(Docker::Container, id: "m123")
+      docker_container = instance_double(Docker::Container, id: "m123", info: {}, json: {})
       allow(docker_container).to receive(:start)
       allow(docker_container).to receive(:exec).and_return([ [ "(0 rows)" ], [], 0 ])
       allow(Docker::Container).to receive(:create).and_return(docker_container)
@@ -1456,7 +1505,7 @@ RSpec.describe Containers::ServiceProvisioner do
 
       provisioner.cleanup(agent_run)
 
-      expect(docker_container).to have_received(:stop).with(timeout: 10)
+      expect(docker_container).to have_received(:stop).with("timeout" => 10)
       expect(docker_container).to have_received(:delete).with(force: true, v: true)
       expect(service_container.reload.status).to eq("stopped")
     end

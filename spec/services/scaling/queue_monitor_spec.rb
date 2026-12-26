@@ -4,6 +4,51 @@ require "rails_helper"
 require "temporalio/client"
 
 RSpec.describe Scaling::QueueMonitor do
+  # @spec RAILS-CONTROL-PLANE-048
+  describe "GoodJob start latency" do
+    def queued_job(queue:, scheduled_at:, **state)
+      GoodJob::Job.create!({
+        active_job_id: SecureRandom.uuid, job_class: "DashboardBroadcastJob",
+        queue_name: queue, serialized_params: {}, scheduled_at: scheduled_at
+      }.merge(state))
+    end
+
+    it "reports a five-second breach even when only one delivery waits" do
+      queued_job(queue: "within_5_seconds", scheduled_at: 10.seconds.ago)
+
+      result = described_class.call(skip_temporal: true)
+      queue = result.queue_depths.find { |entry| entry.name == "within_5_seconds" }
+      expect(queue.depth).to eq(1)
+      expect(queue.latency_seconds).to be >= 10
+      expect(queue.target_latency_seconds).to eq(5)
+      expect(queue.status).to eq(:critical)
+      expect(result).not_to be_healthy
+      expect(result.alerts.find { |alert| alert.queue_name == queue.name }.latency_seconds).to eq(queue.latency_seconds)
+
+      restored = described_class.deserialize(described_class.serialize(result))
+      expect(restored.queue_depths.find { |entry| entry.name == queue.name }.latency_seconds).to eq(queue.latency_seconds)
+    end
+
+    it "excludes future, active and claimed deliveries from waiting latency" do
+      queued_job(queue: "within_5_seconds", scheduled_at: 1.hour.from_now)
+      queued_job(queue: "within_5_seconds", scheduled_at: 1.hour.ago, performed_at: 10.minutes.ago)
+      queued_job(queue: "within_5_seconds", scheduled_at: 1.hour.ago, locked_at: Time.current)
+
+      queue = described_class.call(skip_temporal: true).queue_depths.find { |entry| entry.name == "within_5_seconds" }
+      expect(queue.depth).to eq(0)
+      expect(queue.latency_seconds).to eq(0)
+      expect(queue.status).to eq(:ok)
+    end
+
+    it "measures intentional schedules from their due time, not creation time" do
+      queued_job(queue: "within_30_seconds", scheduled_at: 1.second.ago, created_at: 1.day.ago)
+
+      queue = described_class.call(skip_temporal: true).queue_depths.find { |entry| entry.name == "within_30_seconds" }
+      expect(queue.latency_seconds).to be < 10
+      expect(queue.status).to eq(:ok)
+    end
+  end
+
   describe ".call" do
     let(:account) { create(:account) }
     let(:project) { create(:project, account: account) }
@@ -25,7 +70,7 @@ RSpec.describe Scaling::QueueMonitor do
 
       good_job_depths = result.queue_depths.select { |d| d.type == :good_job }
       expect(good_job_depths.map(&:name)).to match_array(
-        %w[default maintenance metrics knowledge low_priority shadow_evaluation]
+        %w[within_5_seconds within_30_seconds within_5_minutes within_1_hour shadow_evaluation]
       )
     end
 

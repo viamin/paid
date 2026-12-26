@@ -7,6 +7,7 @@ require "json"
 require "open3"
 require "securerandom"
 require "shellwords"
+require "stringio"
 require "time"
 require "tmpdir"
 
@@ -69,14 +70,39 @@ module Containers
       end
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002, RUNNER-FALLBACK-017
+    class ManagedCredentialBusyError < ProvisionError
+      def initialize(runner_key)
+        super("Could not acquire managed #{runner_key} credential lease")
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    # Raised when a run whose auth selection resolved to a managed subscription
+    # credential cannot materialize it.
+    # The run is rejected rather than falling through to host-forwarded or
+    # API-key/proxy auth, which would silently switch its billing and account
+    # identity after host selection admitted it on the managed credential.
+    class ManagedCredentialRefreshFailedError < ProvisionError
+      def initialize(runner_key, failure_reason: "credential_refresh_failed")
+        message = if failure_reason == "materialization_provenance_conflict"
+          "Managed #{runner_key} credential materialization provenance conflicted before the run"
+        else
+          "Managed #{runner_key} credential refresh failed before the run"
+        end
+        super(message)
+      end
+    end
+
     # Raised when command execution fails
     class ExecutionError < Error
-      attr_reader :exit_code, :stdout, :stderr
+      attr_reader :exit_code, :stdout, :stderr, :diagnostics
 
-      def initialize(msg, exit_code: nil, stdout: nil, stderr: nil)
+      def initialize(msg, exit_code: nil, stdout: nil, stderr: nil, diagnostics: {})
         @exit_code = exit_code
         @stdout = stdout
         @stderr = stderr
+        @diagnostics = diagnostics
         super(msg)
       end
     end
@@ -141,7 +167,7 @@ module Containers
       :container, :mutex, :output_received_ref, :last_activity_ref,
       :exec_completed_ref, :timeout_reason_setter,
       :startup_timeout, :idle_timeout, :wall_clock_timeout, :started_at_ref,
-      :heartbeat_path,
+      :heartbeat_path, :log_events,
       keyword_init: true
     )
 
@@ -162,7 +188,7 @@ module Containers
 
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
-      memory_bytes: 4 * 1024 * 1024 * 1024, # 4GB RAM default; overridden by UserSetting#container_memory_bytes
+      memory_bytes: 4 * 1024 * 1024 * 1024, # Fallback when no workload, host, or user memory request is configured
       cpu_quota: 200_000,                        # 2 CPUs (100_000 per CPU)
       pids_limit: 500,                           # 500 process limit
       timeout_seconds: 3600,                     # 1 hour default timeout
@@ -291,6 +317,8 @@ module Containers
       @container = nil
       @heartbeat_age_cache = {}
       @heartbeat_age_cache_mutex = Mutex.new
+      @execution_cancellation_mutex = Mutex.new
+      @execution_cancellation_path = nil
       @heartbeat_dir_host = nil
     end
 
@@ -329,6 +357,8 @@ module Containers
     # because SignalException inherits from Exception, not StandardError.
     #
     # @return [Result] Result object with success/failure status
+    # @spec SUBSCRIPTION-RUNNER-AUTH-016
+    # @spec CONTAINER-RUNTIME-059
     def provision
       agent_run&.execution_ingress_policy&.validate_supported!
       log_system("container.provision.start", image: options[:image], backend: backend_identifier)
@@ -365,12 +395,12 @@ module Containers
       fix_all_ownership!
       seed_opencode_database!
       seed_kilo_database!
-      seed_codex_credentials!
+      seed_codex_credentials! if agent_run
       seed_gemini_credentials!
       seed_copilot_credentials!
       seed_claude_credentials!
-      seed_omp_credentials!
-      seed_opencode_credentials!
+      seed_omp_credentials! if agent_run
+      seed_opencode_credentials! if agent_run
       seed_preview_tunnel_config!
       apply_network_restrictions!
 
@@ -389,13 +419,15 @@ module Containers
       Result.success(container_id: container.id, container_host: backend.container_host_for(container))
     rescue Docker::Error::DockerError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise ProvisionError, "Docker error: #{e.message}"
     rescue StandardError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     rescue SignalException => e
       # Cancellation signal (typically Interrupt from Thread#raise in the
@@ -404,8 +436,9 @@ module Containers
       # workspace volume are not orphaned, then re-raise so the worker
       # thread exits with the original signal.
       log_system("container.provision.interrupted", signal: e.class.name)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     end
 
@@ -456,11 +489,58 @@ module Containers
     # @raise [StartupTimeoutError] when no output is received within +startup_timeout+ seconds
     # @raise [IdleTimeoutError] when output stops for more than +idle_timeout+ seconds
     # @raise [TimeoutError] when total wall-clock +timeout+ is exceeded
-    # @spec CONTAINER-RUNTIME-019
-    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    # @spec CONTAINER-RUNTIME-019 CONTAINER-RUNTIME-078
+    # Docker's upgraded stdin stream stays open; frame input by length and
+    # close the child pipe so EOF-driven CLIs finish without hanging.
+    # @spec AGENT-HARNESS-006
+    STDIN_COMMAND = <<~'PYTHON'.freeze
+      import subprocess, sys
+      size = int(sys.argv[1])
+      data = sys.stdin.buffer.read(size)
+      if len(data) != size:
+          raise EOFError("command input ended before the declared length")
+      result = subprocess.run(sys.argv[2:], input=data, check=False)
+      sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
+    PYTHON
+
+    CANCELLABLE_COMMAND = <<~'PYTHON'.freeze
+      import os, signal, subprocess, sys, time
+      cancel_path = sys.argv[1]
+      process = subprocess.Popen(sys.argv[2:], start_new_session=True)
+      while process.poll() is None:
+          if os.path.exists(cancel_path):
+              os.killpg(process.pid, signal.SIGTERM)
+              try:
+                  process.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  os.killpg(process.pid, signal.SIGKILL)
+              break
+          time.sleep(0.1)
+      try:
+          os.unlink(cancel_path)
+      except FileNotFoundError:
+          pass
+      returncode = process.wait()
+      sys.exit(returncode if returncode >= 0 else 128 - returncode)
+    PYTHON
+
+    def execute(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, cancellable: false, &block)
       raise ProvisionError, "Container not provisioned" unless container
 
-      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, heartbeat_path:, abort_patterns:, &block) }
+      with_codex_auth_lock(command) { execute_unlocked(command, timeout:, startup_timeout:, idle_timeout:, stream:, env:, preparation:, stdin_data:, heartbeat_path:, abort_patterns:, cancellable:, &block) }
+    end
+
+    # Requests termination of the provider process for the active cancellable
+    # exec without stopping its shared container.
+    # @spec TEMPORAL-ORCHESTRATION-034
+    def cancel_current_execution
+      cancel_path = @execution_cancellation_mutex.synchronize { @execution_cancellation_path }
+      return false unless cancel_path
+
+      _stdout, _stderr, status = backend.exec_in_container(container, [ "touch", cancel_path ], wait: 5)
+      raise ProvisionError, "Could not signal active execution cancellation" unless status == 0
+
+      true
     end
 
     # Seals a prepared checkout before a report-only runner starts. The agent
@@ -472,10 +552,14 @@ module Containers
       workspace_mount = Shellwords.escape(options[:workspace_mount])
       commands = [
         [ [ "git", "config", "--global", "--add", "safe.directory", options[:workspace_mount] ], options[:user] ],
-        [ [ "sh", "-lc", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
+        [ [ "sh", "-ec", "chown -R root:agent #{workspace_mount} && chmod -R g+rX,a-w #{workspace_mount}" ], "root" ]
       ]
       commands.each do |command, user|
-        _stdout, stderr, status = backend.exec_in_container(container, command, user:)
+        _stdout, stderr, status = if user == "root"
+          ExecTrustedSetup.call(container: container, command: command, backend: backend)
+        else
+          backend.exec_in_container(container, command, user: user)
+        end
         unless status == 0
           raise ProvisionError, "Could not seal report-only workspace: #{Array(stderr).join.strip}"
         end
@@ -619,11 +703,22 @@ module Containers
       ].find(&:present?)
     end
 
-    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, heartbeat_path: nil, abort_patterns: nil, &block)
+    private def execute_unlocked(command, timeout: nil, startup_timeout: nil, idle_timeout: nil, stream: true, env: {}, preparation: nil, stdin_data: nil, heartbeat_path: nil, abort_patterns: nil, cancellable: false, &block)
       timeout ||= options[:timeout_seconds]
-      cmd_array = close_stdin_for_codex_exec(command)
+      cmd_array = stdin_data.nil? ? close_stdin_for_codex_exec(command) : command
       cmd_array = cmd_array.is_a?(Array) ? cmd_array : [ "sh", "-c", cmd_array ]
       exec_options = { wait: timeout, Env: exec_environment(env) }
+      exec_method = :exec_in_container
+      unless stdin_data.nil?
+        cmd_array = [ "python3", "-c", STDIN_COMMAND, stdin_data.bytesize.to_s, *cmd_array ]
+        exec_options[:stdin] = StringIO.new(stdin_data.b)
+        exec_method = :exec_in_container_with_stdin
+      end
+      cancellation_path = cancellable ? register_execution_cancellation : nil
+      cmd_array = cancellable_command(cmd_array, cancellation_path) if cancellation_path
+      input_sizes = execution_input_sizes(cmd_array, env)
+      input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
+      log_system("container.execute.input_sizes", **input_sizes)
       cleanup_steps = apply_execution_preparation(preparation, env: env)
 
       log_system("container.execute.start", command: command.to_s.encode("UTF-8", invalid: :replace).truncate(200))
@@ -677,13 +772,14 @@ module Containers
         idle_timeout: idle_timeout,
         wall_clock_timeout: timeout,
         started_at_ref: -> { started_at },
-        heartbeat_path: heartbeat_path
+        heartbeat_path: heartbeat_path,
+        log_events: Queue.new
       )
 
       begin
         watchdog = start_watchdog(watchdog_ctx)
 
-        exec_result = backend.exec_in_container(container, cmd_array, **exec_options) do |stream_type, chunk|
+        exec_result = backend.public_send(exec_method, container, cmd_array, **exec_options) do |stream_type, chunk|
           watchdog_mutex.synchronize do
             output_received = true
             last_activity_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -839,11 +935,13 @@ module Containers
               exit_code: exit_code, duration_ms: elapsed_ms,
               memory_limit_bytes: oom[:memory_limit_bytes], container_running: oom[:container_running])
           end
+          log_system("container.execute.failure_diagnostics", **oom) if exit_code == 137
           Result.failure(
             error: "Command exited with code #{exit_code}",
             stdout: stdout,
             stderr: stderr,
             exit_code: exit_code,
+            diagnostics: input_sizes.merge(oom),
             oom_killed: oom[:oom_killed] || false,
             memory_limit_bytes: oom[:memory_limit_bytes],
             container_running: oom[:container_running]
@@ -853,15 +951,17 @@ module Containers
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
       rescue StartupTimeoutError, IdleTimeoutError => e
+        e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
-        timeout_value = e.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        timeout_value = timeout_value_for(e, timeout:, startup_timeout:, idle_timeout:)
         log_system("container.execute.timeout",
           timeout_type: e.class.name.demodulize,
           timeout: timeout_value,
           **timeout_diagnostics(started_at, output_received, last_activity_at, heartbeat_path),
           **output_summary_diagnostics(stdout_buffer, stderr_buffer))
         raise
-      rescue TimeoutError
+      rescue TimeoutError => e
+        e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
       rescue Docker::Error::DockerError => e
@@ -891,8 +991,9 @@ module Containers
 
         begin
           raise_if_watchdog_timeout!(timeout_check)
-        rescue StartupTimeoutError, IdleTimeoutError => timeout_error
-          timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        rescue TimeoutError => timeout_error
+          timeout_error.diagnostics.merge!(oom_exit_diagnostics)
+          timeout_value = timeout_value_for(timeout_error, timeout:, startup_timeout:, idle_timeout:)
           log_system(
             "container.execute.timeout",
             timeout_type: timeout_error.class.name.demodulize,
@@ -908,8 +1009,9 @@ module Containers
         # as a wall-clock timeout rather than a generic execution failure.
         begin
           check_deadline_exceeded!(timeout_check, output_received: output_received, last_activity_at: last_activity_at)
-        rescue StartupTimeoutError, IdleTimeoutError => timeout_error
-          timeout_value = timeout_error.is_a?(StartupTimeoutError) ? startup_timeout : idle_timeout
+        rescue TimeoutError => timeout_error
+          timeout_error.diagnostics.merge!(oom_exit_diagnostics)
+          timeout_value = timeout_value_for(timeout_error, timeout:, startup_timeout:, idle_timeout:)
           log_system(
             "container.execute.timeout",
             timeout_type: timeout_error.class.name.demodulize,
@@ -938,7 +1040,10 @@ module Containers
               source: "docker_api_reclassified",
               **timeout_diagnostics(started_at, output_received, last_activity_at, heartbeat_path),
               **output_summary_diagnostics(stdout_buffer, stderr_buffer))
-            raise TimeoutError, "Command timed out after #{timeout} seconds"
+            raise TimeoutError.new(
+              "Command timed out after #{timeout} seconds",
+              diagnostics: oom_exit_diagnostics
+            )
           end
         end
 
@@ -956,13 +1061,27 @@ module Containers
         rescue Docker::Error::DockerError
         end
 
-        raise ExecutionError.new("Docker exec error: #{e.message}")
+        raise ExecutionError.new("Docker exec error: #{e.message}", diagnostics: input_sizes)
       ensure
         watchdog_mutex.synchronize { exec_completed = true }
         stop_watchdog(watchdog)
+        until watchdog_ctx.log_events.empty?
+          event, metadata = watchdog_ctx.log_events.pop
+          log_system(event, **metadata)
+        end
+        preservation_failed = false
+        if $!.is_a?(TimeoutError) && agent_run&.persisted?
+          begin
+            Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: "timeout")
+          rescue StandardError => retention_error
+            preservation_failed = true
+            Rails.logger.error(message: "container.workspace_retention_failed", agent_run_id: agent_run.id,
+              error_class: retention_error.class.name)
+          end
+        end
         # Persist turn metrics even on error paths so partial progress is recorded.
         safe_flush_streaming_metrics(streaming_event_processor)
-        if cleanup_steps&.any?
+        if cleanup_steps&.any? && !preservation_failed
           if $!
             # An exception is already propagating; attempt cleanup but swallow
             # failures so the original exception is not replaced.
@@ -972,7 +1091,44 @@ module Containers
             cleanup_execution_preparation(cleanup_steps, env: env)
           end
         end
+        clear_execution_cancellation(cancellation_path)
       end
+    # @spec RUNNER-FALLBACK-014
+    rescue TimeoutError => error
+      # Teardown closes the race with a watchdog selecting a late stop.
+      if watchdog_mutex
+        stop_requested = watchdog_mutex.synchronize { timeout_reason.present? }
+        error.diagnostics[:container_stop_requested] = error.diagnostics[:container_stop_requested] == true || stop_requested
+      end
+      raise
+    end
+
+    def register_execution_cancellation
+      path = "/tmp/paid-execution-#{SecureRandom.hex(16)}.cancel"
+      @execution_cancellation_mutex.synchronize { @execution_cancellation_path = path }
+      path
+    end
+
+    def cancellable_command(command, cancellation_path)
+      [ "python3", "-c", CANCELLABLE_COMMAND, cancellation_path, *command ]
+    end
+
+    def clear_execution_cancellation(path)
+      return unless path
+
+      @execution_cancellation_mutex.synchronize do
+        @execution_cancellation_path = nil if @execution_cancellation_path == path
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-077
+    def execution_input_sizes(command, exec_env_overrides)
+      argument_sizes = command.map { |part| part.to_s.bytesize }
+      environment_sizes = exec_env_overrides.map { |key, value| "#{key}=#{value}".bytesize }
+      { argv_count: argument_sizes.size, argv_bytes: argument_sizes.sum + argument_sizes.size,
+        max_argument_bytes: argument_sizes.max || 0,
+        exec_env_count: environment_sizes.size, exec_env_bytes: environment_sizes.sum + environment_sizes.size,
+        max_exec_env_entry_bytes: environment_sizes.max || 0 }
     end
 
     # @spec CONTAINER-RUNTIME-051
@@ -991,18 +1147,26 @@ module Containers
     #   reference (e.g. ExecutionControlParkCleanupJob) when the run has
     #   since been re-dispatched to a new container that reuses the same
     #   named volume.
-    # @return [void]
+    # @return [Boolean] whether the container was removed or was already absent
     def cleanup(force: false, preserve_workspace_volume: false)
+      # Reserve before container removal clears the only live workspace owner.
+      if agent_run&.persisted? && agent_run.status.in?(RetainFailedWorkspace::FAILURE_STATUSES)
+        Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: agent_run.status)
+      end
+      preserve_workspace_volume ||= agent_run&.container_retained? == true
       cleanup_heartbeat_dir!
 
       container_id = container&.id
       log_system("container.cleanup.start", container_id: container_id)
       preview_tunnel_released = false
 
+      container_removed = container.nil?
+
       if container
         begin
           stop_container(force: force)
           backend.delete_container(container, force: force, v: true)
+          container_removed = true
           preview_tunnel_released = release_preview_tunnel_reservation!
           log_system("container.cleanup.success")
           ExecutionAuditEvents::Lifecycle.record(
@@ -1037,6 +1201,7 @@ module Containers
           )
           begin
             backend.delete_container(container, force: true, v: true)
+            container_removed = true
             preview_tunnel_released = release_preview_tunnel_reservation!
             ExecutionAuditEvents::Lifecycle.record(
               event_name: "execution.resource_cleanup_succeeded",
@@ -1046,6 +1211,8 @@ module Containers
               resource_type: "container",
               resource_id: container_id
             )
+          rescue Docker::Error::NotFoundError
+            container_removed = true
           rescue Docker::Error::DockerError
             # Container may already be gone; the retry attempt itself is
             # already recorded above via execution.resource_cleanup_retried.
@@ -1055,9 +1222,13 @@ module Containers
 
       preview_tunnel_released ||= release_preview_tunnel_reservation!
       log_system("container.preview_tunnel_port_released", tunnel_port: preview_tunnel.tunnel_port) if preview_tunnel_released
-      @container = nil
-      cleanup_workspace_volume unless preserve_workspace_volume
-      cleanup_claimed_pool_entry
+      if container_removed
+        @container = nil
+        cleanup_workspace_volume(expected_container_id: container_id) unless preserve_workspace_volume
+        cleanup_claimed_pool_entry unless preserve_workspace_volume
+      end
+
+      container_removed
     end
 
     # Checks if the container is currently running.
@@ -1084,13 +1255,17 @@ module Containers
       info = container.info || {}
       state = info["State"] || {}
       {
-        oom_killed: state["OOMKilled"] == true,
+        container_id: container.id, observed_at: Time.current.utc.iso8601,
+        inspection_status: state.present? ? "available" : "unavailable", container_status: state["Status"],
+        container_started_at: state["StartedAt"], container_finished_at: state["FinishedAt"],
+        container_exit_code: state["ExitCode"],
+        oom_killed: state.key?("OOMKilled") ? state["OOMKilled"] : nil,
         container_running: state["Running"],
         memory_limit_bytes: info.dig("HostConfig", "Memory")
       }
     rescue Docker::Error::DockerError => e
       log_system("container.execute.exit_state_unavailable", error: e.message)
-      {}
+      { container_id: container&.id, observed_at: Time.current.utc.iso8601, inspection_status: "unavailable" }
     end
 
     # Inspects the container's current lifecycle state for status queries.
@@ -1236,6 +1411,18 @@ module Containers
     end
     public :refresh_omp_managed_credential!, :harvest_omp_managed_credential!
 
+    # Warm pool containers have no run identity, so rotating credentials are
+    # deliberately materialized only after claim, when provenance can bind the
+    # actual container lifecycle to the claiming run.
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
+    def materialize_claimed_runner_credentials!
+      seed_codex_credentials!
+      seed_omp_credentials!
+      seed_opencode_credentials!
+    rescue Docker::Error::DockerError => e
+      raise ProvisionError, "Could not materialize claimed runner credentials: #{e.message}"
+    end
+
     private
 
     def apply_execution_preparation(preparation, env:)
@@ -1268,9 +1455,13 @@ module Containers
       cleanup_error = nil
 
       Array(cleanup_steps).reverse_each do |step_env|
-        # Intentionally keeps only the first error (cleanup_error ||= e) so the
-        # caller sees the root-cause failure rather than a cascading one.
-        cleanup_error ||= run_preparation_cleanup_step(step_env, env: env)
+        # Intentionally keeps only the first error (cleanup_error ||= step_error)
+        # so the caller sees the root-cause failure rather than a cascading one,
+        # while every remaining step still runs — one step's Git cleanup failing
+        # must not leave the other targets' originals replaced by preparation
+        # content.
+        step_error = run_preparation_cleanup_step(step_env, env: env)
+        cleanup_error ||= step_error
       end
 
       return unless cleanup_error
@@ -1333,22 +1524,56 @@ module Containers
 
     def materialize_preparation_file(write, env:)
       target_path = expand_preparation_path(write.path)
-      state_dir = "#{target_path}.paid-state-#{SecureRandom.hex(8)}"
-
-      run_preparation_script(
-        materialize_script(write.mode),
-        env: env,
-        script_env: {
-          "PAID_PREPARATION_TARGET" => target_path,
-          "PAID_PREPARATION_STATE_DIR" => state_dir,
-          "PAID_PREPARATION_B64" => Base64.strict_encode64(write.content)
-        }
-      )
-
-      {
+      state_dir = "/tmp/paid-execution-preparation/#{SecureRandom.hex(8)}"
+      step_env = {
         "PAID_PREPARATION_TARGET" => target_path,
         "PAID_PREPARATION_STATE_DIR" => state_dir
       }
+
+      begin
+        run_preparation_script(
+          materialize_script(write.mode),
+          env: env,
+          script_env: step_env.merge("PAID_PREPARATION_B64" => Base64.strict_encode64(write.content))
+        )
+      rescue StandardError => e
+        rollback_partial_preparation(step_env, env: env, cause: e)
+        raise
+      end
+
+      step_env
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    # The materialize script can fail after it already replaced the original
+    # target and applied part of the run-local Git protection (exclude entry,
+    # assume-unchanged flag) — for example a read-only info/exclude failing
+    # the exclusion append after the snapshot removed the original. The failed
+    # step never reached the caller's accumulated cleanup steps, so restore it
+    # here before re-raising. An unknown snapshot state means the script
+    # failed before mutating the target, so the rollback treats it as nothing
+    # to restore. A rollback that still fails invalidates the container — its
+    # preparation state cannot be trusted for reuse — without replacing the
+    # original error. Connection-level exec failures (raw Excon errors) bypass
+    # the cleanup step's Docker-specific rescue, so they are captured here as
+    # rollback failures rather than propagating over the original error.
+    def rollback_partial_preparation(step_env, env:, cause:)
+      rollback_error = begin
+        run_preparation_cleanup_step(
+          step_env.merge("PAID_PREPARATION_ROLLBACK" => "1"),
+          env: env
+        )
+      rescue StandardError => e
+        e
+      end
+      return unless rollback_error
+
+      log_system(
+        "container.execute.preparation_rollback_failed",
+        error: rollback_error.message,
+        cause: cause.message
+      )
+      invalidate_container_after_preparation_cleanup_failure!
     end
 
     def run_preparation_script(script, env:, script_env:)
@@ -1371,9 +1596,17 @@ module Containers
       path.to_s.sub(/\A~(?=\/|$)/, "/home/agent")
     end
 
+    # @spec CONTAINER-RUNTIME-054
     # Matches agent-harness lstat-based snapshot semantics: stores the state type
     # (symlink, file, or missing), preserves symlink targets via readlink, backs
-    # up regular files with cp -p, and rejects directories.
+    # up regular files with cp -p, and rejects directories. Snapshot state stays
+    # outside the checkout while a local Git exclusion hides the temporary write.
+    # The target is resolved to an absolute physical path before the checkout
+    # comparison so relative and symlinked targets receive the same protection,
+    # the Git undo state is recorded before the exclusion entry is appended so a
+    # failed append stays restorable, and only a plain cached index entry is
+    # flagged — skip-worktree, already-flagged, or unmerged entries are recorded
+    # as unprotected and left untouched.
     def materialize_script(mode)
       chmod_line = mode ? "chmod #{format('%#o', mode)} \"$PAID_PREPARATION_TARGET\"" : ":"
 
@@ -1381,6 +1614,7 @@ module Containers
         set -e &&
         mkdir -p "$(dirname "$PAID_PREPARATION_TARGET")" &&
         mkdir -p "$PAID_PREPARATION_STATE_DIR" &&
+        chmod 700 "$PAID_PREPARATION_STATE_DIR" &&
         if [ -L "$PAID_PREPARATION_TARGET" ]; then
           readlink "$PAID_PREPARATION_TARGET" > "$PAID_PREPARATION_STATE_DIR/symlink_target" &&
           printf symlink > "$PAID_PREPARATION_STATE_DIR/state" &&
@@ -1394,18 +1628,63 @@ module Containers
         else
           printf missing > "$PAID_PREPARATION_STATE_DIR/state";
         fi &&
+        if command -v git >/dev/null 2>&1; then
+          git_root=$(git -C "$(dirname "$PAID_PREPARATION_TARGET")" rev-parse --show-toplevel 2>/dev/null || true) &&
+          target_dir=$(cd "$(dirname "$PAID_PREPARATION_TARGET")" 2>/dev/null && pwd -P) &&
+          if [ -n "$git_root" ]; then
+            case "$target_dir/$(basename "$PAID_PREPARATION_TARGET")" in
+              "$git_root"/*)
+                git_relative="$target_dir/$(basename "$PAID_PREPARATION_TARGET")" &&
+                git_relative=${git_relative#${git_root}/} &&
+                git_exclude_path=$(git -C "$git_root" rev-parse --path-format=absolute --git-path info/exclude) &&
+                git_marker="# paid-execution-preparation-$PAID_PREPARATION_STATE_DIR" &&
+                printf '%s' "$git_root" > "$PAID_PREPARATION_STATE_DIR/git_root" &&
+                printf '%s' "$git_relative" > "$PAID_PREPARATION_STATE_DIR/git_relative" &&
+                printf '%s' "$git_exclude_path" > "$PAID_PREPARATION_STATE_DIR/git_exclude_path" &&
+                printf '%s' "$git_marker" > "$PAID_PREPARATION_STATE_DIR/git_marker" &&
+                mkdir -p "$(dirname "$git_exclude_path")" && touch "$git_exclude_path" &&
+                { [ -s "$git_exclude_path" ] && [ -n "$(tail -c1 "$git_exclude_path")" ] && printf '\\n' >> "$git_exclude_path" || true; } &&
+                printf '%s\\n/%s\\n' "$git_marker" "$git_relative" >> "$git_exclude_path" &&
+                if git -C "$git_root" ls-files --error-unmatch -- "$git_relative" >/dev/null 2>&1; then
+                  git_index_state=$(git -C "$git_root" ls-files -v -- "$git_relative" | cut -c1) &&
+                  printf '%s' "$git_index_state" > "$PAID_PREPARATION_STATE_DIR/git_index_state" &&
+                  case "$git_index_state" in
+                    H) git -C "$git_root" update-index --assume-unchanged -- "$git_relative";;
+                    *) printf unprotected > "$PAID_PREPARATION_STATE_DIR/git_index_state";;
+                  esac;
+                else
+                  printf untracked > "$PAID_PREPARATION_STATE_DIR/git_index_state";
+                fi;;
+            esac;
+          fi;
+        fi &&
         printf '%s' "$PAID_PREPARATION_B64" | base64 -d > "$PAID_PREPARATION_TARGET" &&
         #{chmod_line}
       SH
     end
 
+    # @spec CONTAINER-RUNTIME-054
+    # Restores the snapshotted target and removes the run-local Git
+    # protection. With PAID_PREPARATION_ROLLBACK=1 (the apply-time rollback of
+    # a partially applied materialize), an unknown snapshot state short-circuits
+    # the restore entirely — including the directory guard — because the
+    # materialize script records the state file before its first destructive
+    # mutation, so unknown means nothing was changed. Exclusion removal and the
+    # index-flag restoration are independent steps: either failing records an
+    # explicit cleanup failure instead of short-circuiting the other, an entry
+    # whose marker is absent (the exclusion append never completed) needs no
+    # rewrite, and the assume-unchanged flag is undone only when the recorded
+    # state is a plain cached entry that still carries it — a target renamed or
+    # resolved during execution is left alone rather than failing the cleanup.
     def cleanup_script
       <<~SH.squish
         set -e && cleanup_status=0 &&
         state_value=$(cat "$PAID_PREPARATION_STATE_DIR/state" 2>/dev/null || echo unknown) &&
         dir=$(dirname "$PAID_PREPARATION_TARGET") &&
-        if [ -d "$PAID_PREPARATION_TARGET" ] && [ ! -L "$PAID_PREPARATION_TARGET" ]; then
-          printf 'preparation target changed into a directory during execution: %s\n' "$PAID_PREPARATION_TARGET" >&2 && cleanup_status=1;
+        if [ "${PAID_PREPARATION_ROLLBACK:-0}" = "1" ] && [ "$state_value" = unknown ]; then
+          :;
+        elif [ -d "$PAID_PREPARATION_TARGET" ] && [ ! -L "$PAID_PREPARATION_TARGET" ]; then
+          printf 'preparation target changed into a directory during execution: %s\\n' "$PAID_PREPARATION_TARGET" >&2 && cleanup_status=1;
         elif [ "$state_value" = symlink ]; then
           mkdir -p "$dir" && rm -f "$PAID_PREPARATION_TARGET" &&
           ln -s -- "$(cat "$PAID_PREPARATION_STATE_DIR/symlink_target")" "$PAID_PREPARATION_TARGET" || cleanup_status=$?;
@@ -1414,13 +1693,36 @@ module Containers
             mkdir -p "$dir" && rm -f "$PAID_PREPARATION_TARGET" &&
             cp -p "$PAID_PREPARATION_STATE_DIR/backup" "$PAID_PREPARATION_TARGET" || cleanup_status=$?;
           else
-            printf 'missing runtime preparation backup\n' >&2 && cleanup_status=1;
+            printf 'missing runtime preparation backup\\n' >&2 && cleanup_status=1;
           fi;
         elif [ "$state_value" = missing ]; then
           rm -f "$PAID_PREPARATION_TARGET" || cleanup_status=$?;
         else
           cleanup_status=1;
-        fi &&
+        fi;
+        if [ -f "$PAID_PREPARATION_STATE_DIR/git_root" ]; then
+          { git_root=$(cat "$PAID_PREPARATION_STATE_DIR/git_root") &&
+            git_relative=$(cat "$PAID_PREPARATION_STATE_DIR/git_relative") &&
+            git_exclude_path=$(cat "$PAID_PREPARATION_STATE_DIR/git_exclude_path") &&
+            git_marker=$(cat "$PAID_PREPARATION_STATE_DIR/git_marker") &&
+            git_exclude_cleaned="$PAID_PREPARATION_STATE_DIR/git-exclude-cleaned" &&
+            git_exclude_skip=0 &&
+            git_exclude_found=0 &&
+            while IFS= read -r git_exclude_line || [ -n "$git_exclude_line" ]; do
+              if [ "$git_exclude_line" = "$git_marker" ]; then git_exclude_skip=1; git_exclude_found=1; continue; fi;
+              if [ "$git_exclude_skip" -eq 1 ]; then git_exclude_skip=0; continue; fi;
+              printf '%s\\n' "$git_exclude_line";
+            done < "$git_exclude_path" > "$git_exclude_cleaned" &&
+            if [ "$git_exclude_found" -eq 1 ]; then cat "$git_exclude_cleaned" > "$git_exclude_path"; fi &&
+            rm -f "$git_exclude_cleaned"; } || cleanup_status=1;
+          case "$(cat "$PAID_PREPARATION_STATE_DIR/git_index_state")" in
+            H) case "$(git -C "$git_root" ls-files -v -- "$git_relative" 2>/dev/null | cut -c1 | head -n 1)" in
+                 h) git -C "$git_root" update-index --no-assume-unchanged -- "$git_relative" || cleanup_status=$?;;
+                 *) :;;
+               esac;;
+            *) :;;
+          esac;
+        fi;
         rm -rf "$PAID_PREPARATION_STATE_DIR" &&
         exit "$cleanup_status"
       SH
@@ -1429,6 +1731,8 @@ module Containers
     def invalidate_container_after_preparation_cleanup_failure!
       old_container_id = container&.id
 
+      Containers::RetainFailedWorkspace.call(agent_run:, container_id: old_container_id,
+        reason: "preparation_cleanup_failed") if agent_run&.persisted?
       cleanup(force: true)
       return if old_container_id.blank?
 
@@ -1522,16 +1826,17 @@ module Containers
       Containers::ImageResolver.resolve(project, strict: true)
     end
 
-    # In manual mode the memory limit comes straight from
-    # +container_memory_bytes+. In auto mode Paid derives the limit from the
-    # learned AgentRunResourceProfile recommendation for this project's
-    # runner/goal, falling back to the user-configured ceiling when no profile
-    # has enough samples yet. The fallback ladder (specific → runner_goal →
-    # project → account → global → default) lives in
-    # AgentRunResourceProfiles::Resolve; we only clamp the resulting number
-    # to the user-configured auto band.
+    # Explicit workload requests win over host defaults and user settings.
+    # Default-derived snapshots retain learned auto-mode recommendations.
+    # @spec CONTAINER-RUNTIME-027
     def resolve_memory_limit_bytes(settings)
-      return settings.container_memory_bytes if settings.container_memory_limit_manual?
+      default_memory = Capacity::RequestedResources.for_context(
+        user: project.effective_owner, project: project,
+        external_metadata: agent_run&.external_metadata, container_host: backend.identifier
+      ).fetch(:memory_bytes)
+      request = agent_run&.external_metadata&.dig("requested_resources")
+      workload_requested = Capacity::RequestedResources.workload_requested?(request)
+      return default_memory if settings.container_memory_limit_manual? || workload_requested
 
       resolution = AgentRunResourceProfiles::Resolve.call(
         project: project,
@@ -1540,16 +1845,9 @@ module Containers
       )
 
       recommended = resolution[:recommended_memory_limit_bytes].to_i
-      # Treat "no profile found" (Resolve returns the built-in default) the
-      # same as no sample so first-run deployments honor the user's
-      # configured limit instead of silently switching to the global
-      # 4 GB estimate. Return the manual value directly — do NOT clamp it
-      # to the auto band — otherwise flipping to auto mode can quietly
-      # shrink a user's explicit container_memory_bytes (e.g. a 20 GB
-      # manual limit collapsing to the 16 GB default ceiling) before any
-      # profile has been learned. The floor/ceiling band constrains
-      # learned recommendations only.
-      return settings.container_memory_bytes if recommended <= 0 || resolution[:source] == "default"
+      # Missing learned evidence retains the resolved host/user default.
+      # The auto band must not silently shrink that configured request.
+      return default_memory if recommended <= 0 || resolution[:source] == "default"
 
       clamp_auto_memory_limit(recommended, settings)
     end
@@ -1661,13 +1959,29 @@ module Containers
       %(model = "#{toml_string_escape(model_id)}")
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     def seed_codex_credentials!
+      return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
+
       # Managed path (RDR-041 / #2962): materialize auth.json from the canonical
-      # encrypted RunnerCredential. No host bind mount is required.
-      if codex_managed_credential_active? && materialize_managed_codex_credentials!
-        seed_codex_managed_config!
-        seed_codex_notify_hook!
-        return
+      # encrypted RunnerCredential. No host bind mount is required. When the
+      # managed credential is selected, a failed materialization rejects the
+      # run: falling through to host-forwarded or API-key/proxy auth would
+      # silently switch its billing and account identity after host selection
+      # admitted the run on the managed credential.
+      if codex_managed_runner_credential
+        if materialize_managed_codex_credentials!
+          seed_codex_managed_config!
+          seed_codex_notify_hook!
+          return
+        end
+
+        if codex_managed_credential_selected?
+          record_codex_managed_rejection!
+          raise ManagedCredentialRefreshFailedError.new(
+            "codex", failure_reason: codex_managed_materialization_failure_reason
+          )
+        end
       end
 
       unless codex_subscription_auth_mount.present?
@@ -1696,7 +2010,30 @@ module Containers
         return
       end
 
-      mount = codex_subscription_auth_mount
+      prepared = with_codex_host_auth_lock { seed_host_codex_credentials!(codex_subscription_auth_mount) }
+      raise ManagedCredentialBusyError, "codex" unless prepared
+    end
+
+    # Records the materialization-stage rejection for a run whose selected
+    # managed Codex credential could not be materialized, so the failed run is
+    # attributable to the managed credential rather than to the proxy fallback
+    # that never ran. The refresh stage row for a failed exchange is recorded
+    # separately by the refresh lease.
+    def record_codex_managed_rejection!
+      record_auth_attempt!(
+        runner_key: "codex",
+        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
+        auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        result: RunnerAuthAttempt::RESULT_REFRESH_FAILED,
+        refresh_state: RunnerAuthAttempt::REFRESH_REFRESH_FAILED,
+        failure_reason: codex_managed_materialization_failure_reason,
+        runner_credential: codex_managed_runner_credential
+      )
+    end
+
+    def seed_host_codex_credentials!(mount)
+      @codex_host_auth_digest = Digest::SHA256.file(File.join(mount.config_path, "auth.json")).hexdigest
       log_system("container.codex_credentials_shared",
         source_path: mount.host_path,
         auth_source: RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED)
@@ -1727,6 +2064,9 @@ module Containers
         failure_reason: seeded ? nil : "no_host_credential_seeded",
         metadata: { source: "host_mount" }
       )
+      record_unmanaged_materialization!("codex", :host_forwarded) if seeded
+      record_codex_host_auth_digest!(@codex_host_auth_digest)
+      true
     end
 
     def seed_opencode_credentials!
@@ -1867,32 +2207,46 @@ module Containers
       SH
     end
 
-    # Serializes only Codex CLI executions that share a rotation-risk credential.
-    # Other container commands keep full parallelism, and different credentials
-    # map to different lockfiles.
-    #
-    # Uses a non-blocking lock with retries instead of indefinite blocking to
-    # prevent a hung container from stalling all other runs sharing the same
-    # credential. After lock_timeout_seconds, logs a warning and proceeds
-    # without the lock — a concurrent OAuth refresh may fail with
-    # refresh_token_reused, which Paid classifies as auth_expired and handles
-    # via the standard runner fallback path.
-    #
-    # For a managed RunnerCredential (#2962) the lease is keyed on the
-    # credential id and the rotated auth.json is harvested back into the
-    # canonical credential after the run. For a host-backed auth.json the lease
-    # is keyed on the source path and the rotated file is synced back to disk.
+    # Codex command execution stays concurrent; only login preparation and
+    # credential writes acquire leases. Other rotating runners retain exec leases.
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
     def with_codex_auth_lock(command)
-      return yield unless subscription_auth_lock_required?(command)
+      runner_key = subscription_exec_runner_key(command)
+      provenance = materialization_provenance_for(runner_key) if runner_key
+      return yield unless provenance
 
-      if omp_auth_lock_required?(command) && omp_managed_credential_active?
-        with_omp_managed_auth_lock { yield }
-      elsif opencode_auth_lock_required?(command) && opencode_managed_credential_active?
-        with_opencode_managed_auth_lock { yield }
-      elsif codex_managed_credential_active?
-        with_codex_managed_auth_lock { yield }
+      if runner_key == "codex"
+        with_codex_session_harvest(provenance) { yield }
+      elsif provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED && provenance.runner_credential
+        with_subscription_managed_auth_lock(
+          runner_key: runner_key,
+          runner_credential: provenance.runner_credential,
+          lockfile: managed_auth_lockfile_path(runner_key, provenance.runner_credential),
+          skipped_event: "container.#{runner_key}_managed_harvest_skipped_without_lock"
+        ) { yield }
       else
-        with_codex_host_auth_lock { yield }
+        yield
+      end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002 SUBSCRIPTION-RUNNER-AUTH-009
+    def with_codex_session_harvest(provenance)
+      primary_error = nil
+      begin
+        yield
+      rescue Exception => error
+        primary_error = error
+        raise
+      ensure
+        begin
+          if provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED
+            harvest_codex_managed_credential!
+          elsif provenance.auth_source == RunnerAuthAttempt::AUTH_SOURCE_HOST_FORWARDED
+            with_codex_host_auth_lock { sync_codex_auth_file_to_source! }
+          end
+        rescue StandardError
+          raise unless primary_error
+        end
       end
     end
 
@@ -1913,9 +2267,7 @@ module Containers
             auth_source: :host_forwarded,
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
             metadata: { lockfile: lockfile })
-          result = yield
-          sync_codex_auth_file_to_source!
-          result
+          yield
         else
           log_system("container.codex_auth_lock.timeout",
             lockfile: lockfile,
@@ -1925,7 +2277,7 @@ module Containers
             auth_source: :host_forwarded,
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          nil
         end
       ensure
         if acquired
@@ -1936,16 +2288,13 @@ module Containers
       end
     end
 
-    # Managed-credential lease (RDR-041 / #2962). The Codex CLI may rotate
-    # auth.json in-container (ROTATION_CONTAINER_MAY_ROTATE), so runs sharing a
-    # managed credential serialize on a per-credential lockfile and harvest the
-    # rotated state back into the canonical RunnerCredential before releasing.
+    # Codex holds the managed file lease only while preparing native login state.
     def with_codex_managed_auth_lock
       with_subscription_managed_auth_lock(
         runner_key: "codex",
         runner_credential: codex_managed_runner_credential,
         lockfile: codex_managed_auth_lockfile_path,
-        skipped_event: "container.codex_managed_harvest_skipped_without_lock"
+        skipped_event: "container.codex_login_skipped_without_lock"
       ) { yield }
     end
 
@@ -1968,6 +2317,8 @@ module Containers
     end
 
     def with_subscription_managed_auth_lock(runner_key:, runner_credential:, lockfile:, skipped_event:)
+      # $! can belong to a caller's rescue rather than this operation.
+      primary_error = nil
       lock_timeout = subscription_auth_lock_timeout
       lease_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
@@ -1986,9 +2337,25 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile })
-          result = yield
-          harvest_managed_subscription_credential!(runner_key)
-          result
+          begin
+            yield
+          rescue Exception => error
+            primary_error = error
+            raise
+          ensure
+            begin
+              # Codex uses this lease for login; its harvest runs after the command.
+              harvest_managed_subscription_credential!(runner_key) unless runner_key == "codex"
+            rescue StandardError => harvest_error
+              unless primary_error
+                primary_error = harvest_error
+                raise
+              end
+
+              log_system("container.#{runner_key}_managed_harvest_failed",
+                error_class: harvest_error.class.name, execution_error_class: primary_error.class.name)
+            end
+          end
         else
           log_system("container.#{runner_key}_auth_lock.timeout", lockfile: lockfile, lock_timeout_seconds: lock_timeout)
           log_system(skipped_event, credential_id: runner_credential&.id)
@@ -1999,7 +2366,7 @@ module Containers
             materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
             runner_credential: runner_credential,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          raise ManagedCredentialBusyError, runner_key
         end
       ensure
         if acquired
@@ -2008,6 +2375,9 @@ module Containers
           log_system("container.#{runner_key}_auth_lock.released", lockfile: lockfile)
         end
       end
+    rescue Exception => error
+      primary_error ||= error
+      raise primary_error, cause: primary_error.cause
     end
 
     def record_codex_lease_attempt!(state:, started_at:, auth_source: :host_forwarded,
@@ -2064,17 +2434,14 @@ module Containers
     def seed_opencode_database!
       return unless opencode_runner_requested?
 
-      result = backend.exec_in_container(
-        container,
-        [ "sh", "-c",
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "sh", "-ec",
           "if [ -d /opt/opencode-seed ]; then " \
           "cp -a /opt/opencode-seed/. /home/agent/.local/share/opencode/ && " \
           "chown -R agent:agent /home/agent/.local/share/opencode; " \
-          "fi" ],
-        user: "root"
+          "fi" ]
       )
-      exit_code = result.is_a?(Array) ? result[2].to_i : 0
-      raise Docker::Error::DockerError, "opencode database seed exited with #{exit_code}" unless exit_code == 0
 
       log_system("container.opencode_database_seeded")
     rescue Docker::Error::DockerError => e
@@ -2110,17 +2477,14 @@ module Containers
     def seed_kilo_database!
       return unless kilocode_runner_requested?
 
-      result = backend.exec_in_container(
-        container,
-        [ "sh", "-c",
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "sh", "-ec",
           "if [ -d /opt/kilo-seed ]; then " \
           "cp -a /opt/kilo-seed/. /home/agent/.local/share/kilo/ && " \
           "chown -R agent:agent /home/agent/.local/share/kilo; " \
-          "fi" ],
-        user: "root"
+          "fi" ]
       )
-      exit_code = result.is_a?(Array) ? result[2].to_i : 0
-      raise Docker::Error::DockerError, "kilo database seed exited with #{exit_code}" unless exit_code == 0
 
       log_system("container.kilo_database_seeded")
     rescue Docker::Error::DockerError => e
@@ -2312,7 +2676,7 @@ module Containers
         "cp #{Shellwords.escape("#{staging_path}/#{filename}")} #{Shellwords.escape("#{target_path}/#{filename}")} 2>/dev/null"
       end
 
-      backend.exec_in_container(container, [ "chown", "-R", "agent:agent", target_path ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
       backend.exec_in_container(container, [ "sh", "-c", "#{copy_commands.join('; ')}; true" ], user: "agent")
       log_system(success_log_key, **auth_source_log_payload(auth_source))
       true
@@ -2324,7 +2688,7 @@ module Containers
     def seed_local_credentials!(source_path:, target_path:, files:, success_log_key:, failure_log_key:, auth_source: nil)
       return false if source_path.blank?
 
-      backend.exec_in_container(container, [ "chown", "-R", "agent:agent", target_path ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "chown", "-R", "agent:agent", target_path ], backend: backend)
 
       write_commands = []
       files.each do |filename|
@@ -2371,6 +2735,7 @@ module Containers
       dirs = [
         options[:workspace_mount],
         "/home/agent/.cache",
+        "/home/agent/.claude",
         "/home/agent/.gemini",
         "/home/agent/.cursor-agent",
         "/home/agent/.kilocode",
@@ -2378,6 +2743,7 @@ module Containers
         "/home/agent/.local/share/kilo",
         "/home/agent/.config/opencode",
         "/home/agent/.local/share/opencode",
+        "/home/agent/.omp",
         "/home/agent/.config/omp",
         "/home/agent/.local/share/omp",
         "/home/agent/.copilot"
@@ -2387,7 +2753,7 @@ module Containers
       recursive_script = dirs.map { |d| "chown -R agent:agent #{Shellwords.escape(d)}" }.join("; ")
       script = "#{recursive_script}; chown agent:agent /home/agent/.codex"
 
-      backend.exec_in_container(container, [ "sh", "-c", script ], user: "root")
+      ExecTrustedSetup.call(container: container, command: [ "sh", "-ec", script ], backend: backend)
       log_system("container.ownership_batch_fixed", dirs_count: dirs.size + 1)
     rescue Docker::Error::DockerError => e
       log_system("container.ownership_batch_failed", error: e.message)
@@ -2401,6 +2767,7 @@ module Containers
     def fix_ownership_individually!
       fix_workspace_ownership!
       fix_cache_tmpfs_ownership!
+      fix_tmpfs_ownership!(".claude")
       fix_codex_tmpfs_ownership!
       fix_gemini_tmpfs_ownership!
       fix_cursor_tmpfs_ownership!
@@ -2409,6 +2776,7 @@ module Containers
       fix_kilocode_data_tmpfs_ownership!
       fix_opencode_config_tmpfs_ownership!
       fix_opencode_data_tmpfs_ownership!
+      fix_tmpfs_ownership!(".omp")
       fix_omp_config_tmpfs_ownership!
       fix_omp_data_tmpfs_ownership!
       fix_copilot_tmpfs_ownership!
@@ -2418,10 +2786,9 @@ module Containers
     # Docker bind mounts inherit host ownership which may not match the container
     # user. Running chown as root inside the container fixes this portably.
     def fix_workspace_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", options[:workspace_mount] ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", options[:workspace_mount] ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.workspace_chown_failed", error: e.message)
@@ -2431,10 +2798,9 @@ module Containers
     # write to it. Tmpfs mounts are created as root-owned; tools like Codex CLI,
     # npm, and others expect to cache data here.
     def fix_cache_tmpfs_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", "/home/agent/.cache" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", "/home/agent/.cache" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.cache_chown_failed", error: e.message)
@@ -2445,10 +2811,9 @@ module Containers
     # Only chown the directory entry itself so host-backed auth/config file
     # binds keep their original ownership.
     def fix_codex_tmpfs_ownership!
-      backend.exec_in_container(
-        container,
-        [ "chown", "agent:agent", "/home/agent/.codex" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "agent:agent", "/home/agent/.codex" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.codex_chown_failed", error: e.message)
@@ -2526,10 +2891,9 @@ module Containers
     #   (e.g. ".config/opencode" → "config_opencode", ".local/share/opencode" → "local_share_opencode").
     def fix_tmpfs_ownership!(subdir, log_key: nil)
       log_key ||= subdir.delete_prefix(".").tr("/", "_")
-      backend.exec_in_container(
-        container,
-        [ "chown", "-R", "agent:agent", "/home/agent/#{subdir}" ],
-        user: "root"
+      ExecTrustedSetup.call(
+        container: container, backend: backend,
+        command: [ "chown", "-R", "agent:agent", "/home/agent/#{subdir}" ]
       )
     rescue Docker::Error::DockerError => e
       log_system("container.#{log_key}_chown_failed", error: e.message)
@@ -2654,8 +3018,11 @@ module Containers
 
     def write_container_file(path, content)
       encoded = Base64.strict_encode64(content)
-      cmd = "echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
-      backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      cmd = "umask 077; echo #{Shellwords.escape(encoded)} | base64 -d > #{Shellwords.escape(path)}"
+      result = backend.exec_in_container(container, [ "sh", "-lc", cmd ], user: "agent")
+      raise ProvisionError, "Failed to write container file" unless result&.last == 0
+
+      result
     end
 
     def prepare_heartbeat_dir!
@@ -2705,12 +3072,19 @@ module Containers
       File.basename(realpath).match?(HEARTBEAT_DIR_PATTERN)
     end
 
-    def cleanup_workspace_volume
+    def cleanup_workspace_volume(expected_container_id:)
       volume_name = @workspace_volume
       volume_name ||= "paid-workspace-#{agent_run.id}" if host_worktree_path.blank? && agent_run.present? && !pooled_container?
       return unless volume_name
 
-      backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      return backend.delete_volume(backend.get_volume(volume_name, host: volume_host)) unless agent_run&.persisted?
+
+      agent_run.with_lock do
+        return if agent_run.container_retained?
+        return if agent_run.container_id.present? && agent_run.container_id != expected_container_id
+
+        backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      end
     rescue Docker::Error::NotFoundError
       # Volume already removed
     rescue => e
@@ -2725,6 +3099,7 @@ module Containers
     end
 
     def cleanup_claimed_pool_entry
+      return if agent_run&.container_retained?
       return unless pool_entry&.status == "claimed"
 
       pool_entry.destroy!
@@ -2797,6 +3172,7 @@ module Containers
     #   /home/agent/.local/share/kilo - tmpfs (256MB, for Kilocode CLI data)
     #   /home/agent/.config/opencode         - tmpfs (64MB, for OpenCode CLI config)
     #   /home/agent/.local/share/opencode    - tmpfs (256MB, for OpenCode CLI data)
+    #   /home/agent/.omp                     - tmpfs (256MB, for OMP home state)
     #   /home/agent/.config/omp              - tmpfs (64MB, for OMP CLI config)
     #   /home/agent/.local/share/omp         - tmpfs (256MB, for OMP CLI data + auth import file)
     #   /home/agent/.copilot                 - tmpfs (64MB, for GitHub Copilot CLI config)
@@ -2806,10 +3182,6 @@ module Containers
         "Image" => options[:image],
         "name" => container_name,
         "User" => options[:user],
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "CapAdd" => [ "NET_RAW" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => host_config,
         "Env" => environment_variables,
         "WorkingDir" => options[:workspace_mount],
@@ -2837,6 +3209,7 @@ module Containers
       # Credentials are copied into the writable /home/agent/.claude tmpfs
       # by seed_claude_credentials! after container start.
       if backend.supports_host_paths? &&
+         subscription_auth_allowed_for?("claude") &&
          claude_config_host_path.present? &&
          File.directory?(claude_config_host_path) &&
          File.file?(File.join(claude_config_host_path, ".credentials.json"))
@@ -2867,14 +3240,7 @@ module Containers
       tmpfs = {}
       tmpfs[HEARTBEAT_MOUNT_POINT] = "size=#{1024 * 1024},mode=0777" unless heartbeat_dir_host
 
-      # /tmp must be `exec` because agent containers default Bundler to
-      # /tmp/bundle and the coding/review/rebase flows all run `bundle install`
-      # early in execution. Bundler builds native gem extensions in
-      # the gem path; mkmf's try_link verifies the produced binary with
-      # File.executable?, which returns false on a noexec mount — producing
-      # a misleading "compiler failed to generate an executable file" error
-      # (e.g. bigdecimal extconf) even though the toolchain is fully present.
-      # Docker's default tmpfs flags include noexec, so it must be overridden.
+      # Native build probes execute temporary binaries, so /tmp needs exec.
       # /home/agent/.cache needs exec because some providers (e.g. GitHub Copilot)
       # download native Node.js addons (pty.node) into ~/.cache/copilot/pkg/ at
       # runtime; dlopen() requires mmap(PROT_EXEC), which fails on a noexec mount.
@@ -2933,6 +3299,9 @@ module Containers
       tmpfs["/home/agent/.config/opencode"] = "size=#{64 * 1024 * 1024},mode=0700"
       tmpfs["/home/agent/.local/share/opencode"] = "size=#{256 * 1024 * 1024},mode=0700"
 
+      # OMP 18 stores home state outside its XDG config and data paths.
+      tmpfs["/home/agent/.omp"] = "size=#{256 * 1024 * 1024},mode=0700"
+
       # OMP (Oh My Pi) stores config under ~/.config/omp and data under
       # ~/.local/share/omp — the same layout as OpenCode. Ownership is fixed by
       # fix_omp_config_tmpfs_ownership! and fix_omp_data_tmpfs_ownership! after
@@ -2949,6 +3318,10 @@ module Containers
       tmpfs["/home/agent/.copilot"] = "size=#{64 * 1024 * 1024},mode=0700"
 
       {
+        "ReadonlyRootfs" => true,
+        "CapDrop" => [ "ALL" ],
+        "CapAdd" => [ "NET_RAW" ],
+        "SecurityOpt" => [ "no-new-privileges:true" ],
         "Memory" => options[:memory_bytes],
         # MemorySwap == Memory disables swap. Containers exceeding the memory
         # limit are OOM-killed immediately rather than swapping to disk.
@@ -3005,6 +3378,7 @@ module Containers
     def compute_direct_outbound_runner?
       settings = resolved_user_settings
       return true if primary_runner_requires_direct_outbound?(settings)
+      return false if agent_run&.selected_runner_only?
       return false unless settings
 
       return true if settings.fallback_enabled? && fallback_runners_require_direct_outbound?(settings)
@@ -3091,8 +3465,19 @@ module Containers
       @resolved_user_settings ||= AgentRuns::UserSettingsResolver.call(project: project, strict: false)
     end
 
+    def prepared_review_dependencies?
+      agent_run&.external_metadata.to_h[ReviewDependencyImages::Selection::KEY].present?
+    end
+
+    def read_only_workspace?
+      agent_run&.maintenance_goal? || agent_run&.layered_verification_audit_goal?
+    end
+
+    # @spec CONTAINER-RUNTIME-088
     def environment_variables
       proxy_base = proxy_base_url
+      dependency_path = read_only_workspace? ? "/tmp/.bundle" : File.join(options[:workspace_mount], ".bundle")
+      bundle_path = prepared_review_dependencies? ? ReviewDependencyImages::Manifest::BUNDLE_PATH : File.join(dependency_path, "gems")
 
       env = [
         "PAID_PROXY_URL=#{proxy_base}",
@@ -3100,8 +3485,10 @@ module Containers
         "KNOWLEDGE_SEARCH_URL=#{proxy_base}/api/proxy/knowledge/search",
         "PROJECT_ID=#{project.id}",
         "HOME=/home/agent",
-        "BUNDLE_PATH=/tmp/bundle",
+        "CLAUDE_CONFIG_DIR=/home/agent/.claude",
+        "BUNDLE_PATH=#{bundle_path}",
         "BUNDLE_APP_CONFIG=/tmp/bundle-config",
+        "CARGO_HOME=#{File.join(dependency_path, 'cargo')}",
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]
 
@@ -3256,8 +3643,13 @@ module Containers
       ServiceContainer.where(id: ids).map { |service| ServiceRuntimeNaming.runtime_name(service) }
     end
 
+    # @spec CONTAINER-RUNTIME-088
     def exec_environment(env)
       values = environment_variables.to_h { |value| value.split("=", 2) }
+      if !read_only_workspace? && container.respond_to?(:info)
+        configured = Array(container.info.dig("Config", "Env")).to_h { |value| value.split("=", 2) }
+        values.merge!(configured.slice("BUNDLE_PATH", "CARGO_HOME"))
+      end
       values.merge!(env.transform_keys(&:to_s))
       values.map { |key, value| "#{key}=#{value}" }
     end
@@ -3297,6 +3689,9 @@ module Containers
     # (e.g. during queue scheduling) to avoid N × DB-write + filesystem-probe
     # overhead per queue pass. The provision path always records telemetry.
     def validate_backend_mount_support!(record_telemetry: true)
+      if agent_run&.selected_runner_only? && agent_run.runner.nil?
+        raise ProvisionError, "The selected runner no longer exists. Choose a runner and retry."
+      end
       return if backend.supports_host_paths?
 
       rejections = []
@@ -3359,7 +3754,15 @@ module Containers
       end
     end
 
+    def subscription_auth_allowed_for?(runner_key)
+      return true unless agent_run&.selected_runner_only?
+
+      agent_run.runner&.subscription? && agent_run.runner.runner_key == runner_key.to_s
+    end
+
     def subscription_auth_host_sources
+      return [] if agent_run&.selected_runner_only? && !agent_run.runner&.subscription?
+
       @subscription_auth_host_sources ||= [
         { runner_key: "claude",
           host_path: claude_config_host_path,
@@ -3373,7 +3776,7 @@ module Containers
         { runner_key: "copilot",
           host_path: copilot_config_host_path,
           detected: host_only_auth_source?(copilot_config_host_path, "config.json", copilot_local_config_path) }
-      ].select { |entry| entry[:detected] }
+      ].select { |entry| entry[:detected] && subscription_auth_allowed_for?(entry[:runner_key]) }
     end
 
     # RDR-041 / #2960 — record a runner auth attempt for each detected
@@ -3438,11 +3841,17 @@ module Containers
 
     # True when a managed RunnerCredential with a remote-safe materializer
     # carries this provider's subscription auth, so the run does not need a host
-    # bind mount. Today only Claude has a remote-safe managed materializer.
+    # bind mount. The provider also needs a remote-safe materializer in the
+    # registry (Claude, Gemini, Copilot, Codex).
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-002
     def managed_remote_safe_for?(runner_key)
       return false unless Runners::SubscriptionAuthMaterializers.remote_safe?(runner_key)
 
-      credential = managed_subscription_credential_for(runner_key)
+      credential = if Runners::ManagedCredentialLifecycle.rotating?(runner_key)
+        managed_rotating_runner_credential_for(runner_key)
+      else
+        managed_subscription_credential_for(runner_key)
+      end
       credential&.active? && managed_subscription_materializable_for?(runner_key, credential: credential)
     end
 
@@ -3454,12 +3863,17 @@ module Containers
       scope = managed_subscription_credential_scope_for(runner_key)
       return nil unless scope
 
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key: runner_key)
+      return preferred if preferred
+
       scope = scope.active if require_active
       scope.order(created_at: :desc, id: :desc).first
     end
 
     # @spec EXECUTION-ISOLATION-003
     def managed_subscription_credential_scope_for(runner_key)
+      return nil unless subscription_auth_allowed_for?(runner_key)
+
       return nil unless project.is_a?(Project)
 
       account = project.account
@@ -3474,6 +3888,8 @@ module Containers
     # Rotating runners may recover an expired record, but an unusable newer
     # expiry must not shadow an older fresh credential.
     def managed_rotating_runner_credential_for(runner_key)
+      return nil unless subscription_auth_allowed_for?(runner_key)
+
       return nil unless project.is_a?(Project)
 
       Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key:)
@@ -3571,6 +3987,8 @@ module Containers
     end
 
     def claude_subscription_auth?
+      return false unless subscription_auth_allowed_for?("claude")
+
       return true if claude_managed_secret && !claude_managed_secret.blank?
 
       paths = [ claude_config_host_path, claude_local_config_path ].compact
@@ -3644,16 +4062,33 @@ module Containers
     # under a per-credential lease so the rotated access token — not a stale one
     # — is what the Codex CLI reads.
     def materialize_managed_codex_credentials!
+      @codex_managed_materialization_failure_reason = nil
       credential = codex_managed_runner_credential
-      return false unless credential
+      return codex_managed_materialization_failed!("managed_credential_missing") unless credential
+
+      with_codex_managed_auth_lock { materialize_codex_login!(credential) }
+    end
+
+    def materialize_codex_login!(credential)
+      if (failure_reason = codex_managed_credential_qualification_failure(credential))
+        return codex_managed_materialization_failed!(failure_reason)
+      end
 
       refreshed = refresh_codex_managed_credential!(provision: true)
-      return false unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
+      unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
+        return codex_managed_materialization_failed!("credential_refresh_failed")
+      end
 
       # Re-resolve materialization after a refresh may have rotated the token.
       reset_codex_managed_caches
-      materialization = codex_managed_materialization
-      return false unless materialization&.supported?
+      credential.reload
+      if (failure_reason = codex_managed_credential_qualification_failure(credential))
+        return codex_managed_materialization_failed!(failure_reason)
+      end
+
+      materialization = codex_subscription_auth_provider.materialize(secret: credential.token.to_s)
+      return codex_managed_materialization_failed!("materialization_unsupported") unless materialization&.supported?
+      credential_generation = credential.updated_at
 
       materialization.files.each do |path, content|
         write_container_file(path, content)
@@ -3670,7 +4105,25 @@ module Containers
         result: RunnerAuthAttempt::RESULT_MATERIALIZED,
         metadata: materialization.redacted_metadata.merge("source" => "managed_json")
       )
-      true
+      return true if record_managed_materialization!("codex", credential, credential_generation)
+
+      codex_managed_materialization_failed!("materialization_provenance_conflict")
+    end
+
+    # A managed Codex credential represents one selected ChatGPT subscription;
+    # API-key billing and an unspecified subscription identity are never safe to
+    # materialize, including for canonical rows predating rotation validation.
+    def codex_managed_credential_qualification_failure(credential)
+      parsed = CodexCredentials::Secret.parse(credential.token.to_s)
+      return nil unless parsed.codex_auth?
+
+      return "managed_credential_identity_missing" unless parsed.account_id.is_a?(String) && parsed.account_id.present?
+      "managed_credential_billing_mismatch" if parsed.api_key_billed?
+    end
+
+    def codex_managed_materialization_failed!(reason)
+      @codex_managed_materialization_failure_reason = reason
+      false
     end
 
     def materialize_managed_opencode_credentials!
@@ -3682,8 +4135,10 @@ module Containers
 
       # Re-resolve materialization after a refresh may have rotated the token.
       reset_opencode_managed_caches
-      materialization = opencode_managed_materialization
+      credential.reload
+      materialization = opencode_subscription_auth_provider.materialize(secret: credential.token.to_s)
       return false unless materialization&.supported?
+      credential_generation = credential.updated_at
 
       materialization.files.each do |path, content|
         write_container_file(path, content)
@@ -3700,7 +4155,7 @@ module Containers
         result: RunnerAuthAttempt::RESULT_MATERIALIZED,
         metadata: materialization.redacted_metadata.merge("source" => "managed_json")
       )
-      true
+      !!record_managed_materialization!("opencode", credential, credential_generation)
     end
 
     def seed_omp_credentials!
@@ -3717,8 +4172,10 @@ module Containers
       return false unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "omp") == :fresh
 
       reset_omp_managed_caches
-      materialization = omp_managed_materialization
+      credential.reload
+      materialization = omp_subscription_auth_provider.materialize(secret: credential.token.to_s)
       return false unless materialization&.supported?
+      credential_generation = credential.updated_at
 
       materialization.files.each do |path, content|
         write_container_file(path, content)
@@ -3742,7 +4199,7 @@ module Containers
         result: RunnerAuthAttempt::RESULT_MATERIALIZED,
         metadata: materialization.redacted_metadata.merge("source" => "managed_import")
       )
-      true
+      !!record_managed_materialization!("omp", credential, credential_generation)
     rescue Docker::Error::DockerError => e
       log_system("container.omp_credentials_seed_failed", error: e.message)
       record_auth_attempt!(
@@ -3772,6 +4229,8 @@ module Containers
     end
 
     def gemini_subscription_auth?
+      return false unless subscription_auth_allowed_for?("gemini")
+
       if managed_subscription_runner_auth_enabled_for?("gemini")
         return true if gemini_managed_secret && !gemini_managed_secret.blank?
       end
@@ -3802,6 +4261,8 @@ module Containers
     end
 
     def codex_subscription_auth?
+      return false unless subscription_auth_allowed_for?("codex")
+
       return true if codex_managed_credential_active?
 
       codex_subscription_auth_mount.present?
@@ -3828,6 +4289,17 @@ module Containers
 
     def codex_managed_credential_active?
       codex_managed_runner_credential.present? && codex_managed_materializable?
+    end
+
+    # A managed Codex failure is terminal only for a run that selected Codex.
+    # Runs without a persisted runner retain the legacy behavior because they
+    # have not selected a concrete runner at provisioning time.
+    def codex_managed_credential_selected?
+      agent_run&.runner&.runner_key == "codex"
+    end
+
+    def codex_managed_materialization_failure_reason
+      @codex_managed_materialization_failure_reason || "credential_refresh_failed"
     end
 
     def opencode_managed_credential_active?
@@ -3974,6 +4446,8 @@ module Containers
     end
 
     def compute_resolved_run_runner_candidates
+      return [ agent_run.runner ].compact if agent_run&.selected_runner_only?
+
       return run_runner_candidates if agent_run.runner
 
       settings = resolved_user_settings
@@ -3990,6 +4464,8 @@ module Containers
 
     def run_runner_candidates
       runners = [ agent_run.runner ]
+      return runners if agent_run.selected_runner_only?
+
       settings = resolved_user_settings
       if settings&.fallback_enabled?
         runners.concat(runners_for_identifiers(
@@ -4018,6 +4494,8 @@ module Containers
     end
 
     def codex_subscription_auth_mount
+      return nil unless subscription_auth_allowed_for?("codex")
+
       return @codex_subscription_auth_mount if defined?(@codex_subscription_auth_mount)
 
       @codex_subscription_auth_mount = codex_subscription_auth_mount_candidates.find do |mount|
@@ -4037,20 +4515,11 @@ module Containers
       (codex_config_candidate_paths + [ codex_local_config_path ]).compact.uniq
     end
 
-    def subscription_auth_lock_required?(command)
-      codex_auth_lock_required?(command) || opencode_auth_lock_required?(command) || omp_auth_lock_required?(command)
-    end
+    def subscription_exec_runner_key(command)
+      return "omp" if omp_exec_command?(command)
+      return "opencode" if opencode_exec_command?(command)
 
-    def codex_auth_lock_required?(command)
-      codex_subscription_auth? && codex_exec_command?(command)
-    end
-
-    def opencode_auth_lock_required?(command)
-      opencode_managed_credential_active? && opencode_exec_command?(command)
-    end
-
-    def omp_auth_lock_required?(command)
-      omp_managed_credential_active? && omp_exec_command?(command)
+      "codex" if codex_exec_command?(command)
     end
 
     def codex_exec_command?(command)
@@ -4177,7 +4646,14 @@ module Containers
         return
       end
 
+      expected_digest = codex_host_auth_digest
+      unless expected_digest && Digest::SHA256.file(source_file).hexdigest == expected_digest
+        log_system("container.codex_host_harvest_skipped_stale_source")
+        return
+      end
+
       File.binwrite(source_file, Base64.strict_decode64(encoded))
+      record_codex_host_auth_digest!(Digest::SHA256.file(source_file).hexdigest)
       log_system("container.codex_auth_synced", source_path: source_path)
       duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
       record_auth_attempt!(
@@ -4207,37 +4683,55 @@ module Containers
       )
     end
 
+    def codex_host_auth_digest
+      return @codex_host_auth_digest if @codex_host_auth_digest
+
+      snapshot = agent_run&.reload&.external_metadata&.dig("codex_host_auth_snapshot")
+      snapshot["digest"] if snapshot && snapshot["container_id"] == container&.id
+    end
+
+    def record_codex_host_auth_digest!(digest)
+      @codex_host_auth_digest = digest
+      return unless agent_run&.persisted?
+
+      agent_run.with_lock do
+        agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+          "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
+        ))
+      end
+    end
+
     def codex_harness_provider
       AgentHarness.provider(:codex)
     end
 
     # Deterministic, per-credential lockfile for the managed auth lease. Keyed
-    # on the RunnerCredential id so runs sharing a credential serialize while
-    # independent credentials stay fully parallel. Delegates to
-    # Runners::ManagedCredentialLifecycle so standalone text execution and
+    # on the RunnerCredential id to protect login preparation and updates.
+    # Delegates to Runners::ManagedCredentialLifecycle so standalone text and
     # agent-run provisions resolve the identical lockfile for one credential.
     def codex_managed_auth_lockfile_path
-      Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(
-        runner_key: "codex", credential: codex_managed_runner_credential)
+      managed_auth_lockfile_path("codex", codex_managed_runner_credential)
     end
 
     def opencode_managed_auth_lockfile_path
-      Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(
-        runner_key: "opencode", credential: opencode_managed_runner_credential)
+      managed_auth_lockfile_path("opencode", opencode_managed_runner_credential)
     end
 
     def omp_managed_auth_lockfile_path
+      managed_auth_lockfile_path("omp", omp_managed_runner_credential)
+    end
+
+    def managed_auth_lockfile_path(runner_key, credential)
       Runners::ManagedCredentialLifecycle.managed_auth_lockfile_path(
-        runner_key: "omp", credential: omp_managed_runner_credential)
+        runner_key: runner_key, credential: credential)
     end
 
     # Public boundary for the Codex managed refresh (RDR-041 / #2962). Refreshes
     # the canonical RunnerCredential under a per-credential lease when the access
     # token is near expiry. Returns truthy when a refresh ran, nil otherwise.
     #
-    # When `provision:` is true, the refresh is forced ahead of materialization
-    # even when a near-expiry refresh already ran this tick, so the materialized
-    # auth.json always reflects the freshest server-side state.
+    # Login preparation rechecks expiry under the row lease and materializes
+    # the current canonical state, including a refresh completed by another login.
     def refresh_codex_managed_credential_if_needed!(provision: false)
       credential = codex_managed_runner_credential
       return nil unless credential
@@ -4275,13 +4769,8 @@ module Containers
       refresh_state = RunnerAuthAttempt::REFRESH_NOT_NEEDED
 
       with_codex_managed_refresh_lease(credential) do
-        # Re-check after acquiring the lock: another Paid instance may have
-        # already refreshed this credential while we waited. When called from
-        # materialize_managed_codex_credentials! (provision: true) we bypass
-        # this re-check so the materialized auth.json always reflects the token
-        # that was current when we entered the near-expiry window, not a stale
-        # read from another concurrent refresh attempt.
-        unless provision || codex_managed_credential_near_expiry?(credential.reload)
+        # A concurrent login may already have refreshed the canonical token.
+        unless codex_managed_credential_near_expiry?(credential.reload)
           record_codex_refresh_attempt!(credential, started_at,
             refresh_state: RunnerAuthAttempt::REFRESH_NOT_NEEDED,
             result: RunnerAuthAttempt::RESULT_SKIPPED,
@@ -4361,7 +4850,7 @@ module Containers
 
     # Serializes concurrent refresh attempts on the same managed credential.
     # Uses the RunnerCredential row lock so refresh is safe across hosts once
-    # remote placement is enabled; pairs with the file-based exec lease.
+    # remote placement is enabled; Codex releases its file lease after login setup.
     def with_codex_managed_refresh_lease(credential)
       with_managed_refresh_lease(credential) { yield }
     end
@@ -4440,7 +4929,7 @@ module Containers
     def exchange_opencode_refresh_token!(credential)
       unless opencode_refresh_exchange_supported?
         log_system("container.opencode_auth_refresh.unsupported",
-          note: "agent-harness opencode refresh not yet available; skipping server-side exchange")
+          note: "agent-harness codex managed_oauth_recovery exchange unavailable; skipping server-side exchange")
         return false
       end
 
@@ -4533,16 +5022,26 @@ module Containers
     # the canonical credential would go stale after the first successful run.
     # Returns the provider Result contract so the adapter can report harvest state.
     def harvest_codex_managed_credential_impl!
-      harvest_managed_rotation(runner_key: "codex", credential: codex_managed_runner_credential,
-        unsupported_result: unsupported_codex_harvest_result)
+      harvest_managed_rotation(runner_key: "codex", unsupported_result: unsupported_codex_harvest_result)
     end
 
     # Shared managed-rotation harvest: reads the runner's native auth state from
     # the run container and persists any rotation through
     # Runners::ManagedCredentialLifecycle (the same primitive standalone text
     # execution uses), keeping provisioner telemetry and cache resets here.
-    def harvest_managed_rotation(runner_key:, credential:, unsupported_result:)
-      return unsupported_result unless credential
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
+    def harvest_managed_rotation(runner_key:, unsupported_result:)
+      provenance = materialization_provenance_for(runner_key)
+      unless provenance&.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED
+        return record_unconfirmed_harvest!(runner_key, unsupported_result,
+          reason: provenance ? "materialization_not_managed" : "materialization_unconfirmed",
+          auth_source: provenance&.auth_source || :none)
+      end
+
+      credential = provenance.runner_credential
+      unless materialization_current?(provenance, credential)
+        return record_unconfirmed_harvest!(runner_key, unsupported_result, reason: "materialization_stale")
+      end
 
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       stdout, stderr, status = backend.exec_in_container(
@@ -4552,7 +5051,7 @@ module Containers
       )
       raise Docker::Error::DockerError, Array(stderr).join if status.to_i != 0
 
-      result = Runners::ManagedCredentialLifecycle.persist_rotation!(credential,
+      result = persist_materialized_rotation!(provenance, credential,
         runner_key: runner_key, raw: Array(stdout).join)
       if result.performed?
         reset_managed_caches_for(runner_key)
@@ -4573,13 +5072,92 @@ module Containers
       telemetry_result, failure_reason = case result.reason
       when "harvested"
         [ RunnerAuthAttempt::RESULT_HARVESTED, nil ]
-      when "no_rotated_credential"
+      when "no_rotated_credential", "materialization_stale"
         [ RunnerAuthAttempt::RESULT_SKIPPED, result.reason ]
       else
         [ RunnerAuthAttempt::RESULT_HARVEST_FAILED, result.reason ]
       end
       harvest_recorder_for(runner_key).call(credential, started_at,
         result: telemetry_result, failure_reason: failure_reason)
+    end
+
+    def record_managed_materialization!(runner_key, credential, credential_generation)
+      record_materialization_provenance!(runner_key, auth_source: :managed, credential: credential,
+        credential_generation: credential_generation)
+    end
+
+    def record_unmanaged_materialization!(runner_key, auth_source)
+      record_materialization_provenance!(runner_key, auth_source: auth_source)
+    end
+
+    def record_materialization_provenance!(runner_key, auth_source:, credential: nil, credential_generation: nil)
+      return unless agent_run&.persisted? && container&.id.present?
+
+      attrs = {
+        account: project.account,
+        project: project,
+        agent_run: agent_run,
+        runner_credential: credential,
+        runner_key: runner_key,
+        auth_source: auth_source.to_s,
+        container_id: container.id,
+        credential_updated_at: credential_generation,
+        materialized_at: Time.current
+      }
+      RunnerAuthMaterialization.create!(attrs)
+    rescue ActiveRecord::RecordNotUnique
+      existing = materialization_provenance_for(runner_key)
+      expected = {
+        "auth_source" => auth_source.to_s,
+        "runner_credential_id" => credential&.id,
+        "credential_updated_at" => credential_generation
+      }
+      return true if existing&.attributes&.slice(*expected.keys) == expected
+
+      log_system("container.#{runner_key}_materialization_provenance_conflict",
+        container_id: container.id, credential_id: credential&.id)
+      false
+    end
+
+    def materialization_provenance_for(runner_key)
+      return unless agent_run&.persisted? && container&.id.present?
+
+      RunnerAuthMaterialization.find_by(
+        agent_run: agent_run,
+        runner_key: runner_key,
+        container_id: container.id
+      )
+    end
+
+    def materialization_current?(provenance, credential)
+      credential.present? && !credential.revoked? && credential.updated_at == provenance.credential_updated_at
+    end
+
+    def persist_materialized_rotation!(provenance, credential, runner_key:, raw:)
+      credential.with_lock do
+        return stale_materialization_result unless materialization_current?(provenance, credential)
+
+        Runners::ManagedCredentialLifecycle.persist_rotation!(credential, runner_key: runner_key, raw: raw)
+      end
+    end
+
+    def stale_materialization_result
+      Runners::SubscriptionAuthProviders::Result.new(supported: true, performed: false, reason: "materialization_stale")
+    end
+
+    def record_unconfirmed_harvest!(runner_key, unsupported_result, reason: "materialization_unconfirmed", auth_source: :none)
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      record_auth_attempt!(
+        runner_key: runner_key,
+        attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
+        auth_source: auth_source,
+        materialization_mode: RunnerAuthAttempt::MATERIALIZE_UNSUPPORTED,
+        result: RunnerAuthAttempt::RESULT_SKIPPED,
+        failure_reason: reason,
+        duration_ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round,
+        metadata: { source: "unconfirmed_materialization", provenance_source: auth_source.to_s }
+      )
+      unsupported_result
     end
 
     def harvest_recorder_for(runner_key)
@@ -4622,13 +5200,11 @@ module Containers
     end
 
     def harvest_opencode_managed_credential_impl!
-      harvest_managed_rotation(runner_key: "opencode", credential: opencode_managed_runner_credential,
-        unsupported_result: unsupported_opencode_harvest_result)
+      harvest_managed_rotation(runner_key: "opencode", unsupported_result: unsupported_opencode_harvest_result)
     end
 
     def harvest_omp_managed_credential_impl!
-      harvest_managed_rotation(runner_key: "omp", credential: omp_managed_runner_credential,
-        unsupported_result: unsupported_omp_harvest_result)
+      harvest_managed_rotation(runner_key: "omp", unsupported_result: unsupported_omp_harvest_result)
     end
 
     def record_omp_harvest_attempt!(credential, started_at, result:, failure_reason: nil)
@@ -4714,11 +5290,7 @@ module Containers
       creds_file = File.join(source_path, ".credentials.json")
       return nil unless File.file?(creds_file)
 
-      raw = JSON.parse(File.read(creds_file))
-      expires_raw = raw.dig("claudeAiOauth", "expiresAt") ||
-                    raw["expiresAt"] ||
-                    raw["expires_at"]
-      expires_raw ? Time.parse(expires_raw.to_s) : nil
+      ClaudeCredentials::Secret.parse(File.read(creds_file)).expires_at
     rescue JSON::ParserError, ArgumentError, SystemCallError
       nil
     end
@@ -4752,11 +5324,7 @@ module Containers
     end
 
     # Serializes concurrent keep-warm attempts on the same source credential.
-    # After the lock is acquired, yields; if the lock times out, yields anyway
-    # (the holder may have already refreshed the credential, or the exchange
-    # will fail with refresh_token_reused which is classified as auth_expired).
-    #
-    # Mirrors with_codex_auth_lock.
+    # Exchanges require exclusive ownership; contention defers the refresh.
     CLAUDE_AUTH_LOCK_TIMEOUT = 30 # seconds
 
     def with_claude_auth_lock
@@ -4779,11 +5347,9 @@ module Containers
           log_system("container.claude_auth_lock.timeout",
             lockfile: lockfile,
             lock_timeout_seconds: lock_timeout)
-          log_system("container.claude_auth_lock_timeout_proceeding_without_lock",
-            source_path: claude_credentials_source_path)
           record_claude_lease_attempt!(state: RunnerAuthAttempt::LEASE_TIMEOUT, started_at: lease_started_at,
             metadata: { lockfile: lockfile, lock_timeout_seconds: lock_timeout })
-          yield
+          false
         end
       ensure
         if acquired
@@ -4863,6 +5429,7 @@ module Containers
           duration_ms: duration_ms,
           metadata: { source: "host_mount" }
         )
+        outcome
       end
     end
 
@@ -4887,12 +5454,11 @@ module Containers
       true
     rescue AgentHarness::AuthenticationError => e
       log_system("container.claude_auth_refresh_failed",
-        error: e.message,
-        source_path: source_path,
-        note: "classify as auth_expired via refresh_token_reused pattern if applicable")
+        error_class: e.class.name,
+        source_path: source_path)
       false
     rescue AgentHarness::Error, SystemCallError, JSON::ParserError => e
-      log_system("container.claude_auth_refresh_failed", error: e.message, source_path: source_path)
+      log_system("container.claude_auth_refresh_failed", error_class: e.class.name, source_path: source_path)
       false
     end
 
@@ -4937,6 +5503,8 @@ module Containers
     end
 
     def copilot_subscription_auth?
+      return false unless subscription_auth_allowed_for?("copilot")
+
       if managed_subscription_runner_auth_enabled_for?("copilot")
         return true if copilot_managed_secret && !copilot_managed_secret.blank?
       end
@@ -5125,9 +5693,9 @@ module Containers
       # Firewall rules are defense-in-depth — they restrict outbound traffic
       # but the container is already on a restricted Docker network. Raising
       # in dev/test/CI would block local development on hosts without iptables
-      # (e.g., macOS Docker Desktop, some CI runners). Production always
-      # raises: a firewall gap on a live deployment is a security incident.
-      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production?
+      # (e.g., macOS Docker Desktop, some CI runners). Remote backends and
+      # production always fail closed.
+      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production? || backend.remote?
     end
 
     def fetch_exit_code
@@ -5169,7 +5737,7 @@ module Containers
       Rails.logger.info(
         message: "container_manager.#{message}",
         agent_run_id: agent_run&.id,
-        project_id: project.id,
+        project_id: project&.id,
         **metadata
       )
 
@@ -5194,6 +5762,8 @@ module Containers
       auth_source: nil, materialization_mode: nil, runner_credential: nil,
       refresh_state: nil, lease_state: nil, failure_reason: nil,
       duration_ms: nil, retry_count: 0, metadata: {})
+      return if agent_run.nil? && project.nil?
+
       resolved_auth_source = if auth_source.is_a?(Runners::SubscriptionAuthEligibility::AuthSource)
         auth_source
       elsif auth_source.is_a?(Symbol) || auth_source.is_a?(String)
@@ -5396,7 +5966,14 @@ module Containers
         output_received,
         timeout_check.heartbeat_path,
         heartbeat_age
-      )
+      ).merge(container_stop_requested: timeout_check.mutex.synchronize { timeout_check.timeout_reason_ref.call.present? })
+    end
+
+    def timeout_value_for(error, timeout:, startup_timeout:, idle_timeout:)
+      return startup_timeout if error.is_a?(StartupTimeoutError)
+      return idle_timeout if error.is_a?(IdleTimeoutError)
+
+      timeout
     end
 
     # Starts a watchdog thread that monitors output activity and stops the
@@ -5415,6 +5992,8 @@ module Containers
     def start_watchdog(ctx)
       return nil unless ctx.startup_timeout || ctx.idle_timeout || ctx.wall_clock_timeout
 
+      ctx.log_events ||= Queue.new
+      log_event = ->(event, **metadata) { ctx.log_events << [ event, metadata.merge(observed_at: Time.now.utc.iso8601(6)) ] }
       Thread.new do
         loop do
           begin
@@ -5479,11 +6058,11 @@ module Containers
             # returned between releasing the mutex above and reaching here.
             break if ctx.mutex.synchronize { ctx.exec_completed_ref.call }
 
-            watchdog_stop_container!(ctx.container)
+            watchdog_stop_container!(ctx.container, &log_event)
 
             break
           rescue => e
-            log_system(
+            log_event.call(
               "container.watchdog.poll_failed",
               error: e.message,
               error_class: e.class.name
@@ -5503,19 +6082,24 @@ module Containers
     # abstraction (not container.kill) so Swarm service references are resolved
     # correctly. stop(timeout: 0) already sends SIGTERM then immediate SIGKILL.
     # Returns true if the container was stopped.
-    def watchdog_stop_container!(container)
+    def watchdog_stop_container!(container, &log_event)
+      emit = log_event || method(:log_system)
       WATCHDOG_STOP_ATTEMPTS.times do |attempt|
+        emit.call("container.watchdog.stop_requested", container_id: container.id, attempt: attempt + 1)
         backend.stop_container(container, timeout: 0)
+        emit.call("container.watchdog.stop_completed", container_id: container.id, attempt: attempt + 1)
         return true
       rescue Docker::Error::DockerError => e
-        log_system("container.watchdog.stop_failed",
+        emit.call("container.watchdog.stop_failed",
+          container_id: container.id,
           error: e.message,
           attempt: attempt + 1,
           max_attempts: WATCHDOG_STOP_ATTEMPTS)
         sleep(1) if attempt < WATCHDOG_STOP_ATTEMPTS - 1
       end
 
-      log_system("container.watchdog.stop_exhausted",
+      emit.call("container.watchdog.stop_exhausted",
+        container_id: container.id,
         message: "All #{WATCHDOG_STOP_ATTEMPTS} stop attempts failed")
       false
     end

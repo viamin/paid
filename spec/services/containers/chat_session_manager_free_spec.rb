@@ -31,6 +31,10 @@ RSpec.describe Containers::ChatSessionManager do
       configurations << JSON.parse(Base64.decode64(encoded.split("=", 2).last)) if encoded
       [ [], [], 0 ]
     end
+    # Opencode's harness plan delivers the prompt via stdin (AGENT-HARNESS-006),
+    # so the real execution goes through the stdin-capable backend method
+    # rather than the plain `container.exec` stubbed above.
+    allow(Containers.backend).to receive(:exec_in_container_with_stdin).and_return([ [], [], 0 ])
   end
 
   # @spec MODEL-POLICY-013
@@ -48,6 +52,7 @@ RSpec.describe Containers::ChatSessionManager do
     session.chat_session_projects.create!(project: sensitive, context_type: "reference")
 
     expect(manager.execute_agent_command(prompt: "Reply OK")).to be_success
-    expect(configurations.last.dig("provider", "openrouter")).to include("data_collection" => "deny", "zdr" => true)
+    routing = configurations.last&.dig("provider", "openrouter", "options", "extraBody", "provider")
+    expect(routing).to eq("data_collection" => "deny", "zdr" => true)
   end
 end

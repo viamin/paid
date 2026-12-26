@@ -118,7 +118,7 @@ module Inbox
       project_ids = visible_project_ids
       return 0 if project_ids.empty?
 
-      Inbox::MergeApproval.candidates(project_ids).count { |issue| Inbox::MergeApproval.call(issue).present? }
+      Inbox::MergeApproval.for_issues(Inbox::MergeApproval.candidates(project_ids)).size
     end
 
     # Excludes notifications whose subject cannot be projected into a visible

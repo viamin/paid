@@ -13,7 +13,7 @@ class AutoReleaseEvaluationJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
   include CiStatusVerification
 
-  queue_as :default
+queue_as :within_5_minutes
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -153,10 +153,29 @@ class AutoReleaseEvaluationJob < ApplicationJob
   end
 
   def merge_release_pr(client, project, result)
-    client.merge_pull_request(
-      project.full_name, result.pr_number,
-      merge_method: project.merge_method
-    )
+    issue = project.issues.find_by(github_number: result.pr_number, is_pull_request: true)
+    if issue && PullRequests::TechnicalMergeBlockers.blocked?(issue)
+      record_attempt(project, result.pr_number, status: "blocked",
+        reason_code: AutoMergeAttempt::REASON_TECHNICAL_MERGE_BLOCKED,
+        message: "Paid has unresolved technical work; no human approval is requested.",
+        credential_mode: AutoMergeAttempt.primary_credential_mode(project))
+      return
+    end
+
+    # @spec STAGED-CI-003 MAIN-CI-005
+    merge_options = { merge_method: project.merge_method }
+    recovery_policy = MainCi::Policy.current(project)
+    return unless recovery_policy.valid?
+
+    if Ci::StagePolicy.for_merge(project).active? || recovery_policy.enabled?
+      pr_data = client.pull_request(project.full_name, result.pr_number)
+      return unless Ci::StagePolicy.merge_ready?(project: project, client: client, pr_data: pr_data)
+      return unless MainCi::MergeGate.allowed?(project: project, number: result.pr_number,
+        head_sha: pr_head_sha(pr_data), client: client)
+
+      merge_options[:expected_head_sha] = pr_head_sha(pr_data)
+    end
+    client.merge_pull_request(project.full_name, result.pr_number, **merge_options)
 
     add_label(client, project, result.pr_number)
     add_comment(client, project, result)

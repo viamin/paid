@@ -3,11 +3,12 @@ parent: PAID
 prefix: MANUAL-RUN-RETRY
 ---
 
-# Low-Level Design: Manual Run Retry (Issue-less)
+# Low-Level Design: Manual Run Retry
 
 > Companion to the high-level design (`docs/high-level-design.md`). This
 > segment covers automatic retry of failed manual agent runs that carry no
-> `issue_id` and no `source_pull_request_number` (#4222). The sibling
+> `issue_id` and no `source_pull_request_number`, plus bounded recovery of a
+> manually authorized issue `create_pr` run (#4222, #5332). The sibling
 > `eager-queue-seeding` segment (EAGER-QUEUE-007) covers the equivalent
 > backoff re-enqueue for issue-attached runs; this segment exists because
 > every mechanism there is issue-driven and does nothing for an issue-less
@@ -39,7 +40,7 @@ asks `RetryableAttempts::RetryAttempt` to schedule the delayed job, while
 `AgentRuns::ManualRunRetryPolicy#assess` owns the admission checks.
 
 The policy requires a manual trigger, no issue or source PR attachment, a
-failed status, an enabled project toggle, and no observable work. It excludes
+failed status, an enabled project toggle, and no implementation work. It excludes
 `bootstrap_readiness` and layered-verification goals explicitly. For the
 ordinary manual goals, `AgentRun#issue_goal_requires_issue` requires an
 issue for `enhance_issue`/`analyze_issue`, and
@@ -62,24 +63,32 @@ pending would race it and could produce two concurrent attempts at the same
 work. This mirrors exactly why the issue-driven branch above keeps the
 issue `in_progress` instead of `failed` for the same case.
 
-## Partial-work safety: `AgentRun#no_observable_work?`
+## Partial-work safety: `AgentRun#implementation_work_produced?`
 
 ```ruby
-def no_observable_work?
-  !observable_main_agent_work? && pull_request_number.blank? && created_issue_number.blank?
+def implementation_work_produced?
+  unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
 end
 ```
 
 A blind retry is only safe when nothing was produced yet. `create_issue`/
 `create_feature` runs can create a GitHub issue or open a PR before a later
 step fails (e.g. a post-publish verification gate); retrying those blindly
-risks a duplicate issue or PR. The absence of a successful or timed-out
-persisted `main_agent` runner attempt with recorded output, plus no recorded
-`pull_request_number`/`created_issue_number`, precisely covers the
-dispatch-exhaustion class this feature targets (runner/provider resolution
-failed before any model turn ran) and excludes anything with partial work,
-which is left terminally `failed` for an operator — consistent with issues #4212/#4221
-deliberately treating Inbox visibility of such runs as a separate concern.
+risks a duplicate issue or PR. A published revision, a local revision retained
+after publication rejection, a successful or timed-out persisted `main_agent`
+attempt with recorded output, or a recorded `pull_request_number`/
+`created_issue_number` is implementation work. The inverse precisely covers
+the dispatch-exhaustion class this feature targets (runner/provider resolution
+failed before any model turn ran) and leaves any partial work terminally
+`failed` for an operator — consistent with issues #4212/#4221 deliberately
+treating Inbox visibility of such runs as a separate concern.
+
+The same produced-work predicate protects issue-attached manual retry,
+auto-picked create-PR retry, and ordinary issue admission through
+`Issue#auto_pick_create_pr_admission_hold`. These consumers must preserve
+retained unpublished results even when publication and execution counters are
+blank. Refusal leaves the original result, failed lineage and allowance intact;
+it does not renew an attempt or replace recoverable output.
 
 ## No failure-class filtering
 
@@ -179,3 +188,38 @@ project settings form and detail view with no additional view code.
   that has partial work and is never auto-retried, stays `failed` and
   invisible outside the agent runs page — see #4212/#4221 for that
   separate, deliberately out-of-scope discussion.
+
+## Manual issue implementation recovery
+
+A manual source-issue `create_pr` has explicit operator authority independent
+of Auto-Pick discovery. `ManualIssueCreatePrRetryPolicy` uses the shared locked
+claim without calling `Issues::EnqueueEligible`, preserving the source issue,
+initiating actor, runner, and manual retry lineage without setting `auto_pick`
+or fabricating a new manual trigger. Claim-time eligibility rechecks the source
+issue, trust, dependencies, active owners, model/phase/privacy policy, retry
+opt-out, project, account, or issue pause, and the current hard-stop project
+cost budget. A GitHub credential pause refuses admission while the project is
+paused. When credential recovery automatically resumes the project,
+`GithubTokens::AutoResumeProjects` re-evaluates its still-failed manual issue
+implementations so the transient pause defers rather than discards recovery. If
+the account scheduler remains paused at that point, account scheduler resume
+performs the same re-evaluation for deferrals recorded during its pause.
+Active ownership covers every goal for the issue. A rate-limited sibling retains
+its slot while waiting to resume, even when its goal differs from `create_pr`.
+The successor claim rechecks eligibility under the existing issue row admission
+lock. Normal queue, Auto-Pick and manual MCP creation share that lock with the
+controller, so a different goal cannot slip between the final ownership check
+and retry insertion. A refused recheck leaves the failed lineage unconsumed.
+A parked owner with another goal also leaves the failed implementation
+actionable; only an existing implementation owner can coalesce that lineage.
+
+Only a no-work, non-exhausted failure may consume the remaining finite manual
+allowance. Pushed/unpublished work, a PR, or main-agent output is a hard blind-
+replacement refusal and reuses artifact/continuation recovery when available.
+Guardrail, time, token, and cost exhaustion never reset a budget, deadline, or
+counter; when no allowance remains, a new operator decision is required.
+Failure classification remains a pending recommendation. Scheduling records a
+`scheduled` retry decision only after Active Job confirms enqueueing. A declined
+enqueue records `enqueue_declined` without consuming retry lineage.
+A locked claim records the replacement, and a
+refusal records its reason. A classifier cannot report an execution as applied.

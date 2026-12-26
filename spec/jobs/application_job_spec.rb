@@ -174,7 +174,8 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
         data: {
           account: nil,
           subsystem: "knowledge",
-          project_id: nil
+          project_id: nil,
+          context: {}
         }
       )
     end
@@ -201,7 +202,8 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
         data: {
           account: nil,
           subsystem: "general",
-          project_id: nil
+          project_id: nil,
+          context: {}
         }
       )
     end
@@ -249,7 +251,7 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
 
         expect(notifier).to have_received(:call).with(
           an_instance_of(RuntimeError),
-          data: { account: nil, subsystem: "knowledge", project_id: project.id }
+          data: { account: nil, subsystem: "knowledge", project_id: project.id, context: {} }
         )
       end
     end
@@ -394,6 +396,14 @@ RSpec.describe ApplicationJob do # @spec EXCEPTION-NOTIFY-003
       allow(AgentRun).to receive(:find_by).with(id: 123).and_return(agent_run)
 
       expect(job.send(:tenant_account)).to eq(account)
+    end
+
+    # @spec AUTO-MERGE-011
+    it "extracts agent_run_id from ReassessConflictRepairScopeJob arguments" do
+      project = create(:project)
+      agent_run = create(:agent_run, project:)
+
+      expect(ReassessConflictRepairScopeJob.new(agent_run.id).send(:tenant_account)).to eq(project.account)
     end
 
     it "extracts account_id from serialized HandleExceptionJob arguments" do

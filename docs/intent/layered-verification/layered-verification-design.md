@@ -482,6 +482,33 @@ exception record (mirroring `IntentConformanceResolution#resolution_type:
 implementation_exception`, scoped to the exact revision it was granted
 against), closes it.
 
+### Verified repair resolution
+
+An authorized operator may resolve an existing finding only through the shared
+`Inbox::ResolveVerifiedLayeredVerificationFinding` command. The Inbox, bearer
+API, and MCP surfaces authorize their project action and then pass the same
+finding, current code revision, obligation source revision, targeted new check
+result IDs, actor, and rationale to that command. It appends those inputs as one
+receipt in the finding's append-only `verified_repair_resolutions` decision
+history, changes the finding to `resolved`, and leaves the original finding,
+observations, detecting results, limitations, and prior decisions unchanged.
+This records a verified implementation repair; it neither approves nor changes
+canonical intent and it never starts a repair run.
+
+Immediately before resolution, the command fetches the current default-branch
+revision, confirms the canonical source content still matches the obligation's
+recorded source revision, and requires every targeted result to belong to the
+finding's obligation and match the correspondence claim, producer, and selected
+check recorded by the latest discrepancy. The results must cover every such
+discrepancy target, bind both the current code revision and source revision, and
+report `completed` plus `supported`. `failed_assertion`, `execution_error`,
+`incomplete`, `not_run`, `non_applicable`, stale, or mismatched evidence keeps
+the finding open with its uncertainty visible. A later distinct contradictory
+observation reopens that same finding through the existing identity and
+observation path; an exact replay remains a no-op. Resolving such a recurrence
+appends a further receipt to the same history, so no earlier repair receipt
+(actor, rationale, revisions, or evidence IDs) is ever overwritten.
+
 ### Stale-action validation
 
 Before honoring any Inbox action on a finding (approve a clarification,
@@ -580,8 +607,8 @@ an automatic full audit of every project obligation (RDR-076 §2: "Do not add
 full layered audits to every PR"). Duplicate-work admission follows RDR-076
 §2's "overlapping requests must not launch duplicate work for the same audit
 scope/revision": an audit request — PR-triggered or manual — whose resolved
-obligation scope and pinned revision match an already-active audit is not
-admitted, regardless of trigger source (`LAYERED-VERIFY-027`). A PR-triggered
+obligation scope intersects an already-active audit at the same pinned revision
+is not admitted, regardless of trigger source (`LAYERED-VERIFY-027`). A PR-triggered
 audit whose obligation scope cannot be resolved from the changed files
 surfaces an actionable request — correct the project's trigger configuration
 or request a bounded manual audit — rather than silently broadening to a
@@ -807,8 +834,11 @@ business validation are never reported as one state.
    or require a fresh audit. Decide during #4437 (design/bootstrap phase).
 2. Measurable evaluation thresholds and the representative workload RDR-076's
    Open LLD Decisions calls for, sufficient to justify broader defaults.
-   Decide during #4434 (audit milestone evaluation), once real audit runs
-   exist to measure.
+   The first #4434 record is [failed and incomplete](audit-milestone-evaluation-2026-11-21.md):
+   its one live run retained results and findings but has no independent
+   adjudication, cost, or human-effort ledger. Define thresholds only after a
+   separately authorized controlled run records those inputs; keep the
+   default-off guard until then.
 3. Whether `LayeredVerificationCorrespondenceClaim` needs its own supersession
    chain (distinct from the obligation's) when a claim's abstraction boundary
    changes but the obligation itself does not. Decide during #4435 (change

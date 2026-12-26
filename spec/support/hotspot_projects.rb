@@ -2,6 +2,23 @@
 
 require "test_prof/recipes/rspec/let_it_be"
 
+# @spec TEST-SUITE-011, TEST-SUITE-017
+RSpec.shared_context "with stable auto-pick project" do
+  let_it_be(:project, refind: true) do
+    TenantContext.with_system_access { create(:project, auto_pick_enabled: true) }
+  end
+end
+
+# @spec TEST-SUITE-011, TEST-SUITE-017
+RSpec.shared_context "with stable dashboard project" do
+  let_it_be(:account, refind: true) do
+    TenantContext.with_system_access { create(:account) }
+  end
+  let_it_be(:project, refind: true) do
+    TenantContext.with_system_access { create(:project, account: account) }
+  end
+end
+
 # @spec TEST-SUITE-011
 # Keep only stable project graphs in the group transaction; issues and runs
 # remain per-example so overrides preserve active-run uniqueness constraints.
@@ -19,9 +36,31 @@ RSpec.shared_context "with stable agent execution project" do
   end
 end
 
-RSpec.shared_context "with stable provisioning project" do
+RSpec.shared_context "with stable project" do
   let_it_be(:project, refind: true) do
     TenantContext.with_system_access { create(:project) }
+  end
+end
+
+# @spec TEST-SUITE-017
+RSpec.shared_context "with stable inbox project" do
+  let_it_be(:account, refind: true) do
+    TenantContext.with_system_access { create(:account) }
+  end
+  let_it_be(:user, refind: true) do
+    TenantContext.with_system_access { create(:user, account: account) }
+  end
+  let_it_be(:project, refind: true) do
+    TenantContext.with_system_access do
+      create(:project, account: account, created_by: user, auto_pick_enabled: true,
+        active: true, auto_merge_mode: "all", owner_reviewer_login: "viamin", owner: "acme", repo: "alpha")
+    end
+  end
+
+  before do
+    user.account = account
+    project.account = account
+    project.created_by = user
   end
 end
 

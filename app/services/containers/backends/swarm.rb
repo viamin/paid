@@ -22,36 +22,36 @@ module Containers
       class ServiceHandle
         attr_reader :backend, :id, :info, :task
 
-        def initialize(backend:, service:, task: nil)
+        def initialize(backend:, service:, task: nil, deadline_at: nil)
           @backend = backend
           @id = service.fetch("ID")
           @service = service
           @task = task
           @info = {}
-          rebuild_info!
+          rebuild_info!(deadline_at:)
         end
 
         def exec(command, options = {}, &block)
           backend.exec_in_container(self, command, **options, &block)
         end
 
-        def refresh!
+        def refresh!(deadline_at: nil)
           @service = backend.inspect_service(id)
           @task = backend.primary_task_for(id)
-          rebuild_info!
+          rebuild_info!(deadline_at:)
           self
         end
 
-        def update!(service:, task:)
+        def update!(service:, task:, deadline_at: nil)
           @service = service
           @task = task
-          rebuild_info!
+          rebuild_info!(deadline_at:)
           self
         end
 
-        def update_task!(task)
+        def update_task!(task, deadline_at: nil)
           @task = task
-          rebuild_info!
+          rebuild_info!(deadline_at:)
           self
         end
 
@@ -61,8 +61,8 @@ module Containers
 
         private
 
-        def rebuild_info!
-          @info = backend.service_info(@service, @task)
+        def rebuild_info!(deadline_at: nil)
+          @info = backend.service_info(@service, @task, deadline_at:)
         end
       end
 
@@ -103,6 +103,19 @@ module Containers
         false
       end
 
+      # @spec RUST-SDK-BUILD-012
+      # A Swarm service spec cannot express the Engine's "NetworkDisabled"
+      # flag: ContainerSpec has no such field, a service with no network
+      # attachments lands its task on the node's default bridge network,
+      # and the engine's predefined "none" network is not a
+      # swarm-attachable network (the swarm store only exposes "bridge"
+      # and "host"). Callers that require a network-disabled container
+      # must refuse to start one here rather than silently running on the
+      # default network.
+      def supports_network_disabled_containers?
+        false
+      end
+
       def owns_host?(host)
         cached_node_hostnames.include?(host.to_s)
       end
@@ -127,35 +140,45 @@ module Containers
         node_hostname(node_for(container)) || identifier
       end
 
-      def get_container(id)
+      def get_container(id, deadline: nil)
+        return get_container_with_deadline(id, operation_deadline(deadline)) if deadline
+
         ServiceHandle.new(backend: self, service: inspect_service(id), task: primary_task_for(id))
       end
 
-      def create_container(config)
+      def create_container(config = nil, deadline: nil, **keyword_config)
+        config ||= keyword_config
+        deadline_at = operation_deadline(deadline)
         response = parse_json(
-          manager_connection.post("/services/create", {}, body: MultiJson.dump(service_spec(config)))
+          manager_connection_for(deadline_at).post("/services/create", {}, body: MultiJson.dump(service_spec(config)))
         )
-        get_container(response.fetch("ID"))
+        get_container_with_deadline(response.fetch("ID"), deadline_at)
       end
 
-      def start_container(container)
-        wait_for_runnable_task!(container)
+      # @spec LLM-ROUTING-013
+      def start_container(container, deadline: nil)
+        wait_for_runnable_task!(container, operation_deadline(deadline))
       end
 
-      def stop_container(container, **options)
-        concrete_container(container).stop(**options)
+      def stop_container(container, deadline: nil, **options)
+        deadline_at = operation_deadline(deadline)
+        concrete_container(container, deadline_at:).stop(**options)
       end
 
-      def delete_container(container, **_options)
-        manager_connection.delete("/services/#{service_id(container)}")
+      def delete_container(container, deadline: nil, **_options)
+        manager_connection_for(operation_deadline(deadline)).delete("/services/#{service_id(container)}")
       end
 
-      def exec_in_container(container, command, **options, &block)
-        concrete_container(container).exec(command, options, &block)
+      def exec_in_container(container, command, deadline: nil, **options, &block)
+        deadline_at = operation_deadline(deadline)
+        concrete_container(container, deadline_at:).exec(command, options, &block)
       end
 
-      def exec_in_container_with_stdin(container, command, stdin:, wait:, **options, &block)
-        DockerExecWithStdin.call(container: concrete_container(container), command:, stdin:, wait:, **options, &block)
+      def exec_in_container_with_stdin(container, command, stdin:, wait:, deadline: nil, **options, &block)
+        deadline_at = operation_deadline(deadline)
+        concrete = concrete_container(container, deadline_at:)
+        deadline_options = deadline_at ? { deadline: remaining_time(deadline_at) } : {}
+        DockerExecWithStdin.call(container: concrete, command:, stdin:, wait:, **deadline_options, **options, &block)
       end
 
       def container_stats(container, **options)
@@ -202,12 +225,13 @@ module Containers
         end
       end
 
-      def get_network(name)
-        Docker::Network.get(name, {}, manager_connection)
+      def get_network(name, deadline: nil)
+        Docker::Network.get(name, {}, manager_connection_for(operation_deadline(deadline)))
       end
 
-      def create_network(name, config)
-        Docker::Network.create(name, swarm_network_config(config), manager_connection)
+      def create_network(name, config = nil, deadline: nil, **keyword_config)
+        config ||= keyword_config
+        Docker::Network.create(name, swarm_network_config(config), manager_connection_for(operation_deadline(deadline)))
       end
 
       def pull_image(config)
@@ -317,18 +341,18 @@ module Containers
         end
       end
 
-      def inspect_service(id)
-        parse_json(manager_connection.get("/services/#{id}"))
+      def inspect_service(id, connection: manager_connection)
+        parse_json(connection.get("/services/#{id}"))
       end
 
-      def primary_task_for(service_id, tasks: nil)
-        choose_primary_task(tasks || tasks_for(service_id))
+      def primary_task_for(service_id, tasks: nil, connection: manager_connection)
+        choose_primary_task(tasks || tasks_for(service_id, connection:))
       end
 
-      def service_info(service, task)
+      def service_info(service, task, deadline_at: nil)
         labels = service.dig("Spec", "TaskTemplate", "ContainerSpec", "Labels") || service.dig("Spec", "Labels") || {}
-        node = node_for(task)
-        concrete = concrete_container_info(task, node: node)
+        node = node_for(task, deadline_at:)
+        concrete = concrete_container_info(task, node:, deadline_at:)
         state = service_state(task, concrete)
 
         info = concrete || {}
@@ -351,6 +375,7 @@ module Containers
       def service_spec(config)
         host_config = config.fetch("HostConfig", {})
         labels = config["Labels"] || {}
+        reject_untranslatable_isolation!(config)
 
         {
           "Name" => config["name"],
@@ -365,7 +390,7 @@ module Containers
               "User" => config["User"],
               "TTY" => config["Tty"],
               "OpenStdin" => config["OpenStdin"],
-              "ReadOnly" => config["ReadonlyRootfs"],
+              "ReadOnly" => readonly_rootfs(config, host_config),
               "Mounts" => build_mounts(host_config),
               "CapabilityAdd" => capability_setting(config, host_config, "CapAdd"),
               "CapabilityDrop" => capability_setting(config, host_config, "CapDrop"),
@@ -380,6 +405,30 @@ module Containers
         }
       end
 
+      # @spec RUST-SDK-BUILD-012
+      # A Docker Engine config can request a network-disabled container
+      # ("NetworkDisabled"), but the Swarm service spec has no equivalent
+      # field and a service with no network attachments lands its task on
+      # the node's default bridge network with outbound access. Silently
+      # dropping the flag would start an unisolated container, so refuse
+      # the translation; callers can probe
+      # #supports_network_disabled_containers? before reaching this point.
+      def reject_untranslatable_isolation!(config)
+        return unless config["NetworkDisabled"]
+
+        raise Docker::Error::DockerError,
+          "Swarm services cannot create a network-disabled container; " \
+          "use a backend whose supports_network_disabled_containers? is true"
+      end
+
+      # Engine callers place the read-only-rootfs flag either at the config
+      # top level (the style several provisioners use) or under
+      # "HostConfig" (the Engine API's canonical placement, which the
+      # daemon honors); read both, mirroring #capability_setting.
+      def readonly_rootfs(config, host_config)
+        config["ReadonlyRootfs"].presence || host_config["ReadonlyRootfs"]
+      end
+
       def placement_spec
         compact_hash(
           "Constraints" => @placement_constraints.presence,
@@ -390,11 +439,19 @@ module Containers
       def resource_limits(host_config)
         limits = compact_hash(
           "MemoryBytes" => host_config["Memory"],
-          "NanoCPUs" => nano_cpus(host_config["CpuQuota"], host_config["CpuPeriod"]),
+          "NanoCPUs" => cpu_limit(host_config),
           "Pids" => host_config["PidsLimit"]
         )
 
         compact_hash("Limits" => limits.presence)
+      end
+
+      # Engine HostConfig carries the CPU limit either as the direct
+      # "NanoCpus" field or as the CpuQuota/CpuPeriod pair; honor the
+      # direct field first and derive from the pair only when it is
+      # absent, so Engine-style configs keep their CPU bound.
+      def cpu_limit(host_config)
+        host_config["NanoCpus"] || nano_cpus(host_config["CpuQuota"], host_config["CpuPeriod"])
       end
 
       def capability_setting(config, host_config, key)
@@ -471,26 +528,28 @@ module Containers
         (amount.to_i * multiplier)
       end
 
-      def concrete_container(container)
-        task = task_for(container)
+      def concrete_container(container, deadline_at: nil)
+        task = task_for(container, deadline_at:)
         raise Docker::Error::NotFoundError, "Swarm service has no active task" unless task
 
-        node = node_for(task)
+        node = node_for(task, deadline_at:)
         raise Docker::Error::NotFoundError, "Swarm task node is unavailable" unless node
 
         container_id = task.dig("Status", "ContainerStatus", "ContainerID")
         raise Docker::Error::NotFoundError, "Swarm task has no runnable container" if container_id.blank?
 
-        Docker::Container.get(container_id, {}, node_connection(node))
+        Docker::Container.get(container_id, {}, node_connection(node, deadline: remaining_time(deadline_at)))
       end
 
-      def concrete_container_info(task, node:)
+      def concrete_container_info(task, node:, deadline_at: nil)
         return nil unless task
 
         container_id = task.dig("Status", "ContainerStatus", "ContainerID")
         return nil if container_id.blank? || node.blank?
 
-        Docker::Container.get(container_id, {}, node_connection(node)).json
+        Docker::Container.get(container_id, {}, node_connection(node, deadline: remaining_time(deadline_at))).json
+      rescue Docker::Error::TimeoutError
+        raise
       rescue Docker::Error::DockerError
         nil
       end
@@ -507,17 +566,18 @@ module Containers
         }.compact
       end
 
-      def task_for(container)
+      def task_for(container, deadline_at: nil)
         if container.respond_to?(:service_id)
-          latest_task = primary_task_for(service_id(container))
-          container.update_task!(latest_task) if container.respond_to?(:update_task!)
+          connection = manager_connection_for(deadline_at)
+          latest_task = primary_task_for(service_id(container), connection:)
+          container.update_task!(latest_task, deadline_at:) if container.respond_to?(:update_task!)
           return latest_task if latest_task
         end
 
         container.task if container.respond_to?(:task)
       end
 
-      def node_for(container_or_task)
+      def node_for(container_or_task, deadline_at: nil)
         node_id = if container_or_task.is_a?(Hash)
           container_or_task["NodeID"]
         elsif container_or_task.respond_to?(:task)
@@ -525,7 +585,7 @@ module Containers
         end
         return nil if node_id.blank?
 
-        inspect_node(node_id)
+        inspect_node(node_id, connection: manager_connection_for(deadline_at))
       end
 
       def service_id(container)
@@ -563,8 +623,8 @@ module Containers
         @cached_node_hostnames
       end
 
-      def inspect_node(id)
-        parse_json(manager_connection.get("/nodes/#{id}"))
+      def inspect_node(id, connection: manager_connection)
+        parse_json(connection.get("/nodes/#{id}"))
       end
 
       def node_by_hostname(hostname)
@@ -575,8 +635,10 @@ module Containers
         node&.dig("Description", "Hostname")
       end
 
-      def node_connection(node)
-        Docker::Connection.new(node_url(node), connection_options)
+      def node_connection(node, deadline: nil)
+        options = deadline ? connection_options.merge(timeout: deadline, read_timeout: deadline,
+          connect_timeout: deadline, write_timeout: deadline, retry_limit: 0) : connection_options
+        Docker::Connection.new(node_url(node), options)
       end
 
       def node_url(node)
@@ -601,15 +663,15 @@ module Containers
         labels["com.docker.swarm.service.id"].present? || labels["com.docker.swarm.task.id"].present?
       end
 
-      def tasks_for(service_id)
-        tasks_for_services([ service_id ]).fetch(service_id, [])
+      def tasks_for(service_id, connection: manager_connection)
+        tasks_for_services([ service_id ], connection:).fetch(service_id, [])
       end
 
-      def tasks_for_services(service_ids)
+      def tasks_for_services(service_ids, connection: manager_connection)
         return {} if service_ids.empty?
 
         filters = MultiJson.dump(service: service_ids)
-        parse_json(manager_connection.get("/tasks", filters: filters)).group_by { |task| task["ServiceID"] }
+        parse_json(connection.get("/tasks", filters: filters)).group_by { |task| task["ServiceID"] }
       end
 
       def choose_primary_task(tasks)
@@ -635,22 +697,53 @@ module Containers
         task.dig("DesiredState") == "running" || task.dig("Status", "State") == "running"
       end
 
-      def wait_for_runnable_task!(container)
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TASK_READY_TIMEOUT
+      def wait_for_runnable_task!(container, requested_deadline_at = nil)
+        readiness_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TASK_READY_TIMEOUT
+        deadline_at = [ requested_deadline_at, readiness_deadline ].compact.min
 
         loop do
-          service = inspect_service(service_id(container))
-          task = primary_task_for(service.fetch("ID"))
-          container.update!(service:, task:)
+          connection = manager_connection_for(deadline_at)
+          service = inspect_service(service_id(container), connection:)
+          task = primary_task_for(service.fetch("ID"), connection:)
+          container.update!(service:, task:, deadline_at:)
           return container if runnable_task?(task)
 
-          if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline_at
             raise Docker::Error::DockerError,
               "Swarm service #{service.fetch("ID")} did not reach a runnable task within #{TASK_READY_TIMEOUT} seconds"
           end
 
-          sleep(TASK_POLL_INTERVAL)
+          sleep([ TASK_POLL_INTERVAL, remaining_time(deadline_at) ].min)
         end
+      end
+
+      def get_container_with_deadline(id, deadline_at)
+        connection = manager_connection_for(deadline_at)
+        service = inspect_service(id, connection:)
+        task = primary_task_for(id, connection:)
+        ServiceHandle.new(backend: self, service:, task:, deadline_at:)
+      end
+
+      def operation_deadline(duration)
+        return unless duration
+
+        Process.clock_gettime(Process::CLOCK_MONOTONIC) + duration
+      end
+
+      def remaining_time(deadline_at)
+        return unless deadline_at
+
+        remaining = deadline_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Docker::Error::TimeoutError, "Swarm operation deadline reached" unless remaining.positive?
+
+        remaining
+      end
+
+      def manager_connection_for(deadline_at)
+        timeout = remaining_time(deadline_at)
+        return manager_connection unless timeout
+
+        Docker::Connection.new(manager_connection.url, manager_connection.options.merge(timeout:, retry_limit: 0))
       end
 
       def swarm_network_config(config)

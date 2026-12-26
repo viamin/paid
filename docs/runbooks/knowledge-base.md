@@ -30,8 +30,8 @@ Paid.qdrant_client.collections.get(collection_name: "project_42")
 
 **If unhealthy**:
 
-1. Check Qdrant container is running: `docker compose ps qdrant`
-2. Check Qdrant logs: `docker compose logs qdrant`
+1. Check Qdrant container is running: `bin/dev-compose ps qdrant`
+2. Check Qdrant logs: `bin/dev-compose logs qdrant`
 3. Verify `QDRANT_URL` environment variable is correct
 4. Check network connectivity between Rails and Qdrant on `paid_internal`
 

@@ -93,23 +93,64 @@ RSpec.describe Issues::StalledCloseouts do # @spec PARTIAL-CLOSEOUT-002
   end
 
   describe ".candidate?" do
+    # @spec TEST-SUITE-027, PARTIAL-CLOSEOUT-037
+    it "excludes an open continuation until it is consumed" do
+      issue.update!(no_code_required_at: Time.current)
+      continuation = create(:issue_continuation_request, issue: issue)
+
+      expect(described_class.candidate?(issue)).to be(false)
+
+      continuation.consume!(run_status: "completed")
+
+      expect(described_class.candidate?(issue)).to be(true)
+    end
+
+    # @spec TEST-SUITE-027, PARTIAL-CLOSEOUT-037
+    it "excludes an issue with a queued run until the run finishes" do
+      issue.update!(no_code_required_at: Time.current)
+      run = create(:agent_run, project: project, issue: issue, goal: "analyze_issue")
+
+      expect(described_class.candidate?(issue)).to be(false)
+
+      run.update!(status: "completed", completed_at: Time.current)
+
+      expect(described_class.candidate?(issue)).to be(true)
+    end
+
+    # @spec TEST-SUITE-027, PARTIAL-CLOSEOUT-037
+    it "keeps closed issues out even when they have no-code evidence" do
+      issue.update!(no_code_required_at: Time.current, github_state: "closed")
+
+      expect(described_class.candidate?(issue)).to be(false)
+    end
+
     it "checks only the named issue against the cheap candidate prefilter" do # @spec PARTIAL-CLOSEOUT-037
       merged_pr_row(number: 13, parent_issue_id: issue.id)
       other_issue = create(:issue, project: project, github_state: "open", paid_state: "in_progress")
       merged_pr_row(number: 14, parent_issue_id: other_issue.id)
-      queries = []
-      subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+      queries = capture_query_payloads { expect(described_class.candidate?(issue)).to be(true) }
 
-      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
-        expect(described_class.candidate?(issue)).to be(true)
-      end
-
-      candidate_query = queries.find { |query| query.include?("merged_prs") }
-      expect(candidate_query).to include(%("issues"."id" = #{issue.id}))
+      candidate_query = queries.find { |query| query[:sql].include?("merged_prs") }
+      expect(candidate_query.fetch(:sql)).to match(/"issues"\."id" = \$\d+/)
+      issue_ids = candidate_query.fetch(:binds).select { |bind| bind.respond_to?(:name) && bind.name == "id" }.map(&:value_for_database)
+      expect(issue_ids).to eq([ issue.id ])
     end
   end
 
-  describe ".closeout_evidence_sql" do
+  describe ".candidates_for" do
+    # @spec PARTIAL-CLOSEOUT-068
+    it "includes run evidence across requested projects without admitting another project" do
+      merged_pr_row(number: 91, html_url: "https://github.com/acme/alpha/pull/91")
+      completed_create_pr_run(number: 91, url: "https://github.com/acme/alpha/pull/91")
+      other_project = create(:project, account: account)
+      other_issue = create(:issue, project: other_project, no_code_required_at: Time.current)
+      excluded_issue = create(:issue, no_code_required_at: Time.current)
+
+      expect(described_class.candidates_for([ project, other_project ]).pluck(:id))
+        .to contain_exactly(issue.id, other_issue.id)
+      expect(described_class.candidates_for(project).pluck(:id)).not_to include(excluded_issue.id, other_issue.id)
+    end
+
     it "matches a parent-linked merged PR via the parent_issue_id prefilter" do
       create(
         :issue,

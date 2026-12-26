@@ -1,0 +1,539 @@
+{
+  "recorded_at": "2026-12-01T13:46:40.531063+00:00",
+  "enabled": false,
+  "collection": {
+    "revision": "a308589f45511a8276590870cf7f0cc43cfb4bf7",
+    "run": 46620747610,
+    "attempt": 1,
+    "recipe": "086e9f8fd9a0f2fe90c78cb68e2441ec1ae19745f8056d24175525231ec358ee"
+  },
+  "campaigns": [
+    {
+      "name": "eligibility",
+      "runs": [
+        46628417723,
+        46631768048
+      ],
+      "revisions": [
+        "d074869a1d63a61d44ad5250172a8b5d8e4463bc",
+        "e3b37d6ab1f0c9f202c2fcb9f340831f5d61c025"
+      ],
+      "verification": {
+        "observed_at": "2026-12-01T11:27:24.233549+00:00",
+        "complete": true,
+        "rows": [
+          {
+            "leg": "control",
+            "shard": 0,
+            "full_examples": 6519,
+            "selected_examples": 377,
+            "failures": 0,
+            "full_seconds": 649.105655902,
+            "selected_seconds": 68.31536690400003,
+            "full_setup_seconds": 12.523573189000004,
+            "selected_setup_seconds": 5.326629819000004,
+            "artifact_sha256": "785808305b4786897ad6ec61620c462d957ad34e1187c3dd7691757049c2b20f"
+          },
+          {
+            "leg": "control",
+            "shard": 1,
+            "full_examples": 6424,
+            "selected_examples": 677,
+            "failures": 0,
+            "full_seconds": 996.177157572,
+            "selected_seconds": 126.25570390299981,
+            "full_setup_seconds": 10.91290737899999,
+            "selected_setup_seconds": 6.467986577999909,
+            "artifact_sha256": "2fa43f58e4c8969a50a44869ccf090f1af73e8512d7a6565e9851e9b4f4e96a5"
+          },
+          {
+            "leg": "control",
+            "shard": 2,
+            "full_examples": 6843,
+            "selected_examples": 642,
+            "failures": 0,
+            "full_seconds": 1056.5637292719998,
+            "selected_seconds": 146.45221431899995,
+            "full_setup_seconds": 10.101929396000003,
+            "selected_setup_seconds": 6.708317539000063,
+            "artifact_sha256": "c22b1fae647ae43c905ab9a38997ab26499c75c316b10b3a4711c2840923b47d"
+          },
+          {
+            "leg": "control",
+            "shard": 3,
+            "full_examples": 6208,
+            "selected_examples": 606,
+            "failures": 0,
+            "full_seconds": 1083.575667018,
+            "selected_seconds": 143.99459532899982,
+            "full_setup_seconds": 11.29005062500002,
+            "selected_setup_seconds": 6.850864105000028,
+            "artifact_sha256": "2b5fad835c124135b8e917cfc61388a194e47da1fad1e87406b3fb5203be97f3"
+          },
+          {
+            "leg": "control",
+            "shard": 4,
+            "full_examples": 6321,
+            "selected_examples": 605,
+            "failures": 0,
+            "full_seconds": 808.7067017329999,
+            "selected_seconds": 104.26418831300009,
+            "full_setup_seconds": 13.376822739000005,
+            "selected_setup_seconds": 7.843667240000059,
+            "artifact_sha256": "1a52a2cfd7291fdfcb15f3b433aff9ad855c10667103d0ace0937c83d08912ab"
+          },
+          {
+            "leg": "injected",
+            "shard": 0,
+            "full_examples": 6519,
+            "selected_examples": 377,
+            "failures": 16,
+            "full_seconds": 697.827226811,
+            "selected_seconds": 66.58675136799991,
+            "full_setup_seconds": 7.623949067000012,
+            "selected_setup_seconds": 4.367063359999975,
+            "artifact_sha256": "0ccf0bd682337e637028bf7e4f4fa9b85c38276f6e3b2bf360276cd2faee4eb1"
+          },
+          {
+            "leg": "injected",
+            "shard": 1,
+            "full_examples": 6424,
+            "selected_examples": 677,
+            "failures": 0,
+            "full_seconds": 857.741227092,
+            "selected_seconds": 122.20683895599996,
+            "full_setup_seconds": 10.622448970999997,
+            "selected_setup_seconds": 7.69187712300004,
+            "artifact_sha256": "8d546fa834c6568713e7a8e96d2e9cb2116425d4ebce72d7a0bc849de608add5"
+          },
+          {
+            "leg": "injected",
+            "shard": 2,
+            "full_examples": 6843,
+            "selected_examples": 642,
+            "failures": 0,
+            "full_seconds": 945.99597761,
+            "selected_seconds": 133.284531474,
+            "full_setup_seconds": 10.983629176999997,
+            "selected_setup_seconds": 6.448457210000015,
+            "artifact_sha256": "a5767e41271defaa320f05f3799ea7950a49ee710ee91434c115855304dd3c57"
+          },
+          {
+            "leg": "injected",
+            "shard": 3,
+            "full_examples": 6208,
+            "selected_examples": 606,
+            "failures": 0,
+            "full_seconds": 754.264374171,
+            "selected_seconds": 95.12824225899988,
+            "full_setup_seconds": 6.897129995,
+            "selected_setup_seconds": 4.451266640999961,
+            "artifact_sha256": "1d234362a7343585f6248a9e47d5111aeb8d23b98160da71ba23004bc121e2fd"
+          },
+          {
+            "leg": "injected",
+            "shard": 4,
+            "full_examples": 6321,
+            "selected_examples": 605,
+            "failures": 16,
+            "full_seconds": 962.262266356,
+            "selected_seconds": 115.93782329700002,
+            "full_setup_seconds": 9.992375324999998,
+            "selected_setup_seconds": 6.862802353000006,
+            "artifact_sha256": "639266e4fefec468e2bc806ded2074a794bfed0aee6f79b6a0375ddc588ed725"
+          }
+        ],
+        "missing": [],
+        "rejected": [],
+        "missed_failing_examples": 0,
+        "timings": [
+          {
+            "leg": "control",
+            "full_runner_seconds": 4594.1289114969995,
+            "selected_runner_seconds": 589.2820687679997,
+            "execution_speedup": 7.796145776337389,
+            "execution_saving_fraction": 0.8717314903172837,
+            "sum_full_setup_seconds": 58.20528332800002,
+            "sum_selected_setup_seconds": 33.19746528100006
+          },
+          {
+            "leg": "injected",
+            "full_runner_seconds": 4218.09107204,
+            "selected_runner_seconds": 533.1441873539998,
+            "execution_speedup": 7.911726643732965,
+            "execution_saving_fraction": 0.8736053398922573,
+            "sum_full_setup_seconds": 46.119532535000005,
+            "sum_selected_setup_seconds": 29.821466686999997
+          }
+        ],
+        "limitations": [
+          "Single paired observation per shard; full first and selected second without cache reset",
+          "Same hosted runner within each pair; sum is runner work, not workflow wall time",
+          "Planning and map transfer/upload overhead excluded here and still required separately",
+          "Experimental explicit file execution does not authorize normal selective CI or general zero-miss coverage"
+        ]
+      }
+    },
+    {
+      "name": "stage_query_cache",
+      "runs": [
+        46647911698
+      ],
+      "revisions": [
+        "44463036e24ae60e0329c4d9cec4f7f9ae0ca337"
+      ],
+      "verification": {
+        "observed_at": "2026-12-01T12:56:35.558717+00:00",
+        "complete": true,
+        "anchor_failures": [
+          "./spec/services/ci/stage_policy_persistence_spec.rb[1:1]"
+        ],
+        "rows": [
+          {
+            "leg": "stage-query-cache",
+            "shard": 0,
+            "full_examples": 6519,
+            "selected_examples": 1297,
+            "failures": 0,
+            "full_seconds": 756.0632288869999,
+            "selected_seconds": 227.04405733400006,
+            "full_setup_seconds": 9.019887146000002,
+            "selected_setup_seconds": 7.744894313000032,
+            "artifact_sha256": "5eda3ddc040c90aeda3088333d890699a419750e08c367af0e1a18cc6d5228cf"
+          },
+          {
+            "leg": "stage-query-cache",
+            "shard": 1,
+            "full_examples": 6424,
+            "selected_examples": 1825,
+            "failures": 1,
+            "full_seconds": 696.4965351900001,
+            "selected_seconds": 247.18582984399995,
+            "full_setup_seconds": 6.713853308000012,
+            "selected_setup_seconds": 4.525340188999962,
+            "artifact_sha256": "2526c351aa58f649c6e5b31d30241828a205e53310dc01b4c55c002bd06285f1"
+          },
+          {
+            "leg": "stage-query-cache",
+            "shard": 2,
+            "full_examples": 6843,
+            "selected_examples": 1498,
+            "failures": 0,
+            "full_seconds": 803.78123097,
+            "selected_seconds": 222.542506581,
+            "full_setup_seconds": 6.571412549999991,
+            "selected_setup_seconds": 4.667934798000033,
+            "artifact_sha256": "7ce8ff9c7989e893af4800334e2ffb2ccac7628de33ee34adde7e55db735f09b"
+          },
+          {
+            "leg": "stage-query-cache",
+            "shard": 3,
+            "full_examples": 6208,
+            "selected_examples": 1361,
+            "failures": 0,
+            "full_seconds": 706.5607374489999,
+            "selected_seconds": 194.94659284499994,
+            "full_setup_seconds": 6.432054565000016,
+            "selected_setup_seconds": 4.4824535599999535,
+            "artifact_sha256": "bf2389fe3c571cdbe93925796e058477875c248009b49f29f72c3b1b11f2be62"
+          },
+          {
+            "leg": "stage-query-cache",
+            "shard": 4,
+            "full_examples": 6321,
+            "selected_examples": 1361,
+            "failures": 0,
+            "full_seconds": 750.7399830710001,
+            "selected_seconds": 151.14652208799998,
+            "full_setup_seconds": 6.984212923000001,
+            "selected_setup_seconds": 4.545843678999972,
+            "artifact_sha256": "9ffcaa769a83e88f283a1fad0aab09f18a168c056af7b510a5bfe88d89112bb6"
+          }
+        ],
+        "missing": [],
+        "rejected": [],
+        "missed_failing_examples": 0,
+        "timings": [
+          {
+            "leg": "stage-query-cache",
+            "full_runner_seconds": 3713.6417155670006,
+            "selected_runner_seconds": 1042.8655086919998,
+            "execution_speedup": 3.5609977361556298,
+            "execution_saving_fraction": 0.7191798270898153,
+            "sum_full_setup_seconds": 35.72142049200002,
+            "sum_selected_setup_seconds": 25.966466538999953
+          }
+        ],
+        "limitations": [
+          "Single paired observation per shard; full first and selected second without cache reset",
+          "Same hosted runner within each pair; sum is runner work, not workflow wall time",
+          "Planning and map transfer/upload overhead excluded here and still required separately",
+          "Experimental explicit file execution does not authorize normal selective CI or general zero-miss coverage"
+        ]
+      }
+    },
+    {
+      "name": "service_collision",
+      "runs": [
+        46651217399
+      ],
+      "revisions": [
+        "bf52fa52599fe19ac83e014d99d8439d9aeb6bc6"
+      ],
+      "verification": {
+        "observed_at": "2026-12-01T13:15:55.398296+00:00",
+        "complete": true,
+        "anchor_failures": [
+          "./spec/services/containers/service_provisioner_spec.rb[1:2:3]"
+        ],
+        "rows": [
+          {
+            "leg": "service-collision",
+            "shard": 0,
+            "full_examples": 6519,
+            "effective_examples": 6519,
+            "failures": 0,
+            "full_seconds": 684.020217555,
+            "full_setup_seconds": 6.548334180000012,
+            "artifact_sha256": "c111356e956843d36e519b0dab5df9816e8e3a10b8d18869dfff9830a016d5c6"
+          },
+          {
+            "leg": "service-collision",
+            "shard": 1,
+            "full_examples": 6424,
+            "effective_examples": 6424,
+            "failures": 1,
+            "full_seconds": 723.68556556,
+            "full_setup_seconds": 7.227272204999963,
+            "artifact_sha256": "9c58d6465cca367cbdf2d02f149bb3883aead33687b61f12b5b2c3436b561406"
+          },
+          {
+            "leg": "service-collision",
+            "shard": 2,
+            "full_examples": 6843,
+            "effective_examples": 6843,
+            "failures": 0,
+            "full_seconds": 800.2538714879998,
+            "full_setup_seconds": 6.7200164390000054,
+            "artifact_sha256": "7eb55876b6f92dd04e896a56d43bc620270e01efab0e3d3d5985a4b1d2fc79c5"
+          },
+          {
+            "leg": "service-collision",
+            "shard": 3,
+            "full_examples": 6208,
+            "effective_examples": 6208,
+            "failures": 0,
+            "full_seconds": 627.2468555490001,
+            "full_setup_seconds": 11.913125713,
+            "artifact_sha256": "c0abe629fc68dc379a782757355a1fa5021fff00330ba5359673c2cb98b25f9f"
+          },
+          {
+            "leg": "service-collision",
+            "shard": 4,
+            "full_examples": 6321,
+            "effective_examples": 6321,
+            "failures": 0,
+            "full_seconds": 918.887550333,
+            "full_setup_seconds": 11.115457880999998,
+            "artifact_sha256": "8070b1ec32b69d2f7c0f12d35b76adb729eb39b480744d88133ce1147ea6086b"
+          }
+        ],
+        "missing": [],
+        "rejected": [],
+        "missed_failing_examples": 0,
+        "timings": [
+          {
+            "full_runner_seconds": 3754.0940604849998,
+            "effective_verification_runner_seconds": 3754.0940604849998,
+            "full_setup_seconds": 43.52420641799998,
+            "separate_selected_execution": false,
+            "execution_speedup": null
+          }
+        ],
+        "effective_scope": "conservative full fallback",
+        "fallback_reasons": [
+          "constant_defining_ruby_input"
+        ],
+        "limitations": [
+          "One full leg per shard; no separate selected execution or speedup comparison",
+          "Sum is runner work, not parallel workflow elapsed time",
+          "Planning and map transfer/upload overhead excluded",
+          "Full fallback proves this safe policy path, not raw prediction completeness or general zero-miss coverage"
+        ]
+      }
+    }
+  ],
+  "cost_ledger": {
+    "scope": "Controlled experimental source; explicit file execution, not production opt-in",
+    "collector": {
+      "full_verified": true,
+      "examples_per_source": 32315,
+      "pending_per_source": 5,
+      "injected_failures": 32,
+      "collector_control_sum_seconds": 4057.1731991280003,
+      "collector_additional_sum_seconds": 20.394816670999944,
+      "collector_overhead_fraction_single_observation": 0.005026853838870709,
+      "map_bytes": 12269541,
+      "artifact_upload_seconds": null,
+      "performance_selection_savings": null,
+      "note": "Single paired collection/export observation; excludes uploads. Sum is runner work, not parallel elapsed time. This collector measurement alone does not measure selected-execution savings; separate matched execution results are recorded above.",
+      "workflow_outcomes": [
+        {
+          "leg": "control",
+          "run_id": 46620747610,
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "leg": "injected",
+          "run_id": 46620752295,
+          "status": "completed",
+          "conclusion": "failure"
+        }
+      ],
+      "all_workflows_terminal": true,
+      "injected_failure_expected": true,
+      "profile_artifact_bytes_reported_by_comparisons": 230588664,
+      "map_byte_rows": [
+        {
+          "index": 0,
+          "bytes": 2461554,
+          "sha256": "87a9bb1776de945c38367af659c27df0e22fd1877721ab6a161cbd9da8aa6aa5"
+        },
+        {
+          "index": 1,
+          "bytes": 2505773,
+          "sha256": "bd6823117eaf9a0b20b9964cdb09d11229a61c10b89ddc60dc46b115c099c358"
+        },
+        {
+          "index": 2,
+          "bytes": 1852876,
+          "sha256": "dd9a23e79c714c1726746a1e62a6f7652a5ef3998515041cd3370a9f1e058737"
+        },
+        {
+          "index": 3,
+          "bytes": 2922015,
+          "sha256": "a172b2200078a006acdaa97d841bbbe18e1186eea3682999611fb61a70ae6548"
+        },
+        {
+          "index": 4,
+          "bytes": 2527323,
+          "sha256": "cdce4a032ab59ad7cb94843475e0b865c5541cef68b72ae11f963bdb6af57e27"
+        }
+      ],
+      "byte_count_correction": "Previous map_bytes accidentally summed comparison.artifact_bytes, which includes reporter and coverage artifacts. Actual map-only bytes are independently counted from the five digest-verified exported map.json files."
+    },
+    "upload": {
+      "run": 46620747610,
+      "rows": [
+        {
+          "job": "profile (0)",
+          "seconds": 2.0,
+          "conclusion": "success"
+        },
+        {
+          "job": "profile (4)",
+          "seconds": 2.0,
+          "conclusion": "success"
+        },
+        {
+          "job": "profile (1)",
+          "seconds": 1.0,
+          "conclusion": "success"
+        },
+        {
+          "job": "profile (2)",
+          "seconds": 2.0,
+          "conclusion": "success"
+        },
+        {
+          "job": "profile (3)",
+          "seconds": 2.0,
+          "conclusion": "success"
+        }
+      ],
+      "sum_runner_seconds": 9.0,
+      "limitation": "Profile artifact upload includes coverage/reports as well as maps; not a measurement of production map-only publication"
+    },
+    "planning": {
+      "exit_code": 0,
+      "evidence_retrieved": true,
+      "removed": true,
+      "planning_process_seconds": 7.144797484994342,
+      "readback_seconds": 0.11472072300239233,
+      "profile": {
+        "cpu": 0.25,
+        "memory_mib": 256,
+        "network": "none",
+        "platform": "local ARM64"
+      },
+      "limitations": [
+        "Includes frozen Bundler/Ruby process startup and local Docker RPC",
+        "Excludes source/map transfer and extraction",
+        "Not hosted-runner or whole-CI latency"
+      ]
+    },
+    "fetch": {
+      "run": 46620747610,
+      "attempt": 1,
+      "rows": [
+        {
+          "index": 0,
+          "artifact_id": 15475660113,
+          "download_seconds": 1.53577257500001,
+          "bytes": 1749189,
+          "sha256": "b8ffe4f874f48c2217adfd4ba75dc32c5956f62f70ced42eeffcb60d7e95356e"
+        },
+        {
+          "index": 1,
+          "artifact_id": 15474707500,
+          "download_seconds": 1.6317244439997012,
+          "bytes": 1678614,
+          "sha256": "d96792a3905631c2cc07dc89ae2c00cd4ade3b0b8932bede1c2a2a2c01117881"
+        },
+        {
+          "index": 2,
+          "artifact_id": 15472554872,
+          "download_seconds": 1.4241918760017143,
+          "bytes": 1606549,
+          "sha256": "e4cbb5da5ad23ee763734b30b669c950b5f8629f8cb342efa22f249040ab5f7b"
+        },
+        {
+          "index": 3,
+          "artifact_id": 15473773486,
+          "download_seconds": 1.5624048649988254,
+          "bytes": 1732812,
+          "sha256": "8382dcffffffc61e4de7e6b5c02879c909c27b3a92596414061e78190f940ff3"
+        },
+        {
+          "index": 4,
+          "artifact_id": 15474853026,
+          "download_seconds": 1.4375389799970435,
+          "bytes": 1677519,
+          "sha256": "809b73529b16a3f4a17041146b24da6f0970c0130fcd0d701e19248ba0144577"
+        }
+      ],
+      "total_elapsed_seconds": 7.679457589001686,
+      "download_seconds": 7.591632739997294,
+      "bytes": 8444683,
+      "actual_exit": 0,
+      "limitations": [
+        "Serial local ARM64 GitHub fetch observation; not hosted-runner planning timing",
+        "Profile ZIPs include reports and coverage as well as maps; not production map-only fetch",
+        "No application code executed; no repository opt-in or baseline publication authority"
+      ]
+    },
+    "historical_fallback": {
+      "fallback": 10,
+      "cases": 11,
+      "source": "ce3; retained historical replay observation, not current-PR distribution"
+    },
+    "limitations": [
+      "Single paired observation per shard; full first and selected second without cache reset",
+      "Same hosted runner within each pair; sum is runner work, not workflow wall time",
+      "Planning and map transfer/upload overhead excluded here and still required separately",
+      "Experimental explicit file execution does not authorize normal selective CI or general zero-miss coverage"
+    ],
+    "broad_enablement_claimed": false
+  }
+}

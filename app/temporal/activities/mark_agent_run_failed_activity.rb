@@ -29,10 +29,12 @@ module Activities
           agent_run.fail!(error: error)
           agent_run.log!("system", "Agent run failed: #{error}")
         end
+        record_pr_repair_failure(agent_run)
       end
       # @spec FOCUSED-RUN-006
       record_draft_review_round_if_needed(agent_run)
       record_unexpected_issue_analysis_failure!(agent_run, failure_type)
+      record_technical_enhancement_stop!(agent_run)
 
       # Always trigger queue processing so remaining queued runs get claimed.
       # This is safe because ProcessRunQueueJob is idempotent (advisory lock +
@@ -54,35 +56,43 @@ module Activities
       # that caused hundreds of wasted runs per issue.
       if agent_run.issue && agent_run.status.in?(AgentRun::FAILURE_STATUSES)
         issue = agent_run.issue
-        target_state =
-          if agent_run.recoverable_rate_limited?
-            "in_progress"
-          elsif agent_run.review_goal?
-            "completed"
-          elsif agent_run.enhance_issue_goal? && agent_run.issue.paid_state == "manual_review"
-            "manual_review"
-          elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.github_state != "open"
-            # The alert was fixed/dismissed upstream between queuing and
-            # execution (caught by BuildIssuePrompt's pre-run refresh, which
-            # already closed the synthetic issue's github_state). Nothing to
-            # remediate, so this isn't a failure.
-            "completed"
-          elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.paid_state == "manual_review"
-            # The evidence gate in BuildIssuePrompt's pre-run refresh parks the
-            # synthetic issue in manual_review with a diagnostic before the
-            # failure propagates. Flipping it to "failed" would clear
-            # manual_review_reason via the Issue callback and re-arm the
-            # auto-pick re-enqueue pump for a run that deterministic evidence
-            # validation just blocked.
-            # @spec GITHUB-SYNC-019
-            "manual_review"
-          else
-            "failed"
+        issue.with_lock do
+          target_state =
+            if agent_run.recoverable_rate_limited?
+              "in_progress"
+            elsif agent_run.review_goal?
+              "completed"
+            elsif agent_run.create_pr_goal? && issue.paid_state == "manual_review"
+              "manual_review"
+            elsif agent_run.enhance_issue_goal? && agent_run.issue.paid_state == "manual_review"
+              "manual_review"
+            elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.github_state != "open"
+              # The alert was fixed/dismissed upstream between queuing and
+              # execution (caught by BuildIssuePrompt's pre-run refresh, which
+              # already closed the synthetic issue's github_state). Nothing to
+              # remediate, so this isn't a failure.
+              "completed"
+            elsif agent_run.issue.source == Issue::SYNTHETIC_CODE_SCANNING_SOURCE && agent_run.issue.paid_state == "manual_review"
+              # The evidence gate in BuildIssuePrompt's pre-run refresh parks the
+              # synthetic issue in manual_review with a diagnostic before the
+              # failure propagates. Flipping it to "failed" would clear
+              # manual_review_reason via the Issue callback and re-arm the
+              # auto-pick re-enqueue pump for a run that deterministic evidence
+              # validation just blocked.
+              # @spec GITHUB-SYNC-019
+              "manual_review"
+            elsif draft_create_pr_recovery?(agent_run)
+              "manual_review"
+            else
+              "failed"
+            end
+          if record_issue_analysis_backoff?(agent_run)
+            issue.record_issue_analysis_backoff!(paid_state: target_state)
+          elsif issue.paid_state != target_state
+            attributes = { paid_state: target_state }
+            attributes[:manual_review_reason] = draft_create_pr_recovery_reason(agent_run) if draft_create_pr_recovery?(agent_run)
+            issue.update!(attributes)
           end
-        if record_issue_analysis_backoff?(agent_run)
-          issue.record_issue_analysis_backoff!(paid_state: target_state)
-        elsif issue.paid_state != target_state
-          issue.update!(paid_state: target_state)
         end
 
         # A GitHub App permission rejection is permanent — it fails identically
@@ -98,8 +108,11 @@ module Activities
 
       # @spec MANUAL-RUN-RETRY-001
       schedule_manual_run_retry_if_eligible(agent_run)
+      # @spec MANUAL-RUN-RETRY-010
+      schedule_manual_issue_create_pr_retry_if_eligible(agent_run)
       # @spec PARTIAL-CLOSEOUT-056
       schedule_acceptance_audit_retry_if_eligible(agent_run)
+      schedule_technical_enhancement_recovery_if_eligible(agent_run)
 
       logger.info(
         message: "agent_execution.failed",
@@ -116,6 +129,43 @@ module Activities
 
     PUSH_PERMISSION_COMMENT_MARKER = "<!-- paid: push-permission-rejection -->"
 
+    # @spec OPERATOR-INBOX-002M
+    def draft_create_pr_recovery?(agent_run)
+      draft_pull_request_for(agent_run).present?
+    end
+
+    def draft_create_pr_recovery_reason(agent_run)
+      pull_request = draft_pull_request_for(agent_run)
+      Inbox::ManualReviewRecovery.create_pr_reason(number: pull_request.github_number, error: agent_run.error_message)
+    end
+
+    def draft_pull_request_for(agent_run)
+      @draft_pull_requests ||= {}
+      return @draft_pull_requests[agent_run.id] if @draft_pull_requests.key?(agent_run.id)
+      return @draft_pull_requests[agent_run.id] = nil unless agent_run.create_pr_goal? && agent_run.issue
+
+      pull_request_number = draft_pull_request_number_for(agent_run)
+      return @draft_pull_requests[agent_run.id] = nil unless pull_request_number
+
+      @draft_pull_requests[agent_run.id] = agent_run.project.issues.find_by(
+        is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES,
+        github_number: pull_request_number
+      )
+    end
+
+    def draft_pull_request_number_for(agent_run)
+      return agent_run.pull_request_number if agent_run.pull_request_number
+
+      draft_numbers = agent_run.project.issues
+        .where(is_pull_request: true, github_state: "open", pr_review_phase: Issue::DRAFT_PHASES)
+        .select(:github_number)
+      agent_run.issue.agent_runs
+        .where(goal: "create_pr", pull_request_number: draft_numbers,
+          status: AgentRun::TERMINAL_FAILURE_STATUSES + [ "retried" ])
+        .order(completed_at: :desc, id: :desc)
+        .pick(:pull_request_number)
+    end
+
     def timeout_error_with_diagnostics(agent_run, error)
       return error unless error == AgentRun::ACTIVITY_TIMEOUT_MESSAGE
       return error unless agent_run.analyze_issue_goal?
@@ -128,6 +178,47 @@ module Activities
         agent_run.analyze_issue_goal? &&
         agent_run.status == "failed" &&
         (agent_run.provider_unavailable? || agent_run.unexpected_issue_analysis_application_error?)
+    end
+
+    # @spec AUTO-MERGE-021
+    def record_pr_repair_failure(run)
+      return unless run.existing_pr? && run.create_pr_goal? && run.status == "failed"
+
+      key = PullRequests::RepeatedRepairFailure::FAILURE_KEY
+      return if run.external_metadata.key?(key)
+
+      code = PullRequests::RepeatedRepairFailure.failure_code(run)
+      run.update!(external_metadata: run.external_metadata.merge(key => code)) if code
+    end
+
+    # @spec ISSUE-ENHANCEMENT-021
+    def record_technical_enhancement_stop!(agent_run)
+      classification = IssueEnhancements::TechnicalStopRecovery.classification(agent_run.error_message)
+      return unless classification && agent_run.automatic? && agent_run.enhance_issue_goal? && agent_run.issue
+
+      previous = agent_run.external_metadata.fetch(IssueEnhancements::TechnicalStopRecovery::METADATA_KEY, {})
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        IssueEnhancements::TechnicalStopRecovery::METADATA_KEY => previous.merge(
+          "classification" => classification,
+          "issue_revision" => agent_run.issue.github_updated_at&.iso8601,
+          "attempt" => previous.fetch("attempt", 0),
+          "root_run_id" => previous.fetch("root_run_id", agent_run.id)
+        )
+      ))
+      return if agent_run.issue.paid_state == "manual_review"
+
+      IssueEnhancements::StopForManualReview.call(
+        project: agent_run.project, issue: agent_run.issue,
+        reason: IssueEnhancements::TechnicalStopRecovery.manual_review_reason(classification)
+      )
+    end
+
+    # @spec ISSUE-ENHANCEMENT-021
+    def schedule_technical_enhancement_recovery_if_eligible(agent_run)
+      metadata = agent_run.external_metadata[IssueEnhancements::TechnicalStopRecovery::METADATA_KEY]
+      return unless metadata
+
+      RecoverTechnicalEnhancementStopJob.set(wait: 5.minutes).perform_later(agent_run.id)
     end
 
     # Preserve unexpected application failures as their own terminal category.
@@ -175,6 +266,12 @@ module Activities
         job_class: RetryFailedManualRunJob,
         delay: RetryFailedManualRunJob.method(:retry_delay)
       )
+    end
+
+    def schedule_manual_issue_create_pr_retry_if_eligible(agent_run)
+      return unless AgentRuns::ManualIssueCreatePrRetryPolicy.manual_issue_create_pr_run?(agent_run)
+
+      AgentRuns::ManualIssueCreatePrRetryPolicy.new.schedule(agent_run)
     end
 
     # A transiently failed report-only acceptance audit gets one bounded

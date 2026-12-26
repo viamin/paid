@@ -176,6 +176,17 @@ RSpec.describe Issue do
         expect(described_class.ready_for_work(project)).to include(issue)
       end
 
+      %w[completed recommend_close].each do |paid_state|
+        it "keeps an open #{paid_state} PR prerequisite blocking" do # @spec DEPENDENCY-DECLARATIONS-011
+          pr = create(:issue, :pull_request, project: project, github_state: "open", paid_state: paid_state)
+          issue = create(:issue, project: project)
+          create(:issue_dependency, issue: issue, depends_on_issue: pr)
+
+          expect(issue.ready_to_work?).to be(false)
+          expect(described_class.ready_for_work(project)).not_to include(issue)
+        end
+      end
+
       it "excludes closed issues" do
         issue = create(:issue, project: project, github_state: "closed")
 
@@ -244,6 +255,18 @@ RSpec.describe Issue do
           expect(described_class.ready_for_work(project)).to include(issue)
         end
 
+        %w[completed recommend_close].each do |paid_state|
+          it "keeps an open #{paid_state} external PR prerequisite blocking" do # @spec DEPENDENCY-DECLARATIONS-011
+            create(:issue, :pull_request, project: sibling_project, github_number: 42,
+              github_state: "open", paid_state: paid_state)
+            create(:issue_dependency, issue: issue, depends_on_issue: nil,
+              depends_on_owner: "viamin", depends_on_repo: "agent-harness", depends_on_number: 42)
+
+            expect(issue.ready_to_work?).to be(false)
+            expect(described_class.ready_for_work(project)).not_to include(issue)
+          end
+        end
+
         it "excludes the issue when the project is synced but the target issue has not been pulled yet" do
           create(:issue_dependency, issue: issue, depends_on_issue: nil,
                                     depends_on_owner: "viamin", depends_on_repo: "agent-harness",
@@ -281,16 +304,25 @@ RSpec.describe Issue do
         expect(described_class.ready_for_work(project)).not_to include(issue)
       end
 
-      it "includes issues whose dep points at a closed/merged PR" do
-        pr = create(:issue, :pull_request, project: project, github_state: "closed")
+      it "includes issues whose dep points at a closed merged PR" do # @spec DEPENDENCY-DECLARATIONS-011
+        pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged")
         issue = create(:issue, project: project)
         create(:issue_dependency, issue: issue, depends_on_issue: pr)
 
         expect(described_class.ready_for_work(project)).to include(issue)
       end
 
+      it "keeps a closed unmerged PR prerequisite blocking" do # @spec DEPENDENCY-DECLARATIONS-011
+        pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "ready")
+        issue = create(:issue, project: project)
+        create(:issue_dependency, issue: issue, depends_on_issue: pr)
+
+        expect(described_class.ready_for_work(project)).not_to include(issue)
+      end
+
       it "excludes issues whose deployment-blocked dep points at a merged but undeployed PR" do
-        pr = create(:issue, :pull_request, project: project, github_state: "closed", deployed_at: nil)
+        pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged",
+          deployed_at: nil)
         issue = create(:issue, project: project)
         create(:issue_dependency, issue: issue, depends_on_issue: pr, requires_deployment: true)
 
@@ -298,7 +330,8 @@ RSpec.describe Issue do
       end
 
       it "includes issues whose deployment-blocked dep points at a deployed PR" do
-        pr = create(:issue, :pull_request, project: project, github_state: "closed", deployed_at: Time.current)
+        pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged",
+          deployed_at: Time.current)
         issue = create(:issue, project: project)
         create(:issue_dependency, issue: issue, depends_on_issue: pr, requires_deployment: true)
 
@@ -1459,7 +1492,8 @@ RSpec.describe Issue do
     end
 
     it "returns false when a deployment-blocked dep points at a merged but undeployed PR" do
-      pr = create(:issue, :pull_request, project: project, github_state: "closed", deployed_at: nil)
+      pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged",
+        deployed_at: nil)
       issue = create(:issue, project: project)
       create(:issue_dependency, issue: issue, depends_on_issue: pr, requires_deployment: true)
 
@@ -1467,7 +1501,8 @@ RSpec.describe Issue do
     end
 
     it "returns true when a deployment-blocked dep's target PR has been marked deployed" do
-      pr = create(:issue, :pull_request, project: project, github_state: "closed", deployed_at: Time.current)
+      pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged",
+        deployed_at: Time.current)
       issue = create(:issue, project: project)
       create(:issue_dependency, issue: issue, depends_on_issue: pr, requires_deployment: true)
 
@@ -2294,6 +2329,14 @@ RSpec.describe Issue do
       expect(result[issue.id]).to eq(:eligible)
     end
 
+    it "returns :blocked when an open completed PR is a dependency" do # @spec DEPENDENCY-DECLARATIONS-011
+      issue = create(:issue, project: project, github_state: "open")
+      pr = create(:issue, :pull_request, :completed, project: project, github_state: "open")
+      create(:issue_dependency, issue: issue, depends_on_issue: pr)
+
+      expect(described_class.lifecycle_statuses([ issue ])).to include(issue.id => :blocked)
+    end
+
     it "returns :eligible when local dependency is closed" do
       issue = create(:issue, project: project, github_state: "open")
       dep = create(:issue, project: project, github_state: "closed")
@@ -2319,7 +2362,8 @@ RSpec.describe Issue do
 
     it "returns :blocked when a deployment-blocked dep points at a merged but undeployed PR" do
       issue = create(:issue, project: project, github_state: "open")
-      pr = create(:issue, :pull_request, project: project, github_state: "closed", deployed_at: nil)
+      pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged",
+        deployed_at: nil)
       create(:issue_dependency, issue: issue, depends_on_issue: pr, requires_deployment: true)
 
       result = described_class.lifecycle_statuses([ issue ])
@@ -2329,7 +2373,8 @@ RSpec.describe Issue do
 
     it "returns :eligible when a deployment-blocked dep's target PR has been marked deployed" do
       issue = create(:issue, project: project, github_state: "open")
-      pr = create(:issue, :pull_request, project: project, github_state: "closed", deployed_at: Time.current)
+      pr = create(:issue, :pull_request, project: project, github_state: "closed", pr_review_phase: "merged",
+        deployed_at: Time.current)
       create(:issue_dependency, issue: issue, depends_on_issue: pr, requires_deployment: true)
 
       result = described_class.lifecycle_statuses([ issue ])
@@ -3001,6 +3046,64 @@ RSpec.describe Issue do
       expect(issue).to be_paid_deactivated
       expect(issue).not_to be_paid_activated
       expect(issue.paid_activated_at).to be_nil
+    end
+  end
+
+  describe "#auto_pick_create_pr_admission_hold" do
+    [ false, true ].each do |automatic|
+      # @spec EAGER-QUEUE-018
+      it "holds replacement for an unpublished result from an automatic=#{automatic} producer" do
+        issue = create(:issue)
+        producer = create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr",
+          trigger_type: automatic ? "automatic" : "manual", auto_pick: automatic,
+          result_commit_sha: nil, unpublished_result_commit_sha: "a" * 40, iterations: 0, runners_attempted: [])
+
+        expect(producer).to be_no_observable_work
+        expect(issue.auto_pick_create_pr_admission_hold).to eq(producer)
+      end
+    end
+
+    # @spec EAGER-QUEUE-018
+    it "allows ordinary admission when the failed producer retained no work" do
+      issue = create(:issue)
+      create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr", trigger_type: "manual",
+        auto_pick: false, result_commit_sha: nil, unpublished_result_commit_sha: nil, iterations: 0, runners_attempted: [])
+
+      expect(issue.auto_pick_create_pr_admission_hold).to be_nil
+    end
+
+    # @spec EAGER-QUEUE-018
+    it "holds automatic replacement work for this issue when a failed manual producer preserved a pushed result" do
+      issue = create(:issue)
+      producer = create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr",
+        trigger_type: "manual", auto_pick: false, branch_name: "paid/5273-preserved-result",
+        result_commit_sha: "a" * 40)
+
+      expect(issue.auto_pick_create_pr_admission_hold).to eq(producer)
+    end
+
+    # @spec EAGER-QUEUE-018
+    it "does not hold an issue for produced work attached to another source or tenant" do
+      issue = create(:issue)
+      other_issue = create(:issue, project: create(:project))
+      create(:agent_run, :failed, project: other_issue.project, issue: other_issue, goal: "create_pr",
+        trigger_type: "manual", auto_pick: false, result_commit_sha: "a" * 40)
+
+      expect(issue.auto_pick_create_pr_admission_hold).to be_nil
+    end
+
+    # @spec EAGER-QUEUE-018
+    it "stops at a newer partial-closeout re-audit with recorded gaps" do
+      issue = create(:issue)
+      create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr",
+        trigger_type: "manual", auto_pick: false, result_commit_sha: "a" * 40,
+        created_at: 2.hours.ago)
+      create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr",
+        pull_request_number: 42,
+        reconciliation: { "status" => "retryable_failure", "assessment" => { "gaps" => [ "coverage" ] } },
+        created_at: 1.hour.ago)
+
+      expect(issue.auto_pick_create_pr_admission_hold).to be_nil
     end
   end
 end

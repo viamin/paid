@@ -68,13 +68,33 @@ upsert_global_prompt.call(
     3. Before implementation, map every acceptance criterion to the smallest credible verification and record the plan in the PR/run evidence. Use a permanent system test for an important recurring user flow (for example provider API-key onboarding through welcome chat); use a focused unit/service test for a recurring rule or defect; use a PR-only ephemeral `.ephemeral-tests/` system/integration test for a complex one-off or non-essential flow, then remove it before merge; and use actual inspectable human or external evidence for human/external criteria. A broad green suite is not criterion coverage. Do not infer a pass from a test name, agent prose, or a skipped job. Write tests early enough to expose the failure.
     4. Make the necessary code changes
     5. Run lint and fix any violations: `{{lint_command}}`
-    6. Run the test suite and fix any failures: `{{test_command}}`
+    6. Run only affected tests using a scoped form of this runner: `{{test_command}}`
     7. Commit your changes with a descriptive message
 
     {{commit_message_guidance}}
 
-    If you open a pull request that requires human judgment before it can land,
-    apply the structured review hold through the GitHub API proxy; no `gh` CLI
+    # Review-Hold Boundary
+
+    When the effective merge policy delegates auto-merge, apply
+    `paid-hold-review` only to the pull request this run creates or materially
+    changes and only for a specific unresolved human-only decision that normal
+    delegated checks cannot settle. This includes an explicit design or intent
+    approval gate, a material scope or authority change, or another decision
+    automation is not authorized to make. Do not apply a hold solely because a
+    change is user-facing, a pull request asks for screenshots or review,
+    normal CI or bot review remains, verification evidence is missing, or you
+    feel generally cautious. Follow the ordinary verification or blocker path
+    for those conditions. Do not hold another existing pull request merely
+    because you encounter it while completing dependency or bookkeeping work,
+    unless the assigned task explicitly requires reviewing or holding it.
+
+    When a hold is warranted, apply the label and publish a durable
+    operator-visible pull-request update recording the concrete unresolved
+    decision, why normal delegated checks cannot settle it, and the PR, run,
+    and issue evidence. The update explains the hold but does not replace the
+    label; `paid-hold-review` remains the structured merge blocker.
+
+    Apply the structured review hold through the GitHub API proxy; no `gh` CLI
     exists in this environment. Use the repository and pull request number from
     the PR URL:
 
@@ -90,7 +110,7 @@ upsert_global_prompt.call(
     Do not rely on prose in the pull request body: Paid auto-merge honors the
     label and surfaces the pull request in the Inbox until a human removes it.
 
-    **Important:** Git pre-commit hooks will automatically run lint and tests when you commit.
+    **Important:** Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.
     If the commit is rejected, read the error output carefully, fix the issues, and commit again.
     Keep iterating until the commit succeeds. Do not leave uncommitted changes.
   TEMPLATE
@@ -131,10 +151,10 @@ upsert_global_prompt.call(
        naming, and style inconsistencies. Fix every issue you find — the goal is
        zero new review rounds for problems you could have caught yourself.
     4. Run lint and fix any violations: `{{lint_command}}`
-    5. Run the test suite and fix any failures: `{{test_command}}`
+    5. Run only affected tests using a scoped form of this runner: `{{test_command}}`
     6. Commit your changes with a descriptive message
 
-    **Important:** Git pre-commit hooks will automatically run lint and tests when you commit.
+    **Important:** Inspect the installed git hooks; do not assume they run tests. Run focused tests explicitly.
     If the commit is rejected, read the error output carefully, fix the issues, and commit again.
     Keep iterating until the commit succeeds. Do not leave uncommitted changes.
 
@@ -814,6 +834,7 @@ upsert_global_prompt.call(
     {
       "sufficient_context": true or false,
       "comment_body": "Markdown comment with implementation context or concise numbered questions",
+      "repair_target": "Concrete, assessable repair criterion when the issue contains a pending repair acceptance target",
       "questions": [
         {
           "question": "One short standalone question?",
@@ -839,6 +860,13 @@ upsert_global_prompt.call(
     - ...
     ### Suggested approach
     - ...
+
+    When the issue contains `## Repair acceptance target` followed by `Pending trusted incident analysis.`,
+    include a non-empty `repair_target`. Ground it in the recorded incident and the owning
+    codebase intent. It must be a concrete criterion that an acceptance audit can assess;
+    do not claim that the incident has recovered. If the incident lacks enough context,
+    make the target a specific clarification or technical investigation with an owner and
+    a release condition. Do not add this field for ordinary issues.
 
     If sufficient_context is false, include a non-empty `questions` array and
     make comment_body include the same concise numbered question labels:

@@ -2,6 +2,7 @@ name: Mutation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [ main ]
   schedule:
     - cron: "17 9 * * *"
@@ -17,7 +18,6 @@ env:
   BUNDLE_FROZEN: "true"
   RAILS_ENV: test
   SECRET_KEY_BASE: test-secret-key-base
-  RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
   PAID_DEVELOPMENT_DATABASE: paid_test
   PAID_DEVELOPMENT_CABLE_DATABASE: paid_test
   PAID_TEST_DATABASE: paid_test
@@ -32,24 +32,77 @@ env:
   COVERAGE: "false"
 
 jobs:
+  scope:
+    # @spec MUTATION-CI-001 MUTATION-CI-003 MUTATION-CI-004
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.changes.outputs.relevant }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect mutation inputs
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed_files=$(mktemp)
+          trap 'rm -f "$changed_files"' EXIT
+          git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
+          relevant=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              app/*.rb|spec/*.rb|spec/support/*|spec/factories/*|spec/fixtures/*|config/*|lib/*|db/*|bin/*|Gemfile|Gemfile.lock|Rakefile|config.ru|.tool-versions|.ruby-version|.rspec|.simplecov|.mutant.yml|.github/workflows/mutation.yml)
+                relevant=true
+                break
+                ;;
+            esac
+          done < "$changed_files"
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+
   incremental:
-    if: github.event_name == 'pull_request'
+    needs: scope
+    # @spec STAGED-CI-005
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+      && needs.scope.outputs.relevant == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     services:
       postgres:
-        image: postgres:16.14
+        # @spec MUTATION-CI-005
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
+
+    env:
+      RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
 
     steps:
       - name: Checkout code
@@ -67,16 +120,67 @@ jobs:
             echo "RAILS_TEST_KEY=$RAILS_MASTER_KEY_FALLBACK" >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Install PostgreSQL client
+        # @spec TOOLCHAIN-PIN-028
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql-client-16
+          if command -v psql >/dev/null && psql --version | grep -Eq '^psql \(PostgreSQL\) 16\.'; then
+            psql --version
+            exit 0
+          fi
+
+          keyring=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          key_download="$(mktemp)"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          key_ready=false
+          for attempt in 1 2 3; do
+            if curl -fsSL --connect-timeout 10 --max-time 20 \
+              https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$key_download" \
+              && gpg --batch --with-colons --show-keys "$key_download" | awk -F: '$1 == "fpr" { valid = ($10 == "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"); exit } END { exit(valid ? 0 : 1) }'; then
+              sudo mv "$key_download" "$keyring"
+              key_ready=true
+              break
+            fi
+            echo "::warning::PGDG signing key download failed (attempt $attempt/3); retrying"
+            rm -f "$key_download"
+            sleep "$((attempt * 5))"
+          done
+          rm -f "$key_download"
+          . /etc/os-release
+          printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: %s\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" "$keyring" | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -print0 | xargs -0 --no-run-if-empty grep -lZ 'packages.microsoft.com' | sudo xargs -0 --no-run-if-empty rm -f
+          apt_with_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if sudo timeout 5m apt-get \
+                -o Acquire::http::Timeout=30 \
+                -o Acquire::https::Timeout=30 \
+                -o Acquire::Retries=3 "$@"; then
+                return 0
+              fi
+              echo "::warning::apt-get $* timed out or failed (attempt $attempt/3); retrying"
+              sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+          if [ "$key_ready" != true ]; then
+            echo "::warning::PGDG signing key unavailable; installing postgresql-client-16 from the runner image archive"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+          fi
+          if ! apt_with_retry update; then
+            echo "::warning::apt-get update failed; retrying without the PGDG repository"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+            apt_with_retry update
+          fi
+          apt_with_retry install -y postgresql-client-16
           psql --version
 
       # @spec POSTGRESQL-PERSISTENCE-002
@@ -128,17 +232,23 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.14
+        # @spec MUTATION-CI-005
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h localhost -U postgres"
           --health-interval=10s
+          --health-start-period=30s
+          --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
+
+    env:
+      RAILS_TEST_KEY: ${{ secrets.RAILS_TEST_KEY }}
 
     steps:
       - name: Checkout code
@@ -156,16 +266,67 @@ jobs:
             echo "RAILS_TEST_KEY=$RAILS_MASTER_KEY_FALLBACK" >> "$GITHUB_ENV"
           fi
 
+      - name: Install Temporal native build tools
+        run: bin/retry-with-process-group bin/install-temporal-build-tools
+
       - name: Set up Ruby
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Install PostgreSQL client
+        # @spec TOOLCHAIN-PIN-028
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql-client-16
+          if command -v psql >/dev/null && psql --version | grep -Eq '^psql \(PostgreSQL\) 16\.'; then
+            psql --version
+            exit 0
+          fi
+
+          keyring=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          key_download="$(mktemp)"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          key_ready=false
+          for attempt in 1 2 3; do
+            if curl -fsSL --connect-timeout 10 --max-time 20 \
+              https://www.postgresql.org/media/keys/ACCC4CF8.asc -o "$key_download" \
+              && gpg --batch --with-colons --show-keys "$key_download" | awk -F: '$1 == "fpr" { valid = ($10 == "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"); exit } END { exit(valid ? 0 : 1) }'; then
+              sudo mv "$key_download" "$keyring"
+              key_ready=true
+              break
+            fi
+            echo "::warning::PGDG signing key download failed (attempt $attempt/3); retrying"
+            rm -f "$key_download"
+            sleep "$((attempt * 5))"
+          done
+          rm -f "$key_download"
+          . /etc/os-release
+          printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: %s\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" "$keyring" | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -print0 | xargs -0 --no-run-if-empty grep -lZ 'packages.microsoft.com' | sudo xargs -0 --no-run-if-empty rm -f
+          apt_with_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if sudo timeout 5m apt-get \
+                -o Acquire::http::Timeout=30 \
+                -o Acquire::https::Timeout=30 \
+                -o Acquire::Retries=3 "$@"; then
+                return 0
+              fi
+              echo "::warning::apt-get $* timed out or failed (attempt $attempt/3); retrying"
+              sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+          if [ "$key_ready" != true ]; then
+            echo "::warning::PGDG signing key unavailable; installing postgresql-client-16 from the runner image archive"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+          fi
+          if ! apt_with_retry update; then
+            echo "::warning::apt-get update failed; retrying without the PGDG repository"
+            sudo rm -f /etc/apt/sources.list.d/pgdg.sources "$keyring"
+            apt_with_retry update
+          fi
+          apt_with_retry install -y postgresql-client-16
           psql --version
 
       # @spec POSTGRESQL-PERSISTENCE-002
@@ -210,3 +371,29 @@ jobs:
         with:
           name: mutation-full-log
           path: ${{ env.MUTANT_OUTPUT_FILE }}
+
+  ready-validation:
+    name: Mutation ready validation
+    needs: [scope, incremental]
+    # @spec STAGED-CI-005
+    if: >-
+      always() && !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false
+      && (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        || contains(fromJson('["dependabot[bot]","renovate[bot]","github-actions[bot]","paid-agents[bot]"]'), github.event.pull_request.user.login)
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require mutation validation
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RELEVANT: ${{ needs.scope.outputs.relevant }}
+          RESULT: ${{ needs.incremental.result }}
+        run: |
+          [ "$SCOPE_RESULT" = success ] || exit 1
+          case "$RELEVANT" in
+            true) test "$RESULT" = success ;;
+            false) test "$RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac

@@ -18,7 +18,9 @@
 - [x] **LLM-ROUTING-005** — Standalone text calls SHALL execute through a
   disposable restricted container with no repository or Rails-workspace mount,
   using the selected runner, model, authentication mode, and harness provider;
-  a subscription SHALL NOT silently switch to API billing.
+  a subscription SHALL NOT silently switch to API billing. Codex commands SHALL
+  execute without a session-long credential file lease; post-command writeback
+  SHALL reject revoked or changed canonical credential generations.
 - [x] **LLM-ROUTING-006** — A standalone isolated text request SHALL bound
   prompt and output size, deadline, cancellation, and egress. Its container SHALL
   have a 1 GiB memory limit with no additional swap allowance while preserving
@@ -73,3 +75,95 @@
   `spec/services/runners/managed_credential_lifecycle_spec.rb`.
   *Code:* `Llm::Request`, `Runners::ManagedCredentialLifecycle`,
   `Api::StandaloneTextCredentialsController`.
+
+- [x] **LLM-ROUTING-012** — For a bounded report-only acceptance request,
+  `Llm::Request` SHALL retain at most five safe route-attempt entries: owned
+  runner identity, resolved provider and model when execution began, ordinal,
+  allocated and elapsed time, execution phase or `unknown`, normalized outcome,
+  and request correlation identifiers. Candidates not executed because policy,
+  availability, credentials, or the total deadline prevented execution SHALL be
+  marked `skipped`. The terminal raised failure SHALL identify the actual
+  producing attempt; permanent authentication/configuration failures retain
+  their existing precedence over transient failures. No entry may contain a
+  prompt, response, credential, URL, HTTP body, or unbounded error text.
+  Traces attached to garbage-collectable frozen responses or failures SHALL survive garbage
+  collection while their subjects remain reachable, remain distinct for equal
+  but separate subjects (including frozen Strings), and become collectible with
+  unreachable subjects without requiring singleton classes. Noncollectible
+  immediate response values SHALL retain their existing return behavior.
+  *Tests:* `spec/services/llm/request_spec.rb`,
+  `spec/services/llm/request_trace_lifetime_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`.
+
+- [x] **LLM-ROUTING-013** — An isolated text request SHALL carry one finite
+  monotonic deadline from `Llm::Request` into each candidate executor. Candidate
+  setup (including Docker network lookup or creation and upgraded exec
+  creation), credential materialization or refresh, command execution, output
+  handling, and cleanup SHALL consume that candidate's allocation within the
+  shared request deadline. The executor SHALL reserve a bounded cleanup margin
+  before beginning command execution; command transport and its watchdog SHALL
+  use only the executable allocation while cleanup retains the original
+  candidate deadline. Setup that consumes the executable budget
+  SHALL not receive a new command allocation, and an exhausted shared deadline
+  SHALL not start a fallback. Physical cleanup remains best-effort. Managed
+  credential lease acquisition and the container rotation read SHALL be bounded
+  by the remaining candidate deadline; an incomplete read SHALL be deferred and
+  logged without extending the candidate lifetime. Once a native rotation has
+  been read, persistence that cannot finish by the candidate deadline SHALL
+  transfer the captured rotation and its lease to a bounded recovery write. The
+  request SHALL return at its deadline; recovery SHALL either persist the
+  captured rotation atomically or report a deferred harvest without dropping,
+  overwriting, or exposing the credential. If recovery-thread admission fails,
+  the executor SHALL release the transferred lease before surfacing that
+  failure.
+  *Tests:* `spec/services/llm/request_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/services/containers/backends/local_docker_spec.rb`,
+  `spec/services/containers/backends/remote_docker_spec.rb`,
+  `spec/services/network_policy_spec.rb`.
+
+- [x] **LLM-ROUTING-014** — When isolated text execution returns a nonzero exit
+  status, Paid SHALL retain bounded process-return, termination-signal and
+  available memory-kill evidence before cleanup. Observed child signals SHALL
+  remain distinct from ordinary numeric exit codes. Missing OOM evidence SHALL
+  remain unknown. Diagnostic collection SHALL respect the existing deadline,
+  SHALL NOT mask the execution result, and SHALL expose only allowlisted
+  structural fields in request traces and persisted assessment receipts. It
+  SHALL NOT alter limits, provider classifications, retries or authority.
+  *Code:* `Containers::StandaloneTextExecutor`, `Llm::Request`,
+  `ReviewThreads::FollowupAssessment`.
+  *Tests:* `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/services/llm/request_spec.rb`,
+  `spec/services/review_threads/followup_assessment_spec.rb`.
+
+- [x] **LLM-ROUTING-015** — Automatic coding-host defaults SHALL NOT impose
+  selected-only runner restrictions on lightweight issue analysis/enhancement.
+  Issue analysis default queue placement SHALL use the isolated text executor's
+  default backend; another backend SHALL NOT supply spare capacity for local
+  text execution. Enhancement SHALL resolve its runner before host selection
+  and SHALL retain ordinary containerized default and fallback placement.
+  Explicit runner restrictions SHALL remain strict. A report-only
+  acceptance audit SHALL budget inventory and verdict within the existing
+  300-second assessment ceiling, retaining bounded per-runner attempts and a
+  shared deadline. Safe failure diagnostics SHALL identify the failed stage.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`,
+  `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Containers::BackendScheduler`,
+  `Llm::AnalyzePartialCloseout`, `Activities::RunAcceptanceAuditActivity`.
+
+- [x] **LLM-ROUTING-016** — When a standalone text child fails, Paid SHALL
+  retain only bounded, secret-free evidence sufficient to distinguish the
+  wrapper's pre-child cgroup baseline, sampled anonymous, file-cache and
+  shared-memory usage during child execution, and byte counts for command,
+  preparation, stdin, argv and materialized environment, never their values.
+  These observations SHALL remain distinct from the cgroup
+  total peak and SHALL NOT be represented as process attribution or provider
+  output. The existing memory, CPU, PID, input, output and deadline limits,
+  routing, fallback and retry policy SHALL remain unchanged. The request trace
+  and persisted acceptance receipt SHALL allowlist the observations end to end.
+  *Code:* `Containers::StandaloneTextExecutor`, `Llm::Request`,
+  `PartialCloseouts::AcceptanceAuditFailure`.
+  *Tests:* `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/services/llm/request_spec.rb`,
+  `spec/services/partial_closeouts/acceptance_audit_failure_spec.rb`.

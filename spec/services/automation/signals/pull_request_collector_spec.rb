@@ -4,7 +4,7 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Automation::Signals::PullRequestCollector do
-  let(:project) { instance_double(Project, id: 7, full_name: "acme/widgets") }
+  let(:project) { instance_double(Project, id: 7, full_name: "acme/widgets", review_settings: {}) }
   let(:repository_provider) { instance_double(Automation::Providers::Github::RepositoryProvider) }
   let(:review_provider) { instance_double(Automation::Providers::Github::ReviewProvider) }
   let(:work_item_provider) { instance_double(Automation::Providers::Github::WorkItemProvider) }
@@ -78,6 +78,22 @@ RSpec.describe Automation::Signals::PullRequestCollector do
     end
   end
 
+  describe "#dependency_comment_bodies" do
+    # @spec DEPENDENCY-DECLARATIONS-014
+    it "returns dependency declarations only from trusted comment authors" do
+      trusted = Automation::Providers::Data::Comment.new(
+        id: 5, author_login: "trusted", body: "trusted declaration", created_at: Time.current, updated_at: nil, url: nil
+      )
+      untrusted = Automation::Providers::Data::Comment.new(
+        id: 6, author_login: "untrusted", body: "untrusted declaration", created_at: Time.current, updated_at: nil, url: nil
+      )
+      allow(work_item_provider).to receive(:fetch_issue_comments).and_return([ trusted, untrusted ])
+      allow(project).to receive(:trusted_github_user?) { |login| login == "trusted" }
+
+      expect(collector.dependency_comment_bodies(issue:)).to eq([ "trusted declaration" ])
+    end
+  end
+
   describe "#fetch_recent_issue_comments" do
     it "returns the raw comments on success" do
       comments = [ OpenStruct.new(user: OpenStruct.new(login: "reviewer"), created_at: Time.current) ]
@@ -111,6 +127,9 @@ RSpec.describe Automation::Signals::PullRequestCollector do
       allow(client).to receive(:check_runs_for_ref)
         .with("acme/widgets", "abc123")
         .and_return(checks)
+      allow(client).to receive(:workflow_runs_for_sha)
+        .with("acme/widgets", "abc123")
+        .and_return([])
 
       # Regression: the check-run signal stays client-backed so the
       # client-computed output_text (and raw status/conclusion strings)
@@ -122,6 +141,38 @@ RSpec.describe Automation::Signals::PullRequestCollector do
       expect(result).to eq(checks)
       expect(result.first[:output_text]).to include("ENOTFOUND")
       expect(result.first[:status]).to eq("completed")
+    end
+
+    # @spec AUTO-MERGE-014
+    it "includes an approval-waiting Actions run that the Checks API omitted" do
+      allow(client).to receive(:check_runs_for_ref).with("acme/widgets", "abc123").and_return([
+        { id: 1, name: "CodeQL", status: "completed", conclusion: "success" }
+      ])
+      allow(client).to receive(:workflow_runs_for_sha).with("acme/widgets", "abc123").and_return([
+        { id: 11, workflow_id: 1, name: "CI", status: "completed", conclusion: "action_required", head_sha: "abc123" }
+      ])
+
+      result = collector.fetch_check_runs(pr_data: pr_snapshot)
+
+      expect(result).to include(
+        hash_including(name: "Workflow approval required: CI", conclusion: "action_required", workflow_run_id: 11)
+      )
+    end
+
+    # @spec STAGED-CI-010
+    it "excludes a proven superseded draft matrix placeholder without hiding current checks" do
+      old = { id: 1, name: 'test-shard (${{ matrix.shard }})', status: "completed", conclusion: "cancelled",
+        app_slug: "github-actions", head_sha: "abc123", workflow_run_id: 11 }
+      current = { id: 2, name: "test-shard (0)", status: "completed", conclusion: "success",
+        app_slug: "github-actions", head_sha: "abc123", workflow_run_id: 22 }
+      allow(client).to receive_messages(check_runs_for_ref: [ old, current ], workflow_runs_for_sha: [
+        { id: 22, workflow_id: 1, name: "CI", head_sha: "abc123", status: "completed", conclusion: "success", superseded_run_ids: [ 11 ] }
+      ])
+
+      result = collector.fetch_check_runs(pr_data: pr_snapshot)
+
+      expect(result).to include(current)
+      expect(result).not_to include(old)
     end
 
     it "returns nil and logs a warning when the client raises" do
@@ -175,6 +226,15 @@ RSpec.describe Automation::Signals::PullRequestCollector do
       allow(client).to receive(:issue)
         .with("acme/widgets", 41)
         .and_return(OpenStruct.new(state: "open"))
+
+      expect(collector.dependency_resolved?(number: 41)).to be(false)
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-010
+    it "is unsatisfied when the referenced pull request is closed but unmerged" do
+      allow(client).to receive(:pull_request)
+        .with("acme/widgets", 41)
+        .and_return(OpenStruct.new(merged: false, merged_at: nil))
 
       expect(collector.dependency_resolved?(number: 41)).to be(false)
     end

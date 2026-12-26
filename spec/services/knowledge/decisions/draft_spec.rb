@@ -19,7 +19,8 @@ RSpec.describe Knowledge::Decisions::Draft do
     agent_run.log!("stdout", "Implemented JWT authentication for API endpoints")
   end
 
-  let(:project) { create(:project) }
+  # @spec TEST-SUITE-011, TEST-SUITE-017
+  include_context "with stable project"
   let(:issue) { create(:issue, project: project) }
   let(:agent_run) do
     create(:agent_run, :completed, project: project, issue: issue,
@@ -133,7 +134,7 @@ RSpec.describe Knowledge::Decisions::Draft do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none))
     end
@@ -172,7 +173,7 @@ RSpec.describe Knowledge::Decisions::Draft do
 
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :cursor,
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none))
     end
@@ -187,13 +188,13 @@ RSpec.describe Knowledge::Decisions::Draft do
 
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :cursor,
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none)).ordered
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none)).ordered
     end
@@ -209,7 +210,7 @@ RSpec.describe Knowledge::Decisions::Draft do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_matching(/Decision Record/), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         dangerous_mode: false,
         tools: :none))
       expect(AgentHarness.conductor).not_to have_received(:execute_direct).with(

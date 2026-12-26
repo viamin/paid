@@ -4,6 +4,7 @@
   <%= link_to "Back to project settings", edit_project_path(@project), class: "text-indigo-600 underline" %>
   <h1 class="text-2xl font-semibold">Acceptance checks</h1>
   <p>Choose which existing checks may verify an issue's acceptance criteria. Enabling checks does not approve a mapping, start work, or authorize release.</p>
+  <%= link_to "Manage available checks", project_pre_commit_requirements_path(@project), class: "text-sm text-indigo-600 underline" %>
   <% if @review_error %>
     <p role="alert" class="rounded border border-red-300 bg-red-50 p-4"><%= @review_error %></p>
   <% end %>
@@ -40,10 +41,20 @@
             <%= mapping.select :review_stage, [["Before merge — Coding", "pre_merge:coding"], ["Merged revision — Release & deployment", "merged_revision:release_deployment"], ["Live environment — Release & deployment", "live_environment:release_deployment"], ["Live environment — Operations", "live_environment:operations"]], {}, class: "block w-full rounded border-gray-300" %>
           </div>
           <p>Live checks require a confirmed environment signal. Every check remains subject to the selected phase's permissions.</p>
-          <div><%= mapping.label :environment_class, "Environment (required for live checks)" %><%= mapping.text_field :environment_class, class: "block w-full rounded border-gray-300" %></div>
+          <div><%= mapping.label :environment_class, "Environment (required for live and version-bound checks)" %><%= mapping.text_field :environment_class, class: "block w-full rounded border-gray-300" %></div>
           <div><%= mapping.label :freshness_seconds, "Evidence validity in seconds" %><%= mapping.number_field :freshness_seconds, value: 3600, min: 1, required: true, class: "block w-full rounded border-gray-300" %></div>
           <%= mapping.fields_for :retry_policy do |retry_fields| %>
-            <div><%= retry_fields.label :max_attempts, "Maximum total attempts" %><%= retry_fields.number_field :max_attempts, value: 1, min: 1, max: CloseoutVerifications::RetryPolicy::MAX_ATTEMPTS, required: true, class: "block w-full rounded border-gray-300" %></div>
+            <div><%= retry_fields.label :max_attempts, "Maximum failed-check attempts" %><%= retry_fields.number_field :max_attempts, value: 1, min: 1, max: CloseoutVerifications::RetryPolicy::MAX_ATTEMPTS, required: true, class: "block w-full rounded border-gray-300" %></div>
+            <div><%= retry_fields.label :max_renewals, "Successful renewal limit" %><%= retry_fields.number_field :max_renewals, value: 0, min: 0, max: CloseoutVerifications::RetryPolicy::MAX_ATTEMPTS, required: true, class: "block w-full rounded border-gray-300" %></div>
+            <p>Failed-check attempts and successful renewals together cannot exceed three. Failed commands require diagnosis before another attempt.</p>
+            <fieldset>
+              <legend>Failure categories allowed another attempt after repair</legend>
+              <%= retry_fields.collection_check_boxes :retryable_outcomes, CloseoutVerifications::RetryPolicy::RETRYABLE_OUTCOMES, :to_s, :humanize, include_hidden: false do |choice| %>
+                <div><%= choice.label { choice.check_box + choice.text } %></div>
+              <% end %>
+            </fieldset>
+            <div><%= retry_fields.label :renewal_backoff_seconds, "Minimum delay before another attempt (seconds)" %><%= retry_fields.number_field :renewal_backoff_seconds, value: CloseoutVerifications::RetryPolicy::BACKOFF.to_i, min: 1, class: "block w-full rounded border-gray-300" %></div>
+            <div><%= retry_fields.label :evidence_validity, "Evidence validity" %><%= retry_fields.select :evidence_validity, [["Time-bound", "time_bound"], ["Version-bound delivered code", "version_bound"]], {}, class: "block w-full rounded border-gray-300" %></div>
           <% end %>
         <% end %>
         <%= form.submit "Approve reviewed check", class: "rounded bg-indigo-600 px-4 py-2 text-white" %>

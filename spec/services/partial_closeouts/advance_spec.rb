@@ -38,7 +38,7 @@ RSpec.describe PartialCloseouts::Advance do
     expect(issue.reload.agent_runs.where.not(id: run.id)).to be_empty
   end
 
-  # @spec PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-075
   it "queues one delegated implementation continuation for a current source-retained gap" do
     FeatureFlags.enable!(:automation_phases, project: project)
     FeatureFlags.enable!(:project_delegation, project: project)
@@ -64,7 +64,7 @@ RSpec.describe PartialCloseouts::Advance do
     expect(IssueContinuationRequest.where(issue: issue).count).to eq(1)
   end
 
-  # @spec PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-075
   it "persists the delegated action and revision-bound ActionPlan admission" do
     FeatureFlags.enable!(:automation_phases, project: project)
     FeatureFlags.enable!(:project_delegation, project: project)
@@ -83,7 +83,7 @@ RSpec.describe PartialCloseouts::Advance do
     )
   end
 
-  # @spec PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-075
   it "keeps a stale source or intent revision visible for one focused decision" do
     FeatureFlags.enable!(:automation_phases, project: project)
     FeatureFlags.enable!(:project_delegation, project: project)
@@ -101,7 +101,7 @@ RSpec.describe PartialCloseouts::Advance do
     expect(run.reload.reconciliation.dig("advance", "inbox_decision_avoided")).to be(false)
   end
 
-  # @spec PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-075
   it "does not continue when the effective coding policy is disabled" do
     FeatureFlags.enable!(:automation_phases, project: project)
     FeatureFlags.enable!(:project_delegation, project: project)
@@ -118,7 +118,7 @@ RSpec.describe PartialCloseouts::Advance do
     expect(IssueContinuationRequest.where(issue: issue)).to be_empty
   end
 
-  # @spec PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-075
   it "keeps a source-retained gap in Inbox when delegation is not explicitly enabled" do
     result = described_class.call(agent_run: run, assessment: { "gaps" => [
       { "criterion" => "dispatch", "kind" => "agent", "retain_on_source" => true }

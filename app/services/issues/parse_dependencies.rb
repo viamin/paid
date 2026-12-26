@@ -1,60 +1,10 @@
 # frozen_string_literal: true
 
 module Issues
-  # Parses an issue's body text and comments to extract dependency references
-  # to other issues, including cross-project references, then persists those
-  # relationships as IssueDependency records.
-  #
-  # Handles common formats:
-  #   - "## Dependencies\n- #101\n- #102"
-  #   - "Depends on #101, #102"
-  #   - "Depends on: #101"
-  #   - "Blocked by #101"
-  #   - "Depends on viamin/agent-harness#31"
-  #   - "Blocked by viamin/other-project#42"
-  #   - Checklist items: "- [ ] #101"
-  #
-  # Deployment-blocking variants (require the target PR to have been marked
-  # deployed before the dependency unblocks; see IssueDependency#deployment_pending?):
-  #   - "Awaits deployment of #101"
-  #   - "Depends on deployment of #101"
-  #   - "Blocked by deployment of viamin/agent-harness#31"
-  #   - Within a ## Dependencies section: "- Deployment of #101"
-  #
-  # Comments support the same addition patterns plus removal patterns.
-  # Removals work for both local (#N) and cross-repo (owner/repo#N) refs and
-  # remove the dependency entirely (regardless of whether it was
-  # deployment-flagged or a plain dependency):
-  #   - "No longer depends on #101"
-  #   - "No longer awaits deployment of #101"
-  #   - "No longer blocked by deployment of viamin/agent-harness#31"
-  #   - "Unblocked by #101"
-  #   - "Remove dependency #101"
-  #   - "Remove deployment dependency on #101"
-  #
-  # Comment-declared dependency additions are applied on top of the
-  # body-declared dependencies, but comment-based removals can remove
-  # dependencies introduced either in the body or in earlier comments.
-  # Comments are processed chronologically — the latest directive wins:
-  #   - Within a single comment, removals take precedence over additions.
-  #   - Across comments (relative to the body baseline), a later
-  #     "Depends on #N" re-adds a previously removed dep, and a later
-  #     "No longer depends on #N" removes it again.
-  #
-  # When a ref appears with deployment wording anywhere (body or any comment)
-  # the resulting dependency is marked as requires_deployment. Removing and
-  # re-adding the dep clears and re-derives the flag from later directives.
-  #
-  # The final dependency set is NOT simply (body + comments) - removals;
-  # it is the result of replaying all directives in order.
-  #
-  # @param issue [Issue] the issue to parse dependencies for
-  # @param adjacency [Hash] optional pre-computed adjacency map for cycle detection
-  # @param comments [Array<String>] comment bodies, pre-sorted oldest-first.
-  #   Order matters because directives are replayed chronologically.
-  #
-  # @example
-  #   Issues::ParseDependencies.call(issue: issue, comments: ["Depends on #101"])
+  # Persists declarations from explicit paid:dependencies HTML-comment bounds.
+  # All readiness and merge consumers share this extractor. The legacy grammar
+  # below is reachable only through explicit migration preview/reconciliation;
+  # ordinary synchronization never scans unbounded prose or old comments.
   class ParseDependencies
     INLINE_DEPENDS_PATTERN = /
       \b(?:depends?\s+on|blocked?\s+by)\b   # Keyword
@@ -80,6 +30,10 @@ module Issues
       :?\s*
       ((?:(?:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)?\#\d+[\s,]*)+)
     /xi
+
+    # `Blocks #N` identifies work gated by the current issue, so it cannot
+    # serve as a prerequisite declaration for the current issue.
+    REVERSE_DIRECTION_BLOCKS_PATTERN = /\bblocks?\s+(?:[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+)?\#[1-9]\d*/i
 
     INLINE_REMOVAL_PATTERN = /
       \b(?:
@@ -116,14 +70,18 @@ module Issues
 
     DEPENDENCY_HEADING_PATTERN = /\bdependenc(?:y|ies)\b/i
     CHILD_LISTING_HEADING_PATTERN = /\b(?:child\s+issues?|sub[- ]?issues?|sub[- ]?tasks?)\b/i
-    INLINE_EXCLUDED_HEADING_PATTERN = Regexp.union(DEPENDENCY_HEADING_PATTERN, CHILD_LISTING_HEADING_PATTERN)
     DIRECTIVE_KEYWORD_PATTERN = /\b(?:depends?\s+on|blocked?\s+by|awaits\s+deployment\s+of|remove\s+(?:deployment\s+)?dependenc(?:y|ies))\b/i
+    # A comma can attribute the directive only when it immediately follows the
+    # numbered subject (for example, "#4707, blocked by owner/repo#557").
+    # This deliberately does not match an unrelated reference elsewhere in the
+    # clause before a current item's directive.
+    DIRECTIVE_SUBJECT_SEPARATOR_PATTERN = /(?:\s*:\s*|,\s*|\s+)/
     CLAUSE_SUBJECT_PATTERN = /
-      (?:\b(?:issue|pr|pull request)\s+)?#(\d+)(?:\s*:\s*|\s+)
+      (?:\b(?:issue|pr|pull request)\s+)?#(\d+)#{DIRECTIVE_SUBJECT_SEPARATOR_PATTERN}
       (?:(?:is|was|are|were|has(?:\s+been)?|have\s+been|had\s+been|explicitly|currently|also|now|no longer)\s+)*
       (?=depends?\s+on|blocked?\s+by|awaits\s+deployment\s+of)
     /ix
-    DIRECTIVE_SUBJECT_PATTERN = /(?:\b(?:issue|pr|pull request)\s+)?#(\d+)(?:\s*:\s*|\s+)(?:(?:is|was|are|were|has(?:\s+been)?|have\s+been|had\s+been|explicitly|currently|also|now|no longer)\s+)*\z/i
+    DIRECTIVE_SUBJECT_PATTERN = /(?:\b(?:issue|pr|pull request)\s+)?#(\d+)#{DIRECTIVE_SUBJECT_SEPARATOR_PATTERN}(?:(?:is|was|are|were|has(?:\s+been)?|have\s+been|had\s+been|explicitly|currently|also|now|no longer)\s+)*\z/i
     MARKDOWN_HEADING_PATTERN = /^[ \t]{0,3}\#{1,6}[ \t]+(.+?)\s*#*\s*$/
     FENCED_CODE_BLOCK_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})/
     CLOSING_FENCE_PATTERN = /\A[ \t]{0,3}(`{3,}|~{3,})[ \t]*(?:\r?\n)?\z/
@@ -135,22 +93,40 @@ module Issues
 
     attr_reader :issue, :adjacency, :comments, :body, :reconcile
 
-    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil)
+    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil, dependency_heading: nil, legacy: false)
       @issue = issue
+      @dependency_heading = dependency_heading
       @current_issue_number = current_issue_number || (issue.github_number if issue.respond_to?(:github_number))
       @adjacency = adjacency
       @comments = comments || []
       @body = body || issue&.body
+      @source_body = issue&.body
+      @source_updated_at = issue.github_updated_at if issue.respond_to?(:github_updated_at)
       @reconcile = reconcile
+      @legacy = legacy
     end
 
     def self.call(...)
       new(...).call
     end
 
-    def self.extract(body:, comments: [], current_issue_number: nil)
-      new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number).extract
+    def self.extract(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number, dependency_heading:).extract
     end
+
+    # Explicit migration preview only. Normal synchronization and admission
+    # never fall back to scanning arbitrary prose.
+    def self.extract_legacy(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      new(issue: nil, body:, comments:, current_issue_number:, dependency_heading:, legacy: true).extract
+    end
+
+    def self.extract_requirements(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      parser = new(issue: nil, body:, comments:, current_issue_number:, dependency_heading:)
+      parser.extract
+      parser.requirements
+    end
+
+    attr_reader :requirements
 
     def extract
       local_deps, cross_deps = resolve_dependencies
@@ -161,15 +137,41 @@ module Issues
     def call
       raise ArgumentError, "issue is required" if issue.nil?
 
-      IssueDependency.transaction { synchronize_dependencies }
+      IssueDependency.transaction do
+        changed = synchronize_dependencies
+        record_declaration_error(nil) unless @legacy
+        changed
+      end
+    rescue DependencyBlock::Invalid => error
+      record_declaration_error(error.message.truncate(500)) unless @legacy
+      raise
     end
 
     private
 
+    attr_reader :declared_local_references, :declared_cross_references
+
+    # Errors are a technical gate, independent of labels and human holds.
+    # A stale parser may not change the status of a newer source revision.
+    def record_declaration_error(message) # @spec DEPENDENCY-DECLARATIONS-014
+      return if message.nil? && issue.dependency_declaration_error.nil?
+
+      changed = Issue.where(id: issue.id, body: @source_body, github_updated_at: @source_updated_at)
+        .where("dependency_declaration_error IS DISTINCT FROM ?", message)
+        .update_all(dependency_declaration_error: message, updated_at: Time.current)
+      return unless changed.positive?
+
+      issue.reload
+      Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::LISTS_SCOPE)
+    end
+
     def synchronize_dependencies
       local_deps, cross_deps, provenance = resolve_dependencies
 
-      current_deps = issue.issue_dependencies.to_a
+      current_deps = issue.issue_dependencies.includes(depends_on_issue: :project).to_a
+      if !@legacy && !@bounded_body_present && current_deps.any? && current_deps.any? { |dependency| undeclared_prerequisite?(dependency) }
+        raise DependencyBlock::Invalid, "Backfill a bounded dependency section before replacing existing prerequisites"
+      end
       current_local_by_id = current_deps.select(&:local?).index_by(&:depends_on_issue_id)
       current_external_by_key = current_deps.select(&:external?).index_by do |d|
         [ d.depends_on_owner.downcase, d.depends_on_repo.downcase, d.depends_on_number ]
@@ -193,10 +195,39 @@ module Issues
       changed
     end
 
+    # A bounded comment block is a declaration surface, so an effective bounded
+    # comment declaration already covers the prerequisites it names. Only a
+    # prerequisite that no bounded declaration names still needs a body
+    # backfill before synchronization may replace it.
+    def undeclared_prerequisite?(dependency)
+      return !declared_cross_references.include?(external_reference(dependency)) if dependency.external?
+
+      target = dependency.depends_on_issue
+      return true if target.nil?
+
+      !declared_target?(target)
+    end
+
+    # A local reference names a target in the source issue repository; a
+    # qualified reference names a target in the named repository.
+    def declared_target?(target)
+      repository = issue_repository_key(target.project)
+      return true if declared_cross_references.include?([ *repository, target.github_number ])
+      return true if declared_local_references.include?(target.github_number) && repository == issue_repository_key(issue.project)
+
+      false
+    end
+
+    def external_reference(dependency)
+      [ dependency.depends_on_owner.downcase, dependency.depends_on_repo.downcase, dependency.depends_on_number ]
+    end
+
     # Reconciliation reads the same persisted effective graph as admission.
     # It never edits a declaration: repair remains an explicit GitHub action.
+    # A newly detected cycle is offered to the policy-gated automatic start.
     def reconcile_dependency_cycles
-      Issues::DependencyCycles.call(account: issue.project.account)
+      cycles = Issues::DependencyCycles.call(account: issue.project.account)
+      CycleAnalyses::AutoStart.call(cycles:)
       Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::LISTS_SCOPE)
     end
 
@@ -218,6 +249,67 @@ module Issues
     #   local_deps:  { github_number => requires_deployment? }
     #   cross_deps:  { [owner, repo, number] => requires_deployment? }
     def resolve_dependencies
+      return resolve_legacy_dependencies if @legacy
+
+      resolve_bounded_dependencies
+    end
+
+    def resolve_bounded_dependencies # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-015
+      local_deps = {}
+      cross_deps = {}
+      @requirements = { local: {}, cross: {} }
+      provenance = { local: {}, cross: {} }
+      @declared_local_references = Set.new
+      @declared_cross_references = Set.new
+      surfaces = [ [ body, "issue_body", issue_url ] ] + comments.map do |comment|
+        [ comment_body(comment), "issue_comment", comment_url(comment) ]
+      end
+      surfaces.each_with_index do |(text, source, url), index|
+        block = DependencyBlock.call(text)
+        @bounded_body_present = block.present if index.zero?
+        next unless block.present
+
+        if block.entries.empty?
+          local_deps.clear
+          cross_deps.clear
+          @requirements.each_value(&:clear)
+          provenance.each_value(&:clear)
+        end
+        block.entries.each { |entry| declare_reference(entry) }
+        additions, removals = block.entries.partition { |entry| !entry.remove }
+        additions.each do |entry|
+          kind = entry.reference.is_a?(Array) ? :cross : :local
+          deps = kind == :cross ? cross_deps : local_deps
+          old = @requirements[kind][entry.reference]
+          deployment = entry.milestone == "deployment" || deps[entry.reference] == true
+          deps[entry.reference] = deployment
+          @requirements[kind][entry.reference] = {
+            milestone: deployment ? "deployment" : ((old&.[](:milestone) == "acceptance") ? "acceptance" : entry.milestone),
+            scope: entry.scope || old&.[](:scope)
+          }
+          provenance[kind][entry.reference] = { source:, url: }
+        end
+        removals.each do |entry|
+          kind = entry.reference.is_a?(Array) ? :cross : :local
+          (kind == :cross ? cross_deps : local_deps).delete(entry.reference)
+          @requirements[kind].delete(entry.reference)
+          provenance[kind].delete(entry.reference)
+        end
+      end
+      [ local_deps, cross_deps, provenance ]
+    end
+
+    # Every reference named by a bounded block is an explicit declaration,
+    # including removals: the author acknowledged that prerequisite.
+    def declare_reference(entry)
+      if entry.reference.is_a?(Array)
+        declared_cross_references << entry.reference
+      else
+        declared_local_references << entry.reference
+      end
+    end
+
+    def resolve_legacy_dependencies
       local_deps = {}
       cross_deps = {}
       provenance = { local: {}, cross: {} }
@@ -288,12 +380,29 @@ module Issues
     # INLINE_REMOVAL_PATTERN has a single capture group, so scan yields
     # one-element arrays. Parenthesized destructuring |(refs_str)| extracts
     # the captured String directly — without it, refs_str would be an Array.
+    # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+    def dependency_heading_pattern
+      @dependency_heading_pattern ||= begin
+        configured = @dependency_heading
+        if configured.nil? && issue.respond_to?(:project)
+          project = issue.project
+          configured = ProjectConventions::IssueDependencies.heading(project:) if project
+        end
+        title = markdown_heading_text(configured.to_s)
+        title ? Regexp.union(DEPENDENCY_HEADING_PATTERN, /\A#{Regexp.escape(title)}\z/i) : DEPENDENCY_HEADING_PATTERN
+      end
+    end
+
+    def inline_excluded_heading_pattern
+      Regexp.union(dependency_heading_pattern, CHILD_LISTING_HEADING_PATTERN)
+    end
+
     def extract_removal_refs(text, local_numbers, cross_refs)
-      markdown_sections(text, heading_pattern: DEPENDENCY_HEADING_PATTERN).each do |section_body|
+      markdown_sections(text, heading_pattern: dependency_heading_pattern).each do |section_body|
         extract_inline_removal_refs(section_body, local_numbers, cross_refs, contextual_exclusions: true)
       end
 
-      inline_text = strip_markdown_sections(text, heading_pattern: INLINE_EXCLUDED_HEADING_PATTERN)
+      inline_text = strip_markdown_sections(text, heading_pattern: inline_excluded_heading_pattern)
       extract_inline_removal_refs(inline_text, local_numbers, cross_refs, contextual_exclusions: true)
     end
 
@@ -318,19 +427,19 @@ module Issues
     # describing inter-sub-issue relationships are not attributed to the
     # current issue.
     def extract_body_refs(body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-004, DEPENDENCY-DECLARATIONS-009
-      markdown_sections(body, heading_pattern: DEPENDENCY_HEADING_PATTERN).each do |section_body|
+      markdown_sections(body, heading_pattern: dependency_heading_pattern).each do |section_body|
         extract_section_refs(section_body, local_deps, cross_deps)
         extract_inline_refs(section_body, local_deps, cross_deps, contextual_exclusions: true)
       end
 
-      inline_text = strip_markdown_sections(body, heading_pattern: INLINE_EXCLUDED_HEADING_PATTERN)
+      inline_text = strip_markdown_sections(body, heading_pattern: inline_excluded_heading_pattern)
       extract_inline_refs(inline_text, local_deps, cross_deps, contextual_exclusions: true)
     end
 
     # Within a "## Dependencies" section, recognise deployment directives and
     # bare references only in Markdown list items. This keeps implementation
     # inventories in ordinary prose from becoming unintended prerequisites.
-    def extract_section_refs(section_body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-001, DEPENDENCY-DECLARATIONS-002, DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-009
+    def extract_section_refs(section_body, local_deps, cross_deps) # @spec DEPENDENCY-DECLARATIONS-001, DEPENDENCY-DECLARATIONS-002, DEPENDENCY-DECLARATIONS-003, DEPENDENCY-DECLARATIONS-009, DEPENDENCY-DECLARATIONS-012
       scratch = without_contextual_dependency_clauses(without_markdown_code(section_body))
       scratch = scratch.gsub(NON_DEPENDENCY_PATTERN, "")
 
@@ -375,6 +484,7 @@ module Issues
 
     def flush_list_item(item, local_deps, cross_deps, skip_directive_items:)
       return unless item
+      return if skip_directive_items && item.match?(REVERSE_DIRECTION_BLOCKS_PATTERN)
 
       refs = if skip_directive_items && contains_dependency_directive?(item)
         bare_list_item_refs(item)
@@ -632,14 +742,19 @@ module Issues
         .where(github_number: referenced_numbers)
         .index_by(&:github_number)
 
-      missing_numbers = referenced_numbers.reject { |number| project_issues.key?(number) }
+      existing_by_reference = dependencies_by_reference(current_local_by_id.values)
+      source_key = [ issue.project.account_id, *issue_repository_key(issue.project) ]
+      missing_numbers = referenced_numbers.reject do |number|
+        project_issues.key?(number) || existing_by_reference.key?([ *source_key, number ])
+      end
       DependencyBackfillJob.perform_later(issue.project_id, missing_numbers) if missing_numbers.any?
 
       adj = adjacency || IssueDependency.account_adjacency(issue.project.account)
 
-      referenced_numbers.each do |number|
-        dep_issue = project_issues[number]
-        next unless dep_issue
+      referenced_numbers.flat_map do |number|
+        existing_by_reference[[ *source_key, number ]]&.map(&:depends_on_issue) || [ project_issues[number] ].compact
+      end.each do |dep_issue|
+        number = dep_issue.github_number
         next if dep_issue.id == issue.id
 
         requires_deployment = local_deps[number]
@@ -665,7 +780,7 @@ module Issues
       new_local_deps
     end
 
-    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance)
+    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance) # @spec DEPENDENCY-DECLARATIONS-013
       current_local_by_id = current_state[:local_by_id]
       current_external_by_key = current_state[:external_by_key]
       resolved_ids = Set.new
@@ -676,6 +791,7 @@ module Issues
       adj = adjacency || IssueDependency.account_adjacency(account)
 
       cross_refs = cross_deps.keys
+      existing_by_reference = dependencies_by_reference(current_local_by_id.values)
       project_lookup = build_project_lookup(account, cross_refs)
       issues_by_project = build_issue_lookup(project_lookup, cross_refs)
 
@@ -683,13 +799,21 @@ module Issues
         requires_deployment = cross_deps[[ owner, repo, number ]]
         declaration = provenance[:cross][[ owner, repo, number ]]
         project_key = [ owner.downcase, repo.downcase ]
-        project = project_lookup[project_key]
+        project = project_lookup[[ *project_key, number ]]
         # Preserve the deployment flag from a matching local ref so a plain
         # self-repo cross-ref (e.g. "Depends on owner/repo#N") cannot silently
         # downgrade a dep that a local "Awaits deployment of #N" already
         # promoted. Mirrors the stickiness contract enforced by merge_refs.
-        if project&.id == issue.project_id && local_deps[number]
+        if project_key == issue_repository_key(issue.project) && local_deps[number]
           requires_deployment = true
+        end
+
+        if (existing = existing_by_reference[[ account.id, *project_key, number ]])
+          existing.each do |dependency|
+            resolved_ids << dependency.depends_on_issue_id
+            update_dependency(dependency, requires_deployment, declaration)
+          end
+          next
         end
 
         if project
@@ -830,26 +954,44 @@ module Issues
       match_data[1] if match_data
     end
 
-    # Batch-loads projects for all unique owner/repo pairs in cross_refs
+    # Batch-loads projects for all unique issue-repository pairs in cross_refs.
     def build_project_lookup(account, cross_refs)
-      lookup = {}
-      self_key = [ issue.project.owner.downcase, issue.project.repo.downcase ]
-      lookup[self_key] = issue.project
-
-      other_pairs = cross_refs
+      pairs = cross_refs
         .map { |owner, repo, _| [ owner.downcase, repo.downcase ] }
         .uniq
-        .reject { |pair| pair == self_key }
 
-      if other_pairs.any?
-        conditions = other_pairs.map { "(LOWER(owner) = ? AND LOWER(repo) = ?)" }.join(" OR ")
-        values = other_pairs.flatten
-        account.projects.where(conditions, *values).each do |project|
-          lookup[[ project.owner.downcase, project.repo.downcase ]] = project
-        end
+      projects = projects_for_issue_repositories(account, pairs)
+      repository_lookup = projects.sort_by { |project| project.upstream_pr_target? ? 0 : 1 }.index_by do |project|
+        issue_repository_key(project)
       end
+      source_key = issue_repository_key(issue.project)
 
-      lookup
+      cross_refs.to_h do |owner, repo, number|
+        key = [ owner.downcase, repo.downcase, number ]
+        project = (issue.project if key.first(2) == source_key)
+        [ key, project || repository_lookup[key.first(2)] ]
+      end
+    end
+
+    def projects_for_issue_repositories(account, pairs)
+      return [] if pairs.empty?
+
+      conditions = pairs.map do
+        "(LOWER(owner) = ? AND LOWER(repo) = ?) OR LOWER(upstream_full_name) = ?"
+      end.join(" OR ")
+      values = pairs.flat_map { |owner, repo| [ owner, repo, "#{owner}/#{repo}" ] }
+      account.projects.where(conditions, *values)
+    end
+
+    def dependencies_by_reference(dependencies)
+      dependencies.group_by do |dependency|
+        target = dependency.depends_on_issue
+        [ target.project.account_id, *issue_repository_key(target.project), target.github_number ]
+      end
+    end
+
+    def issue_repository_key(project)
+      project.issue_target_repository.downcase.split("/", 2)
     end
 
     # Batch-loads issues for all resolved projects and referenced numbers
@@ -857,7 +999,7 @@ module Issues
       refs_by_project_id = Hash.new { |h, k| h[k] = Set.new }
 
       cross_refs.each do |owner, repo, number|
-        project = project_lookup[[ owner.downcase, repo.downcase ]]
+        project = project_lookup[[ owner.downcase, repo.downcase, number ]]
         refs_by_project_id[project.id] << number if project
       end
 

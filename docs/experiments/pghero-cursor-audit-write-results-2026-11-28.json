@@ -1,0 +1,67 @@
+{
+  "captured_at": "2026-11-28T07:02:30-08:00",
+  "environment": "private devcontainer database; synthetic history; rollback-only",
+  "versions": 55359,
+  "variants": [
+    {
+      "name": "original",
+      "timings_ms": [
+        284.275,
+        346.996,
+        330.76
+      ],
+      "mean_ms": 320.67699999999996,
+      "versions": 55362,
+      "cursor_persisted": true
+    },
+    {
+      "name": "logger_only",
+      "timings_ms": [
+        117.466,
+        114.901,
+        114.925
+      ],
+      "mean_ms": 115.764,
+      "versions": 55362,
+      "cursor_persisted": true
+    },
+    {
+      "name": "exclusions_only",
+      "timings_ms": [
+        215.434,
+        199.032,
+        188.037
+      ],
+      "mean_ms": 200.83433333333335,
+      "versions": 55359,
+      "cursor_persisted": true
+    },
+    {
+      "name": "combined",
+      "timings_ms": [
+        3.999,
+        3.254,
+        3.915
+      ],
+      "mean_ms": 3.7226666666666666,
+      "versions": 55359,
+      "cursor_persisted": true
+    }
+  ],
+  "synthetic_bytes": {
+    "physical_bytes": 469080,
+    "text_bytes": 11946457
+  },
+  "rolled_back": true,
+  "revision": "95d4343437fe8b9f3b74cb189135bd4f1c917c49",
+  "operating_aggregate": {
+    "versions": 55359,
+    "cursor_only_versions": 55354,
+    "text_bytes": 9878617
+  },
+  "limitations": [
+    "Synthetic history is larger than sampled real journal.",
+    "No concurrent locks/RLS; no operating migration/source/settings changes.",
+    "No sustained operating latency or finding closeout claim."
+  ]
+}

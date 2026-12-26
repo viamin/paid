@@ -74,23 +74,26 @@
   output, excluding smoke preflight and post-run commands. It SHALL permit that
   work to reach
   `recommend_close` or a valid `no_code_required` declaration, while explicit
-  provider and infrastructure failure signals retain precedence and a
-  smoke-only run remains an infrastructure failure.
+  provider and infrastructure failure signals retain precedence subject to
+  NO-OUTPUT-ISSUE-013 attribution, and a smoke-only run remains an
+  infrastructure failure.
   *Tests:* `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`.
   *Code:* `app/models/agent_run.rb`,
   `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
 
 - [x] **NO-OUTPUT-ISSUE-009** — When two automatic `create_pr` runs for the
   same issue and current closeout-evidence and intent revisions complete as
-  `recommend_close` without a pull request or result commit, the system SHALL
+  `recommend_close` or an authorized `continue` without a pull request or
+  result commit, the system SHALL
   hold further automatic implementation admission and dequeue for that
   revision pair using the recorded run facts, SHALL retain the bounded run IDs
   and an operator next action in diagnostics, and SHALL release the hold only
   after relevant evidence or intent changes or an authorized explicit retry,
   whose replacement run SHALL retain a release fact bound to the current
   evidence and intent revisions even when it produces no delivery artifact.
-  A single no-progress outcome SHALL not hold the issue, and provider or
-  transport failures SHALL continue through their typed retry policy.
+  A single no-progress outcome SHALL not hold the issue, delivery progress
+  SHALL reset the sequence, and provider or transport failures SHALL continue
+  through their typed retry policy.
   *Tests:* `spec/services/issues/no_progress_create_pr_hold_spec.rb`,
   `spec/requests/agent_runs_spec.rb`,
   `spec/services/automation/strategies/auto_pick/default_candidate_source_spec.rb`,
@@ -102,6 +105,61 @@
   `app/services/automation/strategies/auto_pick/default_candidate_source.rb`,
   `app/services/dashboard/held_work_details.rb`,
   `app/views/dashboard/_eligibility_breakdown.html.erb`.
+
+- [x] **NO-OUTPUT-ISSUE-010** — When an issue-scoped `create_pr` run produces
+  no pull request or result commit but its observable main-agent output proposes
+  remaining implementation, design work, or an approval/decision required to
+  continue, the system SHALL obtain a schema-validated semantic disposition
+  through `agent_harness`. When a human decision is required, it SHALL park the
+  issue as `needs_input`, retain the disposition and exact next action on the
+  run, and show that action in the GitHub explanation and Inbox queue/detail.
+  When the canonical effective policy independently proves that coding is
+  already authorized and no human decision is missing, it SHALL preserve the
+  issue's eligibility for that existing continuation. It SHALL NOT recommend
+  closing the issue or create or enlarge continuation authorization from agent
+  output. A disposition that is absent,
+  malformed, or unavailable SHALL fail closed to the same actionable park.
+  *Tests:* `spec/services/llm/assess_no_output_disposition_spec.rb`,
+  `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`.
+  *Code:* `app/services/llm/assess_no_output_disposition.rb`,
+  `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
+
+- [x] **NO-OUTPUT-ISSUE-012** — When durable no-output evidence identifies
+  delivered work, an existing owner, or an external prerequisite, the system
+  SHALL obtain and persist a schema-validated disposition through
+  `agent_harness`, bound to a digest of the assessed issue intent, bounded run
+  evidence that excludes Paid-owned label and comment churn. Delivered work SHALL
+  reconcile to the existing acceptance/closure path without asserting that
+  agent prose, a pull request, or a merge itself proves acceptance. Existing
+  owners and external prerequisites SHALL surface a blocking Inbox remediation
+  item naming the prerequisite and release condition, without creating a
+  clarifying question or retry invitation. Changed semantic inputs SHALL be
+  reassessed; pauses, human holds, retry limits, and active ownership SHALL
+  remain authoritative.
+  Reconciliation SHALL remove stale no-output questions and their Paid-owned
+  label when replacing them with delivered or technically blocked work, including
+  delivered work that remains paused. Existing and fresh human-review holds,
+  reasons and questions SHALL be preserved across every no-output outcome,
+  including unavailable or genuine-question assessments, provider and
+  infrastructure failures, and explicit no-code declarations. A failed run
+  SHALL retain its failure status without replacing that held issue state.
+  A validated non-blocked reassessment SHALL resolve only the previous no-output
+  technical notification; unavailable assessments and provider failures SHALL
+  retain that notice. Disposition provenance and notification reconciliation
+  SHALL remain correct across activity retries.
+  *Tests:* `spec/services/llm/assess_no_output_disposition_spec.rb`,
+  `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`,
+  `spec/requests/api/v1/inbox_spec.rb`.
+  *Code:* `app/services/llm/assess_no_output_disposition.rb`,
+  `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
+
+- [x] **NO-OUTPUT-ISSUE-011** — When a schema-validated no-output disposition
+  states `recommend_close`, the system SHALL preserve the existing
+  recommend-close state, label, explanation, replay deduplication, and
+  no-progress accounting. Explicit no-code-required declarations and typed
+  provider or infrastructure failures SHALL retain their existing precedence.
+  *Tests:* `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`.
+  *Code:* `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
 
 ## PR-producing partial closeouts
 
@@ -155,3 +213,37 @@
   `app/temporal/activities/post_partial_closeout_evidence_activity.rb`,
   `app/temporal/workflows/agent_execution_workflow.rb`,
   `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.
+
+## Terminal failure attribution
+
+- [x] **NO-OUTPUT-ISSUE-013** — When terminal-error text occurs after observable
+  main-agent work, the system SHALL scope candidate diagnostics to the latest
+  platform-recorded runner start, falling back to the run start for historic
+  records, and obtain a schema-validated assessment through `agent_harness`.
+  Quoted code, fixtures, earlier attempts and recovered errors SHALL NOT alone
+  cause infrastructure failure. A confirmed disk or permission failure SHALL
+  fail the run and preserve human holds, with its kind, stream and candidate
+  log reference retained and displayed instead of an unrelated output summary.
+  The assessment SHALL reference a candidate log belonging to this attempt;
+  invalid or unavailable results SHALL park for explicit inspection and retain
+  existing technical-block notices. Identical evidence SHALL reuse its verdict on retries; changed evidence SHALL be
+  reassessed. Inconclusive or incomplete evidence SHALL park without treating
+  a missing diagnosis as proof of no failure. Candidate and excerpt budgets
+  SHALL NOT silently exclude evidence; unsupported failure-kind citations
+  SHALL be rejected. The system SHALL revalidate the captured evidence before
+  applying a result, preserve a newer execution and its resources through a
+  replay-compatible workflow boundary, and converge concurrent identical-evidence
+  callbacks on the first validated verdict. Cancellation of the same execution
+  SHALL retain cleanup without permitting stale state updates. SDK cancellation
+  SHALL propagate; assessor authentication and configuration failures SHALL
+  retain distinct secret-free diagnostics and prerequisite recovery actions.
+  Unresolved attribution SHALL record failed post-processing, park the issue,
+  and reserve eligible uninspected workspace data through the existing finite
+  retention policy without extending its deadline. No verdict SHALL
+  create continuation, retry or spending authority.
+  *Tests:* `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`,
+  `spec/services/llm/assess_terminal_failure_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`.
+  *Code:* `app/temporal/activities/handle_no_output_issue_run_activity.rb`,
+  `app/services/llm/assess_terminal_failure.rb`,
+  `app/temporal/workflows/agent_execution_workflow.rb`.

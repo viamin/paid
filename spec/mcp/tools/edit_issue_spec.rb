@@ -164,7 +164,7 @@ RSpec.describe Tools::EditIssue do
 
     # @spec ISSUE-REOPEN-REVIEW-002
     it "refuses to close an issue while its reopen review is pending" do
-      create(:issue, project: project, github_number: 42, github_state: "open",
+      local_issue.update!(github_number: 42, github_state: "open",
         paid_state: "manual_review", manual_review_reason: Issue::REOPEN_REVIEW_REQUIRED_REASON)
 
       expect do

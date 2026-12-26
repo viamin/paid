@@ -28,6 +28,10 @@ require Rails.root.join("db/migrate/20261107082941_create_trusted_measurement_at
 require Rails.root.join("db/migrate/20261107200000_create_project_delegation_postures")
 require Rails.root.join("db/migrate/20261116080000_create_staged_closeout_adoption")
 require Rails.root.join("db/migrate/20261117100000_create_project_delegation_intent_checkpoints")
+require Rails.root.join("db/migrate/20261123000000_secure_conflict_repair_scope_evidences")
+require Rails.root.join("db/migrate/20261129000000_enforce_conflict_repair_scope_evidence_revision")
+require Rails.root.join("db/migrate/20261124133739_enable_tenant_rls_on_shared_delivery_evidence_associations")
+require Rails.root.join("db/migrate/20261202063828_create_pull_request_implementation_links")
 
 RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENCE-001
   around do |example|
@@ -44,6 +48,54 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
 
   let(:account_a) { create(:account) }
   let(:account_b) { create(:account) }
+
+  # @spec TEST-SUITE-027
+  it "reuses a prepared statement while switching tenants", :aggregate_failures do
+    accounts = described_class.with_system_access { [ account_a, account_b, account_a ] }
+    statement_names = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+      statement_names << event.payload[:statement_name] if event.payload[:name] == "Account Pluck"
+    end
+    connection = ActiveRecord::Base.connection
+    as_restricted_role do
+      connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+      ActiveRecord::Base.uncached do
+        accounts.each do |account|
+          described_class.with(account) do
+            6.times { expect(Account.where(status: "active").pluck(:id)).to eq([ account.id ]) }
+          end
+        end
+      end
+    end
+    expect(statement_names).to match_array([ statement_names.first ] * 18)
+    expect(connection.select_value("SELECT generic_plans FROM pg_prepared_statements WHERE name = #{connection.quote(statement_names.first)}").to_i).to be >= 18
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+  end
+
+  # @spec TEST-SUITE-027, PARTIAL-CLOSEOUT-037
+  it "reuses the closeout candidate statement while switching tenants", :aggregate_failures do
+    candidate = described_class.with_system_access do
+      create(:issue, project: create(:project, account: account_a), no_code_required_at: Time.current)
+    end
+    accounts = described_class.with_system_access { [ account_a, account_b, account_a ] }
+    connection = ActiveRecord::Base.connection
+    queries = capture_query_payloads do
+      as_restricted_role do
+        connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        ActiveRecord::Base.uncached do
+          accounts.each do |account|
+            described_class.with(account) do
+              6.times { expect(Issues::StalledCloseouts.candidate?(candidate)).to eq(account == account_a) }
+            end
+          end
+        end
+      end
+    end
+    statement_names = queries.select { |query| query[:sql].include?("merged_prs") }.pluck(:statement_name)
+    expect(statement_names).to match_array([ statement_names.first ] * 18)
+    expect(connection.select_value("SELECT generic_plans FROM pg_prepared_statements WHERE name = #{connection.quote(statement_names.first)}").to_i).to be >= 18
+  end
 
   it "filters direct account records through the database policy" do
     project_a = described_class.with_system_access { create(:project, account: account_a) }
@@ -73,6 +125,91 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
     as_restricted_role do
       described_class.with(account_a) do
         expect(AgentRun.all).to contain_exactly(run_a)
+      end
+    end
+  end
+
+  # @spec AUTO-MERGE-011
+  it "isolates conflict-repair scope evidence by producer account" do
+    evidence_a = described_class.with_system_access { create_conflict_scope_evidence(account_a) }
+    described_class.with_system_access { create_conflict_scope_evidence(account_b) }
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        expect(ConflictRepairScopeEvidence.all).to contain_exactly(evidence_a)
+      end
+    end
+  end
+
+  # @spec AUTO-MERGE-011 POSTGRESQL-PERSISTENCE-006
+  it "rejects mismatched conflict-repair scope producer references" do
+    evidence = described_class.with_system_access { create_conflict_scope_evidence(account_a) }
+    project_b, issue_b, user_b, other_project_a, other_issue_a = described_class.with_system_access do
+      project = create(:project, account: account_b)
+      other_project = create(:project, account: account_a)
+      [ project, create(:issue, :pull_request, project:), create(:user, account: account_b), other_project,
+        create(:issue, :pull_request, project: other_project) ]
+    end
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        [ [ project_b, evidence.issue, nil ], [ evidence.project, issue_b, nil ],
+          [ evidence.project, evidence.issue, user_b ], [ other_project_a, evidence.issue, nil ],
+          [ evidence.project, other_issue_a, nil ] ].each do |project, issue, requester|
+          expect_rls_rejection { insert_conflict_scope_evidence(account_a, evidence.agent_run, project, issue, requester) }
+        end
+      end
+    end
+  end
+
+  # @spec AUTO-MERGE-011 POSTGRESQL-PERSISTENCE-055
+  it "rejects a conflict-repair scope row whose revision disagrees with its producer" do
+    evidence = described_class.with_system_access { create_conflict_scope_evidence(account_a) }
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        expect_rls_rejection do
+          insert_conflict_scope_evidence(account_a, evidence.agent_run, evidence.project, evidence.issue,
+            pre_run_sha: "mismatched-pre-run")
+        end
+      end
+    end
+  end
+
+  # @spec AUTO-MERGE-011 POSTGRESQL-PERSISTENCE-055
+  it "admits matching conflict-repair scope evidence under the restricted role" do
+    evidence = described_class.with_system_access { create_conflict_scope_evidence(account_a) }
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        expect(ActiveRecord::Base.connection.select_one(
+          "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+        )).to include("rolsuper" => false, "rolbypassrls" => false)
+        expect(ActiveRecord::Base.connection.select_value("SELECT current_setting('paid.bypass_tenant_rls')")).to eq("false")
+        expect {
+          insert_conflict_scope_evidence(account_a, evidence.agent_run, evidence.project, evidence.issue,
+            pre_run_sha: evidence.pre_run_sha)
+        }.to change(ConflictRepairScopeEvidence, :count).by(1)
+      end
+    end
+  end
+
+  # @spec POSTGRESQL-PERSISTENCE-001 PARTIAL-CLOSEOUT-063
+  it "forces tenant isolation for shared delivery evidence reads and writes" do
+    evidence_b = described_class.with_system_access { create_shared_delivery_evidence(account_b) }
+    evidence_a = described_class.with_system_access { create_shared_delivery_evidence(account_a) }
+
+    flags = ActiveRecord::Base.connection.select_one(<<~SQL.squish)
+      SELECT relrowsecurity, relforcerowsecurity
+      FROM pg_class
+      WHERE oid = 'shared_delivery_evidence_associations'::regclass
+    SQL
+    expect(flags).to include("relrowsecurity" => true, "relforcerowsecurity" => true)
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        expect(SharedDeliveryEvidenceAssociation.all).to contain_exactly(evidence_a)
+        expect_rls_rejection { insert_shared_delivery_evidence(evidence_b, account_id: account_a.id) }
       end
     end
   end
@@ -270,6 +407,23 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
     end
   end
 
+  it "isolates pull request implementation links and rejects cross-project references" do # @spec POSTGRESQL-PERSISTENCE-001 PRIORITY-LABEL-SYNC-006
+    link, pull_request, issue, other_project_issue, cross_tenant_issue = implementation_link_scope
+    expect(rls_flags("pull_request_implementation_links"))
+      .to include("relrowsecurity" => true, "relforcerowsecurity" => true)
+
+    as_restricted_role do
+      described_class.with(account_a) do
+        expect(PullRequestImplementationLink.all).to contain_exactly(link)
+        expect_rls_rejection { insert_pull_request_implementation_link(pull_request, other_project_issue) }
+        expect_rls_rejection { insert_pull_request_implementation_link(pull_request, cross_tenant_issue) }
+        expect_db_rejection(/duplicate key/) do
+          insert_pull_request_implementation_link(pull_request, issue)
+        end
+      end
+    end
+  end
+
   it "does not return tenant rows without tenant context" do # @spec POSTGRESQL-PERSISTENCE-001
     described_class.with_system_access { create(:project, account: account_a) }
 
@@ -450,6 +604,10 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
       CreateProjectDelegationPostures.new.enable_tenant_rls
       CreateStagedCloseoutAdoption.new.disable_tenant_rls
       CreateStagedCloseoutAdoption.new.enable_tenant_rls
+      EnableTenantRlsOnSharedDeliveryEvidenceAssociations.new.down if shared_delivery_evidence_has_rls?
+      EnableTenantRlsOnSharedDeliveryEvidenceAssociations.new.up
+      CreatePullRequestImplementationLinks.new.disable_tenant_rls
+      CreatePullRequestImplementationLinks.new.enable_tenant_rls
       EnableRlsOnNotificationRuleStates.new.up
       EnableRlsOnKnowledgeUsageStats.new.up unless knowledge_usage_stats_has_rls?
       EnableRlsOnLlmOutputMetrics.new.up unless llm_output_metrics_has_rls?
@@ -462,6 +620,8 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
       CreateFailureClassifications.new.up unless failure_classifications_table_exists?
       CreateInboxHistoryEvents.new.up unless inbox_history_events_table_exists?
       CreateProjectDelegationIntentCheckpoints.new.up unless intent_checkpoint_tables_exist?
+      SecureConflictRepairScopeEvidences.new.enable_tenant_rls
+      EnforceConflictRepairScopeEvidenceRevision.new.install_policy
       CreateOrchestrationDecisions.new.up unless orchestration_decisions_table_exists?
       AddStrategyVersionToOrchestrationDecisions.new.migrate(:up) unless orchestration_decisions_have_strategy_version_reference?
       ensure_strategy_version_id_on_orchestration_decisions unless orchestration_decisions_have_strategy_version_reference?
@@ -481,10 +641,52 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
     ActiveRecord::Base.connection.execute("GRANT paid_rls_spec TO current_user")
   end
 
+
+  def insert_pull_request_implementation_link(pull_request, issue)
+    PullRequestImplementationLink.insert_all!([ {
+      pull_request_id: pull_request.id,
+      issue_id: issue.id,
+      evidence: "closing_reference",
+      created_at: Time.current,
+      updated_at: Time.current
+    } ])
+  end
+
+  def implementation_link_scope
+    described_class.with_system_access do
+      project = create(:project, account: account_a)
+      pull_request = create(:issue, :pull_request, project:)
+      issue = create(:issue, project:)
+      link = create(:pull_request_implementation_link, pull_request:, issue:)
+      other_project_issue = create(:issue, project: create(:project, account: account_a))
+      cross_tenant_project = create(:project, account: account_b)
+      cross_tenant_issue = create(:issue, project: cross_tenant_project)
+      create(:pull_request_implementation_link,
+        pull_request: create(:issue, :pull_request, project: cross_tenant_project), issue: cross_tenant_issue)
+      [ link, pull_request, issue, other_project_issue, cross_tenant_issue ]
+    end
+  end
+
+  def rls_flags(table)
+    ActiveRecord::Base.connection.select_one(<<~SQL.squish)
+      SELECT relrowsecurity, relforcerowsecurity
+      FROM pg_class
+      WHERE oid = #{ActiveRecord::Base.connection.quote(table)}::regclass
+    SQL
+  end
+
   def knowledge_recommendations_has_rls?
     ActiveRecord::Base.connection.select_value(
       "SELECT COUNT(*) FROM pg_policies WHERE tablename = 'knowledge_recommendations' AND policyname = 'tenant_isolation'"
     ).to_i.positive?
+  end
+
+  def shared_delivery_evidence_has_rls?
+    ActiveRecord::Base.connection.select_value(<<~SQL.squish).to_i.positive?
+      SELECT COUNT(*) FROM pg_policies
+      WHERE tablename = 'shared_delivery_evidence_associations'
+        AND policyname = 'tenant_isolation'
+    SQL
   end
 
   def knowledge_usage_stats_has_rls?
@@ -653,6 +855,31 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
       INSERT INTO project_memberships (project_id, user_id, role, created_at, updated_at)
       VALUES (#{project.id}, #{user.id}, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     SQL
+  end
+
+  def insert_shared_delivery_evidence(evidence, account_id: evidence.account_id)
+    ActiveRecord::Base.connection.execute(<<~SQL.squish)
+      INSERT INTO shared_delivery_evidence_associations (
+        account_id, project_id, issue_id, pull_request_id, authorized_by_id,
+        pull_request_url, revision, created_at, updated_at
+      ) VALUES (
+        #{account_id}, #{evidence.project_id}, #{evidence.issue_id},
+        #{evidence.pull_request_id}, #{evidence.authorized_by_id},
+        #{ActiveRecord::Base.connection.quote(evidence.pull_request_url)},
+        #{ActiveRecord::Base.connection.quote(evidence.revision)},
+        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      )
+    SQL
+  end
+
+  def create_shared_delivery_evidence(account)
+    actor = create(:user, :member, account:)
+    project = create(:project, account:, owner: "tenant-#{account.id}", repo: "repo")
+    issue = create(:issue, project:)
+    pull_request = create(:issue, :pull_request, project:, pr_review_phase: "merged",
+      github_state: "closed", github_html_url: "#{project.github_url}/pull/99",
+      github_number: 99, merged_commit_sha: "a" * 40)
+    Issues::AssociateSharedDeliveryEvidence.call(issue:, pull_request:, actor:)
   end
 
   def insert_inbox_history_event(account, project)
@@ -1068,6 +1295,32 @@ RSpec.describe TenantContext, :tenant_isolation do # @spec POSTGRESQL-PERSISTENC
         TRUE,
         CURRENT_TIMESTAMP,
         CURRENT_TIMESTAMP
+      )
+    SQL
+  end
+
+  def create_conflict_scope_evidence(account)
+    project = create(:project, account:)
+    issue = create(:issue, :pull_request, project:)
+    run = create(:agent_run, project:, issue:, external_metadata: { "pre_run_head_sha" => "pre" })
+    ConflictRepairScopeEvidence.create!(agent_run: run, account:, project:, issue:, pre_run_sha: "pre",
+      integration_base_sha: "base", result_sha: "head", provider_head_sha: "head",
+      status: "approved", explanation: "bounded", base_imported_paths: [], repair_authored_paths: [])
+  end
+
+  def insert_conflict_scope_evidence(account, agent_run, project, issue, requested_by = nil, pre_run_sha: nil)
+    suffix = SecureRandom.hex(4)
+    pre_run_value = pre_run_sha || agent_run.external_metadata.fetch("pre_run_head_sha")
+    ActiveRecord::Base.connection.execute(<<~SQL.squish)
+      INSERT INTO conflict_repair_scope_evidences (
+        account_id, agent_run_id, project_id, issue_id, requested_by_id, pre_run_sha,
+        integration_base_sha, result_sha, provider_head_sha, status, explanation,
+        base_imported_paths, repair_authored_paths, created_at, updated_at
+      ) VALUES (
+        #{account.id}, #{agent_run.id}, #{project.id}, #{issue.id}, #{sql_value(requested_by&.id)},
+        #{quote(pre_run_value)}, #{quote("base-#{suffix}")}, #{quote("result-#{suffix}")},
+        #{quote("head-#{suffix}")}, 'approved', 'bounded', '[]'::jsonb, '[]'::jsonb,
+        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
       )
     SQL
   end

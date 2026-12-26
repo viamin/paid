@@ -25,6 +25,10 @@ module Capacity
       :usage_buckets,
       :available_memory_bytes,
       :agent_container_count,
+      :backing_storage_scope,
+      :backing_storage_available_bytes,
+      :backing_storage_observed_at,
+      :backing_storage_reason,
       :snapshot_at,
       :confidence,
       :degraded,
@@ -98,6 +102,10 @@ module Capacity
           usage_buckets: usage_buckets.transform_values(&:to_h),
           available_memory_bytes: available_memory_bytes,
           agent_container_count: agent_container_count,
+          backing_storage_scope: backing_storage_scope,
+          backing_storage_available_bytes: backing_storage_available_bytes,
+          backing_storage_observed_at: backing_storage_observed_at,
+          backing_storage_reason: backing_storage_reason,
           snapshot_at: snapshot_at,
           confidence: confidence,
           degraded: degraded,
@@ -105,7 +113,7 @@ module Capacity
         }
       end
 
-      def to_run_admission_h
+      def to_run_admission_h(now: Time.current)
         control_plane_memory_bytes = paid_control_plane_memory_bytes
         service_container_memory_bytes = paid_service_container_memory_bytes
         unrelated_container_memory_bytes = other_docker_memory_bytes
@@ -128,6 +136,11 @@ module Capacity
           backend_identifier: backend_identifier,
           docker_memory_bytes: docker_memory_bytes,
           agent_container_count: agent_container_count,
+          backing_storage_available: backing_storage_available?(now: now),
+          backing_storage_scope: backing_storage_scope,
+          backing_storage_available_bytes: backing_storage_available_bytes,
+          backing_storage_observed_at: backing_storage_observed_at,
+          backing_storage_reason: backing_storage_reason_for(now: now),
           agent_memory_bytes: agent_memory_bytes,
           paid_control_plane_memory_bytes: control_plane_memory_bytes,
           service_container_memory_bytes: service_container_memory_bytes,
@@ -141,10 +154,29 @@ module Capacity
           error_message: nil
         }
       end
+
+      def backing_storage_available?(now: Time.current)
+        backing_storage_scope.present? && DockerSnapshot.valid_backing_storage_available_bytes?(backing_storage_available_bytes) &&
+          backing_storage_fresh?(now: now)
+      end
+
+      def backing_storage_reason_for(now: Time.current)
+        return backing_storage_reason if backing_storage_reason.present?
+        return "backing_storage_measurement_invalid" unless DockerSnapshot.valid_backing_storage_available_bytes?(backing_storage_available_bytes)
+
+        "backing_storage_stale" unless backing_storage_available?(now: now)
+      end
+
+      def backing_storage_fresh?(now: Time.current)
+        backing_storage_observed_at.present? && backing_storage_observed_at >= now - DockerSnapshot::BACKING_STORAGE_STALE_AFTER
+      rescue ArgumentError, TypeError
+        false
+      end
     end
 
     CACHE_TTL = 15.seconds
     STALE_CACHE_TTL = 2.minutes
+    BACKING_STORAGE_STALE_AFTER = 30.seconds
     DOCKER_INFO_TIMEOUT = 2.seconds
     DOCKER_LIST_TIMEOUT = 2.seconds
     # Docker's non-streaming stats endpoint samples two CPU counters across
@@ -155,6 +187,7 @@ module Capacity
     # of worker batches rather than scaling with total container count.
     DOCKER_CONTAINER_TIMEOUT = 4.seconds
     DOCKER_SAMPLING_BUDGET = 10.seconds
+    ERROR_MESSAGE_LIMIT = 256
     PAID_COMPOSE_PROJECT = "paid"
 
     PAID_COMPOSE_SERVICES = %w[
@@ -207,6 +240,10 @@ module Capacity
         usage_buckets: deserialize_buckets(fetch_value(data, :usage_buckets)),
         available_memory_bytes: fetch_value(data, :available_memory_bytes),
         agent_container_count: fetch_value(data, :agent_container_count),
+        backing_storage_scope: fetch_value(data, :backing_storage_scope),
+        backing_storage_available_bytes: fetch_value(data, :backing_storage_available_bytes),
+        backing_storage_observed_at: fetch_value(data, :backing_storage_observed_at),
+        backing_storage_reason: fetch_value(data, :backing_storage_reason),
         snapshot_at: fetch_value(data, :snapshot_at),
         confidence: fetch_value(data, :confidence),
         degraded: fetch_value(data, :degraded),
@@ -236,6 +273,10 @@ module Capacity
       default
     end
 
+    def self.valid_backing_storage_available_bytes?(value)
+      value.is_a?(Integer) && value >= 0
+    end
+
     def initialize(backend: Containers.backend, now: Time.current, cache: Rails.cache, force_refresh: false)
       @backend = backend
       @now = now
@@ -251,9 +292,9 @@ module Capacity
       snapshot = collect_snapshot
       write_snapshot(snapshot)
       snapshot
-    rescue Timeout::Error, Docker::Error::DockerError, Docker::Error::ExconError, Excon::Error => e
+    rescue Timeout::Error, Docker::Error::DockerError, Excon::Error => e
       fallback_snapshot(cached_snapshot, reason: failure_reason_for(e))
-    rescue => e
+    rescue StandardError => e
       fallback_snapshot(cached_snapshot, reason: failure_reason_for(e))
     end
 
@@ -310,9 +351,12 @@ module Capacity
     def collect_snapshot
       inventory = docker_container_inventory
       system_info = docker_info
+      backing_storage = backing_storage_observation
       references = inventory.build_references
       buckets = deep_dup_buckets
+      observed_builds = {}
       degraded_reasons = []
+      stopped_container_ids = Set.new
       sampling_deadline = monotonic_now + DOCKER_SAMPLING_BUDGET
       running_containers = inventory.list_running_containers(timeout: DOCKER_LIST_TIMEOUT)
 
@@ -332,23 +376,36 @@ module Capacity
         end
 
         if result.error
-          Rails.logger.warn(
-            message: "container_manager.docker_stats_sample_failed",
-            backend_identifier: backend.identifier,
-            error_class: result.error.class.name,
-            error_message: result.error.message
-          )
-          degraded_reasons << "container_sample_failed"
+          if container_terminal?(result.container, deadline: sampling_deadline)
+            stopped_container_ids << result.container.id
+            next
+          end
+
+          record_container_sample_failure(result.error, degraded_reasons)
           accumulate_bucket(buckets.fetch(classification), memory_bytes: 0, cpu_percent: 0.0)
           next
         end
 
         parsed = Containers::DockerStatsParser.parse_stats(result.raw_stats)
+        labels = result.container.info["Labels"].presence || result.container.info.dig("Config", "Labels") || {}
+        observed_builds[result.container.id] = {
+          build_id: labels["dev.paid.review-dependency-build"],
+          ownership_token: labels["dev.paid.review-dependency-owner"],
+          memory_bytes: parsed.fetch(:memory_bytes, 0).to_i
+        }
         accumulate_bucket(
           buckets.fetch(classification),
           memory_bytes: parsed.fetch(:memory_bytes, 0).to_i,
           cpu_percent: parsed.fetch(:cpu_percent, 0.0).to_f.round(2)
         )
+      rescue Containers::DockerStatsParser::InvalidStatsError => error
+        if container_terminal?(result.container, deadline: sampling_deadline)
+          stopped_container_ids << result.container.id
+          next
+        end
+
+        record_container_sample_failure(error, degraded_reasons)
+        accumulate_bucket(buckets.fetch(classification), memory_bytes: 0, cpu_percent: 0.0)
       end
 
       # A fully successful sample only reflects the container list as it
@@ -359,7 +416,7 @@ module Capacity
       # after sampling is cheap (bounded by DOCKER_LIST_TIMEOUT) and catches
       # that drift before a stale-but-confident snapshot reaches admission.
       if degraded_reasons.empty?
-        drift_check = container_list_drift_during_sampling(inventory, running_containers)
+        drift_check = container_list_drift_during_sampling(inventory, running_containers, stopped_container_ids:)
         if drift_check[:changed]
           log_container_list_drift(
             original_container_count: running_containers.size,
@@ -369,7 +426,7 @@ module Capacity
         end
       end
 
-      available_memory_bytes = degraded_reasons.empty? ? remaining_memory(system_info: system_info, buckets: buckets) : 0
+      available_memory_bytes = degraded_reasons.empty? ? remaining_memory(system_info:, buckets:, observed_builds:) : 0
 
       Snapshot.new(
         backend_identifier: backend.identifier,
@@ -380,6 +437,10 @@ module Capacity
         usage_buckets: buckets,
         available_memory_bytes: available_memory_bytes,
         agent_container_count: buckets.fetch(:paid_agents).container_count,
+        backing_storage_scope: backing_storage[:scope],
+        backing_storage_available_bytes: backing_storage[:available_bytes],
+        backing_storage_observed_at: backing_storage[:observed_at],
+        backing_storage_reason: backing_storage[:reason],
         snapshot_at: now,
         confidence: confidence_for(degraded_reasons),
         degraded: degraded_reasons.any?,
@@ -391,14 +452,26 @@ module Capacity
       with_timeout(DOCKER_INFO_TIMEOUT) { backend.system_info }
     end
 
-    def container_list_drift_during_sampling(inventory, original_containers)
+    def backing_storage_observation
+      observation = backend.backing_storage_observation(now: now).symbolize_keys
+      return { reason: observation[:reason] } if observation[:reason].present?
+      return { reason: "backing_storage_unavailable" } unless observation[:scope].present? && observation[:observed_at].present?
+      return { reason: "backing_storage_measurement_invalid" } unless self.class.valid_backing_storage_available_bytes?(observation[:available_bytes])
+
+      observation.slice(:scope, :available_bytes, :observed_at)
+    rescue SystemCallError, IOError, Timeout::Error, Docker::Error::DockerError, Excon::Error
+      { reason: "backing_storage_unavailable" }
+    end
+
+    def container_list_drift_during_sampling(inventory, original_containers, stopped_container_ids:)
       current_containers = inventory.list_running_containers(timeout: DOCKER_LIST_TIMEOUT)
       current_ids = current_containers.map(&:id).to_set
-      original_ids = original_containers.map(&:id).to_set
+      # An excluded container that restarts has no valid sample either.
+      original_ids = original_containers.map(&:id).to_set - stopped_container_ids
       return { changed: true, current_container_count: current_containers.size } if (current_ids - original_ids).any?
 
       { changed: false }
-    rescue Timeout::Error, Docker::Error::DockerError, Docker::Error::ExconError, Excon::Error => error
+    rescue Timeout::Error, Docker::Error::DockerError, Excon::Error => error
       {
         changed: true,
         current_container_count: nil,
@@ -432,14 +505,38 @@ module Capacity
       bucket.cpu_percent = (bucket.cpu_percent + cpu_percent).round(2)
     end
 
+    def record_container_sample_failure(error, degraded_reasons)
+      Rails.logger.warn(
+        message: "container_manager.docker_stats_sample_failed",
+        backend_identifier: backend.identifier,
+        error_class: error.class.name,
+        error_message: error.message.to_s.truncate(ERROR_MESSAGE_LIMIT)
+      )
+      degraded_reasons << "container_sample_failed"
+    end
+
+    def container_terminal?(container, deadline:)
+      remaining = deadline - monotonic_now
+      return false unless remaining.positive?
+
+      inspected = with_timeout([ DOCKER_LIST_TIMEOUT, remaining ].min) { backend.get_container(container.id) }
+      state = inspected.info["State"]
+      state.is_a?(Hash) && state["Running"] == false
+    rescue Docker::Error::NotFoundError
+      true
+    rescue StandardError, NotImplementedError
+      false
+    end
+
     # @spec CONTAINER-RUNTIME-049
-    def remaining_memory(system_info:, buckets:)
+    def remaining_memory(system_info:, buckets:, observed_builds:)
       used_memory = buckets.values.sum(&:memory_bytes)
-      docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory, 0 ].max
+      reserved_builds = ReviewDependencyBuild.reserved_memory_for(backend.all_host_identifiers, observed_builds:)
+      docker_remaining = [ system_info.fetch("MemTotal", 0).to_i - used_memory - reserved_builds, 0 ].max
       host_available = system_info["PaidHostMemAvailable"]
       return docker_remaining unless classify_backend_kind(backend) == "local" && host_available
 
-      [ docker_remaining, [ host_available.to_i, 0 ].max ].min
+      [ docker_remaining, [ host_available.to_i - reserved_builds, 0 ].max ].min
     end
 
     def confidence_for(reasons)
@@ -459,6 +556,10 @@ module Capacity
           usage_buckets: cached_snapshot.usage_buckets,
           available_memory_bytes: 0,
           agent_container_count: cached_snapshot.agent_container_count,
+          backing_storage_scope: cached_snapshot.backing_storage_scope,
+          backing_storage_available_bytes: cached_snapshot.backing_storage_available_bytes,
+          backing_storage_observed_at: cached_snapshot.backing_storage_observed_at,
+          backing_storage_reason: cached_snapshot.backing_storage_reason,
           snapshot_at: cached_snapshot.snapshot_at,
           confidence: 0.1,
           degraded: true,
@@ -474,6 +575,7 @@ module Capacity
           usage_buckets: deep_dup_buckets,
           available_memory_bytes: 0,
           agent_container_count: 0,
+          backing_storage_reason: "backing_storage_unavailable",
           snapshot_at: now,
           confidence: 0.0,
           degraded: true,
@@ -486,7 +588,7 @@ module Capacity
       case error
       when Timeout::Error
         "docker_timeout"
-      when Docker::Error::DockerError, Docker::Error::ExconError, Excon::Error
+      when Docker::Error::DockerError, Excon::Error
         "docker_unavailable"
       else
         "snapshot_failed"

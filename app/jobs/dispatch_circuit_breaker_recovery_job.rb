@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class DispatchCircuitBreakerRecoveryJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_30_seconds
 
   def perform
     ::DispatchCircuitBreaker.open_circuits.includes(:account).find_each do |breaker|

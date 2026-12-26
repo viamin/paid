@@ -57,6 +57,13 @@ end %>
       </div>
     <% end %>
 
+    <% if message.tool_name == "create_issue" && message.metadata["destination_repository"].present? %>
+      <div class="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-950">
+        <span class="font-medium">Destination repository:</span>
+        <code><%= message.metadata["destination_repository"] %></code>
+      </div>
+    <% end %>
+
     <pre class="overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-gray-950 p-4 text-xs leading-6 text-gray-100"><%= pretty_chat_tool_payload(payload) %></pre>
 
     <% if message.role == "tool" && (run_link = chat_tool_result_run_link(message)) %>

@@ -16,6 +16,13 @@ animation on a dense operational screen.
 
 ## Approach
 
+Tile endpoints are frame-only views. After authentication, a direct request
+without the standard Turbo frame header redirects to the full dashboard before
+running tile queries. The redirect carries only time/status/goal filters, which
+the dashboard validates normally. Turbo frame requests continue to render the
+same partials. This lets reloading an exception page at a tile URL return to
+the dashboard without changing cancellation or other mutation routes.
+
 Stale-while-revalidate, entirely inside the existing `dashboard-frames`
 Stimulus controller (`app/javascript/controllers/dashboard_frames_controller.js`):
 

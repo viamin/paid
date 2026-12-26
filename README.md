@@ -99,6 +99,12 @@ Depends on #101, #102
 Blocked by #103
 ```
 
+Write a prerequisite for the current item as a clear declaration, preferably
+under `## Dependencies`. Keep related-work context separate. For example,
+`The configuration-loss gap remains #4707, blocked by owner/repo#557` describes
+that issue's prerequisite; it does not declare one for the issue or PR carrying the
+sentence. Use `Blocked by owner/repo#557` when the current item is blocked.
+
 ## Quick Start
 
 ### Option 1: Docker Compose (recommended)
@@ -110,13 +116,13 @@ git clone <repo-url> && cd paid
 cp .env.example .env
 
 # Start the full dev stack
-docker compose up --build
+bin/dev-compose up --build
 
 # On first boot, wait for the web service to finish `bin/setup`
 # before using the app. `bin/setup` already runs `bin/rails db:prepare`.
 ```
 
-> **Note**: By default, the checked-in `docker-compose.yml` starts `postgres`, `redis`, `temporal`, `temporal-admin-tools`, `temporal-ui`, `qdrant`, `web`, and `worker` when you run `docker compose up --build`. The compose file wires `DATABASE_URL`, `REDIS_URL`, Temporal, and Qdrant for the app so development-only dashboards such as `rails_performance` work out of the box. The `agent-test` service is profile-gated, so it only starts when its profile is explicitly enabled. Build `paid-agent:latest` with `./scripts/build-agent-image.sh`; that script extracts the Dockerfile build args from `Gemfile.lock` and `agent-harness`. `ANTHROPIC_API_KEY` is passed through today; if you want proxy-based OpenAI or Google auth in Compose, add `OPENAI_API_KEY` and/or `GOOGLE_API_KEY` to the `web` service, and to `worker` as well if you want worker-side flows to see them.
+> **Note**: `bin/dev-compose` wraps `docker compose -f docker-compose.yml` with a deterministic checkout-scoped Compose project name, so this stack's containers, build-image tags, and volumes stay distinct from the `paid`-named devcontainer (`.devcontainer/compose.yaml`) and from other worktrees. It refuses to run under that reserved project name. By default, the checked-in `docker-compose.yml` starts `postgres`, `redis`, `temporal`, `temporal-admin-tools`, `temporal-ui`, `qdrant`, `web`, and `worker` when you run `bin/dev-compose up --build`. The compose file wires `DATABASE_URL`, `REDIS_URL`, Temporal, and Qdrant for the app so development-only dashboards such as `rails_performance` work out of the box. The `agent-test` service is profile-gated, so it only starts when its profile is explicitly enabled. Build `paid-agent:latest` with `./scripts/build-agent-image.sh`; that script extracts the Dockerfile build args from `Gemfile.lock` and `agent-harness`. `ANTHROPIC_API_KEY` is passed through today; if you want proxy-based OpenAI or Google auth in Compose, add `OPENAI_API_KEY` and/or `GOOGLE_API_KEY` to the `web` service, and to `worker` as well if you want worker-side flows to see them.
 
 **Database role note**: Compose creates the Rails `paid` role separately from the PostgreSQL admin role so tenant row-level security cannot be bypassed by a superuser connection. If you have an older `postgres-data` volume where `paid` was the bootstrap superuser, recreate that volume before running this branch.
 
@@ -279,6 +285,35 @@ ORDER BY total_plan_time DESC
 LIMIT 20;
 ```
 
+#### Overview finding issues (development only)
+
+An hourly development-only scan (GoodJob, `pghero_overview_scan`, minute 23 of
+every hour) reads the same PgHero Overview data through PgHero's Ruby methods —
+including the extended view — and files actionable, deduplicated tracking
+issues in your self repository (`TenantSetting.self_repo_full_name`, or
+`PAID_REPO_FULL_NAME`, with a project whose GitHub credential Paid holds).
+Each finding owns at most one issue labeled `pghero-overview`; subsequent
+scans update it, and a finding that disappears closes its issue. Structural
+findings (invalid/duplicate/unused/suggested indexes, invalid constraints,
+sequence and transaction ID danger, inactive replication slots, slow queries,
+unreadable sequences) file on first observation; transient observations
+(long-running queries, connection pressure, idle-in-transaction sessions,
+low cache hit rates) file only after persisting across consecutive scans, so
+cumulative counters and one-off local activity do not flood issues. New issues
+are capped per run and deferred findings retry on the next scan. Missing query
+stats, collection timeouts, database errors, and GitHub failures surface as a
+failed or incomplete scan instead of an all-clear. Issue bodies carry observed
+values against thresholds, observation time, the database, a dashboard link,
+and an investigation prompt; query text is literal-filtered and no credentials
+are included. Set `PAID_PGHERO_BASE_URL` when the dashboard is not at
+<http://localhost:3000>. For manual verification run:
+
+```bash
+bin/rails development:pg_hero_overview_scan
+```
+
+which performs the same scheduled job (collection, state, and filing path).
+
 PgHero resets current counters on each capture. Committed historical samples
 survive database recovery, but the unsampled interval and interrupted queries
 can be lost. PgHero's reset and insert are not atomic: failure between them can
@@ -349,7 +384,7 @@ OpenCode and KiloCode direct-outbound API-key entries are the exception: Paid wr
 ### Temporal CLI Access
 
 ```bash
-docker compose exec temporal-admin-tools bash
+bin/dev-compose exec temporal-admin-tools bash
 temporal operator namespace list
 ```
 

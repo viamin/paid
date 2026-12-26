@@ -30,7 +30,13 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
   end
 
   def issue_class
-    @issue_class ||= Struct.new(:id, :github_number, :labels, :paid_state, :last_analyzer_sufficient_context, :confidence_delivery?)
+    @issue_class ||= Struct.new(:id, :github_number, :labels, :paid_state, :last_analyzer_sufficient_context, :confidence_delivery?) do
+      def auto_pick_create_pr_admission_hold = nil
+
+      def with_lock
+        yield
+      end
+    end
   end
 
   def run_class
@@ -50,19 +56,25 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
   let(:eligible_scope) { instance_double(ActiveRecord::Relation) }
   let(:issue_scope) { instance_double(ActiveRecord::Relation, exists?: true) }
   let(:create_pr_blocking_runs) { instance_double(ActiveRecord::Relation) }
-  let(:analyze_issue_blocking_runs) { instance_double(ActiveRecord::Relation) }
   let(:service) { described_class.new(issue, project: project) }
 
   before do
     allow(Automation::RolloutGuard).to receive(:enabled?).with(project).and_return(false)
     allow(project).to receive_messages(auto_pick_enabled?: true, model_preferences: {})
     allow(Issues::AutoPickProjectGate).to receive(:call).with(project).and_return(true)
+    allow(issue).to receive(:auto_pick_create_pr_admission_hold).and_return(nil)
+    allow(issue).to receive(:with_lock).and_yield
     allow(Automation::Strategies::AutoPick::DefaultCandidateSource).to receive(:eligible_scope)
       .with(project)
       .and_return(eligible_scope)
     allow(eligible_scope).to receive(:where).with(id: issue.id).and_return(issue_scope)
-    allow(service).to receive(:blocking_runs).with("create_pr").and_return(create_pr_blocking_runs)
-    allow(service).to receive(:blocking_runs).with("analyze_issue").and_return(analyze_issue_blocking_runs)
+    allow(service).to receive(:blocking_runs).and_return(create_pr_blocking_runs)
+    allow(create_pr_blocking_runs).to receive(:find_by).and_return(nil)
+    allow(AgentRun).to receive(:create!) do |_attrs, &block|
+      run = build_run(id: 99, previously_new_record: true)
+      block.call(run)
+      run
+    end
   end
 
   def build_run(id:, previously_new_record:)
@@ -70,30 +82,20 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
   end
 
   it "creates a runnerless queued auto-pick run for an eligible issue" do
-    run = build_run(id: 99, previously_new_record: true)
-
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
-      expect(attrs).to eq(project: project, issue: issue, goal: "create_pr")
-      block.call(run)
-      run
-    end
     allow(Rails.logger).to receive(:info)
 
     result = service.call
 
-    expect(result).to eq(run)
-    expect(create_pr_blocking_runs).to have_received(:find_or_create_by!).with(
+    expect(AgentRun).to have_received(:create!).with(
       project: project, issue: issue, goal: "create_pr"
     )
     # The run is enqueued runnerless — the queue processor late-binds
     # a runnable runner at dequeue time (#2563).
-    expect(run.runner).to be_nil
-    expect(run.agent_type).to eq("claude_code")
-    expect(run.status).to eq("queued")
-    expect(run.trigger_type).to eq("automatic")
-    expect(run.auto_pick).to be(true)
+    expect(result).to have_attributes(
+      runner: nil, agent_type: "claude_code", status: "queued", trigger_type: "automatic", auto_pick: true
+    )
     expect(Rails.logger).to have_received(:info).with(
-      hash_including(message: "enqueue_eligible.created", issue_id: issue.id, agent_run_id: run.id)
+      hash_including(message: "enqueue_eligible.created", issue_id: issue.id, agent_run_id: result.id)
     )
   end
 
@@ -110,6 +112,7 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
   it "reconciles confidence-driven delivery before enqueueing" do # @spec CONFIDENCE-DELIVERY-003 @spec CONFIDENCE-DELIVERY-005
     confidence_issue = instance_double(issue_class, id: 11, github_number: 42, labels: [],
       paid_state: "new", last_analyzer_sufficient_context: false, confidence_delivery?: true)
+    allow(confidence_issue).to receive(:auto_pick_create_pr_admission_hold).and_return(nil)
     service = described_class.new(confidence_issue, project: project)
     release = instance_double(FeatureIntents::ReleaseIssue::Result, released?: false, reason: "Readiness is incomplete.")
     allow(FeatureIntents::ReleaseIssue).to receive(:call).with(issue: confidence_issue).and_return(release)
@@ -122,7 +125,8 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
   it "uses analyze_issue as the seeded goal when auto_enhance is enabled" do
     allow(project).to receive(:auto_enhance_enabled?).and_return(true)
     run = build_run(id: 99, previously_new_record: true)
-    allow(analyze_issue_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
+    allow(create_pr_blocking_runs).to receive(:find_by).with(project: project, issue: issue).and_return(nil)
+    allow(AgentRun).to receive(:create!) do |attrs, &block|
       expect(attrs).to eq(project: project, issue: issue, goal: "analyze_issue")
       block.call(run)
       run
@@ -131,25 +135,18 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
 
     service.call
 
-    expect(analyze_issue_blocking_runs).to have_received(:find_or_create_by!).with(
+    expect(AgentRun).to have_received(:create!).with(
       project: project, issue: issue, goal: "analyze_issue"
     )
   end
 
   it "uses analyze_issue as the seeded goal when the issue has enhancement activation" do
-    allow(Automation::FeatureActivation).to receive(:issue_auto_enhance_enabled?)
-      .with(project:, issue:).and_return(true)
-    run = build_run(id: 99, previously_new_record: true)
-    allow(analyze_issue_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
-      expect(attrs).to eq(project: project, issue: issue, goal: "analyze_issue")
-      block.call(run)
-      run
-    end
+    allow(Automation::FeatureActivation).to receive(:issue_auto_enhance_enabled?).with(project:, issue:).and_return(true)
     allow(Rails.logger).to receive(:info)
 
     service.call
 
-    expect(analyze_issue_blocking_runs).to have_received(:find_or_create_by!).with(
+    expect(AgentRun).to have_received(:create!).with(
       project: project, issue: issue, goal: "analyze_issue"
     )
   end
@@ -159,11 +156,14 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
     allow(project).to receive(:auto_enhance_enabled?).and_return(true)
     issue = instance_double(issue_class, id: 11, github_number: 42, labels: [],
       paid_state: "completed", last_analyzer_sufficient_context: true, confidence_delivery?: false)
+    allow(issue).to receive(:auto_pick_create_pr_admission_hold).and_return(nil)
+    allow(issue).to receive(:with_lock).and_yield
     service = described_class.new(issue, project: project)
     allow(eligible_scope).to receive(:where).with(id: issue.id).and_return(issue_scope)
-    allow(service).to receive(:blocking_runs).with("create_pr").and_return(create_pr_blocking_runs)
+    allow(service).to receive(:blocking_runs).and_return(create_pr_blocking_runs)
     run = build_run(id: 99, previously_new_record: true)
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
+    allow(create_pr_blocking_runs).to receive(:find_by).with(project: project, issue: issue).and_return(nil)
+    allow(AgentRun).to receive(:create!) do |attrs, &block|
       expect(attrs).to eq(project: project, issue: issue, goal: "create_pr")
       block.call(run)
       run
@@ -172,37 +172,35 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
 
     service.call
 
-    expect(create_pr_blocking_runs).to have_received(:find_or_create_by!).with(
+    expect(AgentRun).to have_received(:create!).with(
       project: project, issue: issue, goal: "create_pr"
     )
   end
 
   it "honors the project's preferred_agent_type as the intended agent_type" do
-    run = build_run(id: 99, previously_new_record: true)
     allow(project).to receive(:model_preferences).and_return({ "preferred_agent_type" => "codex" })
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
-      block.call(run)
-      run
-    end
     allow(Rails.logger).to receive(:info)
 
     service.call
 
-    expect(run.agent_type).to eq("codex")
+    expect(AgentRun).to have_received(:create!) do |_attrs, &block|
+      run = build_run(id: 99, previously_new_record: true)
+      block.call(run)
+      expect(run.agent_type).to eq("codex")
+    end
   end
 
   it "ignores a project preferred_agent_type that is not a known agent_type" do
-    run = build_run(id: 99, previously_new_record: true)
     allow(project).to receive(:model_preferences).and_return({ "preferred_agent_type" => "totally_made_up" })
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
-      block.call(run)
-      run
-    end
     allow(Rails.logger).to receive(:info)
 
     service.call
 
-    expect(run.agent_type).to eq("claude_code")
+    expect(AgentRun).to have_received(:create!) do |_attrs, &block|
+      run = build_run(id: 99, previously_new_record: true)
+      block.call(run)
+      expect(run.agent_type).to eq("claude_code")
+    end
   end
 
   it "returns nil when DefaultCandidateSource excludes the issue for paid_state reasons" do
@@ -227,11 +225,11 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
 
   it "returns the existing run when a unique-index race occurs" do
     existing_run = instance_double(run_class, id: 123, previously_new_record?: false)
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!).and_raise(
+    allow(AgentRun).to receive(:create!).and_raise(
       ActiveRecord::RecordNotUnique.new("idx_agent_runs_unique_active_issue")
     )
     allow(create_pr_blocking_runs).to receive(:find_by)
-      .with(project: project, issue: issue, goal: "create_pr")
+      .with(project: project, issue: issue)
       .and_return(existing_run)
     allow(Rails.logger).to receive(:info)
 
@@ -244,7 +242,7 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
   end
 
   it "re-raises unrelated unique-index errors" do
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!).and_raise(
+    allow(AgentRun).to receive(:create!).and_raise(
       ActiveRecord::RecordNotUnique.new("some_other_index")
     )
 
@@ -256,7 +254,7 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
     # requires a runnable runner — the run simply stays queued and
     # the queue processor late-binds a healthy runner later. The
     # enqueue side no longer schedules a no-runner retry.
-    allow(create_pr_blocking_runs).to receive(:find_or_create_by!).and_return(
+    allow(AgentRun).to receive(:create!).and_return(
       instance_double(run_class, id: 1, previously_new_record?: true)
     )
     allow(Rails.logger).to receive(:info)
@@ -294,51 +292,13 @@ RSpec.describe Issues::EnqueueEligible, :no_db do
     expect(eligible_scope).not_to have_received(:where)
   end
 
-  it "scopes queued-run lookup by analyze_issue goal when auto_enhance is enabled" do
-    run = build_run(id: 99, previously_new_record: true)
-
+  it "returns an existing blocking run even when auto_enhance selects a different goal" do
+    existing_run = build_run(id: 99, previously_new_record: false)
     allow(project).to receive(:auto_enhance_enabled?).and_return(true)
-    allow(analyze_issue_blocking_runs).to receive(:find_or_create_by!) do |attrs, &block|
-      expect(attrs).to eq(project: project, issue: issue, goal: "analyze_issue")
-      block.call(run)
-      run
-    end
+    allow(create_pr_blocking_runs).to receive(:find_by).with(project: project, issue: issue).and_return(existing_run)
     allow(Rails.logger).to receive(:info)
 
-    service.call
-
-    expect(analyze_issue_blocking_runs).to have_received(:find_or_create_by!).with(
-      project: project, issue: issue, goal: "analyze_issue"
-    )
-  end
-
-  it "looks up the existing blocking run after a unique-index race" do
-    existing_run = instance_double(run_class, id: 123, previously_new_record?: false)
-
-    allow(project).to receive(:auto_enhance_enabled?).and_return(true)
-    allow(analyze_issue_blocking_runs).to receive(:find_or_create_by!).and_raise(
-      ActiveRecord::RecordNotUnique.new("idx_agent_runs_unique_active_issue")
-    )
-    allow(analyze_issue_blocking_runs).to receive(:find_by)
-      .with(project: project, issue: issue, goal: "analyze_issue")
-      .and_return(existing_run)
-
-    result = service.call
-
-    expect(result).to eq(existing_run)
-  end
-
-  it "does not return a blocking run created for a different goal after a unique-index race" do
-    allow(project).to receive(:auto_enhance_enabled?).and_return(true)
-    allow(analyze_issue_blocking_runs).to receive(:find_or_create_by!).and_raise(
-      ActiveRecord::RecordNotUnique.new("idx_agent_runs_unique_active_issue")
-    )
-    allow(analyze_issue_blocking_runs).to receive(:find_by)
-      .with(project: project, issue: issue, goal: "analyze_issue")
-      .and_return(nil)
-
-    result = service.call
-
-    expect(result).to be_nil
+    expect(service.call).to eq(existing_run)
+    expect(AgentRun).not_to have_received(:create!)
   end
 end

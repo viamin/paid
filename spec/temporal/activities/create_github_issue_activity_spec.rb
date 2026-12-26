@@ -3,8 +3,10 @@
 require "rails_helper"
 
 RSpec.describe Activities::CreateGithubIssueActivity do
+  # @spec TEST-SUITE-011, TEST-SUITE-017
+  include_context "with stable project"
+
   let(:activity) { described_class.new }
-  let(:project) { create(:project) }
   let(:agent_run) do
     create(:agent_run, :with_custom_prompt, :with_git_context, :with_metrics,
       project: project,
@@ -136,7 +138,7 @@ RSpec.describe Activities::CreateGithubIssueActivity do
 
       expect(github_client).to receive(:create_issue).with(
         project.full_name,
-        hash_including(body: a_string_including("## Blockers").and(include("Awaits owner/upstream#5")))
+        hash_including(body: a_string_including("## Blockers").and(include("Acceptance of owner/upstream#5")))
       ).and_return(issue_response)
 
       activity.execute(agent_run_id: agent_run.id, upstream_issue: { target_repo: "owner/upstream", issue_number: 5 })
@@ -821,7 +823,7 @@ RSpec.describe Activities::CreateGithubIssueActivity do
 
         expect(github_client).to receive(:create_issue).with(
           project.full_name,
-          hash_including(body: a_string_matching(/Blocked by viamin\/agent-harness#5/))
+          hash_including(body: a_string_matching(/Acceptance of viamin\/agent-harness#5/))
         ).and_return(issue_response)
 
         activity.execute(agent_run_id: agent_run.id, upstream_issue: upstream_ref)
@@ -884,7 +886,7 @@ RSpec.describe Activities::CreateGithubIssueActivity do
 
         expect(github_client).to receive(:create_issue).with(
           project.full_name,
-          hash_including(body: a_string_matching(/Depends on #42/))
+          hash_including(body: a_string_matching(/Acceptance of #42/))
         ).and_return(issue_response)
 
         activity.execute(agent_run_id: agent_run.id)
@@ -895,7 +897,7 @@ RSpec.describe Activities::CreateGithubIssueActivity do
 
         expect(github_client).to receive(:create_issue).with(
           project.full_name,
-          hash_including(body: a_string_matching(/Depends on #42.*Depends on #99/m))
+          hash_including(body: a_string_matching(/Acceptance of #42.*Acceptance of #99/m))
         ).and_return(issue_response)
 
         activity.execute(agent_run_id: agent_run.id)
@@ -925,7 +927,7 @@ RSpec.describe Activities::CreateGithubIssueActivity do
 
         expect(github_client).to receive(:create_issue).with(
           project.full_name,
-          hash_including(body: a_string_including("## Blockers").and(include("Requires #42")))
+          hash_including(body: a_string_including("## Blockers").and(include("Acceptance of #42")))
         ).and_return(issue_response)
 
         activity.execute(agent_run_id: agent_run.id)

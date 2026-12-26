@@ -2,6 +2,7 @@
 
 require "rails_helper"
 require "open3"
+require "shellwords"
 require "timeout"
 
 RSpec.describe Containers::Provision do
@@ -24,6 +25,256 @@ RSpec.describe Containers::Provision do
       end
     end
     preparation_class.new([ preparation_write ])
+  end
+
+  def build_multi_preparation(*writes)
+    preparation_class = Struct.new(:file_writes) do
+      def empty?
+        false
+      end
+    end
+    preparation_class.new(writes)
+  end
+
+  def preparation_write(path, content: "{\"paid\":true}\n")
+    Struct.new(:path, :content, :mode).new(path, content, nil)
+  end
+
+  def with_preparation_outside_target
+    Dir.mktmpdir("preparation-outside") do |directory|
+      yield File.join(directory, "settings.json")
+    end
+  end
+
+  def build_two_step_preparation(outside_path, inside_path)
+    build_multi_preparation(preparation_write(outside_path), preparation_write(inside_path))
+  end
+
+  def stub_cancellable_execution(container)
+    started = Queue.new
+    allow(container).to receive(:exec) do |command, **_options, &stream|
+      if command.first == "touch"
+        FileUtils.touch(command.fetch(1))
+        [ [], [], 0 ]
+      else
+        started << true
+        stdout, stderr, status = Open3.capture3(*command)
+        stream&.call(:stdout, stdout) if stdout.present?
+        stream&.call(:stderr, stderr) if stderr.present?
+        [ [ stdout ], [ stderr ], status.exitstatus ]
+      end
+    end
+    started
+  end
+
+  def initialize_preparation_repository(repository, remote)
+    git!(repository, "init", "-q")
+    git!(repository, "config", "user.email", "agent@example.test")
+    git!(repository, "config", "user.name", "Paid Agent")
+    File.write(File.join(repository, "README.md"), "fixture\n")
+    git!(repository, "add", "README.md")
+    git!(repository, "commit", "-m", "initial")
+    git!(remote, "init", "--bare", "-q")
+    git!(repository, "remote", "add", "origin", remote)
+    git!(repository, "push", "-u", "origin", "HEAD")
+  end
+
+  def with_preparation_repository
+    Dir.mktmpdir("preparation-repository") do |repository|
+      remote = Dir.mktmpdir("preparation-remote")
+      yield(repository, remote)
+    ensure
+      FileUtils.rm_rf(remote)
+    end
+  end
+
+  def git!(repository, *arguments)
+    stdout, stderr, status = Open3.capture3("git", "-C", repository, *arguments)
+    raise "git #{arguments.join(' ')} failed: #{stderr}" unless status.success?
+
+    stdout
+  end
+
+  def create_learned_memory_profile(recommended_memory_limit_bytes)
+    create(:agent_run_resource_profile,
+      project: project,
+      account: project.account,
+      profile_level: "specific",
+      runner_key: agent_run.resource_profile_runner_key,
+      goal: agent_run.goal,
+      sample_count: 5,
+      recommended_memory_limit_bytes: recommended_memory_limit_bytes
+    )
+  end
+
+  def local_preparation_service(repository, env_recorder: nil, rollback_status: nil)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
+    allow(backend).to receive(:exec_in_container) do |_container, command, **options|
+      environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
+      env_recorder&.push(environment)
+      if environment["PAID_PREPARATION_ROLLBACK"] == "1" && rollback_status
+        [ "", "injected rollback failure", rollback_status ]
+      else
+        if environment["PATH"]
+          command = command.dup
+          command[-1] = "export PATH=#{Shellwords.escape(environment.fetch('PATH'))}; #{command.last}"
+        end
+        stdout, stderr, status = Open3.capture3(environment, *command)
+        [ stdout, stderr, status.exitstatus ]
+      end
+    end
+    local_service = described_class.new(agent_run: agent_run, worktree_path: repository, backend: backend)
+    local_service.instance_variable_set(:@container, mock_container)
+    allow(local_service).to receive(:container_running?).and_return(true)
+    local_service
+  end
+
+  # Like local_preparation_service, but execs from the repository working
+  # directory so relative preparation targets resolve as they would inside a
+  # container whose working directory is the checkout.
+  def chdir_preparation_service(repository, env_recorder)
+    backend = instance_double(Containers::Backends::Base, identifier: "local")
+    allow(backend).to receive(:exec_in_container) do |_container, command, **options|
+      environment = options.fetch(:Env).to_h { |entry| entry.split("=", 2) }
+      env_recorder.push(environment)
+      stdout, stderr, status = Open3.capture3(environment, *command, chdir: repository)
+      [ stdout, stderr, status.exitstatus ]
+    end
+    local_service = described_class.new(agent_run: agent_run, worktree_path: repository, backend: backend)
+    local_service.instance_variable_set(:@container, mock_container)
+    allow(local_service).to receive(:container_running?).and_return(true)
+    local_service
+  end
+
+  # Prepends a shim for command that fails whenever it sees argument, so
+  # failure injection works even when the suite runs as root (where
+  # permission-based read-only injections would not fail).
+  def with_failing_command_shim(command, argument, login_shell_dir: nil)
+    Dir.mktmpdir("paid-command-shim") do |shim_dir|
+      real_command, = Open3.capture2("sh", "-c", "command -v #{command}")
+      shim = File.join(shim_dir, command)
+      File.write(shim, <<~SH)
+        #!/bin/sh
+        for shim_argument in "$@"; do
+          if [ "$shim_argument" = "#{argument}" ]; then
+            printf 'injected #{command} #{argument} failure\\n' >&2
+            exit 1
+          fi
+        done
+        exec #{real_command.strip} "$@"
+      SH
+      File.chmod(0o755, shim)
+      shim_path = [ login_shell_dir, shim_dir, ENV.fetch("PATH") ].compact.join(":")
+      yield({ "PATH" => shim_path })
+    end
+  end
+
+  # Replaces PATH at login-shell startup, as Debian's login profile can. The
+  # local adapter must export its explicitly supplied PATH in the command
+  # script, after this replacement, for command-shim fault injection to work.
+  def with_login_shell_path_replacement
+    Dir.mktmpdir("paid-login-shell") do |shell_dir|
+      observed_uid_path = File.join(shell_dir, "uid")
+      File.write(File.join(shell_dir, "sh"), <<~SH)
+        #!/bin/sh
+        if [ "$1" = "-lc" ]; then
+          printf '%s' "$(id -u)" > #{Shellwords.escape(observed_uid_path)}
+          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          export PATH
+        fi
+        exec /bin/sh "$@"
+      SH
+      File.chmod(0o755, File.join(shell_dir, "sh"))
+      yield(shell_dir, observed_uid_path)
+    end
+  end
+
+  def with_login_shell_command_shim(command, argument)
+    with_login_shell_path_replacement do |login_shell_dir, observed_uid_path|
+      with_failing_command_shim(command, argument, login_shell_dir:) { |env| yield(env) }
+      expect(File.read(observed_uid_path).to_i).to be > 0
+    end
+  end
+
+  # Breaks the Git exclusion update after the snapshot already removed the
+  # original target: appending to a directory fails with the same redirect
+  # error (exit 2) the read-only exclude probe reproduced. Restores the
+  # original exclude file afterward so Git commands keep working.
+  def with_broken_git_exclude_update(repository)
+    git_exclude = File.join(repository, ".git", "info", "exclude")
+    original_content = File.file?(git_exclude) ? File.read(git_exclude) : nil
+    FileUtils.rm_f(git_exclude)
+    Dir.mkdir(git_exclude)
+    yield
+  ensure
+    FileUtils.rm_rf(git_exclude)
+    File.write(git_exclude, original_content || "")
+  end
+
+  def preparation_state_dirs(env_recorder)
+    env_recorder.filter_map { |environment| environment["PAID_PREPARATION_STATE_DIR"] }.uniq
+  end
+
+  def create_preexisting_preparation_targets(repository)
+    paths = %i[tracked untracked linked missing].to_h { |name| [ name, File.join(repository, ".claude", "#{name}-settings.json") ] }
+    originals = { tracked: "{\"tracked\":true}\n", untracked: "{\"untracked\":true}\n" }
+    FileUtils.mkdir_p(File.dirname(paths[:tracked]))
+    originals.each { |name, content| File.write(paths.fetch(name), content) }
+    File.chmod(0o640, paths[:tracked])
+    File.chmod(0o600, paths[:untracked])
+    File.symlink("tracked-settings.json", paths[:linked])
+    git!(repository, "add", ".claude/tracked-settings.json")
+    git!(repository, "commit", "-m", "tracked settings")
+    git!(repository, "push", "origin", "HEAD")
+    [ paths, originals ]
+  end
+
+  def create_unmerged_preparation_target(repository)
+    conflict_path = File.join(repository, ".claude", "conflicted-settings.json")
+    FileUtils.mkdir_p(File.dirname(conflict_path))
+    File.write(conflict_path, "base\n")
+    git!(repository, "add", ".claude/conflicted-settings.json")
+    git!(repository, "commit", "-m", "conflict base")
+    git!(repository, "checkout", "-q", "-b", "conflict-side")
+    File.write(conflict_path, "side\n")
+    git!(repository, "commit", "-qam", "conflict side")
+    git!(repository, "checkout", "-q", "-")
+    File.write(conflict_path, "main\n")
+    git!(repository, "commit", "-qam", "conflict main")
+    Open3.capture3("git", "-C", repository, "merge", "conflict-side")
+    conflict_path
+  end
+
+  def commit_tracked_preparation_target(repository)
+    tracked_path = File.join(repository, ".claude", "tracked-settings.json")
+    FileUtils.mkdir_p(File.dirname(tracked_path))
+    File.write(tracked_path, "{\"tracked\":true}\n")
+    git!(repository, "add", ".claude/tracked-settings.json")
+    git!(repository, "commit", "-m", "tracked settings")
+    git!(repository, "push", "origin", "HEAD")
+    tracked_path
+  end
+
+  def commit_agent_product_change(repository)
+    File.write(File.join(repository, "product-change.txt"), "real product work\n")
+    git!(repository, "add", "-A")
+    git!(repository, "commit", "-m", "agent product change")
+    git!(repository, "push", "origin", "HEAD")
+  end
+
+  def materialize_preparation_targets(service, paths)
+    paths.values.map do |path|
+      service.send(:materialize_preparation_file, preparation_write(path), env: {})
+    end
+  end
+
+  def expect_preexisting_targets_restored(paths, originals)
+    expect(File.exist?(paths[:missing])).to be(false)
+    originals.each { |name, content| expect(File.binread(paths.fetch(name))).to eq(content) }
+    expect(File.stat(paths[:tracked]).mode & 0o777).to eq(0o640)
+    expect(File.stat(paths[:untracked]).mode & 0o777).to eq(0o600)
+    expect(File).to be_symlink(paths[:linked])
+    expect(File.readlink(paths[:linked])).to eq("tracked-settings.json")
   end
 
   def build_preview_tunnel_service(agent_run:, worktree_path:, app_port: 4000)
@@ -145,6 +396,7 @@ RSpec.describe Containers::Provision do
       container_host_for: "worker-1",
       create_volume: mock_volume,
       create_container: mock_container,
+      get_container: mock_container,
       start_container: true,
       exec_in_container: [ [], [], 0 ],
       delete_container: true,
@@ -183,8 +435,9 @@ RSpec.describe Containers::Provision do
       stop: true,
       delete: true,
       refresh!: true,
-      info: { "State" => { "Running" => true, "ExitCode" => 0 } },
-      exec: nil
+      info: { "Config" => { "Env" => [] }, "State" => { "Running" => true, "ExitCode" => 0 } },
+      json: {},
+      exec: [ [], [], 0 ]
     )
   end
 
@@ -193,17 +446,56 @@ RSpec.describe Containers::Provision do
   let(:mock_volume) { instance_double(Docker::Volume, remove: true) }
 
   before do
+    allow(mock_container).to receive(:connection).and_return(Docker.connection)
+    allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
     allow(Docker::Container).to receive(:get).and_raise(Docker::Error::NotFoundError)
+    allow(Docker::Container).to receive(:get).with("abc123container", {}, anything).and_return(mock_container)
     allow(Docker::Volume).to receive(:create).and_return(mock_volume)
     allow(Docker::Volume).to receive(:get).and_raise(Docker::Error::NotFoundError)
     allow(NetworkPolicy).to receive_messages(ensure_network!: mock_network, apply_firewall_rules: nil)
+    allow(ENV).to receive(:[]).and_call_original
+    %w[CLAUDE_CONFIG_DIR CODEX_CONFIG_DIR CODEX_HOME GEMINI_CONFIG_DIR COPILOT_HOME COPILOT_CONFIG_DIR].each do |key|
+      allow(ENV).to receive(:[]).with(key).and_return(nil)
+    end
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with("HOME", "/home/vscode").and_return("/tmp/paid-spec-no-local-auth")
   end
 
   after do
     FileUtils.rm_rf(worktree_path) if worktree_path && Dir.exist?(worktree_path)
+  end
+
+  # @spec RUNNER-FALLBACK-016
+  describe "selected-only credentials" do
+    before do
+      owner = project.effective_owner
+      api_key = create(:provider_api_key, user: owner, api_service_type: "openai")
+      runner = create(:runner, :api_key, user: owner, runner_key: "codex", provider_api_key: api_key)
+      agent_run.update!(runner: runner, external_metadata: { "runner_selection_mode" => "selected_only" })
+    end
+
+    it "excludes unrelated subscription sources and managed credentials" do
+      allow(service).to receive(:host_only_auth_source?).and_return(true)
+
+      expect(service.send(:subscription_auth_host_sources)).to be_empty
+      expect(service.send(:managed_subscription_credential_scope_for, "claude")).to be_nil
+      expect(service.send(:managed_rotating_runner_credential_for, "codex")).to be_nil
+      expect(service.send(:claude_subscription_auth?)).to be(false)
+      expect(service.send(:run_runner_candidates)).to eq([ agent_run.runner ])
+    end
+
+    it "still rejects remote placement for an unsupported subscription runner" do
+      subscription = create(:runner, user: project.effective_owner, runner_key: "codex")
+      agent_run.update!(runner: subscription)
+      backend = instance_double(Containers::Backends::RemoteDocker, supports_host_paths?: false, identifier: "remote")
+      remote = described_class.new(agent_run: agent_run, backend: backend)
+      allow(remote).to receive(:codex_subscription_auth_host_mount_path).and_return("/host/codex")
+
+      expect do
+        remote.compatibility_validate_backend_mount_support!
+      end.to raise_error(described_class::ProvisionError, /codex/i)
+    end
   end
 
   describe ".compatibility_for with execution ingress validation" do
@@ -224,7 +516,7 @@ RSpec.describe Containers::Provision do
           ]
         }
       })
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
 
       expect(described_class).not_to receive(:new)
 
@@ -237,7 +529,7 @@ RSpec.describe Containers::Provision do
     # @spec EXEC-INGRESS-001
     it "treats an ordinary run with no ingress metadata as default-deny compatible" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
 
       allow(described_class).to receive(:new).with(
@@ -282,7 +574,7 @@ RSpec.describe Containers::Provision do
     # @spec CONTAINER-RUNTIME-043
     it "returns an incompatible result when deriving default capability requirements hits a retired image reference" do
       run = create(:agent_run, external_metadata: {})
-      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true)
+      backend = instance_double(Containers::Backends::Base, supports_host_paths?: true, identifier: "local")
       service = instance_double(described_class)
       error = Containers::RuntimeImageCatalog::UnknownReferenceError.new("unknown image reference")
 
@@ -419,11 +711,12 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#make_workspace_read_only!" do
-    let(:backend) { instance_double(Containers::Backends::Base) }
+    let(:backend) { instance_double(Containers::Backends::Base, identifier: "local") }
 
     before do
       service.instance_variable_set(:@container, mock_container)
       allow(service).to receive(:backend).and_return(backend)
+      allow(backend).to receive(:get_container).and_return(mock_container)
       allow(backend).to receive(:exec_in_container).with(mock_container,
         [ "git", "config", "--global", "--add", "safe.directory", "/workspace" ], user: "agent")
         .and_return([ [], [], 0 ])
@@ -435,7 +728,7 @@ RSpec.describe Containers::Provision do
         [ "git", "config", "--global", "--add", "safe.directory", "/workspace" ], user: "agent")
         .ordered.and_return([ [], [], 0 ])
       expect(backend).to receive(:exec_in_container).with(mock_container,
-        [ "sh", "-lc", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ], user: "root")
+        [ "/bin/sh", "-ec", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ], hash_including(user: "root", Privileged: true))
         .ordered.and_return([ [], [], 0 ])
 
       service.make_workspace_read_only!
@@ -445,8 +738,8 @@ RSpec.describe Containers::Provision do
     it "removes agent write access to the prepared checkout" do
       expect(backend).to receive(:exec_in_container).with(
         mock_container,
-        [ "sh", "-lc", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ],
-        user: "root"
+        [ "/bin/sh", "-ec", "chown -R root:agent /workspace && chmod -R g+rX,a-w /workspace" ],
+        hash_including(user: "root", Privileged: true)
       ).and_return([ [], [], 0 ])
 
       expect(service.make_workspace_read_only!).to be_nil
@@ -649,6 +942,15 @@ RSpec.describe Containers::Provision do
       expect(Containers::RuntimeImageSelector).not_to have_received(:select)
     end
 
+    # @spec CONTAINER-RUNTIME-027
+    it "uses the selected backend memory default for direct provisioning" do
+      create(:docker_host, :local, account: project.account, identifier: "local", default_agent_memory_gib: 3)
+      svc = described_class.new(agent_run: agent_run, worktree_path: worktree_path)
+
+      expect(svc.options[:memory_bytes]).to eq(3.gigabytes)
+      expect(svc.send(:host_config)).to include("Memory" => 3.gigabytes, "MemorySwap" => 3.gigabytes)
+    end
+
     it "applies container_memory_bytes from user settings" do
       create(:user_setting, user: project.created_by, container_memory_bytes: 2 * 1024 * 1024 * 1024)
 
@@ -679,6 +981,27 @@ RSpec.describe Containers::Provision do
 
       expect(svc.options[:memory_bytes]).to eq(3 * 1024 * 1024 * 1024)
       expect(settings.reload.container_memory_limit_mode).to eq(UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO)
+    end
+
+    # @spec CONTAINER-RUNTIME-027
+    it "applies a learned profile to a queued snapshot containing resolved defaults" do
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        "requested_resources" => {
+          "cpu_quota" => 200_000,
+          "memory_bytes" => 6.gigabytes,
+          "disk_bytes" => Capacity::RequestedResources::DISK_BYTES_DEFAULT,
+          "profile" => nil,
+          "workload_requested" => false
+        }
+      ))
+      create(:user_setting,
+        user: project.created_by,
+        container_memory_limit_mode: UserSetting::CONTAINER_MEMORY_LIMIT_MODE_AUTO,
+        container_memory_bytes: 6.gigabytes
+      )
+      create_learned_memory_profile(3.gigabytes)
+
+      expect(described_class.new(agent_run: agent_run, worktree_path: worktree_path).options[:memory_bytes]).to eq(3.gigabytes)
     end
 
     it "falls back to container_memory_bytes when auto mode has no profile" do
@@ -818,7 +1141,7 @@ RSpec.describe Containers::Provision do
 
   describe ".ensure_network!" do
     it "delegates to NetworkPolicy.ensure_network! so the network is created when missing" do
-      backend = instance_double(Containers::Backends::Base)
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
       network = instance_double(Docker::Network)
 
       expect(NetworkPolicy).to receive(:ensure_network!)
@@ -831,7 +1154,7 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#provision" do
-    include_context "with stable provisioning project"
+    include_context "with stable project"
 
     context "when successful" do
       it "creates and starts a container" do
@@ -874,7 +1197,7 @@ RSpec.describe Containers::Provision do
         expect(agent_run).to receive(:log!).with("system", "container.network.ready",
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
-          metadata: hash_including(dirs_count: 13)).ordered
+          metadata: hash_including(dirs_count: 15)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
           metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
@@ -906,48 +1229,78 @@ RSpec.describe Containers::Provision do
         service.provision
 
         expect(mock_container).not_to have_received(:exec).with(
-          [ "sh", "-c", include("/opt/opencode-seed") ],
-          user: "root"
+          [ "/bin/sh", "-ec", include("/opt/opencode-seed") ],
+          hash_including(user: "root", Privileged: true)
         )
       end
 
+      # @spec CONTAINER-RUNTIME-059
+      # @spec SUBSCRIPTION-RUNNER-AUTH-016
       it "batches all ownership fixes into a single exec call" do
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-c", satisfy { |script|
+          [ "/bin/sh", "-ec", satisfy { |script|
             script.include?("chown -R agent:agent") &&
               script.include?("/home/agent/.cache") &&
+              script.include?("chown -R agent:agent /home/agent/.claude") &&
               script.include?("/home/agent/.gemini") &&
               script.include?("/home/agent/.cursor-agent") &&
+              script.include?("chown -R agent:agent /home/agent/.omp") &&
               script.include?("/home/agent/.config/omp") &&
               script.include?("chown agent:agent /home/agent/.codex")
           } ],
-          user: "root"
+          hash_including(user: "root", Privileged: true)
         )
       end
 
+      # @spec CONTAINER-RUNTIME-059
       it "falls back to individual ownership fixes when batch fails" do
         # First exec (batched ownership script) raises, triggering fallback
         exec_count = 0
         allow(mock_container).to receive(:exec) do |cmd, **_opts|
           exec_count += 1
-          if exec_count == 1 && cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c"
+          if exec_count == 1 && cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec"
             raise Docker::Error::DockerError, "batch failed"
           end
+          [ [], [], 0 ]
         end
 
         expect(service).to receive(:fix_ownership_individually!).and_call_original
 
         service.provision
+
+        expect(mock_container).to have_received(:exec).with(
+          [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.claude" ],
+          hash_including(user: "root", Privileged: true)
+        )
+        expect(mock_container).to have_received(:exec).with(
+          [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.omp" ],
+          hash_including(user: "root", Privileged: true)
+        )
       end
 
+      # @spec CONTAINER-RUNTIME-059
+      it "keeps Claude global config writes inside its private writable mount" do
+        expect(Docker::Container).to receive(:create) do |config|
+          config_directory = config.fetch("Env").find { |entry| entry.start_with?("CLAUDE_CONFIG_DIR=") }
+          expect(config_directory).to eq("CLAUDE_CONFIG_DIR=/home/agent/.claude")
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.claude")).to include("mode=0700")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          mock_container
+        end
+
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-059
       it "configures container with security hardening" do
         expect(Docker::Container).to receive(:create) do |config|
-          expect(config["ReadonlyRootfs"]).to be true
-          expect(config["CapDrop"]).to eq([ "ALL" ])
-          expect(config["CapAdd"]).to eq([ "NET_RAW" ])
-          expect(config["SecurityOpt"]).to eq([ "no-new-privileges:true" ])
+          expect(config).not_to have_key("ReadonlyRootfs")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "CapDrop")).to eq([ "ALL" ])
+          expect(config.dig("HostConfig", "CapAdd")).to eq([ "NET_RAW" ])
+          expect(config.dig("HostConfig", "SecurityOpt")).to eq([ "no-new-privileges:true" ])
           expect(config["User"]).to eq("agent")
           mock_container
         end
@@ -985,8 +1338,6 @@ RSpec.describe Containers::Provision do
       # mkmf's File.executable? check fail when bundle install builds native
       # gem extensions in /tmp — surfacing as a misleading "compiler failed
       # to generate an executable file" error (e.g. bigdecimal extconf).
-      # Agent containers default Bundler to /tmp/bundle and the
-      # coding/review/rebase flows all run bundle install early.
       it "mounts /tmp tmpfs with exec so bundle install can build native gems" do
         expect(Docker::Container).to receive(:create) do |config|
           tmp_options = config.dig("HostConfig", "Tmpfs", "/tmp")
@@ -1001,6 +1352,18 @@ RSpec.describe Containers::Provision do
         expect(Docker::Container).to receive(:create) do |config|
           tmp_options = config.dig("HostConfig", "Tmpfs", "/home/agent/.cache")
           expect(tmp_options.split(",")).to include("exec")
+          mock_container
+        end
+
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-059
+      it "provides bounded writable OMP home storage with a read-only rootfs" do
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.omp")).to eq("size=268435456,mode=0700")
+          expect(config["User"]).to eq("agent")
           mock_container
         end
 
@@ -1277,16 +1640,70 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
-      it "sets writable Bundler and Yarn cache paths for all agent containers" do
+      # @spec CONTAINER-RUNTIME-067 CONTAINER-RUNTIME-068
+      it "keeps prepared review gems visible outside the ephemeral tmpfs" do
+        FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+        build = create(:review_dependency_build, project: project, status: "succeeded",
+          receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+        image = create(:agent_image, :arm64, account: project.account, provenance: { "review_dependencies" => build.manifest })
+        build.update!(agent_image: image)
+        pr = create(:issue, :pull_request, project: project)
+        snapshot = ReviewDependencyImages::Selection.for_review(project: project, image_id: image.id)
+        agent_run.update!(goal: "review", issue: pr, source_pull_request_number: pr.github_number,
+          external_metadata: { "review_dependency_image" => snapshot })
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config["Env"]).to include("BUNDLE_PATH=/opt/paid-review-dependencies/bundle")
+          expect(config["HostConfig"]["Tmpfs"]).to have_key("/tmp")
+          expect(config["HostConfig"]["Tmpfs"]).not_to have_key("/opt/paid-review-dependencies")
+          expect(config["HostConfig"]).to include("ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
+            "CapAdd" => [ "NET_RAW" ], "SecurityOpt" => [ "no-new-privileges:true" ])
+          mock_container
+        end
+        service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps native dependency installation on the disk-backed workspace" do
         expect(Docker::Container).to receive(:create) do |config|
           env = config["Env"]
-          expect(env).to include("BUNDLE_PATH=/tmp/bundle")
+          expect(env).to include("BUNDLE_PATH=/workspace/.bundle/gems")
+          expect(env).to include("CARGO_HOME=/workspace/.bundle/cargo")
           expect(env).to include("BUNDLE_APP_CONFIG=/tmp/bundle-config")
           expect(env).to include("YARN_CACHE_FOLDER=/workspace/.yarn-cache")
+          expect(Containers::GitOperations::CONTAINER_ARTIFACT_EXCLUDES.lines.map(&:strip)).to include(".bundle/")
+          expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+          expect(config.dig("HostConfig", "Tmpfs")).not_to have_key("/workspace")
           mock_container
         end
 
         service.provision
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "uses the configured workspace mount for native dependency storage" do
+        provision = described_class.new(agent_run: agent_run, worktree_path: worktree_path, workspace_mount: "/checkout")
+        expect(Docker::Container).to receive(:create) do |config|
+          expect(config["Env"]).to include("BUNDLE_PATH=/checkout/.bundle/gems", "CARGO_HOME=/checkout/.bundle/cargo")
+          expect(config.dig("HostConfig", "Binds")).to include("#{worktree_path}:/checkout:rw")
+          mock_container
+        end
+
+        provision.provision
+      end
+
+      %w[maintenance layered_verification_audit].each do |goal|
+        # @spec CONTAINER-RUNTIME-088
+        # @spec LAYERED-VERIFY-010
+        it "keeps dependency state outside the sealed #{goal} checkout" do
+          agent_run.assign_attributes(goal: goal)
+          expect(Docker::Container).to receive(:create) do |config|
+            expect(config["Env"]).to include("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")
+            expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+            mock_container
+          end
+
+          service.provision
+        end
       end
 
       it "writes preview tunnel client config when preview metadata is provided" do
@@ -2542,11 +2959,11 @@ RSpec.describe Containers::Provision do
         service.provision
 
         expect(mock_container).to have_received(:exec).with(
-          [ "sh", "-c", satisfy { |script|
+          [ "/bin/sh", "-ec", satisfy { |script|
             script.include?("chown agent:agent /home/agent/.codex") &&
               !script.include?("chown -R agent:agent /home/agent/.codex")
           } ],
-          user: "root"
+          hash_including(user: "root", Privileged: true)
         )
       end
     end
@@ -2847,6 +3264,19 @@ RSpec.describe Containers::Provision do
       end
     end
 
+    # @spec CONTAINER-RUNTIME-061
+    it "rejects a failed restricted remote firewall in the legacy provisioning path" do
+      remote_backend = instance_double(Containers::Backends::Base, remote?: true, identifier: "remote")
+      service.instance_variable_set(:@container, mock_container)
+      allow(agent_run).to receive(:log!)
+      allow(service).to receive_messages(backend: remote_backend, firewall_service_destinations: [],
+        network_contract: NetworkPolicy.contract_for_policy(ExecutionRunners::NetworkingPolicy.no_outbound))
+      allow(NetworkPolicy).to receive(:apply_firewall_rules).and_raise(NetworkPolicy::Error, "Permission denied")
+
+      expect { service.send(:apply_network_restrictions!) }
+        .to raise_error(described_class::ProvisionError, /Firewall setup failed/)
+    end
+
     context "with kilocode agent runs" do
       let(:agent_run) { create(:agent_run, project: project, agent_type: "kilocode") }
 
@@ -2895,12 +3325,12 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c",
+        [ "/bin/sh", "-ec",
           satisfy { |script|
             script.include?("/opt/opencode-seed") &&
               script.include?("/home/agent/.local/share/opencode")
           } ],
-        user: "root"
+        hash_including(user: "root", Privileged: true)
       )
     end
 
@@ -2917,18 +3347,18 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).not_to have_received(:exec).with(
-        [ "sh", "-c", include("/opt/opencode-seed") ],
-        user: "root"
+        [ "/bin/sh", "-ec", include("/opt/opencode-seed") ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
     context "when Docker exec fails during opencode seed" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/opencode-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/opencode-seed")
             raise Docker::Error::DockerError, "copy failed"
           end
-          nil
+          [ [], [], 0 ]
         end
       end
 
@@ -2943,10 +3373,10 @@ RSpec.describe Containers::Provision do
     context "when the cp command exits non-zero" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/opencode-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/opencode-seed")
             [ [], [], 1 ]
           else
-            nil
+            [ [], [], 0 ]
           end
         end
       end
@@ -2955,7 +3385,7 @@ RSpec.describe Containers::Provision do
         expect { service.provision }.not_to raise_error
 
         expect(agent_run).to have_received(:log!).with("system", "container.opencode_database_seed_failed",
-          metadata: hash_including(error: "opencode database seed exited with 1"))
+          metadata: hash_including(error: "Trusted setup exited with 1"))
       end
     end
   end
@@ -2988,12 +3418,12 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).to have_received(:exec).with(
-        [ "sh", "-c",
+        [ "/bin/sh", "-ec",
           satisfy { |script|
             script.include?("/opt/kilo-seed") &&
               script.include?("/home/agent/.local/share/kilo")
           } ],
-        user: "root"
+        hash_including(user: "root", Privileged: true)
       )
     end
 
@@ -3010,18 +3440,18 @@ RSpec.describe Containers::Provision do
       service.provision
 
       expect(mock_container).not_to have_received(:exec).with(
-        [ "sh", "-c", include("/opt/kilo-seed") ],
-        user: "root"
+        [ "/bin/sh", "-ec", include("/opt/kilo-seed") ],
+        hash_including(user: "root", Privileged: true)
       )
     end
 
     context "when Docker exec fails during kilo seed" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/kilo-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/kilo-seed")
             raise Docker::Error::DockerError, "copy failed"
           end
-          nil
+          [ [], [], 0 ]
         end
       end
 
@@ -3036,10 +3466,10 @@ RSpec.describe Containers::Provision do
     context "when the cp command exits non-zero" do
       before do
         allow(mock_container).to receive(:exec) do |cmd, **opts|
-          if cmd.is_a?(Array) && cmd[0] == "sh" && cmd[1] == "-c" && cmd.last.include?("/opt/kilo-seed")
+          if cmd.is_a?(Array) && cmd[0] == "/bin/sh" && cmd[1] == "-ec" && cmd.last.include?("/opt/kilo-seed")
             [ [], [], 1 ]
           else
-            nil
+            [ [], [], 0 ]
           end
         end
       end
@@ -3048,12 +3478,14 @@ RSpec.describe Containers::Provision do
         expect { service.provision }.not_to raise_error
 
         expect(agent_run).to have_received(:log!).with("system", "container.kilo_database_seed_failed",
-          metadata: hash_including(error: "kilo database seed exited with 1"))
+          metadata: hash_including(error: "Trusted setup exited with 1"))
       end
     end
   end
 
   describe "#execute" do
+    include_context "with stable project"
+
     before do
       service.provision
     end
@@ -3067,6 +3499,25 @@ RSpec.describe Containers::Provision do
         allow(mock_container).to receive(:info).and_return({ "State" => { "Running" => true, "ExitCode" => 0 } })
       end
 
+      # @spec AGENT-HARNESS-006
+      it "streams a large exact input through an EOF-driven child command" do
+        prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+        backend = service.send(:backend)
+        allow(backend).to receive(:exec_in_container_with_stdin) do |_container, command, stdin:, **_options, &stream|
+          stdout, stderr, status = Open3.capture3(*command, stdin_data: stdin.read, binmode: true)
+          stream.call(:stdout, stdout)
+          [ [ stdout ], [ stderr ], status.exitstatus ]
+        end
+        sink = [ "python3", "-c", "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())" ]
+
+        result = Timeout.timeout(10) { service.execute(sink, stdin_data: prompt, timeout: 5) }
+
+        expect(result).to be_success
+        expect(result[:stdout].strip).to eq(Digest::SHA256.hexdigest(prompt))
+        expect(backend).to have_received(:exec_in_container_with_stdin).with(mock_container,
+          satisfy { |command| command.none? { |part| part.bytesize > 4_096 } }, hash_including(:stdin, wait: 5))
+      end
+
       it "returns success result with stdout" do
         result = service.execute("echo 'hello'")
 
@@ -3075,7 +3526,42 @@ RSpec.describe Containers::Provision do
         expect(result[:exit_code]).to eq(0)
       end
 
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "cancels only the active exec and leaves the container running" do
+        exec_started = stub_cancellable_execution(mock_container)
+
+        execution = Thread.new do
+          service.execute(
+            [ "ruby", "-e", "reader, writer = IO.pipe; reader.read" ],
+            timeout: 35,
+            cancellable: true
+          )
+        end
+        exec_started.pop
+
+        expect(service.cancel_current_execution).to be(true)
+        result = Timeout.timeout(10) { execution.value }
+
+        expect(result).not_to be_success
+        expect(result[:exit_code]).to eq(143)
+        expect(service).to be_container_running
+        expect(mock_container).not_to have_received(:stop)
+      ensure
+        execution&.kill
+      end
+
+      # @spec TEMPORAL-ORCHESTRATION-034
+      it "raises when the active exec cannot be signaled" do
+        service.send(:register_execution_cancellation)
+        allow(mock_container).to receive(:exec).and_return([ [], [ "touch failed" ], 1 ])
+
+        expect { service.cancel_current_execution }
+          .to raise_error(Containers::Provision::ProvisionError, "Could not signal active execution cancellation")
+      end
+
       it "logs command execution" do
+        expect(agent_run).to receive(:log!).with("system", "container.execute.input_sizes",
+          metadata: hash_including(argv_count: 3, argv_bytes: a_kind_of(Integer)))
         expect(agent_run).to receive(:log!).with("system", "container.execute.start",
           metadata: hash_including(command: anything))
         expect(agent_run).to receive(:log!).with("stdout", "command output\n")
@@ -3105,6 +3591,21 @@ RSpec.describe Containers::Provision do
         service.execute([ "ls", "-la" ])
       end
 
+      # @spec CONTAINER-RUNTIME-077
+      it "records launch byte counts for caller environment overrides only" do
+        allow(agent_run).to receive(:log!)
+        command = [ "printf", "private-🌱" ]
+
+        service.execute(command, env: { "TOKEN" => "秘密" * 1_000 })
+
+        expect(agent_run).to have_received(:log!).with(
+          "system", "container.execute.input_sizes",
+          metadata: hash_including(argv_count: 2, argv_bytes: command.sum { |arg| arg.bytesize + 1 },
+            max_argument_bytes: "private-🌱".bytesize,
+            exec_env_count: 1, exec_env_bytes: 6_007,
+            max_exec_env_entry_bytes: 6_006))
+      end
+
       it "passes exec environment variables without logging them" do
         allow(agent_run).to receive(:log!)
         expect(mock_container).to receive(:exec).with(
@@ -3119,6 +3620,43 @@ RSpec.describe Containers::Provision do
           "container.execute.start",
           metadata: hash_including(command: satisfy { |command| !command.include?("super-secret") })
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "preserves installed dependency paths when executing in an existing container" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/bundle", "CARGO_HOME=/tmp/paid-temporal-cargo")))
+
+        service.execute([ "bundle", "check" ])
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "lets explicit command overrides replace configured dependency paths" do
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/tmp/bundle" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/explicit-bundle")))
+
+        service.execute([ "bundle", "check" ], env: { "BUNDLE_PATH" => "/tmp/explicit-bundle" })
+      end
+
+      # @spec CONTAINER-RUNTIME-088
+      it "keeps sealed-run caches writable when claiming an ordinary warm container" do
+        agent_run.assign_attributes(goal: "layered_verification_audit")
+        allow(mock_container).to receive(:info).and_return(
+          "Config" => { "Env" => [ "BUNDLE_PATH=/workspace/.bundle/gems", "CARGO_HOME=/workspace/.bundle/cargo" ] },
+          "State" => { "Running" => true, "ExitCode" => 0 })
+        expect(mock_container).to receive(:exec).with(
+          [ "bundle", "check" ],
+          hash_including(Env: array_including("BUNDLE_PATH=/tmp/.bundle/gems", "CARGO_HOME=/tmp/.bundle/cargo")))
+
+        service.execute([ "bundle", "check" ])
       end
 
       # @spec CONTAINER-RUNTIME-019
@@ -3265,6 +3803,14 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-078
+      it "retains container identity and inspection state for a SIGKILL" do
+        result = service.execute("opencode run 'Reply with exactly OK.'")
+
+        expect(result[:diagnostics]).to include(container_id: "abc123container", inspection_status: "available", oom_killed: false)
+        expect(result[:diagnostics][:observed_at]).to be_present
+      end
+
       it "records a plain SIGKILL without claiming OOM" do
         allow(agent_run).to receive(:log!)
 
@@ -3372,7 +3918,7 @@ RSpec.describe Containers::Provision do
       it "stops the container immediately" do
         service.execute("kilo run --auto", abort_patterns: abort_patterns) rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs the abort pattern match with stream type" do
@@ -3498,7 +4044,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "logs stdout as the stream type when structured JSONL triggers abort" do
@@ -3537,7 +4083,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "falls back to raw stdout matching for malformed brace-prefixed fatal output" do
@@ -3553,7 +4099,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "checks a buffered brace-prefixed fatal fragment when the stream ends" do
@@ -3569,7 +4115,7 @@ RSpec.describe Containers::Provision do
             expect(e.matched_output).to include("Free tier limit reached")
           }
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
     end
 
@@ -3610,7 +4156,7 @@ RSpec.describe Containers::Provision do
 
         service.execute("codex exec --json") rescue nil
 
-        expect(mock_container).to have_received(:stop).with(timeout: 0)
+        expect(mock_container).to have_received(:stop).with("timeout" => 0)
       end
 
       it "handles JSONL events split across chunks" do
@@ -3666,6 +4212,25 @@ RSpec.describe Containers::Provision do
         )
       end
 
+      # @spec CONTAINER-RUNTIME-077
+      it "retains launch byte counts when Docker rejects exec startup" do
+        allow(mock_container).to receive(:exec)
+          .and_raise(Docker::Error::DockerError, "argument list too long")
+
+        expect {
+          service.execute([ "printf", "private-🌱" ], env: { "TOKEN" => "秘密" })
+        }.to raise_error(described_class::ExecutionError) { |error|
+          expect(error.diagnostics).to include(
+            argv_count: 2,
+            argv_bytes: 20,
+            max_argument_bytes: 12,
+            exec_env_count: 1,
+            exec_env_bytes: 13,
+            max_exec_env_entry_bytes: 12
+          )
+        }
+      end
+
       it "ignores streaming-looking JSON output from non-agent exec commands" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
           block.call(:stdout, "{\"type\": \"error\", \"message\": \"helper output\"}\n") if block
@@ -3719,6 +4284,7 @@ RSpec.describe Containers::Provision do
       end
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-009
     context "when codex subscription auth host mount is active" do
       let(:codex_config_dir) { Dir.mktmpdir("codex-config") }
 
@@ -3731,6 +4297,15 @@ RSpec.describe Containers::Provision do
         service.remove_instance_variable(:@codex_subscription_auth_mount) if service.instance_variable_defined?(:@codex_subscription_auth_mount)
         service.remove_instance_variable(:@codex_config_host_path) if service.instance_variable_defined?(:@codex_config_host_path)
         service.remove_instance_variable(:@current_container_mounts) if service.instance_variable_defined?(:@current_container_mounts)
+        RunnerAuthMaterialization.create!(
+          account: project.account,
+          project: project,
+          agent_run: agent_run,
+          runner_key: "codex",
+          auth_source: "host_forwarded",
+          container_id: mock_container.id,
+          materialized_at: Time.current
+        )
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
           block.call(:stdout, "output\n") if block
           [ [ "output\n" ], [], 0 ]
@@ -3742,7 +4317,7 @@ RSpec.describe Containers::Provision do
         FileUtils.rm_rf(codex_config_dir)
       end
 
-      it "acquires a per-config file lock around Codex execution" do
+      it "acquires a per-config file lock for Codex credential writeback" do
         lockfile = service.send(:codex_auth_lockfile_path)
         FileUtils.rm_f(lockfile)
 
@@ -3751,7 +4326,7 @@ RSpec.describe Containers::Provision do
         expect(File.exist?(lockfile)).to be true
       end
 
-      it "logs lock acquisition for Codex execution" do
+      it "logs lock acquisition for Codex credential writeback" do
         allow(agent_run).to receive(:log!)
 
         service.execute([ "codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--", "prompt" ])
@@ -3962,7 +4537,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 10)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 10))
         expect(mock_container).to receive(:delete).with(force: false, v: true)
 
         service.cleanup
@@ -3988,7 +4563,7 @@ RSpec.describe Containers::Provision do
       end
 
       it "force stops and deletes the container" do
-        expect(mock_container).to receive(:stop).with(timeout: 0)
+        expect(mock_container).to receive(:stop).with(eq("timeout" => 0))
         expect(mock_container).to receive(:delete).with(force: true, v: true)
 
         service.cleanup(force: true)
@@ -4255,6 +4830,325 @@ RSpec.describe Containers::Provision do
       service.instance_variable_set(:@container, mock_container)
     end
 
+    # @spec CONTAINER-RUNTIME-054
+    it "keeps prepared settings and snapshots out of an agent commit pushed during execution" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        preparation_service = local_preparation_service(repository)
+        cleanup_steps = materialize_preparation_targets(preparation_service, paths)
+        File.write(File.join(repository, "product-change.txt"), "real product work\n")
+        git!(repository, "add", "-A")
+        git!(repository, "commit", "-m", "agent product change")
+        git!(repository, "push", "origin", "HEAD")
+
+        committed_paths = git!(remote, "show", "--format=", "--name-only", "HEAD").lines.map(&:strip)
+        expect(committed_paths).to contain_exactly("product-change.txt")
+        expect(cleanup_steps.map { |step| step.fetch("PAID_PREPARATION_STATE_DIR") }).not_to include(start_with(repository))
+
+        preparation_service.send(:cleanup_execution_preparation, cleanup_steps, env: {})
+        expect_preexisting_targets_restored(paths, originals)
+        expect(cleanup_steps).to all(satisfy { |step| !Dir.exist?(step.fetch("PAID_PREPARATION_STATE_DIR")) })
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "restores the current target when the Git exclusion update fails after snapshot and removal" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        status_before = git!(repository, "status", "--porcelain")
+        env_recorder = []
+        preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
+
+        with_broken_git_exclude_update(repository) do
+          paths.each_value do |path|
+            expect {
+              preparation_service.send(:materialize_preparation_file, preparation_write(path), env: {})
+            }.to raise_error(described_class::ExecutionError, /Is a directory/)
+          end
+
+          expect_preexisting_targets_restored(paths, originals)
+        end
+
+        expect(git!(repository, "status", "--porcelain")).to eq(status_before)
+        expect(preparation_state_dirs(env_recorder)).to all(satisfy { |dir| !Dir.exist?(dir) })
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "removes the appended exclusion entry when the index update fails after it" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        exclude_path = File.join(git!(repository, "rev-parse", "--absolute-git-dir").strip, "info", "exclude")
+        env_recorder = []
+        preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
+
+        exclude_before = File.read(exclude_path)
+
+        with_login_shell_command_shim("git", "--assume-unchanged") do |shim_env|
+          expect {
+            preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
+          }.to raise_error(described_class::ExecutionError, /injected git --assume-unchanged failure/) { |error|
+            expect(error.exit_code).to eq(1)
+          }
+        end
+
+        expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
+        expect(File.stat(paths[:tracked]).mode & 0o777).to eq(0o640)
+        expect(File.read(exclude_path)).to eq(exclude_before)
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/tracked-settings.json")).to start_with("H")
+        expect(preparation_state_dirs(env_recorder)).to all(satisfy { |dir| !Dir.exist?(dir) })
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "restores an applied exclusion entry and index flag when writing the prepared content fails" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        exclude_path = File.join(git!(repository, "rev-parse", "--absolute-git-dir").strip, "info", "exclude")
+        env_recorder = []
+        preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
+
+        exclude_before = File.read(exclude_path)
+
+        with_login_shell_command_shim("base64", "-d") do |shim_env|
+          expect {
+            preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: shim_env)
+          }.to raise_error(described_class::ExecutionError, /injected base64 -d failure/) { |error|
+            expect(error.exit_code).to eq(1)
+          }
+        end
+
+        expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
+        expect(File.stat(paths[:tracked]).mode & 0o777).to eq(0o640)
+        expect(File.read(exclude_path)).to eq(exclude_before)
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/tracked-settings.json")).to start_with("H")
+        expect(preparation_state_dirs(env_recorder)).to all(satisfy { |dir| !Dir.exist?(dir) })
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "restores earlier writes when a later preparation write fails partway" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        status_before = git!(repository, "status", "--porcelain")
+        env_recorder = []
+        preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
+
+        with_preparation_outside_target do |outside_target|
+          preparation = build_two_step_preparation(outside_target, paths[:tracked])
+
+          with_broken_git_exclude_update(repository) do
+            expect {
+              preparation_service.send(:apply_execution_preparation, preparation, env: {})
+            }.to raise_error(described_class::ExecutionError, /Is a directory/)
+            expect_preexisting_targets_restored(paths, originals)
+          end
+
+          expect(File.exist?(outside_target)).to be(false)
+        end
+
+        expect(git!(repository, "status", "--porcelain")).to eq(status_before)
+        expect(preparation_state_dirs(env_recorder)).to all(satisfy { |dir| !Dir.exist?(dir) })
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "treats an unknown snapshot state as nothing to restore when the materialize script fails early" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        directory_target = File.join(repository, ".git")
+        env_recorder = []
+        preparation_service = local_preparation_service(repository, env_recorder: env_recorder)
+        allow(preparation_service).to receive(:invalidate_container_after_preparation_cleanup_failure!)
+
+        expect {
+          preparation_service.send(:materialize_preparation_file, preparation_write(directory_target), env: {})
+        }.to raise_error(described_class::ExecutionError, /must be a regular file or symlink/)
+
+        expect(Dir).to exist(directory_target)
+        expect(preparation_state_dirs(env_recorder)).to all(satisfy { |dir| !Dir.exist?(dir) })
+        expect(preparation_service).not_to have_received(:invalidate_container_after_preparation_cleanup_failure!)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "invalidates the container and keeps the original failure when the rollback itself fails" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, _originals = create_preexisting_preparation_targets(repository)
+        preparation_service = local_preparation_service(repository, rollback_status: 1)
+        allow(preparation_service).to receive(:log_system)
+        allow(preparation_service).to receive(:invalidate_container_after_preparation_cleanup_failure!)
+
+        with_broken_git_exclude_update(repository) do
+          expect {
+            preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: {})
+          }.to raise_error(described_class::ExecutionError, /Is a directory/)
+        end
+
+        expect(preparation_service).to have_received(:log_system).with(
+          "container.execute.preparation_rollback_failed",
+          hash_including(error: /injected rollback failure/)
+        )
+        expect(preparation_service).to have_received(:invalidate_container_after_preparation_cleanup_failure!)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "keeps the original failure and invalidates when the rollback exec raises a connection error" do
+      backend = instance_double(Containers::Backends::Base, identifier: "local")
+      allow(backend).to receive(:exec_in_container).and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+      preparation_service = described_class.new(agent_run: agent_run, worktree_path: worktree_path, backend: backend)
+      preparation_service.instance_variable_set(:@container, mock_container)
+      allow(preparation_service).to receive(:container_running?).and_return(true)
+      allow(preparation_service).to receive(:log_system)
+      allow(preparation_service).to receive(:invalidate_container_after_preparation_cleanup_failure!)
+
+      expect {
+        preparation_service.send(:materialize_preparation_file, preparation_write(File.join(worktree_path, "settings.json")), env: {})
+      }.to raise_error(Excon::Error::Socket)
+
+      expect(preparation_service).to have_received(:log_system).with(
+        "container.execute.preparation_rollback_failed",
+        hash_including(error: /connection reset/)
+      )
+      expect(preparation_service).to have_received(:invalidate_container_after_preparation_cleanup_failure!)
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "protects an unmerged target without failing the index flag update" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        conflict_path = create_unmerged_preparation_target(repository)
+        expect(git!(repository, "ls-files", "-u")).to be_present
+        status_before = git!(repository, "status", "--porcelain")
+        preparation_service = local_preparation_service(repository)
+
+        cleanup_step = preparation_service.send(:materialize_preparation_file, preparation_write(conflict_path), env: {})
+
+        expect(git!(repository, "ls-files", "-u")).to be_present
+        preparation_service.send(:cleanup_execution_preparation, [ cleanup_step ], env: {})
+        expect(git!(repository, "status", "--porcelain")).to eq(status_before)
+        expect(git!(repository, "ls-files", "-u")).to be_present
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "protects a relative target path inside the checkout" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        tracked_path = commit_tracked_preparation_target(repository)
+        env_recorder = []
+        preparation_service = chdir_preparation_service(repository, env_recorder)
+
+        cleanup_step = preparation_service.send(
+          :materialize_preparation_file,
+          preparation_write(".claude/tracked-settings.json"),
+          env: {}
+        )
+        commit_agent_product_change(repository)
+
+        committed_paths = git!(remote, "show", "--format=", "--name-only", "HEAD").lines.map(&:strip)
+        expect(committed_paths).to contain_exactly("product-change.txt")
+        expect(cleanup_step.fetch("PAID_PREPARATION_STATE_DIR")).not_to start_with(repository)
+
+        preparation_service.send(:cleanup_execution_preparation, [ cleanup_step ], env: {})
+        expect(File.binread(tracked_path)).to eq("{\"tracked\":true}\n")
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/tracked-settings.json")).to start_with("H")
+        state_dirs = env_recorder.filter_map { |environment| environment["PAID_PREPARATION_STATE_DIR"] }
+        expect(state_dirs).to all(satisfy { |dir| !Dir.exist?(dir) })
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "reports a failed exclusion removal instead of exiting successfully" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        preparation_service = local_preparation_service(repository)
+        allow(preparation_service).to receive(:log_system)
+        allow(preparation_service).to receive(:invalidate_container_after_preparation_cleanup_failure!)
+        git_dir = git!(repository, "rev-parse", "--absolute-git-dir").strip
+
+        cleanup_steps = materialize_preparation_targets(preparation_service, paths)
+        FileUtils.rm_f(File.join(git_dir, "info", "exclude"))
+
+        expect {
+          preparation_service.send(:cleanup_execution_preparation, cleanup_steps, env: {})
+        }.to raise_error(described_class::ExecutionError, /Failed to restore prepared runtime state/)
+
+        expect_preexisting_targets_restored(paths, originals)
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/tracked-settings.json")).to start_with("H")
+        expect(preparation_service).to have_received(:log_system).with("container.execute.preparation_cleanup_failed", anything).at_least(:once)
+        expect(preparation_service).to have_received(:invalidate_container_after_preparation_cleanup_failure!)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "keeps the appended exclusion entry on its own line when the exclude file lacks a trailing newline" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        git_dir = git!(repository, "rev-parse", "--absolute-git-dir").strip
+        exclude_path = File.join(git_dir, "info", "exclude")
+        File.write(exclude_path, "custom-pattern\nno-newline-line")
+        preparation_service = local_preparation_service(repository)
+
+        cleanup_steps = materialize_preparation_targets(preparation_service, paths)
+
+        expect(File.readlines(exclude_path)).to include("no-newline-line\n")
+        expect(File.readlines(exclude_path)).not_to include(a_string_starting_with("no-newline-line#"))
+
+        preparation_service.send(:cleanup_execution_preparation, cleanup_steps, env: {})
+        expect(File.read(exclude_path)).to eq("custom-pattern\nno-newline-line\n")
+        expect_preexisting_targets_restored(paths, originals)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "cleans up without failing when the tracked target was renamed during execution" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        preparation_service = local_preparation_service(repository)
+        allow(preparation_service).to receive(:log_system)
+        allow(preparation_service).to receive(:invalidate_container_after_preparation_cleanup_failure!)
+
+        cleanup_step = preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: {})
+        git!(repository, "mv", ".claude/tracked-settings.json", ".claude/renamed-settings.json")
+
+        expect {
+          preparation_service.send(:cleanup_execution_preparation, [ cleanup_step ], env: {})
+        }.not_to raise_error
+
+        expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/renamed-settings.json")).to start_with("h")
+        expect(preparation_service).not_to have_received(:invalidate_container_after_preparation_cleanup_failure!)
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-054
+    it "leaves a pre-existing assume-unchanged flag untouched" do
+      with_preparation_repository do |repository, remote|
+        initialize_preparation_repository(repository, remote)
+        paths, originals = create_preexisting_preparation_targets(repository)
+        git!(repository, "update-index", "--assume-unchanged", "--", ".claude/tracked-settings.json")
+        preparation_service = local_preparation_service(repository)
+
+        cleanup_step = preparation_service.send(:materialize_preparation_file, preparation_write(paths[:tracked]), env: {})
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/tracked-settings.json")).to start_with("h")
+
+        preparation_service.send(:cleanup_execution_preparation, [ cleanup_step ], env: {})
+        expect(git!(repository, "ls-files", "-v", "--", ".claude/tracked-settings.json")).to start_with("h")
+        expect(File.binread(paths[:tracked])).to eq(originals[:tracked])
+      end
+    end
+
     it "snapshots symlinks via readlink and regular files via cp -p, rejecting directories" do
       script = service.send(:materialize_script, nil)
 
@@ -4324,15 +5218,16 @@ RSpec.describe Containers::Provision do
     end
 
     describe "ExecutionError" do
-      it "stores exit_code, stdout, and stderr" do
+      it "stores exit_code, stdout, stderr, and diagnostics" do
         error = Containers::Provision::ExecutionError.new(
-          "Command failed", exit_code: 1, stdout: "out", stderr: "err"
+          "Command failed", exit_code: 1, stdout: "out", stderr: "err", diagnostics: { argv_bytes: 10 }
         )
 
         expect(error.message).to eq("Command failed")
         expect(error.exit_code).to eq(1)
         expect(error.stdout).to eq("out")
         expect(error.stderr).to eq("err")
+        expect(error.diagnostics).to eq(argv_bytes: 10)
       end
     end
 
@@ -4379,6 +5274,56 @@ RSpec.describe Containers::Provision do
       # exec mock can unblock.
       allow(mock_container).to receive(:stop) do |**_opts|
         container_stopped.make_true
+      end
+    end
+
+    context "when finalizing timeout diagnostics", :final_timeout_stop_intent do
+      [ [ :post_exec, 1.1 ], [ :docker_deadline, 1.1 ], [ :docker_skew, 0.85 ] ].each do |path, elapsed|
+        # @spec RUNNER-FALLBACK-014
+        it "publishes explicit live-container stop state for #{path}" do
+          clock = 100.0
+          allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { clock }
+          allow(service).to receive(:watchdog_poll_interval).and_return(10)
+          allow(mock_container).to receive(:exec) do
+            clock += elapsed
+            raise Docker::Error::DockerError, "connection reset" unless path == :post_exec
+
+            [ [], [], 0 ]
+          end
+
+          expect { service.execute("slow_command", timeout: 1) }
+            .to raise_error(described_class::TimeoutError) { |error|
+              expect(error.diagnostics).to include(container_stop_requested: false)
+            }
+          expect(mock_container).not_to have_received(:stop)
+        end
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "does not change a caller's rescued timeout during a successful exec" do
+        previous = described_class::TimeoutError.new("previous attempt", diagnostics: { container_stop_requested: true })
+        allow(mock_container).to receive(:exec).and_return([ [], [], 0 ])
+
+        begin
+          raise previous
+        rescue described_class::TimeoutError
+          expect(service.execute("successful_command", timeout: 1)).to be_success
+        end
+
+        expect(previous.diagnostics).to include(container_stop_requested: true)
+      end
+
+      # @spec RUNNER-FALLBACK-014
+      it "preserves a real watchdog stop on the timeout leaving execute" do
+        allow(mock_container).to receive(:exec) do
+          Timeout.timeout(2) { Thread.pass until container_stopped.true? }
+          raise Docker::Error::DockerError, "connection closed"
+        end
+
+        expect { service.execute("hung_command", timeout: 0.01) }
+          .to raise_error(described_class::TimeoutError) { |error|
+            expect(error.diagnostics).to include(container_stop_requested: true)
+          }
       end
     end
 
@@ -4433,7 +5378,12 @@ RSpec.describe Containers::Provision do
     end
 
     context "with wall-clock timeout" do
+      # @spec CONTAINER-RUNTIME-078
       it "fires when exec runs past the deadline without output" do
+        allow(mock_container).to receive(:info).and_return(
+          "State" => { "Status" => "exited", "Running" => false, "ExitCode" => 137, "OOMKilled" => false },
+          "HostConfig" => { "Memory" => 4 * 1024 * 1024 * 1024 }
+        )
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|
           Timeout.timeout(5) { sleep 0.01 until container_stopped.true? }
           [ [], [], 137 ]
@@ -4441,7 +5391,15 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("hung_command", timeout: 0.1)
-        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/)
+        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/) do |error|
+          expect(error.diagnostics).to include(
+            container_id: "abc123container",
+            inspection_status: "available",
+            container_status: "exited",
+            container_running: false,
+            memory_limit_bytes: 4 * 1024 * 1024 * 1024
+          )
+        end
       end
 
       it "fires via post-exec deadline check when exec returns between watchdog ticks" do
@@ -4525,6 +5483,13 @@ RSpec.describe Containers::Provision do
     end
 
     context "with wall-clock timeout when exec raises Docker error" do
+      before do
+        allow(mock_container).to receive(:info).and_return(
+          "State" => { "Status" => "exited", "Running" => false, "ExitCode" => 137, "OOMKilled" => false },
+          "HostConfig" => { "Memory" => 4 * 1024 * 1024 * 1024 }
+        )
+      end
+
       it "detects wall-clock timeout via post-exec deadline check" do
         # Exec raises a Docker error after the wall-clock deadline, but the
         # watchdog hasn't fired yet (long poll interval). The post-exec
@@ -4537,7 +5502,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("hung_command", timeout: 0.1)
-        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/)
+        }.to raise_error(described_class::TimeoutError, /timed out after 0.1 seconds/) do |error|
+          expect(error.diagnostics).to include(container_id: "abc123container", inspection_status: "available")
+        end
       end
 
       it "reclassifies Docker API timeout race as TimeoutError when elapsed is near the timeout" do
@@ -4554,7 +5521,9 @@ RSpec.describe Containers::Provision do
 
         expect {
           service.execute("hung_command", timeout: 1)
-        }.to raise_error(described_class::TimeoutError, /timed out after 1 seconds/)
+        }.to raise_error(described_class::TimeoutError, /timed out after 1 seconds/) do |error|
+          expect(error.diagnostics).to include(container_id: "abc123container", inspection_status: "available")
+        end
       end
 
       it "does not reclassify Docker error as timeout when elapsed is well below threshold" do
@@ -4659,6 +5628,29 @@ RSpec.describe Containers::Provision do
         expect(container_stopped.true?).to be false
       end
 
+      # @spec CONTAINER-RUNTIME-078
+      it "persists watchdog events on the execution thread" do
+        execution_thread = Thread.current
+        stopped = Queue.new
+        allow(agent_run).to receive(:log!) do
+          raise "watchdog must not write run logs" unless Thread.current == execution_thread
+        end
+        allow(mock_container).to receive(:stop) { stopped << true }
+        allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
+          block.call(:stdout, "initial output\n") if block
+          Timeout.timeout(2) { stopped.pop }
+          [ [ "initial output\n" ], [], 137 ]
+        end
+
+        expect {
+          service.execute("stalling_command", timeout: 10, idle_timeout: 0.01)
+        }.to raise_error(described_class::IdleTimeoutError) { |error|
+          expect(error.diagnostics).to include(container_stop_requested: true)
+        }
+        expect(agent_run).to have_received(:log!).with("system", "container.watchdog.stop_requested",
+          metadata: hash_including(container_id: "abc123container", attempt: 1))
+      end
+
       it "still fires idle timeout when heartbeat file is not touched" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
           block.call(:stdout, "initial output\n") if block
@@ -4694,16 +5686,16 @@ RSpec.describe Containers::Provision do
         }.to raise_error(described_class::IdleTimeoutError)
       end
 
+      # @spec TEST-SUITE-062
       it "suppresses wall-clock timeout when heartbeat is fresh" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|
-          Thread.new do
-            20.times do
-              FileUtils.touch(heartbeat_path)
-              sleep 0.01
-            end
+          # The monitored command touches its own heartbeat while it runs; a
+          # fresh heartbeat suppresses the wall-clock deadline that elapses
+          # during the exec.
+          25.times do
+            FileUtils.touch(heartbeat_path)
+            sleep 0.01
           end
-          # With heartbeat suppressing wall-clock timeout, exec completes normally
-          sleep 0.25
           [ [], [], 0 ]
         end
 
@@ -4806,6 +5798,14 @@ RSpec.describe Containers::Provision do
   end
 
   describe "#start_watchdog" do
+    def with_running_watchdog
+      watchdog = service.send(:start_watchdog, watchdog_ctx)
+      yield
+    ensure
+      watchdog_state[:exec_completed] = true
+      service.send(:stop_watchdog, watchdog) if watchdog
+    end
+
     let(:watchdog_mutex) { Mutex.new }
     let(:watchdog_state) { { exec_completed: false, timeout_reason: nil } }
     let(:watchdog_ctx) do
@@ -4829,29 +5829,59 @@ RSpec.describe Containers::Provision do
       allow(service).to receive(:watchdog_poll_interval).and_return(0.05)
     end
 
-    it "logs unexpected poll errors and keeps running" do
-      allow(service).to receive(:log_system)
+    # @spec TEST-SUITE-062
+    it "queues unexpected poll errors and keeps running" do
       heartbeat_checks = 0
+      resumed_polling = Queue.new
       allow(service).to receive(:heartbeat_age_seconds).with("/tmp/heartbeat") do
         heartbeat_checks += 1
         raise Errno::ELOOP, "/tmp/heartbeat" if heartbeat_checks == 1
 
+        resumed_polling << true
         nil
       end
 
-      watchdog = service.send(:start_watchdog, watchdog_ctx)
+      with_running_watchdog { expect(resumed_polling.pop(timeout: 2)).to be(true) }
 
-      sleep 0.12
-      watchdog_state[:exec_completed] = true
-      service.send(:stop_watchdog, watchdog)
-
-      expect(service).to have_received(:log_system).with(
+      expect(watchdog_ctx.log_events.pop(true)).to match([
         "container.watchdog.poll_failed",
-        error: anything,
-        error_class: "Errno::ELOOP"
-      )
+        hash_including(error: anything, error_class: "Errno::ELOOP", observed_at: a_kind_of(String))
+      ])
       expect(heartbeat_checks).to be >= 2
       expect(watchdog_state[:timeout_reason]).to be_nil
+    end
+
+    # @spec TEST-SUITE-062
+    it "fails the bounded progress wait when recovery after the first poll error is disabled" do
+      # Negative control for the recovery case above: when no subsequent poll
+      # completes after the first handled error — the condition the PR5370
+      # acceptance failure observed — the bounded wait must fail on its timeout
+      # rather than pass on elapsed time, and the fixture still stops its watchdog.
+      allow(service).to receive(:log_system)
+      heartbeat_checks = 0
+      resumed_polling = Queue.new
+      watchdog_thread = nil
+      allow(service).to receive(:heartbeat_age_seconds).with("/tmp/heartbeat") do
+        watchdog_thread ||= Thread.current
+        heartbeat_checks += 1
+        raise Errno::ELOOP, "/tmp/heartbeat" if heartbeat_checks == 1
+
+        # Recovery disabled: the follow-up poll never completes, so no
+        # observed-progress signal can arrive.
+        Queue.new.pop
+      end
+
+      expect {
+        with_running_watchdog { expect(resumed_polling.pop(timeout: 0.5)).to be(true) }
+      }.to raise_error(RSpec::Expectations::ExpectationNotMetError)
+
+      expect(heartbeat_checks).to be >= 1
+      expect(watchdog_ctx.log_events.pop(true)).to match([
+        "container.watchdog.poll_failed",
+        hash_including(error: anything, error_class: "Errno::ELOOP", observed_at: a_kind_of(String))
+      ])
+      expect(watchdog_state[:timeout_reason]).to be_nil
+      expect(watchdog_thread.alive?).to be false
     end
   end
 
@@ -4869,6 +5899,7 @@ RSpec.describe Containers::Provision do
     end
 
     it "retries and succeeds on the second attempt" do
+      # @spec CONTAINER-RUNTIME-078
       call_count = 0
       allow(mock_container).to receive(:stop) do
         call_count += 1
@@ -4882,6 +5913,7 @@ RSpec.describe Containers::Provision do
       expect(mock_container).to have_received(:stop).twice
       expect(service).to have_received(:log_system).with(
         "container.watchdog.stop_failed",
+        container_id: "abc123container",
         error: "busy",
         attempt: 1,
         max_attempts: described_class::WATCHDOG_STOP_ATTEMPTS
@@ -4903,6 +5935,7 @@ RSpec.describe Containers::Provision do
     end
 
     it "logs stop_exhausted when all attempts fail" do
+      # @spec CONTAINER-RUNTIME-078
       allow(mock_container).to receive(:stop).and_raise(Docker::Error::DockerError, "busy")
       allow(service).to receive(:log_system)
 
@@ -4911,6 +5944,7 @@ RSpec.describe Containers::Provision do
       expect(result).to be false
       expect(service).to have_received(:log_system).with(
         "container.watchdog.stop_exhausted",
+        container_id: "abc123container",
         message: "All #{described_class::WATCHDOG_STOP_ATTEMPTS} stop attempts failed"
       )
     end
@@ -5080,6 +6114,89 @@ RSpec.describe Containers::Provision do
     end
   end
 
+  describe "#keep_warm_claude_credentials!" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    let(:credential_directory) { Dir.mktmpdir("claude-maintenance") }
+    let(:maintenance_service) { described_class.new(credential_maintenance: true) }
+    let(:maintenance_logs) { [] }
+
+    before do
+      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(credential_directory)
+      allow(Rails.logger).to receive(:info) { |entry| maintenance_logs << entry }
+      allow(Rails.logger).to receive(:warn)
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_BASE_PATH", File.join(credential_directory, "auth"))
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude).and_return(success: true)
+      File.write(File.join(credential_directory, ".credentials.json"), JSON.generate(
+        "claudeAiOauth" => { "accessToken" => "synthetic-access", "expiresAt" => 5.minutes.from_now.to_i * 1000 }
+      ))
+    end
+
+    after { FileUtils.rm_rf(credential_directory) }
+
+    it "refreshes projectless host credentials through the real logging and lock path" do
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token).with(:claude)
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired", project_id: nil, agent_run_id: nil
+      ))
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.released"
+      ))
+    end
+
+    it "retains project and run correlation in application and per-run logs" do
+      expect(service.keep_warm_claude_credentials!).to eq(refreshed: true, reason: "refreshed")
+
+      expect(Rails.logger).to have_received(:info).with(hash_including(
+        message: "container_manager.container.claude_auth_lock.acquired",
+        project_id: project.id, agent_run_id: agent_run.id
+      ))
+      expect(agent_run.agent_run_logs.where(content: "container.claude_auth_lock.acquired")).to exist
+    end
+
+    it "does not attempt account-bound telemetry without an owning project or run" do
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(Rails.logger).not_to have_received(:warn).with(hash_including(
+        message: "runners.auth_attempt.record_failed"
+      ))
+    end
+
+    it "reports provider rejection as a failed refresh" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+    end
+
+    it "keeps provider exception contents out of maintenance logs" do
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token)
+        .with(:claude).and_raise(AgentHarness::AuthenticationError, "synthetic-refresh-secret")
+
+      maintenance_service.keep_warm_claude_credentials!
+
+      expect(maintenance_logs.to_json).not_to include("synthetic-refresh-secret")
+      expect(maintenance_logs).to include(hash_including(
+        message: "container_manager.container.claude_auth_refresh_failed",
+        error_class: "AgentHarness::AuthenticationError"
+      ))
+    end
+
+    it "does not exchange credentials while another lease owner holds the real file lock" do
+      stub_const("Containers::Provision::CLAUDE_AUTH_LOCK_TIMEOUT", 0)
+      lockfile = maintenance_service.send(:claude_auth_lockfile_path)
+
+      File.open(lockfile, File::WRONLY | File::CREAT, 0o600) do |owner|
+        owner.flock(File::LOCK_EX)
+        expect(maintenance_service.keep_warm_claude_credentials!).to eq(refreshed: false, reason: "refresh_failed")
+      end
+
+      expect(AgentHarness::Authentication).not_to have_received(:exchange_refresh_token)
+    end
+  end
+
   describe "Claude credential keep-warm (RDR-041 Phase 3)" do
     let(:claude_config_dir) { Dir.mktmpdir("claude-config") }
     let(:service) { described_class.new(agent_run: agent_run, project: project) }
@@ -5130,6 +6247,17 @@ RSpec.describe Containers::Provision do
     end
 
     describe "#claude_native_credential_expiry" do
+      # @spec SUBSCRIPTION-RUNNER-AUTH-010
+      it "recognizes expired native millisecond credentials for refresh" do
+        expires_at = 1.hour.ago.change(usec: 0)
+        File.write(File.join(claude_config_dir, ".credentials.json"), JSON.generate(
+          "claudeAiOauth" => { "accessToken" => "access", "expiresAt" => expires_at.to_i * 1000 }
+        ))
+
+        expect(service.send(:claude_native_credential_expiry)).to eq(expires_at)
+        expect(service.send(:claude_credentials_near_expiry?)).to be(true)
+      end
+
       context "when .credentials.json has native claudeAiOauth shape" do
         let(:future_expiry) { (Time.now + 2.hours).iso8601 }
 
@@ -5298,13 +6426,13 @@ RSpec.describe Containers::Provision do
         )
       end
 
-      it "still yields when lock times out" do
+      it "does not yield when lock times out" do
         allow(service).to receive(:acquire_lock_with_timeout).and_return(false)
 
         yielded = false
         service.send(:with_claude_auth_lock) { yielded = true }
 
-        expect(yielded).to be true
+        expect(yielded).to be false
         expect(service).to have_received(:log_system).with(
           "container.claude_auth_lock.timeout", anything
         )
@@ -5363,7 +6491,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::AuthenticationError")
           )
         end
 
@@ -5375,7 +6503,7 @@ RSpec.describe Containers::Provision do
 
           expect(result).to be false
           expect(service).to have_received(:log_system).with(
-            "container.claude_auth_refresh_failed", hash_including(:error)
+            "container.claude_auth_refresh_failed", hash_including(error_class: "AgentHarness::Error")
           )
         end
       end
@@ -5479,6 +6607,22 @@ RSpec.describe Containers::Provision do
         expect(service).not_to have_received(:refresh_claude_credentials_if_near_expiry!)
         expect(service).not_to have_received(:seed_host_credentials!)
         expect(service).not_to have_received(:seed_local_credentials!)
+      end
+
+      [ 2, nil ].each do |exit_status|
+        # @spec SUBSCRIPTION-RUNNER-AUTH-016
+        it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "claude", auth_kind: "oauth_token",
+          token: file_fixture("claude_credentials_expired.json").read)
+        backend = instance_double(Containers::Backends::Base, identifier: "local")
+        allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
+        provisioner = described_class.new(agent_run: agent_run, backend: backend)
+
+        expect { provisioner.send(:seed_claude_credentials!) }
+          .to raise_error(Containers::Provision::ProvisionError, "Failed to write container file")
+        expect(RunnerAuthAttempt.where(agent_run_id: agent_run.id, result: "materialized")).to be_empty
+        end
       end
 
       it "materializes expired but refreshable managed native credentials into the container" do

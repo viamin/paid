@@ -6,7 +6,7 @@ module PartialCloseouts
   # may instead take one revision-bound implementation continuation when the
   # project explicitly delegates the bounded technical choice. All execution
   # authority remains in the existing project gate and continuation service.
-  # @spec PARTIAL-CLOSEOUT-024 PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-024 PARTIAL-CLOSEOUT-075
   class Advance
     Result = Data.define(:agent_run, :code) do
       def scheduled? = agent_run.present?

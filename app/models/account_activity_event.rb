@@ -7,6 +7,8 @@ class AccountActivityEvent < ApplicationRecord
     bounded_action.authorized
     bounded_action.revoked
     bounded_action.completed
+    bounded_action.reassessment_required
+    bounded_action.reassessment_resumed
     project_delegation.action_evaluated
   ].freeze
 
@@ -27,11 +29,19 @@ class AccountActivityEvent < ApplicationRecord
     "project.updated" => "project",
     "project.deleted" => "project",
     "project.settings_changed" => "project",
+    "review_dependencies.registered" => "project",
+    "review_dependencies.prepared" => "project",
+    "review_dependencies.requested" => "project",
+    "review_dependencies.artifact_recovered" => "project",
+    "main_ci.transition" => "project",
     "issue.created" => "project",
     "issue.updated" => "project",
     "issue.reopened" => "project",
     "issue.mutation_trust_verified" => "project",
     "issue.labels_changed" => "project",
+    "pull_request.technical_blocker_recorded" => "project",
+    "pull_request.technical_blocker_resolved" => "project",
+    "pull_request.operator_acceptance_report_recorded" => "project",
     "issue.continuation_requested" => "project",
     "issue.closeout_resolved" => "project",
     "issue.closeout_revalidation_failed" => "project",
@@ -52,8 +62,11 @@ class AccountActivityEvent < ApplicationRecord
     "execution_control.disabled" => "settings",
     "agent_run.created" => "run",
     "agent_run.audit_priority_requested" => "run",
+    "agent_run.coding_priority_requested" => "run",
+    "agent_run.first_implementation_priority_requested" => "run",
     "agent_run.cancelled" => "run",
     "agent_run.execution_parked" => "run",
+    "agent_run.source_closure_recovery_requested" => "run",
     "agent_run.retried" => "run",
     "agent_run.terminated" => "run",
     "agent_run.resumed" => "run",
@@ -69,9 +82,13 @@ class AccountActivityEvent < ApplicationRecord
     "bounded_action.authorized" => "approval",
     "bounded_action.revoked" => "approval",
     "bounded_action.completed" => "approval",
+    "bounded_action.reassessment_required" => "approval",
+    "bounded_action.reassessment_resumed" => "approval",
     "project_delegation.posture_selected" => "project",
     "project_delegation.rollback" => "project",
     "project_delegation.action_evaluated" => "project",
+    "project.dependabot_alerts_enabled" => "project",
+    "project.dependabot_alerts_enablement_failed" => "project",
     "configuration_profile.applied" => "configuration_profile",
     "configuration_profile.reverted" => "configuration_profile",
     "egress_allowlist.account_entry_created" => "egress_allowlist",
@@ -131,7 +148,13 @@ class AccountActivityEvent < ApplicationRecord
   end
 
   def immutable_action?
-    persisted? && IMMUTABLE_ACTIONS.include?(attribute_in_database(:action))
+    return false unless persisted?
+    return true if IMMUTABLE_ACTIONS.include?(attribute_in_database(:action))
+
+    # Scope-bound reopen decisions and their scanner receipts are append-only.
+    # @spec ISSUE-REOPEN-REVIEW-006
+    metadata = attribute_in_database(:metadata)
+    attribute_in_database(:action) == "issue.updated" && metadata.is_a?(Hash) && metadata.key?("reopen_review_scope")
   end
 
   def description
@@ -200,6 +223,8 @@ class AccountActivityEvent < ApplicationRecord
       "Cancelled agent run ##{metadata_value('agent_run_id')}"
     when "agent_run.execution_parked"
       "Parked agent run ##{metadata_value('agent_run_id')}"
+    when "agent_run.source_closure_recovery_requested"
+      "Requested source-closure recovery for agent run ##{metadata_value('agent_run_id')}"
     when "agent_run.retried"
       "Retried agent run ##{metadata_value('agent_run_id')} -> ##{metadata_value('new_agent_run_id')}"
     when "agent_run.terminated"
@@ -252,6 +277,12 @@ class AccountActivityEvent < ApplicationRecord
       Array(metadata.to_h["changed_fields"]).map { |field| "#{field.to_s.humanize} changed" }
     when "project.created"
       Array(metadata.to_h["github_url"]).compact
+    when "pull_request.operator_acceptance_report_recorded"
+      [ "PR ##{metadata_value('pull_request_number')} at #{metadata_value('revision')}",
+        "Comment: #{metadata_value('comment_url')}",
+        "Environment: #{metadata_value('environment')}",
+        "Results: #{metadata_value('results')}",
+        "Unrun capabilities: #{Array(metadata.to_h['unrun_capabilities']).join(', ')}" ].compact_blank
     when "runner.created", "runner.updated",
       "runner.claude_login_started", "runner.claude_login_completed", "runner.claude_login_failed",
       "runner.codex_login_started", "runner.codex_login_completed", "runner.codex_login_failed"
@@ -264,6 +295,10 @@ class AccountActivityEvent < ApplicationRecord
       Array(metadata.to_h["details"]).compact
     when "agent_run.execution_parked"
       Array(metadata.to_h["result"]).compact
+    when "agent_run.source_closure_recovery_requested"
+      [ "Requested phase: #{metadata_value('request_phase')}",
+        "Request boundary: #{metadata_value('request_boundary')}",
+        "Queued job: #{metadata_value('queue_job_id')}" ]
     when "agent_run.retried"
       Array(metadata.to_h["details"]).compact
     when "propose_pull_request.executed"

@@ -144,3 +144,14 @@ Project cost dashboards can show total variable run cost by combining:
 
 This is a presentation join only. It does not merge the accounting ledgers or
 feed infrastructure spend back into `CostBudget`.
+
+Missing-rate diagnostics evaluate the final eligible run scope before reading
+rate metadata. In particular, recorded cycles excluded by the dashboard do not
+participate in diagnostics or rate parsing. A materialized eligible-run query
+preserves the existing project/account/runner and tenant predicates while
+preventing PostgreSQL from pushing rate parsing ahead of cycle exclusions.
+Eligibility is paginated before materialization so late pages do not rebuild
+the entire eligible set. Diagnostics project only IDs, container hosts and
+planned-host metadata instead of returning complete external metadata.
+Spend aggregation, per-run warnings and planned-host fallback retain their
+existing contracts (INFRA-SPEND-006).

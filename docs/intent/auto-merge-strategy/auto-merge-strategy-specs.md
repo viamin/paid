@@ -21,6 +21,16 @@
   *Code:* `app/services/automation/strategies/auto_merge.rb`.
   *Test:* `spec/services/automation/strategies/auto_merge_spec.rb`.
 
+- [x] **AUTO-MERGE-010** — When a human-authored or dependency-update pull
+  request declares a qualified cross-project prerequisite, the shared
+  dependency gate used by scanning and approval revalidation SHALL accept it
+  only after the tracked source provider currently verifies a closed issue or
+  merged pull request; its ordinary unresolved-dependency blocker SHALL direct
+  an operator to the declared dependency source rather than asserting
+  completion from Paid-local state.
+  *Code:* `app/services/pull_requests/dependencies_resolved.rb`.
+  *Test:* `spec/services/pull_requests/dependencies_resolved_spec.rb`.
+
 - [x] **AUTO-MERGE-003** — When `DependabotAutoMergeJob` runs for a project in
   dependency auto-merge mode, the system SHALL merge only eligible Dependabot
   PRs, SHALL stop after the first successful merge in a batch, and SHALL add
@@ -144,13 +154,32 @@
   `spec/temporal/activities/evaluate_dependabot_auto_merge_activity_spec.rb`,
   `spec/jobs/dependabot_auto_merge_job_spec.rb`.
 
-- [x] **AUTO-MERGE-009** — When an agent-created pull request needs human
-  judgment before merging, the run-facing prompt SHALL instruct the agent to
-  apply the structured `paid-hold-review` label. The label SHALL block
+- [x] **AUTO-MERGE-009** — When an agent-created or materially changed pull
+  request has a specific unresolved human-only decision that ordinary
+  delegated checks cannot settle — including an explicit design or intent
+  approval gate, a material scope or authority change, or another decision
+  automation is not authorized to make — the run-facing prompt SHALL instruct
+  the agent to apply the structured `paid-hold-review` label. When effective
+  policy delegates auto-merge, the prompt SHALL NOT direct a hold solely for a
+  user-facing change, a request for screenshots or review, normal CI or bot
+  review, missing verification evidence, or general caution; those conditions
+  SHALL follow their ordinary verification or blocker path. The prompt SHALL
+  scope a discretionary hold to the pull request the run creates or materially
+  changes unless the assigned task explicitly requires reviewing or holding
+  another pull request. When applying a hold, the prompt SHALL require a
+  durable operator-visible record of the concrete unresolved decision, why
+  delegated checks cannot settle it, and the PR, run, and issue evidence; the
+  label, not prose, SHALL remain the merge blocker. The label SHALL block
   scan-time auto-merge eligibility and the last-mile merge activity, SHALL
   create an actionable `merge_approval` Inbox entry with a human-review
   summary, and SHALL require a human to remove it before automatic merging can
-  resume. PR prose SHALL NOT be parsed as a merge-control signal.
+  resume, including when `auto_merge_mode` is `all`. A terminal execution stop
+  on a draft pull request SHALL remain separately owned technical-recovery work
+  and SHALL NOT itself create a merge decision, while an explicit
+  `paid-hold-review` on that pull request SHALL remain an independent visible
+  human-only decision. Existing labels SHALL NOT be automatically removed when
+  policy settings change. PR prose SHALL NOT be parsed as a merge-control
+  signal.
   *Code:* `app/services/automation/strategies/auto_merge.rb`,
   `app/temporal/activities/merge_pull_request_activity.rb`,
   `app/services/inbox/merge_approval.rb`,
@@ -171,10 +200,316 @@
   the exact pre-run-to-result comparison, and explain that the existing
   fail-closed freshness classifier — not the repair or a re-approval alone —
   decides whether current-head review is required or automatic merging is
-  possible.
+  possible. A matching automatic repair result SHALL make complete approved
+  scope evidence mandatory for that HEAD: unavailable, malformed, rejected, or
+  missing evidence SHALL remain a blocker in scan-time eligibility and the
+  final merge executor recheck, irrespective of review-freshness classification,
+  self-authored approval exceptions, or other auto-merge policy exceptions. An
+  assessment for another HEAD SHALL not block a newer independent HEAD; a later
+  complete approved assessment for the same HEAD is the bounded recovery route.
   *Code:* `app/services/prompts/build_for_pr.rb`,
   `app/services/conflict_repairs/assess_scope.rb`,
-  `app/temporal/activities/complete_existing_pr_run_activity.rb`.
+  `app/services/pull_requests/conflict_repair_scope_gate.rb`,
+  `app/temporal/activities/complete_existing_pr_run_activity.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/temporal/activities/merge_pull_request_activity.rb`,
+  `app/jobs/dependabot_auto_merge_job.rb`.
   *Test:* `spec/services/prompts/build_for_pr_spec.rb`,
   `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`,
+  `spec/jobs/dependabot_auto_merge_job_spec.rb`.
+
+- [x] **AUTO-MERGE-011** — When an authorized operator or agent requests a
+  reassessment of an immutable failed automatic conflict-repair artifact, Paid
+  SHALL run only a finite artifact-only scope assessment through `agent_harness`
+  and SHALL neither rerun coding nor alter the producer run's terminal status,
+  origin, or attempts. The decision SHALL be a separate record bound to the
+  producer, exact pre-run SHA, integration base SHA, result SHA, and a freshly
+  read current provider HEAD; a changed provider HEAD, invalid artifact,
+  rejected result, unavailable provider evidence, cancellation, pause, trust,
+  tenant authorization, cost admission, or concurrent duplicate request SHALL
+  fail closed. The normal conflict-repair scope gate SHALL consume only a
+  complete current-head decision record whose account, project, issue and
+  optional requester remain bound to its producer, and preserve original
+  evidence when no reassessment exists. Legacy malformed scope rows SHALL NOT
+  become merge proof. A terminal timeout SHALL qualify only when the latest
+  coding and push phases completed in order and a subsequent failed completion
+  retains scope evidence bound to the same pre-run, base and result SHAs. Missing,
+  superseded, failed or reordered phases and mismatched evidence SHALL refuse
+  before provider or harness work. Reassessment SHALL preserve the timeout.
+  *Code:* `app/services/conflict_repairs/reassess_scope.rb`,
+  `app/models/conflict_repair_scope_evidence.rb`,
+  `app/services/pull_requests/conflict_repair_scope_gate.rb`.
+
+  Reuse and merge admission SHALL additionally bind the decision to the
+  current integration base. Paid SHALL reauthorize the recorded requesting
+  actor immediately before each provider or semantic operation and after
+  external work before publishing evidence; a nil, removed, or
+  no-longer-authorized actor cannot publish evidence. Deleting the requesting
+  actor SHALL nullify its optional attribution without deleting immutable
+  evidence or preventing final account-membership revocation. After semantic work it
+  SHALL re-read both base and head before publishing. Unavailable and stale
+  outcomes are immutable, idempotent records, while a later successful bounded
+  request may supersede unavailable evidence for the same artifact range.
+
+- [x] **AUTO-MERGE-017** — Standalone manual and automatic artifact reassessment
+  SHALL bind evidence reuse, comparisons and publication to uncached current base
+  and head refs. Missing refs, a head different from the immutable result, or a
+  range change during assessment SHALL retain unavailable scope evidence.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
+
+- [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
+  SHALL use one finite 90-second monotonic deadline, including provider metadata,
+  comparisons, isolated semantic preparation/execution/cleanup, and immutable
+  publication. Provider work SHALL reduce the remaining semantic allocation;
+  cleanup and publication SHALL retain separate bounded reserves within the same
+  deadline. Container teardown SHALL be able to use its reserve after the
+  semantic deadline expires. Exhaustion SHALL never start a fallback or publish
+  approval, and ordinary adapter rescues
+  SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
+  SHALL identify setup, comparison, semantic and publication costs without prompts,
+  credentials or raw provider output. Unavailable timeout evidence SHALL retain
+  the expired phase; if publication cannot complete, the terminal timeout error
+  SHALL retain that phase instead. Existing authority, tenant checks, immutable
+  evidence, finite retry attempts and merge stops remain authoritative.
+  *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`,
+  `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/llm/request_spec.rb`.
+
+- [x] **AUTO-MERGE-011** — When an automatic merge-conflict repair run
+  reaches existing-PR completion, the completion activity SHALL bound the
+  semantic scope assessment and its required durable bookkeeping within one
+  finite enclosing activity deadline. The execute-entry PR metadata, uncached
+  base/head ref reads and comparison reads that gather assessment evidence SHALL be bounded by that
+  same enclosing budget, and their elapsed time SHALL be deducted before the
+  assessment request is admitted; the assessment request SHALL receive
+  only the enclosing budget remaining after a deliberate publication
+  reserve, and a retry of that activity SHALL reuse the persisted assessment
+  bound to the exact recorded pre-run, integration-base, and pushed head
+  SHAs instead of re-assessing, so retries add no LLM spend. The current
+  provider head SHALL match the
+  producer result before reuse or assessment, and the current base ref SHALL
+  supply the integration comparison. Missing refs, a moved head or failed ref
+  reads SHALL produce an unavailable assessment without an LLM request. When no
+  assessment budget remains after the reserve — or a bounded PR metadata or
+  comparison read exhausts it — the activity SHALL record an
+  unavailable assessment without issuing a request. A malformed, unavailable,
+  or rejected assessment SHALL persist the exact pushed head SHA and bound
+  scope status before any PR publication and SHALL remain the durable typed
+  review stop (`ConflictRepairScopeRejected`) even when PR-body refresh or
+  comment publication is slow, exhausted, or unavailable; ancillary
+  publication SHALL run only inside the remaining reserve, SHALL be
+  abandoned (with a sanitized warning) when the reserve is exhausted, and
+  SHALL NOT consume the activity's remaining attempts or replace the typed
+  stop with a generic timeout. The stop-path publication SHALL post at most
+  one rejection comment per repair range, and the activity SHALL record
+  sanitized per-component elapsed diagnostics (assessment, publication, and
+  whether rejection publication was abandoned) on the run's phase record
+  without persisting prompts or raw provider output.
+  No new retry allowance, spend, worker slot, task-queue authority, or
+  native mapping is granted by this envelope (#5310).
+  *Code:* `app/services/conflict_repairs/assess_scope.rb`,
+  `app/temporal/activities/complete_existing_pr_run_activity.rb`.
+  *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
   `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
+
+- [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed with
+  fewer than the file-count truncation guard's compare files, the assessment
+  input SHALL carry the complete immutable result-path inventory: every path
+  changed in the pre-run-to-result range SHALL be listed, and a path whose
+  result blob SHA equals the base-import range's blob SHA SHALL be supplied as
+  a mechanically verified base import requiring no diff text, so a normal
+  large-base-import/small-repair case stays within the established bounded
+  context. Every unverified path SHALL receive bounded diff evidence as a
+  complete or truthfully excerpt-marked patch or an explicit no-patch note
+  (binary or API-omitted) for each applicable comparison side. Overlapping
+  paths SHALL reserve at least 200 characters per available textual side,
+  or that side's complete shorter patch, within the existing total budget. When the complete inventory or per-path evidence
+  cannot be held within the established bounds, or path metadata contains
+  control characters, Paid SHALL fail closed before the harness call with an
+  explicit input-coverage reason rather than omit paths the response must
+  classify. Mechanically verified imports SHALL remain in the input inventory
+  without requiring the model to repeat them in its response; Paid SHALL
+  assemble those paths into the final result while requiring semantic approval
+  or rejection and model classification of every unverified path. Response path
+  arrays SHALL contain only nonempty strings; malformed fields or members SHALL
+  NOT be repaired by filling in verified imports or coercing values to paths.
+  Output validation SHALL remain strict: every actual result path
+  must be accounted for, a path outside the base-import range SHALL NOT be
+  accepted as a base import, a mechanically verified base import SHALL NOT be
+  accepted as repair-authored, and malformed or path-incomplete results SHALL
+  classify as unavailable. The existing >= 300-file truncation guard SHALL be
+  preserved, and no approved result SHALL be manufactured or a substantive
+  rejection retried toward approval.
+  *Code:* `app/services/conflict_repairs/assess_scope.rb`,
+  `app/services/conflict_repairs/scope_evidence.rb`,
+  `app/services/github_client.rb` (`#compare_files_payload`).
+  *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/services/conflict_repairs/scope_evidence_spec.rb`,
+  `spec/services/github_client_spec.rb`.
+- [x] **AUTO-MERGE-012** — Technical acceptance, integration, and verification
+  stops SHALL be bounded internal PR state, independent of GitHub labels.
+  Each entry SHALL identify its key, observed head, reason, responsible project
+  issue, release condition and recorder. Confirmed project-authorized writes
+  SHALL record or resolve entries with audit history; resolution SHALL name
+  evidence and match the exact entry version. Unresolved or malformed state
+  SHALL block scan-time and final automatic merge paths, including dependency
+  updates and credential fallbacks. PR UI and tools SHALL show technical work
+  and its release condition separately from human approval. Technical state
+  SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
+  Existing human holds SHALL remain enforced until explicitly released.
+  An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
+  work for valid explicit blockers except `tdd_review_capability`, which SHALL
+  remain a technical wait with only the bounded `test_contract` recovery in
+  TDD-PR-010. Follow-up work SHALL carry current head, exact versions and
+  release conditions. Missing/paused owners and unavailable/pending checks SHALL
+  defer work. Identical started attempts SHALL NOT repeat on each poll; material
+  head, entry or check changes MAY be reconsidered within existing limits.
+  Queue/dequeue SHALL reject stale unstarted work and defer provider outages.
+  A failed provider read SHALL defer only its follow-up, without failing the
+  poll's remaining decisions. Handled provider outages SHALL log at warn
+  severity; authentication failures SHALL retain error severity.
+  The prompt SHALL require attributable evidence and exact-version public-tool
+  resolution without manufacturing source edits. Existing policy, trust, pauses,
+  review gates, budgets, deduplication and merge checks SHALL remain enforced.
+  *Code:* `app/services/pull_requests/technical_merge_blockers.rb`,
+  `app/temporal/activities/scan_paid_prs_activity.rb`,
+  `app/temporal/activities/queue_agent_run_activity.rb`,
+  `app/services/automation/strategies/auto_review.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompts/build_for_pr.rb`.
+  *Test:* `spec/services/pull_requests/technical_merge_blockers_spec.rb`,
+  `spec/mcp/tools/update_technical_merge_blocker_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/automation/strategies/auto_review_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`.
+
+- [x] **AUTO-MERGE-014** — When Paid evaluates an automatic merge path, it
+  SHALL inventory workflow runs for the exact pull-request HEAD
+  alongside check runs. A green check-run list SHALL NOT be treated as complete
+  CI when a current-head workflow run is `action_required`, failed, pending, or
+  unavailable. An available empty workflow inventory SHALL preserve successful
+  third-party-only check runs. An `action_required` run SHALL remain
+  distinguishable as an approval wait rather than a failed test or a transient
+  rerun candidate. Paid
+  SHALL retain the existing head-bound trust checks for any separately
+  authorized provider approval operation and SHALL NOT infer the provider
+  policy cause or widen Actions trust, permissions, secrets, spending, or
+  required checks.
+  *Code:* `app/jobs/concerns/ci_status_verification.rb`,
+  `app/services/automation/signals/pull_request_collector.rb`.
+  *Test:* `spec/jobs/auto_release_evaluation_job_spec.rb`,
+  `spec/services/automation/signals/pull_request_collector_spec.rb`.
+
+- [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
+  artifact-only scope reassessment per failed automatic conflict-repair producer,
+  or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
+  has unavailable evidence. Admission SHALL reserve
+  one existing follow-up allowance and atomically persist its job identity and
+  range. Current actor authorization, conflict-repair and continuation policy,
+  trusted unpaused work, cost and PR token limits SHALL remain enforced at
+  admission and execution, with authorization checked again before evidence
+  publication. Reassessment SHALL use the existing harness scope assessor,
+  fence both provider revisions, and have a 90-second ceiling. A completed
+  assessment allowance SHALL be consumed only by a valid approved or rejected
+  decision. Before each external execution, recovery SHALL durably reserve one
+  attempt from a finite default budget of three attempts within fifteen minutes
+  of admission. Each attempt SHALL use the lesser of the remaining execution
+  window and the job ceiling. Timeout and classified transient provider or
+  transport failures consume an attempt and actual cost, then use bounded
+  backoff with jitter for a successor delivery. Harness and provider retry classification SHALL use error type, HTTP
+  status or a typed transport cause; missing resources, other non-transient API
+  failures and unclassified errors SHALL be terminal. Generic explanation text
+  SHALL NOT grant retry authority.
+  Before persisting or enqueueing any successor, recovery SHALL recheck fresh
+  compatible protocol-2 consumer evidence. Lost compatibility SHALL refuse
+  further automatic delivery with an actionable restoration reason, preserving
+  the original job identity, deadline, consumed attempts and follow-up allowance.
+  Legacy queued deliveries SHALL retain their original admission time,
+  single execution allowance and consumed attempt history;
+  adding budget fields SHALL NOT restart their window. Deterministic incomplete or truncated comparison evidence,
+  invalid configuration or authentication failures, and valid approval or rejection
+  SHALL record an actionable terminal category and SHALL NOT repeat inference.
+  A queued request whose delivery failed before class instantiation with
+  `ActiveJob::UnknownJobClassError` MAY be redelivered once through the existing
+  job framework. Recovery SHALL retain its failed job record, consumed allowance and
+  failed delivery range, recheck current authority and budgets, and bind the
+  unchanged producer head to the current base. Replacement delivery identity SHALL
+  prevent replay of the failed job from executing the reserved assessment.
+  Started assessments and other
+  delivery failures SHALL NOT be retried through this exception.
+  Before initial reservation or replacement delivery, admission SHALL verify
+  compatible GoodJob consumer advertisements refreshed within GoodJob's process
+  expiry interval and an available scheduler
+  for the recovery queue. Expanded retries SHALL require loaded protocol-2
+  bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
+  evidence SHALL enqueue no job and consume no new allowance. Advertisements
+  SHALL originate from the consumer process and prove loaded timeout-artifact
+  and replacement-range support; another process SHALL NOT stamp that identity.
+  Repeated scans, crashes and unavailable outcomes SHALL NOT replenish the
+  allowance. Approved or rejected current evidence SHALL NOT be reassessed
+  automatically. Recovery SHALL preserve the producer and original assessment;
+  only complete current approved evidence may release the scope gate, without
+  granting review, CI or merge credit.
+  *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/services/conflict_repairs/assess_scope.rb`,
+  `app/jobs/reassess_automatic_conflict_scope_job.rb`,
+  `app/services/conflict_repairs/scope_recovery_consumers.rb`,
+  `config/initializers/scope_recovery_consumer.rb`.
+  *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
+  `spec/services/conflict_repairs/assess_scope_spec.rb`,
+  `spec/models/good_job/process_scope_consumer_spec.rb`.
+
+- [x] **AUTO-MERGE-016** — When the repository administrator has explicitly
+  disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude
+  only its
+  pre-execution `startup_failure` from applicable workflow inventory after a
+  fresh provider read proves matching positive workflow identity, exact path
+  and `disabled_manually` state for the observed HEAD. Active, unknown,
+  unavailable, mismatched and incomplete observations SHALL remain blocking.
+  Canonical run paths SHALL ignore GitHub ref suffixes. Metadata lookup
+  permission and transport errors SHALL retain the run and other workflow
+  evidence without recording a shared GitHub health failure. Global credential
+  refresh and rate-limit handling SHALL remain unchanged.
+  Actual check failures and all CI, system and security workflow failures SHALL
+  remain unchanged. Historical provider records SHALL NOT be deleted or
+  rewritten, and Actions event policy SHALL NOT be broadened.
+  *Code:* `app/services/github_client.rb`.
+  *Tests:* `spec/services/github_client_spec.rb`.
+
+- [x] **AUTO-MERGE-018** — When PR scanning authorizes a transient GitHub
+  Actions CI retry, it SHALL request one complete workflow rerun per distinct
+  failed workflow run ID so sibling plans, reports and aggregation belong to
+  the new attempt. Existing transient classification, cooldowns, authorization,
+  budgets and required checks SHALL remain enforced. The retry SHALL NOT treat
+  a failed-jobs-only rerun as a complete attempt or weaken receipt identity
+  checks. When no provider rerun request succeeds, the existing CI-failure
+  trigger SHALL remain and no successful-request cooldown SHALL be recorded.
+  *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **AUTO-MERGE-019** — When the workflow records an automatic ready-phase
+  coding follow-up, Paid SHALL require admission or a retry of the same
+  admission before consuming the follow-up allowance or removing actionable
+  labels. Refusals and cross-goal duplicates SHALL preserve both.
+  *Code:* `app/services/automation/workflow_decision_executor.rb`.
+  *Test:* `spec/services/automation/workflow_decision_executor_spec.rb`.
+
+- [x] **AUTO-MERGE-020** — When an automatic Actions rerun is requested, Paid
+  SHALL suppress stale failure triggers for the exact head and requested
+  workflow attempts while those attempts are pending or within the bounded
+  observation window. It SHALL allow new terminal failures and unrelated
+  failures to trigger repair and SHALL NOT rerun the same tracked identity
+  repeatedly on the unchanged head.
+  *Code:* `app/services/ci/retry_receipt.rb`.
+  *Test:* `spec/services/ci/retry_receipt_spec.rb`.
+
+- [x] **AUTO-MERGE-021** — When two consecutive automatic coding follow-ups for
+  the same PR revision and focus terminate with the same classified
+  validation or infrastructure failure, Paid SHALL park that focused work
+  until its revision changes, a manual attempt succeeds, or an explicit
+  operational reset supersedes the failures.
+  *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
+  *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.

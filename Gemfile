@@ -30,13 +30,10 @@ gem "devise"
 
 # Authorization [https://github.com/varvet/pundit]
 gem "pundit"
-gem "avo", "4.4.5"
+gem "avo", "4.5.11"
 
-# json 3.0.0 changed JSON.parse/dump options to keyword-only arguments.
-# Rails 8.1.4's ActiveSupport::JSON.decode (lib/active_support/json/decoding.rb:25)
-# already calls JSON.parse(json, **options), so the 3.x line is safe here;
-# this constraint just keeps the major version bump deliberate.
-gem "json", "~> 3.1"
+# Temporal SDK releases with safe native slot-permit cleanup require JSON 2.x.
+gem "json", "~> 2.0"
 
 # Docker API's transitive MultiJson dependency is selected by Sawyer/Octokit.
 # 1.21.2 forwards parser options as keywords, as required by json 3.x.
@@ -57,7 +54,11 @@ gem "faraday-http-cache"
 # Temporal workflow orchestration [https://temporal.io]
 # Defer loading — 139 MB gem with native Rust extensions only needed for
 # Temporal client/worker code, not the web process boot path.
-gem "temporalio", require: false
+# Remove the source pin after a release contains sdk-ruby#699.
+gem "temporalio", "~> 1.12.0", group: :temporal, require: false,
+  git: "https://github.com/viamin/sdk-ruby.git",
+  branch: "paid/heartbeat-gvl-source-build",
+  ref: "a49ec2218474991a94ee2bb3cd47194d2bbf98b1", glob: "temporalio/*.gemspec", submodules: true, force_ruby_platform: true
 gem "opentelemetry-sdk", require: false
 gem "opentelemetry-exporter-otlp", require: false
 
@@ -87,9 +88,12 @@ gem "aws-sdk-s3", require: false
 # 0.44.36 routes isolated Codex API-key text requests over HTTPS
 # (viamin/agent-harness#537; fixes #5091).
 # 0.44.40 preserves OpenCode provider configuration maps (#5205,
-# viamin/agent-harness#548).
-gem "agent-harness", "0.44.40"
-
+# viamin/agent-harness#548). 0.46.1 adds managed Codex refresh exchange
+# metadata (viamin/agent-harness#559) and the OpenRouter privacy routing
+# correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
+# correction (viamin/agent-harness#563).
+# Bundler locks the published release and its CLI contracts in Gemfile.lock.
+gem "agent-harness"
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
 # Lower bound keeps the GHSA-42r3-x6vx-x49x / CVE-2026-67991 ReDoS fix
@@ -161,6 +165,7 @@ group :development, :test do
 end
 
 group :test do
+  gem "crystalball", github: "viamin/crystalball", ref: "7699367ffe5c5be3531e2c06cd49a01fcf7614a8", require: false
   # Pact provider verification is intentionally held to the 1.x line: its
   # verifier CLI is the provider-side contract entry point until iOS pacts
   # are published to the broker.
@@ -203,8 +208,8 @@ gem "good_job", "~> 4.24"
 # Pagination [https://github.com/ddnexus/pagy]
 gem "pagy", "~> 43.8"
 
-# PDF text extraction for knowledge imports
-gem "pdf-reader"
+# PDF text extraction for knowledge imports.
+gem "hexapdf", "~> 1.13"
 
 # Search and filtering [https://github.com/activerecord-hackery/ransack]
 gem "ransack"
@@ -215,4 +220,4 @@ gem "fx"
 # Model change tracking via PostgreSQL triggers [https://github.com/palkan/logidze]
 gem "logidze"
 
-gem "committee", "~> 5.6"
+gem "committee", "~> 5.7"

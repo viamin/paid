@@ -102,8 +102,8 @@
   *Code:* `AgentRun::MAX_MANUAL_RETRY_ATTEMPTS`,
   `RetryTimedOutIssueGoalJob::MAX_RETRIES`,
   `AgentRun::MAX_RATE_LIMIT_REQUEUES`, Apple verification's retry limit
-  and queue-depth cap, acceptance audit's three-attempts-per-digest cap
-  (`PartialCloseouts::AutoAudit::MAX_ATTEMPTS`,
+  and queue-depth cap, acceptance audit's project-configured per-digest cap (default five)
+  (`Project#effective_acceptance_audit_max_attempts`,
   `AgentRuns::AcceptanceAuditRetryPolicy#maximum_attempts`).
 
 - [x] **AGENT-RETRY-010** — Restart recovery: recovery SHALL re-derive
@@ -198,11 +198,21 @@
   partial-closeout follow-up work SHALL not be converted into a fresh
   implementation attempt. Repeated callbacks or delayed-job delivery SHALL
   claim at most one successor and record an inspectable reason for every
-  applied or refused decision.
+  applied or refused decision. Canonical issue admission
+  (`Issues::EnqueueEligible` — sweeps, delayed re-enqueues, sync-driven
+  seeding) SHALL honor the same produced-work and rate-limit-recovery
+  refusals recorded for the issue's latest failed auto-picked `create_pr`
+  run within the current authorized reset window, so no admission path can
+  route around a refused shared decision (#4989 acceptance bypass). A
+  retryable partial-closeout reconciliation that retained assessment gaps
+  SHALL instead return to normal eligibility, which verifies the current
+  assessment before admitting its continuation.
   *Code:* `AgentRuns::AutoPickCreatePrRetryPolicy`,
-  `RetryFailedAutoPickCreatePrJob`, `RetryableAttempts::RetryAttempt`.
+  `RetryFailedAutoPickCreatePrJob`, `RetryableAttempts::RetryAttempt`,
+  `Issue#auto_pick_create_pr_admission_hold`, `Issues::EnqueueEligible`.
   *Test:* `spec/services/agent_runs/auto_pick_create_pr_retry_policy_spec.rb`,
-  `spec/jobs/retry_failed_auto_pick_create_pr_job_spec.rb`.
+  `spec/jobs/retry_failed_auto_pick_create_pr_job_spec.rb`,
+  `spec/services/issues/enqueue_eligible_admission_hold_spec.rb`.
 
 - [x] **AGENT-RETRY-018** — Apple verification retries SHALL use the shared
   row-lock, reassessment, and successor-claim mechanics without requiring an
@@ -215,3 +225,22 @@
   `spec/services/apple_verification_attempts/rerun_concurrency_spec.rb`.
   *Code:* `RetryableAttempts::RetryAttempt`,
   `AppleVerificationAttempts::RetryPolicy`.
+
+- [x] **AGENT-RETRY-019** — A manual source-issue `create_pr` failure MAY
+  consume only remaining manual lineage allowance through a locked shared claim
+  when no observable work or execution-budget exhaustion exists. It preserves
+  manual authority without Auto-Pick discovery and records recommendation,
+  claim, completion, and refusal as distinct audit states. A pending
+  `FailureClassification` is a recommendation only; its
+  `coordination_failure_recovery` decision SHALL be recorded as `noop` until a
+  retry scheduler records a distinct scheduled, claimed, completed, or refused
+  execution decision.
+  *Code:* `AgentRuns::ManualIssueCreatePrRetryPolicy`,
+  `RetryFailedManualIssueCreatePrJob`.
+  At every issue-attached successor or replacement admission boundary, a
+  queued, running, paused, waiting-recovery, or parked `rate_limited` owner
+  for any goal SHALL block admission through
+  `AgentRun::DEDUP_BLOCKING_STATUSES`; the boundary SHALL preserve that
+  owner's status, recovery deadline, authority, and budget. Terminal owners
+  SHALL release the identity for ordinary later admission. A different-goal
+  owner SHALL NOT consume or supersede the refused source's retry lineage.

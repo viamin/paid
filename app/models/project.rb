@@ -27,7 +27,7 @@ class Project < ApplicationRecord
   DEFAULT_ISSUE_TRACKER_URLS = {
     "linear" => "https://linear.app"
   }.freeze
-  has_logidze
+  has_logidze ignore_log_data: true
   MERGE_METHODS = %w[squash merge rebase].freeze
   AUTO_RELEASE_GRANULARITIES = %w[off patch_only minor_only major_only all].freeze
   KNOWLEDGE_STATUSES = %w[pending collecting ready failed stale].freeze
@@ -91,6 +91,8 @@ class Project < ApplicationRecord
   # @spec PR-TARGET-001
   PR_TARGETS = %w[own_repo upstream].freeze
   DEFAULT_PR_TARGET = "own_repo".freeze
+  DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS = 5
+  DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS = 5
   # Field set disabled in the settings UI whenever pr_target=upstream because
   # Paid no longer owns or trusts the host repository. Server-side enforcement
   # lives in a follow-up issue. This list intentionally excludes
@@ -323,6 +325,8 @@ class Project < ApplicationRecord
   has_many :layered_verification_findings, dependent: :delete_all
   # @spec LAYERED-VERIFY-023
   has_many :layered_verification_review_packages, dependent: :delete_all
+  has_many :review_dependency_builds, dependent: :destroy
+  has_one :main_ci_state, dependent: :destroy
   has_many :agent_runs, dependent: :destroy
   # RDR-077: explicit continuation grants authorized by a manual start.
   has_many :work_item_continuation_grants, dependent: :destroy
@@ -379,6 +383,9 @@ class Project < ApplicationRecord
   has_many :chat_session_projects, dependent: :destroy
   has_many :chat_sessions, through: :chat_session_projects
   has_many :explicit_preferences, dependent: :destroy
+  # Database cascades preserve immutable history until parent teardown.
+  has_many :outcome_feedback
+  has_many :outcome_feedback_histories
   has_many :api_usage_attempts, dependent: :destroy
   has_many :context_intake_questions, dependent: :destroy
   has_many :context_intake_sessions, dependent: :destroy
@@ -439,6 +446,16 @@ class Project < ApplicationRecord
     numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1000 },
     allow_nil: true
 
+  # @spec PARTIAL-CLOSEOUT-CONFIG-001
+  validates :acceptance_audit_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
+    allow_nil: true
+
+  # @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061
+  validates :source_closure_automatic_max_attempts, :source_closure_operator_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
+    allow_nil: true
+
   validates :code_scanning_interval_hours, numericality: { greater_than_or_equal_to: 24 }
   validates :plan_review_timeout_hours,
     numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 720 }
@@ -466,6 +483,7 @@ class Project < ApplicationRecord
   validates :pr_target, inclusion: { in: PR_TARGETS }
   # @spec PR-TARGET-005, PR-TARGET-006, PR-TARGET-008
   validate :upstream_pr_target_valid
+  validate :pr_escalation_suspension_deadline_valid
   validate :allowed_github_usernames_not_empty
   validate :owner_reviewer_login_is_trusted, if: -> { owner_reviewer_login.present? }
   validate :exactly_one_github_credential, if: :validate_github_credential_presence?
@@ -525,8 +543,23 @@ class Project < ApplicationRecord
     enqueue_readiness_evaluation
   end
 
+  # TDD/verification setting changes always requeue evaluation. A profile-only
+  # change requeues only when a capability can produce a gap, so the normal
+  # knowledge-collection job's first profile import does not trigger a redundant
+  # repository re-scan for default projects (TDD off, verification disabled).
   def readiness_settings_changed?
-    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings?
+    saved_change_to_tdd_mode? || saved_change_to_screenshot_settings? ||
+      (repo_profile_relevant_change? && readiness_evaluation_required?)
+  end
+
+  # Detection refreshes scan metadata (`detected_at`) on every run, so only a
+  # semantic profile change requeues evaluation; an evaluation-owned refresh
+  # that updates only scan metadata must not re-enqueue itself.
+  # @spec PROJECT-READINESS-014
+  def repo_profile_relevant_change?
+    return false unless saved_change_to_repo_profile?
+
+    Projects::RepoProfile.relevant_change?(*saved_change_to_repo_profile)
   end
 
   # @spec PROJECT-READINESS-006
@@ -642,6 +675,11 @@ class Project < ApplicationRecord
     "https://github.com/#{full_name}"
   end
 
+  # @spec DEPENDABOT-COVERAGE-002
+  def github_security_settings_url
+    "https://github.com/#{full_name}/settings/security_analysis"
+  end
+
   def header_external_links(tracker_configuration:)
     links = [ { label: repository_link_label(tracker_configuration), url: github_url } ]
     issue_tracker_link = external_issue_tracker_link(tracker_configuration)
@@ -719,6 +757,32 @@ class Project < ApplicationRecord
     overrides = (priority_labels || {}).slice(*PRIORITY_TIERS)
       .reject { |_, v| v.nil? || (v.is_a?(String) && v.strip.empty?) }
     DEFAULT_PRIORITY_LABELS.merge(overrides)
+  end
+
+  # @spec PR-ESCALATION-031
+  def pr_escalation_suspension_deadline_valid
+    raw = pr_escalation_limits_suspended_until_before_type_cast
+    valid = case raw
+    when nil, Time, DateTime, ActiveSupport::TimeWithZone
+      true
+    when String
+      raw.blank? || (pr_escalation_limits_suspended_until.present? && raw.match?(/\A\d{4}-\d{2}-\d{2}T/i) &&
+        raw.match?(/(?:Z|[+-]\d{2}:\d{2})\z/i) &&
+        DateTime.iso8601(raw) && Time.iso8601(raw))
+    else
+      false
+    end
+    return if valid
+
+    errors.add(:pr_escalation_limits_suspended_until, "must be an ISO 8601 timestamp with a time zone")
+  rescue ArgumentError
+    errors.add(:pr_escalation_limits_suspended_until, "must be an ISO 8601 timestamp with a time zone")
+  end
+  private :pr_escalation_suspension_deadline_valid
+
+  # @spec PR-ESCALATION-028 PR-ESCALATION-029
+  def pr_escalation_limits_suspended?
+    pr_escalation_limits_suspended_until.present? && pr_escalation_limits_suspended_until > Time.current
   end
 
   def effective_auto_pick_skip_labels
@@ -810,10 +874,12 @@ class Project < ApplicationRecord
   # Returns the set of PR numbers that have unclaimed queued automatic agent runs,
   # used by both the controller and Turbo broadcasts to drive the "Bump Priority" UI.
   # Excludes claimed runs (temporal_workflow_id set) since those are already being
-  # processed and should not be reprioritized.
+  # processed, and runs with an existing request since neither should be reprioritized.
+  # @spec QUEUE-TIER-008
   def pr_numbers_with_queued_auto_continue
     agent_runs
-      .where(trigger_type: "automatic", status: "queued", temporal_workflow_id: nil)
+      .where(trigger_type: "automatic", goal: "create_pr", status: "queued", temporal_workflow_id: nil,
+        operator_coding_priority_requested_at: nil)
       .where.not(source_pull_request_number: nil)
       .distinct
       .pluck(:source_pull_request_number)
@@ -912,6 +978,21 @@ class Project < ApplicationRecord
   # use AgentRun#effective_max_tokens_per_run instead.
   def project_level_max_tokens_per_run
     account.tenant_max_tokens_per_run(max_tokens_per_run || account.default_max_tokens_per_run)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-CONFIG-001
+  def effective_acceptance_audit_max_attempts
+    acceptance_audit_max_attempts || DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
+  def effective_source_closure_automatic_max_attempts
+    source_closure_automatic_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-060
+  def effective_source_closure_operator_max_attempts
+    source_closure_operator_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
   end
 
   # Returns the effective per-issue per-provider retry cap for this project.
@@ -2440,6 +2521,11 @@ class Project < ApplicationRecord
       end
     end
 
+    # @spec STAGED-CI-004
+    unless Ci::StagePolicy.new(review_settings).valid?
+      errors.add(:review_settings, "ci_stages requires distinct ready_checks and optional deferred_checks name arrays")
+    end
+    errors.add(:review_settings, "has invalid main CI recovery policy") unless MainCi::Policy.new(self).valid?
     validate_review_methods_config(normalized)
   end
 

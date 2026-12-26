@@ -3,6 +3,8 @@
 require "rails_helper"
 require "psych"
 require "open3"
+require "tmpdir"
+require Rails.root.join("scripts/lib/toolchain_pins")
 
 class CiWorkflowFile < Pathname
 end
@@ -28,30 +30,116 @@ RSpec.describe CiWorkflowFile, :no_db do
       .find { |step| step["name"] == "Verify Postgres image pins and client install sources are in sync" }
   end
 
+  # Docker Hub rejects the anonymous pulls these required jobs make, so every
+  # service image resolves through Google's public Docker Hub cache instead.
+  # The version each reference carries stays governed by the shared PostgreSQL
+  # pin registry, which preserves the prefix on rewrite.
+  #
+  # @spec TOOLCHAIN-PIN-036
+  { "postgres" => "mirror.gcr.io/library/postgres:", "qdrant" => "mirror.gcr.io/qdrant/qdrant:" }.each do |service, prefix|
+    it "routes every #{service} service image through the public cache" do
+      images = workflow.fetch("jobs").values.filter_map { |job| job.dig("services", service, "image") }
+
+      expect(images).not_to be_empty
+      expect(images).to all(start_with(prefix))
+    end
+  end
+
   # @spec TEST-SUITE-003
   it "assigns every shard index an isolated set of test services" do
     job = workflow.fetch("jobs").fetch("test-shards")
-    count = Integer(job.fetch("env").fetch("RSPEC_SHARD_COUNT"))
-    expect(job.fetch("strategy").fetch("matrix").fetch("shard")).to eq((0...count).to_a)
+    expect(job.fetch("env").fetch("RSPEC_SHARD_COUNT")).to eq("${{ needs.mcp-write-tool-inventory.outputs.shard_count }}")
+    expect(job.fetch("strategy").fetch("matrix").fetch("shard"))
+      .to eq("${{ fromJSON(needs.mcp-write-tool-inventory.outputs.shards) }}")
     expect(job.fetch("strategy").fetch("fail-fast")).to be(false)
     expect(job.fetch("env").fetch("RSPEC_SHARD_INDEX")).to eq("${{ matrix.shard }}")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
   end
 
   # @spec TEST-SUITE-020
-  it "allows hosted test shards 180 minutes before cancelling them" do
-    expect(workflow.fetch("jobs").fetch("test-shards").fetch("timeout-minutes")).to eq(180)
+  it "allows full shard execution paths 360 minutes before cancelling them" do
+    %w[test-shards shard-recovery].each do |job_name|
+      expect(workflow.fetch("jobs").fetch(job_name).fetch("timeout-minutes")).to eq(360)
+    end
+  end
+
+  # @spec TEST-SUITE-026
+  it "runs the complete MCP write-tool inventory contract before expensive shards" do
+    preflight = workflow.fetch("jobs").fetch("mcp-write-tool-inventory")
+    normalize_key_step = preflight.fetch("steps").find { |step| step["name"] == "Normalize test master key" }
+    contract_step = preflight.fetch("steps").find { |step| step["name"] == "Check MCP write-tool inventory" }
+
+    expect(preflight.fetch("timeout-minutes")).to be_between(1, 60)
+    expect(preflight.fetch("steps").first.fetch("uses")).to eq("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
+    expect(normalize_key_step).to include("if" => "env.RAILS_TEST_KEY == ''")
+    expect(normalize_key_step.fetch("env")).to include("RAILS_MASTER_KEY_FALLBACK" => "${{ secrets.RAILS_MASTER_KEY }}")
+    expect(normalize_key_step.fetch("run")).to include('printf \'%s\\n\' "$RAILS_MASTER_KEY_FALLBACK"')
+    expect(contract_step.fetch("run")).to include("bin/rspec spec/mcp/tools/registry_spec.rb")
+    expect(contract_step.fetch("run")).to include("elapsed_seconds")
+    shards = workflow.fetch("jobs").fetch("test-shards")
+    expect(shards.fetch("needs")).to include("mcp-write-tool-inventory")
+    expect(shards.fetch("if")).not_to include("always()")
+  end
+
+  # @spec TEST-SUITE-050
+  it "runs the full queue inventory in the required preflight before impact planning" do
+    steps = workflow.fetch("jobs").fetch("mcp-write-tool-inventory").fetch("steps")
+    inventory = steps.find { |step| step["name"] == "Check ApplicationJob queue assignments" }
+
+    expect(inventory).not_to be_nil
+    expect(inventory.fetch("run")).to include("bin/rspec spec/config/application_job_queue_priority_spec.rb")
+    expect(steps.index(inventory)).to be < steps.index { |step| step["name"] == "Plan test impact" }
+    expect(workflow.fetch("jobs").fetch("test-shards").fetch("needs")).to include("mcp-write-tool-inventory")
+  end
+
+  # @spec TEST-SUITE-050
+  it "records queue preflight duration without losing the command exit status" do
+    steps = workflow.fetch("jobs").fetch("mcp-write-tool-inventory").fetch("steps")
+    script = steps.find { |step| step["name"] == "Check ApplicationJob queue assignments" }.fetch("run")
+
+    [ 0, 42 ].each do |exit_code|
+      status, summary = run_queue_inventory(script, exit_code)
+      expect(status.exitstatus).to eq(exit_code)
+      expect(summary).to match(/ApplicationJob queue inventory elapsed: \d+s/)
+    end
+  end
+
+  # @spec TEST-SUITE-020
+  it "bounds dependency installation to the external process-group supervisor in shard jobs" do
+    %w[test-shards shard-recovery].each do |job_name|
+      install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+        .find { |step| step["name"] == "Install JavaScript dependencies" }
+
+      expect(install_step.fetch("run")).to include("bin/retry-with-process-group")
+    end
   end
 
   # @spec TEST-SUITE-006
   it "fails the stable test check when any shard fails or is cancelled" do
     job = workflow.fetch("jobs").fetch("test")
-    expect(job.fetch("needs")).to eq([ "test-shards", "shard-status", "shard-recovery" ])
+    expect(job.fetch("needs")).to eq([ "mcp-write-tool-inventory", "test-shards", "shard-status", "shard-recovery" ])
     expect(job.fetch("if")).to include("always()")
     gate = job.fetch("steps").first.fetch("run")
     %w[success failure cancelled skipped].each do |result|
-      _stdout, _stderr, status = Open3.capture3({ "SHARD_RESULT" => result }, "sh", "-c", gate)
+      _stdout, _stderr, status = Open3.capture3(
+        { "MCP_WRITE_TOOL_INVENTORY_RESULT" => "success", "SHARD_RESULT" => result },
+        "sh", "-c", gate
+      )
       expect(status.success?).to eq(result == "success")
+    end
+  end
+
+  # @spec TEST-SUITE-026
+  it "fails the stable test check when a trusted preflight fails" do
+    job = workflow.fetch("jobs").fetch("test")
+    gate = job.fetch("steps").first.fetch("run")
+
+    [ "failure", "cancelled" ].each do |result|
+      _stdout, _stderr, status = Open3.capture3(
+        { "MCP_WRITE_TOOL_INVENTORY_RESULT" => result, "SHARD_RESULT" => "skipped" },
+        "sh", "-c", gate
+      )
+      expect(status).not_to be_success
     end
   end
 
@@ -70,7 +158,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     ]
 
     expectations.each do |shards, classification, recovery, failing, expected|
-      env = { "SHARD_RESULT" => shards }
+      env = { "MCP_WRITE_TOOL_INVENTORY_RESULT" => "success", "SHARD_RESULT" => shards }
       env["SHARD_STATUS_RESULT"] = classification if classification
       env["RECOVERY_RESULT"] = recovery if recovery
       env["FAILING_SHARDS"] = failing unless failing.nil?
@@ -85,7 +173,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     job = workflow.fetch("jobs").fetch("shard-status")
     classify = job.fetch("steps").first
 
-    expect(job.fetch("needs")).to eq("test-shards")
+    expect(job.fetch("needs")).to eq([ "test-shards", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("always()")
     expect(job.fetch("if")).to include("needs.test-shards.result != 'success'")
     expect(job.fetch("permissions")).to eq("actions" => "read")
@@ -116,7 +204,7 @@ RSpec.describe CiWorkflowFile, :no_db do
   it "gates shard recovery on a completed classification with recoverable legs" do
     job = workflow.fetch("jobs").fetch("shard-recovery")
 
-    expect(job.fetch("needs")).to eq("shard-status")
+    expect(job.fetch("needs")).to eq([ "shard-status", "mcp-write-tool-inventory" ])
     expect(job.fetch("if")).to include("needs.shard-status.result == 'success'")
     expect(job.fetch("if")).to include("needs.shard-status.outputs.recoverable != ''")
     expect(job.fetch("services").keys).to include("postgres", "qdrant")
@@ -124,6 +212,25 @@ RSpec.describe CiWorkflowFile, :no_db do
       "RECOVERABLE" => "${{ needs.shard-status.outputs.recoverable }}",
       "RSPEC_SHARD_COUNT" => workflow.fetch("jobs").fetch("test-shards").fetch("env").fetch("RSPEC_SHARD_COUNT")
     )
+  end
+
+  # @spec TEST-SUITE-025
+  it "does not start dropped-shard recovery after workflow cancellation while retaining artifact bookkeeping" do
+    job = workflow.fetch("jobs").fetch("shard-recovery")
+    recovery_condition = job.fetch("if")
+    artifact_steps = job.fetch("steps").select { |step| step.fetch("name", "").start_with?("Upload recovered shard") }
+
+    expect(recovery_condition).to include("always()")
+    expect(recovery_condition).to include("!cancelled()")
+    expect(artifact_steps).not_to be_empty
+    expect(artifact_steps).to all(include("if" => a_string_including("always()")))
+  end
+
+  # @spec TEST-SUITE-025 TEST-SUITE-026
+  it "does not start the stable test aggregate after its preflight is cancelled" do
+    condition = workflow.fetch("jobs").fetch("test").fetch("if")
+
+    expect(condition).to include("needs.mcp-write-tool-inventory.result != 'cancelled'")
   end
 
   # @spec TEST-SUITE-018 @spec POSTGRESQL-PERSISTENCE-002
@@ -206,8 +313,21 @@ RSpec.describe CiWorkflowFile, :no_db do
       "POSTGRES_USER" => "postgres",
       "POSTGRES_PASSWORD" => "postgres"
     )
-    expect(postgres.fetch("options")).to include('--health-cmd="pg_isready -U postgres"')
     expect(docker_step).to include("run" => "docker info")
+  end
+
+  # @spec TEST-SUITE-003
+  it "polls PostgreSQL health quickly only during startup" do
+    options = workflow.fetch("jobs").fetch("test-shards").fetch("services").fetch("postgres").fetch("options")
+
+    expect(options).to include(
+      '--health-cmd="pg_isready -h localhost -U postgres"',
+      "--health-interval=10s",
+      "--health-start-period=30s",
+      "--health-start-interval=1s",
+      "--health-timeout=5s",
+      "--health-retries=5"
+    )
   end
 
   it "provisions CI prerequisites before schema setup" do
@@ -278,26 +398,154 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(run).to include(%q{noble_client="$(client_pattern 24\\\\.04)"})
   end
 
-  it "installs ast-grep into a user-writable directory during the test job" do
-    install_step = workflow.fetch("jobs").fetch("test-shards").fetch("steps")
-      .find { |step| step["name"] == "Install ast-grep" }
+  # The CI check and the shared registry must cover the same files, or one of
+  # them stops seeing a drift the other one would catch.
+  #
+  # @spec TOOLCHAIN-PIN-024
+  it "checks every compose file and workflow the shared pin group covers" do
+    run = postgres_pin_step.fetch("run")
+    listed = run[/postgres_files=\((.*?)\)/m, 1].to_s.split(/\s+/).reject(&:empty?)
 
-    expect(install_step.fetch("run")).to include('mkdir -p "$HOME/.local/bin"')
-    expect(install_step.fetch("run")).to include('echo "$HOME/.local/bin" >> "$GITHUB_PATH"')
-    expect(install_step.fetch("run")).to include('INSTALL_DIR="$HOME/.local/bin" bin/install-ast-grep')
-    expect(install_step.fetch("run")).to include("for attempt in 1 2 3 4 5")
+    expect(listed).to match_array(
+      ToolchainPins::POSTGRES_IMAGE_PATHS - ToolchainPins::POSTGRES_SERVICE_DEFAULTS.keys
+    )
+  end
+
+  # The mutation workflow declares the pinned server in two service blocks, so
+  # a drift in either one has to fail the check instead of the check reading
+  # only the first declaration it finds.
+  #
+  # @spec TOOLCHAIN-PIN-024
+  it "fails the pin check when the mutation workflow drifts from the shared version" do
+    Dir.mktmpdir do |directory|
+      root = Pathname(directory)
+      copy_pin_check_files(root)
+      drifted = root.join(".github/workflows/mutation.yml")
+      drifted.write(drifted.read.sub("postgres:16.15", "postgres:16.14"))
+
+      stdout, _stderr, status = run_pin_check(root)
+
+      expect(status).not_to be_success
+      expect(stdout).to include("Postgres image pins disagree within .github/workflows/mutation.yml")
+    end
+  end
+
+  # @spec TOOLCHAIN-PIN-024
+  it "passes the pin check for the pinned workflows in the repository" do
+    Dir.mktmpdir do |directory|
+      root = Pathname(directory)
+      copy_pin_check_files(root)
+
+      stdout, _stderr, status = run_pin_check(root)
+
+      expect(status).to be_success, stdout
+    end
+  end
+
+  # @spec TEST-SUITE-024
+  it "bounds checksum-verified ast-grep installation in every shard path" do
+    %w[test-shards shard-recovery].each do |job_name|
+      install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+        .find { |step| step["name"] == "Install ast-grep" }
+      run = install_step.fetch("run")
+
+      expect(run).to include('mkdir -p "$HOME/.local/bin"')
+      expect(run).to include('echo "$HOME/.local/bin" >> "$GITHUB_PATH"')
+      expect(run).to include("DEPENDENCY_SETUP_TIMEOUT=90s")
+      expect(run).to include("DEPENDENCY_SETUP_BACKOFF_SECONDS=10")
+      expect(run).to include("bin/retry-with-process-group bash -c")
+      expect(run).to include('INSTALL_DIR="$HOME/.local/bin" bin/install-ast-grep')
+    end
+  end
+
+  # @spec TEST-SUITE-063
+  it "restores a pin-derived ast-grep binary cache in every shard path" do
+    %w[test-shards shard-recovery].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      cache_step = steps.find { |step| step["name"] == "Restore ast-grep binary cache" }
+      install_step = steps.find { |step| step["name"] == "Install ast-grep" }
+
+      expect(steps.index(cache_step)).to be < steps.index(install_step)
+      expect(cache_step.fetch("uses")).to eq("actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      # A cache-service failure leaves the bounded release download in force.
+      expect(cache_step.fetch("continue-on-error")).to be(true)
+      expect(cache_step.fetch("env")).to include(
+        "AST_GREP_INSTALLER_HASH" => "${{ hashFiles('bin/install-ast-grep') }}"
+      )
+      with = cache_step.fetch("with")
+      expect(with.fetch("path")).to eq("${{ env.AST_GREP_CACHE_DIR }}")
+      expect(with.fetch("key")).to eq(
+        "ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}"
+      )
+
+      prepare_step = steps.find { |step| step["name"] == "Prepare workspace cache directories" }
+      expect(prepare_step.fetch("run")).to include('echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"')
+      expect(install_step.fetch("run")).not_to include("AST_GREP_CACHE_DIR=")
+    end
+  end
+
+  # @spec TOOLCHAIN-PIN-055
+  it "derives the ast-grep cache from the installer pin instead of a second version declaration" do
+    %w[test-shards shard-recovery].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      cache_step = steps.find { |step| step["name"] == "Restore ast-grep binary cache" }
+      install_run = steps.find { |step| step["name"] == "Install ast-grep" }.fetch("run")
+
+      expect(cache_step.fetch("with").fetch("key")).to include("${{ env.AST_GREP_INSTALLER_HASH }}")
+      expect(install_run).not_to include("AST_GREP_VERSION=")
+      expect(cache_step.fetch("with").fetch("key")).not_to match(/\d+\.\d+\.\d+/)
+    end
+  end
+
+  # @spec TEST-SUITE-024
+  it "sets bounded ast-grep download timeouts" do
+    installer = Rails.root.join("bin/install-ast-grep").read
+    expect(installer).to include('--connect-timeout "${AST_GREP_DOWNLOAD_CONNECT_TIMEOUT:-15}"')
+    expect(installer).to include('--max-time "${AST_GREP_DOWNLOAD_MAX_TIME:-300}"')
+    expect(installer).to include('sha256sum -c -')
+
+    %w[test-shards shard-recovery].each do |job_name|
+      run = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+        .find { |step| step["name"] == "Install ast-grep" }.fetch("run")
+
+      expect(run).to include("AST_GREP_DOWNLOAD_CONNECT_TIMEOUT=15")
+      expect(run).to include("AST_GREP_DOWNLOAD_MAX_TIME=60")
+    end
   end
 
   # @spec TEST-SUITE-023
-  it "retries transient JavaScript setup failures across shard execution paths" do
+  it "uses the process-group supervisor to retry dependency installation in shard jobs" do
     %w[test-shards shard-recovery].each do |job_name|
       install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
         .find { |step| step["name"] == "Install JavaScript dependencies" }
       run = install_step.fetch("run")
 
-      expect(run).to include("for attempt in 1 2 3 4 5")
-      expect(run).to include("10m")
-      expect(run).to include('bash -lc \'yarn install --frozen-lockfile && bin/yarn-postinstall\'')
+      expect(run).to include(
+        "bin/retry-with-process-group bash -c 'yarn install --frozen-lockfile --prefer-offline --network-concurrency 1 " \
+        "--network-timeout 300000 && bin/yarn-postinstall'"
+      )
+    end
+  end
+
+  # @spec TEST-SUITE-023
+  it "staggers the test-shards dependency install by shard index before supervision starts" do
+    install_step = workflow.fetch("jobs").fetch("test-shards").fetch("steps")
+      .find { |step| step["name"] == "Install JavaScript dependencies" }
+
+    expect(install_step.fetch("run")).to include('sleep "$((RSPEC_SHARD_INDEX * 3))"')
+  end
+
+  # @spec TOOLCHAIN-PIN-028
+  it "keeps PostgreSQL client installation retries within a shard setup budget" do
+    %w[test-shards shard-recovery].each do |job_name|
+      install_step = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+        .find { |step| step["name"] == "Install PostgreSQL client" }
+      run = install_step.fetch("run")
+
+      expect(run).to include("curl -fsSL --connect-timeout 10 --max-time 20")
+      expect(run).to include("sudo timeout 5m apt-get")
+      expect(run).not_to include("curl -fsSL --retry")
+      expect(run).not_to include("sudo timeout 90s apt-get")
     end
   end
 
@@ -366,6 +614,7 @@ RSpec.describe CiWorkflowFile, :no_db do
     expect(fuzz_command).to include(
       "for attempt in 1 2 3", "Schemathesis contract fuzzing failed",
       "schemathesis==4.6.0", "--constraint .github/schemathesis-constraints.txt",
+      "--retries 5", "--timeout 60",
       "--include-path /inbox/entries/{entry_id}",
       "--include-path /inbox/entries/{entry_id}/chat",
       "--phases examples,fuzzing", "--mode positive",
@@ -445,5 +694,40 @@ RSpec.describe CiWorkflowFile, :no_db do
 
   def step_run(job, name)
     job.fetch("steps").find { |step| step["name"] == name }.fetch("run")
+  end
+
+  # The check reads the files it names, so copy exactly those into the
+  # temporary root and let the script run against a known tree.
+  def copy_pin_check_files(root)
+    script = postgres_pin_step.fetch("run")
+    listed = script[/postgres_files=\((.*?)\)/m, 1].to_s.split(/\s+/).reject(&:empty?)
+    called = script.scan(/(?:extract_postgres_versions|check_matches|check_contains)\s+(\S+)/).flatten
+
+    (listed + called).uniq.select { |path| Rails.root.join(path).exist? }.each do |path|
+      target = root.join(path)
+      FileUtils.mkdir_p(target.dirname)
+      FileUtils.cp(Rails.root.join(path), target)
+    end
+  end
+
+  def run_pin_check(root)
+    Open3.capture3(
+      "bash", "-e", "-c", postgres_pin_step.fetch("run"), chdir: root.to_s
+    )
+  end
+
+  def run_queue_inventory(script, exit_code)
+    Dir.mktmpdir do |directory|
+      command = File.join(directory, "bin/rspec")
+      FileUtils.mkdir_p(File.dirname(command))
+      File.write(command, "#!/bin/sh\nexit #{exit_code}\n")
+      File.chmod(0o755, command)
+      summary = File.join(directory, "summary")
+      File.write(summary, "")
+      _output, _error, status = Open3.capture3(
+        { "GITHUB_STEP_SUMMARY" => summary }, "bash", "-e", "-c", script, chdir: directory
+      )
+      [ status, File.read(summary) ]
+    end
   end
 end

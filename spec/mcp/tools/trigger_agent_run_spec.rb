@@ -41,6 +41,74 @@ RSpec.describe Tools::TriggerAgentRun do
     let(:project) { create(:project, account: account) }
     let(:issue) { create(:issue, project: project) }
 
+    # @spec RUNNER-FALLBACK-016
+    it "creates a selected-only run using an enabled owned runner" do
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+
+      result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+        runner_id: runner.id, selected_runner_only: true)
+
+      run = AgentRun.find(result.fetch(:id))
+      expect(run.runner).to eq(runner)
+      expect(run).to be_selected_runner_only
+      expect(result).to include(runner_id: runner.id, selected_runner_only: true)
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "rejects a non-boolean runner restriction" do
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, selected_runner_only: "false")
+      end.to raise_error(ArgumentError, /must be a boolean/)
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "requires an explicit runner for selected-only routing" do
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, selected_runner_only: true)
+      end.to raise_error(ArgumentError, /runner_id/)
+      expect(AgentRun.where(issue: issue)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "rejects a runner owned by another user" do
+      other = create(:user, account: account)
+      runner = other.runners.find_by!(runner_key: "claude")
+
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+          runner_id: runner.id, selected_runner_only: true)
+      end.to raise_error(ActiveRecord::RecordNotFound)
+      expect(AgentRun.where(issue: issue)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "rejects a disabled runner" do
+      owner = project.effective_owner
+      runner = create(:runner, user: owner, runner_key: "codex", enabled_for_agent_runs: false)
+
+      expect do
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+          runner_id: runner.id, selected_runner_only: true)
+      end.to raise_error(ArgumentError, /not enabled/)
+      expect(AgentRun.where(issue: issue)).to be_empty
+    end
+
+    # @spec RUNNER-FALLBACK-016
+    it "persists an explicit host alongside selected-only routing" do
+      runner = project.effective_owner.runners.find_by!(runner_key: "claude")
+      host = create(:docker_host, :local, account: account)
+
+      result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
+        runner_id: runner.id, selected_runner_only: true, container_host: host.identifier)
+
+      run = AgentRun.find(result.fetch(:id))
+      expect(run.container_host).to eq(host.identifier)
+      expect(run.external_metadata).to include(
+        "runner_selection_mode" => "selected_only",
+        "container_host_selection" => { "explicit_host" => host.identifier }
+      )
+    end
+
     it "creates an agent run when confirmed" do
       result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true)
 
@@ -50,6 +118,143 @@ RSpec.describe Tools::TriggerAgentRun do
 
       run = AgentRun.find(result[:id])
       expect(run.agent_type).to be_present
+      expect(run.source_pull_request_number).to be_nil
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-005
+    it "binds a confirmed review to the selected pull request" do
+      pr = create(:issue, :pull_request, project:, github_number: 5899)
+
+      result = tool.call(project_id: project.id, issue_id: pr.id, goal: "review", confirmed: true)
+
+      expect(AgentRun.find(result.fetch(:id))).to have_attributes(
+        goal: "review", source_pull_request_number: 5899, issue_id: pr.id,
+        initiating_user_id: user.id, status: "queued", trigger_type: "manual"
+      )
+      expect(ProcessRunQueueJob).to have_been_enqueued
+    end
+
+    # @spec CONTAINER-RUNTIME-067
+    it "retains a registered prepared image for one confirmed PR review" do
+      FeatureFlags.enable!(:prepared_review_dependencies, project: project)
+      dependency_build = create(:review_dependency_build, project: project, user: user, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+      image = create(:agent_image, :arm64, account: account, provenance: { "review_dependencies" => dependency_build.manifest })
+      dependency_build.update!(agent_image: image)
+      pr = create(:issue, :pull_request, project: project)
+
+      result = tool.call(project_id: project.id, issue_id: pr.id, goal: "review", confirmed: true, prepared_review_image_id: image.id)
+
+      snapshot = AgentRun.find(result.fetch(:id)).external_metadata.fetch("review_dependency_image")
+      expect(snapshot).to include("agent_image_id" => image.id, "build_id" => dependency_build.id, "manifest" => dependency_build.manifest)
+      expect(ProcessRunQueueJob).to have_been_enqueued
+    end
+
+    # @spec CONTAINER-RUNTIME-069
+    it "rejects prepared images for coding without creating a run" do
+      expect {
+        tool.call(project_id: project.id, issue_id: issue.id, confirmed: true, prepared_review_image_id: 1)
+      }.to raise_error(ArgumentError, /PR review/)
+      expect(AgentRun.where(project: project)).to be_empty
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-005
+    it "rejects an ordinary issue review before activating it or creating a run" do
+      allow(Issues::ActivatePaid).to receive(:call).and_call_original
+
+      expect {
+        tool.call(project_id: project.id, issue_id: issue.id, goal: "review", confirmed: true)
+      }.to raise_error(ArgumentError, /pull request/)
+
+      expect(AgentRun.where(project:)).to be_empty
+      expect(Issues::ActivatePaid).not_to have_received(:call)
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-005
+    it "rejects another project's pull request" do
+      other_project = create(:project, account:)
+      pr = create(:issue, :pull_request, project: other_project)
+
+      expect {
+        tool.call(project_id: project.id, issue_id: pr.id, goal: "review", confirmed: true)
+      }.to raise_error(ActiveRecord::RecordNotFound)
+
+      expect(AgentRun.where(project:)).to be_empty
+    end
+
+    # @spec CHAT-API-020
+    it "attaches the selected pull request to a confirmed review run" do
+      pull_request = create(:issue, project: project, is_pull_request: true)
+
+      result = tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+
+      expect(AgentRun.find(result.fetch(:id))).to have_attributes(
+        issue: pull_request, source_pull_request_number: pull_request.github_number,
+        goal: "review", status: "queued", initiating_user: user
+      )
+      expect(ProcessRunQueueJob).to have_been_enqueued
+    end
+
+    # @spec CHAT-API-020
+    it "rejects review requests for ordinary issues before activating them" do
+      project.update!(label_integration_mode: "ignored")
+      activation = issue.paid_activation_state
+
+      expect {
+        expect {
+          tool.call(project_id: project.id, issue_id: issue.id, goal: "review", confirmed: true)
+        }.to raise_error(ArgumentError, "Select an existing pull request for review.")
+      }.not_to change(AgentRun, :count)
+      expect(issue.reload.paid_activation_state).to eq(activation)
+    end
+
+    # @spec CHAT-API-020
+    it "rejects review requests with only a custom prompt" do
+      expect {
+        expect {
+          tool.call(project_id: project.id, goal: "review", custom_prompt: "Review this code", confirmed: true)
+        }.to raise_error(ArgumentError, "Select an existing pull request for review.")
+      }.not_to change(AgentRun, :count)
+    end
+
+    # @spec CHAT-API-020
+    it "reports an active review attached only by pull request number" do
+      pull_request = create(:issue, project: project, is_pull_request: true)
+      create(:agent_run, project: project, goal: "review", source_pull_request_number: pull_request.github_number, status: "queued")
+
+      expect {
+        expect {
+          tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+        }.to raise_error(ArgumentError, "An agent run is already queued or in progress for this issue")
+      }.not_to change(AgentRun, :count)
+    end
+
+    [ :issue, :source_pull_request_number ].each do |identity|
+      # @spec CHAT-API-020
+      it "rejects a review while a coding run holds the PR by #{identity}" do
+        project.update!(label_integration_mode: "ignored")
+        pull_request = create(:issue, project: project, is_pull_request: true)
+        attributes = identity == :issue ? { issue: pull_request } : { source_pull_request_number: pull_request.github_number }
+        create(:agent_run, project: project, goal: "create_pr", status: "queued", **attributes)
+        activation = pull_request.paid_activation_state
+
+        expect {
+          expect {
+            tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+          }.to raise_error(ArgumentError, "An agent run is already queued or in progress for this issue")
+        }.not_to change(AgentRun, :count)
+        expect(pull_request.reload.paid_activation_state).to eq(activation)
+      end
+    end
+
+    # @spec CHAT-API-020
+    it "allows a review after the PR coding run has completed" do
+      pull_request = create(:issue, project: project, is_pull_request: true)
+      create(:agent_run, :completed, project: project, source_pull_request_number: pull_request.github_number)
+
+      result = tool.call(project_id: project.id, issue_id: pull_request.id, goal: "review", confirmed: true)
+
+      expect(AgentRun.find(result.fetch(:id))).to have_attributes(goal: "review", status: "queued")
     end
 
     it "creates a scoped continuation grant and returns the effective-policy notice" do # @spec AUTOMATION-PHASES-005 @spec AUTOMATION-PHASES-010

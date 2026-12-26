@@ -8,6 +8,8 @@
   <div class="border-t border-gray-200 p-4">
     <%= search_form_for q, url: request.path, html: { method: :get, class: "flex flex-wrap items-end gap-4" } do |f| %>
       <% selected_statuses = Array(params.dig(:q, :status_in)).reject(&:blank?) %>
+      <% selected_statuses = [ "queued" ] if params.dig(:q, :status_eq) == "queued" %>
+      <% unclaimed_only = params.dig(:q, :temporal_workflow_id_null) == "true" %>
       <% selected_agent_types = Array(params.dig(:q, :agent_type_in)).reject(&:blank?) %>
       <% selected_goals = Array(params.dig(:q, :goal_in)).reject(&:blank?) %>
       <% selected_runners = Array(params.dig(:q, :effective_runner_in)).reject(&:blank?) %>
@@ -16,6 +18,7 @@
       <% active_filters = {
         "Search" => search_value,
         "Status" => selected_statuses.presence,
+        "Unclaimed only" => unclaimed_only ? "Yes" : nil,
         "Agent" => selected_agent_types.presence,
         "Goal" => selected_goals.presence,
         "Runner" => selected_runners.presence,
@@ -44,6 +47,11 @@
             options_for_select(AgentRun::STATUSES.filter_map { |status| [status.titleize, status] if filter_options[:status].include?(status) }, selected_statuses),
             {},
             multiple: true, size: 4, class: "mt-1 block rounded-md border-gray-300 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-indigo-500" %>
+          <% if unclaimed_only %>
+            <%= label_tag "q_temporal_workflow_id_null", class: "mt-1 block text-sm text-gray-700" do %>
+              <%= check_box_tag "q[temporal_workflow_id_null]", "true", true %> Unclaimed only
+            <% end %>
+          <% end %>
         </div>
       <% end %>
 

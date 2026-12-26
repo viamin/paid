@@ -7,7 +7,9 @@ module CloseoutVerifications
   # reviewed bindings and lifetime; a passing command never satisfies a criterion.
   # @spec PARTIAL-CLOSEOUT-057
   class Evidence
-    MAX_RECORDS = 8
+    MAX_CURRENT_RECORDS = 12
+    MAX_HISTORY_RECORDS = 8
+    MAX_OMITTED_CRITERIA = 12
     MAX_ERROR = 2_000
     MAX_OUTPUT_BYTES = 2_000
     MAX_NATIVE_OUTPUT_BYTES = TechnicalPrerequisites::ValidateExecution::MAX_OUTPUT_BYTES
@@ -15,13 +17,15 @@ module CloseoutVerifications
 
     Row = Data.define(:id, :issue_id, :pr_number, :base_sha, :criterion_key,
       :recipe_version, :recipe_digest, :mapping_id, :completed_at, :verification_result,
-      :target_revision, :environment_class, :measurement_attempt_id, :generation)
+      :target_revision, :environment_class, :measurement_attempt_id, :generation, :receipt_digest)
     PLUCK_COLUMNS = %i[id issue_id source_pull_request_number base_commit_sha closeout_criterion_key
       closeout_recipe_version closeout_recipe_digest closeout_mapping_id completed_at verification_result
-      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation].freeze
+      closeout_target_revision closeout_environment closeout_measurement_attempt_id closeout_verification_generation
+      closeout_receipt_digest].freeze
 
-    def self.records_for(issue)
-      records_for_issues([ issue ]).fetch(issue.id, [])
+    def self.records_for(issue, runs: nil)
+      records = runs ? bound(project_records([ issue ], rows: rows_for(runs))) : records_for_issues([ issue ])
+      records.fetch(issue.id, [])
     end
 
     def self.records_for_issues(issues)
@@ -34,10 +38,16 @@ module CloseoutVerifications
     def self.audit_ready?(issue) = audit_ready_records?(records_for(issue))
 
     def self.audit_ready_records?(records)
-      complete = records.none? { |record| record["evidence_truncated"] || record["omitted_record_count"].to_i.positive? }
+      complete = records.none? { |record| incomplete?(record) }
       outcomes = %w[passed observed failed unavailable timeout setup_failed cleanup_failed]
       complete && records.any? { |record| record["current"] && record["outcome"].in?(outcomes) }
     end
+
+    def self.incomplete?(record)
+      record["evidence_truncated"] || record["omitted_record_count"].to_i.positive? ||
+        record["omitted_current_record_count"].to_i.positive?
+    end
+    private_class_method :incomplete?
 
     def self.current_for_run?(agent_run)
       return false unless agent_run.issue
@@ -47,15 +57,55 @@ module CloseoutVerifications
       end
     end
 
-    def self.project_records(issues)
+    # Only elapsed TTL permits automatic renewal of a successful observation.
+    # Missing, changed or truncated evidence requires responsible repair first.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.renewal_blocker_for(agent_run)
+      return "renewal_evidence_unavailable" unless agent_run.issue
+
+      record = project_records([ agent_run.issue ]).fetch(agent_run.issue_id, [])
+        .find { |candidate| candidate["verification_run_id"] == agent_run.id }
+      renewal_blocker_for_record(record)
+    end
+
+    def self.renewal_blocker_for_record(record)
+      return "renewal_evidence_unavailable" unless record.present?
+      return "result_current" if record["current"]
+      return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"]
+      return if record["stale_reasons"] == [ "verification_expired" ]
+
+      "renewal_evidence_invalid"
+    end
+
+    # Hash order can change during JSONB persistence without changing a receipt.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.receipt_digest_for(evidence)
+      Digest::SHA256.hexdigest(JSON.generate(canonical_receipt(evidence)))
+    end
+
+    class << self
+      alias_method :receipt_digest, :receipt_digest_for
+    end
+
+    def self.canonical_receipt(value)
+      return value.map { |entry| canonical_receipt(entry) } if value.is_a?(Array)
+      return value.to_h { |key, entry| [ key.to_s, canonical_receipt(entry) ] }.sort.to_h if value.is_a?(Hash)
+
+      value
+    end
+    private_class_method :canonical_receipt
+
+    def self.project_records(issues, rows: nil)
       records = issues.index_by(&:id).transform_values { [] }
       return records if records.empty?
 
-      rows = fetch_rows(issues)
+      rows ||= fetch_rows(issues)
       return records if rows.empty?
 
       issues_by_id = issues.index_by(&:id)
       mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project).index_by(&:id)
+      preparations = ImmutableInputs.builds_for(rows, issues:)
+      auxiliary_project_ids = preparations.empty? ? [] : ImmutableInputs.projects_with_auxiliary_inputs(issues.map(&:project_id).uniq)
       merged_shas = merged_shas_for(issues_by_id, rows)
       measurements = TrustedMeasurementAttempt.where(id: rows.filter_map(&:measurement_attempt_id),
         issue_id: records.keys, project_id: issues.map(&:project_id)).index_by(&:id)
@@ -66,11 +116,19 @@ module CloseoutVerifications
         records[row.issue_id] << present(row, mapping: mappings[row.mapping_id],
           merged_sha: merged_shas[[ row.issue_id, row.pr_number ]], issue: issues_by_id.fetch(row.issue_id),
           superseded: latest_ids[[ row.issue_id, row.criterion_key ]] != row.id, observed_at:,
-          measurement: measurements[row.measurement_attempt_id], live_revision:)
+          measurement: measurements[row.measurement_attempt_id], live_revision:, preparations:, auxiliary_project_ids:)
       end
       records
     end
     private_class_method :project_records
+
+    def self.rows_for(runs)
+      runs.select { |run| run.status.in?(CloseoutVerifications::Execute::TERMINAL_STATUSES) }
+        .sort_by(&:id).map do |run|
+          Row.new(*PLUCK_COLUMNS.map { |column| run.public_send(column) })
+        end
+    end
+    private_class_method :rows_for
 
     def self.revision_for(issue, records: nil)
       records ||= records_for(issue)
@@ -104,13 +162,15 @@ module CloseoutVerifications
     end
     private_class_method :merged_shas_for
 
-    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:)
+    def self.present(row, mapping:, merged_sha:, issue:, superseded:, observed_at:, measurement:, live_revision:, preparations:, auxiliary_project_ids:)
       evidence = row.verification_result.to_h[CloseoutVerifications::Execute::EVIDENCE_KEY].to_h
       technical = evidence["technical_evidence"].to_h
       native = technical["native"].to_h
-      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
+      proof = evidence["immutable_inputs"]
+      preparation = preparations[proof["build_id"]] if proof.is_a?(Hash)
+      reasons = stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       reasons << "superseded_result" if superseded
-      expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping
+      expires_at = row.completed_at + mapping.freshness_seconds if row.completed_at && mapping && !RetryPolicy.version_bound?(mapping)
       if reasons.empty?
         if row.completed_at.nil?
           reasons << "verification_time_unavailable"
@@ -140,7 +200,7 @@ module CloseoutVerifications
           .transform_values { |value| value.nil? ? nil : bounded(value.to_s, 250) },
         "cleanup_completed" => technical.dig("cleanup", "completed"),
         "evidence_truncated" => native_output_truncated?(native) || strings.values.any? { |value, limit| value.bytesize > limit },
-        "receipt_digest" => Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
+        "receipt_digest" => row.receipt_digest.presence || Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
         "current" => reasons.empty?,
         "stale_reasons" => reasons
       }
@@ -161,7 +221,7 @@ module CloseoutVerifications
     end
     private_class_method :bounded
 
-    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:)
+    def self.stale_reasons(row, mapping:, merged_sha:, issue:, evidence:, measurement:, live_revision:, preparation:, auxiliary_project_ids:)
       return [ "mapping_revoked" ] unless mapping&.current?
       return [ "mapping_scope_mismatch" ] unless mapping.issue_id == issue.id &&
         mapping.project_id == issue.project_id && mapping.account_id == mapping.project.account_id && mapping.criterion_key == row.criterion_key
@@ -176,6 +236,23 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && evidence.key?("immutable_inputs"))
+        unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
+          reasons << "immutable_inputs_unavailable_or_changed"
+        end
+      end
+      if RetryPolicy.version_bound?(mapping) ||
+          (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
+        if row.receipt_digest.present? && row.receipt_digest != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_changed"
+        end
+        if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
+          reasons << "receipt_integrity_unavailable_or_changed"
+        end
+        native = evidence.dig("technical_evidence", "native")
+        reasons << "native_evidence_unavailable" unless native.is_a?(Hash) && native["exit_code"].is_a?(Integer)
+      end
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,
         "recipe_digest" => row.recipe_digest, "mapping_id" => row.mapping_id }
@@ -237,15 +314,38 @@ module CloseoutVerifications
 
     def self.bound(records)
       records.transform_values do |entries|
-        omitted = entries.first([ entries.size - MAX_RECORDS, 0 ].max)
-        selected = entries.last(MAX_RECORDS)
-        if omitted.any?
-          selected[0] = selected.first.merge("omitted_record_count" => omitted.size,
-            "omitted_revision" => Digest::SHA256.hexdigest(JSON.generate(omitted.map { |record| record.except("recorded_at") })))
-        end
+        current, history = entries.partition { |record| record["current"] }
+        omitted_current = current.first([ current.size - MAX_CURRENT_RECORDS, 0 ].max)
+        omitted_history = history.first([ history.size - MAX_HISTORY_RECORDS, 0 ].max)
+        selected = history.last(MAX_HISTORY_RECORDS) + current.last(MAX_CURRENT_RECORDS)
+        next selected if selected.empty?
+
+        selected[0] = selected.first.merge(omission_fields(omitted_history, omitted_current))
         selected
       end
     end
     private_class_method :bound
+
+    def self.omission_fields(history, current)
+      fields = {}
+      if history.any?
+        fields["omitted_record_count"] = history.size
+        fields["omitted_revision"] = omission_revision(history)
+      end
+      if current.any?
+        fields["omitted_current_record_count"] = current.size
+        fields["omitted_current_criteria"] = current.first(MAX_OMITTED_CRITERIA).map do |record|
+          bounded(record["criterion_key"].to_s, 250)
+        end
+        fields["omitted_current_revision"] = omission_revision(current)
+      end
+      fields
+    end
+    private_class_method :omission_fields
+
+    def self.omission_revision(records)
+      Digest::SHA256.hexdigest(JSON.generate(records.map { |record| record.except("recorded_at") }))
+    end
+    private_class_method :omission_revision
   end
 end

@@ -65,12 +65,37 @@ module ApplicationHelper
     "rate_limited" => { bg: "bg-orange-100", text: "text-orange-700", label: "Rate Limited" }
   }.freeze
 
-  def agent_run_status_badge(status)
+  def agent_run_status_badge(status, run: nil)
     styles = AGENT_RUN_STATUS_STYLES[status] || AGENT_RUN_STATUS_STYLES["queued"]
-    tag.span(
-      styles[:label],
+    outcome = ReviewThreads::FollowupAssessment.outcome_for(run) if run
+    badge = tag.span(
+      outcome ? "#{styles[:label]} · No Git changes" : styles[:label],
       class: "inline-flex items-center rounded-md #{styles[:bg]} px-2 py-1 text-xs font-medium #{styles[:text]}"
     )
+    return badge unless outcome
+
+    answer_label = case outcome[:agent_answer]
+    when "recorded" then "Agent answer recorded"
+    when "missing" then "No agent answer observed"
+    else "Agent answer unknown"
+    end
+    reconciliation = outcome.fetch(:review_reconciliation)
+    label = case reconciliation[:status]
+    when "resolved", "partially_resolved"
+      "#{pluralize(reconciliation[:resolved_count], 'review thread')} resolved" +
+        (reconciliation[:failed_count].positive? ? "; #{reconciliation[:failed_count]} failed" : "")
+    when "pending" then "Review reconciliation pending"
+    when "unavailable" then "Review assessment unavailable"
+    when "inconclusive" then "Review findings unresolved"
+    when "authorized" then "Resolution approved"
+    when "resolution_failed" then "Thread resolution failed"
+    when "not_run" then "Review assessment not run"
+    when "skipped" then "Review assessment skipped"
+    else "Review assessment status unknown"
+    end
+    color = reconciliation[:status] == "resolved" ? "text-green-700" : "text-amber-700"
+    safe_join([ badge, tag.span(answer_label, class: "text-xs text-gray-600"), tag.span(label, class: "text-xs #{color}",
+      title: "Historical review outcome; does not establish current PR readiness.") ], " ")
   end
 
   def guardrail_violation_type_for(agent_run)
@@ -172,6 +197,8 @@ module ApplicationHelper
     pr_p2: { bg: "bg-orange-100", text: "text-orange-700" },
     pr_p3: { bg: "bg-amber-100", text: "text-amber-700" },
     pr_continue: { bg: "bg-violet-100", text: "text-violet-700" },
+    operator_coding: { bg: "bg-indigo-100", text: "text-indigo-700" },
+    dependency_bottleneck: { bg: "bg-cyan-100", text: "text-cyan-700" },
     issue_p1: { bg: "bg-red-100", text: "text-red-700" },
     issue_p2: { bg: "bg-orange-100", text: "text-orange-700" },
     issue_p3: { bg: "bg-amber-100", text: "text-amber-700" },
@@ -215,6 +242,16 @@ module ApplicationHelper
     return runner_displays.fetch(run.id) if runner_displays
 
     agent_run_runner_displays([ run ]).fetch(run.id)
+  end
+
+  # @spec AGENT-RUNS-INDEX-006
+  def agent_run_environment_display(run)
+    return "Not assigned" if run.status == "queued"
+
+    container_host = run.container_host if run.respond_to?(:container_host)
+    return container_host if container_host.present?
+
+    AgentRun::DEDUP_BLOCKING_STATUSES.include?(run.status) ? "Not assigned" : "Unknown"
   end
 
   def agent_run_provider_displays(runs)
@@ -283,16 +320,14 @@ module ApplicationHelper
     )
   end
 
-  # Confirmation copy for the pause toggle. Issue auto-pick is gated by
-  # `paused`, but PR review/escalation automation is not yet gated (see the
-  # AddPausedToIssues migration comment), so the PR copy must not promise that
-  # automation will stop.
-  def issue_pause_confirm_message(issue)
+  # Pause defers new automation without interrupting admitted work.
+  def issue_pause_confirm_message(issue) # @spec AUTOMATION-ACTIVATION-004
     kind = issue_kind_label(issue, style: :short_lower)
     number = issue.github_number
     label = Issue::PAUSED_LABEL
     if issue.is_pull_request?
-      "Pause #{kind} ##{number}? Adds a #{label} label on GitHub. PR review automation is not yet gated by pause."
+      "Pause #{kind} ##{number}? Automatic PR scans and unclaimed repairs will wait; " \
+        "admitted work and manual requests continue. Adds a #{label} label on GitHub."
     else
       "Pause #{kind} ##{number}? Automation will skip it and a #{label} label is added on GitHub."
     end
@@ -425,7 +460,7 @@ module ApplicationHelper
       enhance_issue_context(run)
     elsif run.analyze_issue_goal?
       analyze_issue_context(run)
-    elsif run.technical_prerequisite_validation_goal?
+    elsif run.technical_prerequisite_validation_goal? || run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL
       enhance_issue_context(run)
     else
       { type: :placeholder }
@@ -497,6 +532,7 @@ module ApplicationHelper
 
   RANSACK_PERMITTED_KEYS = [
     :status_eq,
+    :temporal_workflow_id_null,
     :agent_type_eq,
     :trigger_type_eq,
     :goal_eq,

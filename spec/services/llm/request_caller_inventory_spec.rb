@@ -10,9 +10,11 @@ RSpec.describe Llm::Request do
     %w[
     app/services/agent_run_patterns/diagnose.rb
     app/services/agent_runs/diagnose_error.rb
+    app/services/automation/assess_bounded_scope.rb
     app/services/conflict_repairs/assess_scope.rb
     app/services/cycle_analyses/analyze.rb
     app/services/design_amendments/impact_review.rb
+    app/services/development/pg_hero_overview/plan_repairs.rb
     app/services/feature_intents/assess_design_artifact_candidates.rb
     app/services/feature_intents/assess_facet.rb
     app/services/feature_intents/criteria_clarity_review.rb
@@ -21,7 +23,9 @@ RSpec.describe Llm::Request do
     app/services/issues/partial_completion_assessment.rb
     app/services/knowledge/context_intake/generate_questions.rb
     app/services/knowledge/decisions/draft.rb
+    app/services/layered_verification/unmapped_material.rb
     app/services/models/meta_agent_selector.rb
+    app/services/operational_supervisor/analyze.rb
     app/services/partial_closeouts/assess_evidence.rb
     app/services/partial_closeouts/validate_submitted_evidence.rb
     app/services/prompt_evolution/mutate.rb
@@ -31,8 +35,10 @@ RSpec.describe Llm::Request do
     app/services/style_guide_evolution/mutate.rb
     app/services/style_guides/compress.rb
     app/services/style_guides/extract.rb
+    app/services/tdd/classify_test_review_feedback.rb
     app/temporal/activities/analyze_issue_activity.rb
     app/temporal/activities/analyze_knowledge_gaps_activity.rb
+    app/temporal/activities/assess_followup_review_threads_activity.rb
     app/temporal/activities/decompose_feature_activity.rb
     ].freeze
   end
@@ -41,6 +47,8 @@ RSpec.describe Llm::Request do
     %w[
     app/services/knowledge/session_summaries/capture.rb
     app/services/llm/analyze_partial_closeout.rb
+    app/services/llm/assess_no_output_disposition.rb
+    app/services/llm/assess_terminal_failure.rb
     app/services/llm/generate_agent_update_summary.rb
     app/services/llm/generate_issue_title.rb
     app/services/llm/generate_pr_description.rb
@@ -50,6 +58,7 @@ RSpec.describe Llm::Request do
     app/temporal/activities/complete_existing_pr_run_activity.rb
     app/temporal/activities/create_github_issue_activity.rb
     app/temporal/activities/create_pull_request_activity.rb
+    app/temporal/activities/handle_no_output_issue_run_activity.rb
     app/temporal/activities/reconcile_partial_closeout_activity.rb
     app/temporal/activities/run_acceptance_audit_activity.rb
     ].freeze
@@ -66,7 +75,10 @@ RSpec.describe Llm::Request do
 
   def direct_request_callers
     request_callers.select do |path|
-      source(path).include?("Llm::Request") && constant_references(path).include?("Llm::Request")
+      next false unless source(path).include?("Llm::Request")
+
+      call_receivers(path).include?("Llm::Request") ||
+        syntax_nodes(path, Prism::OptionalKeywordParameterNode).any? { |node| node.value.slice == "Llm::Request" }
     end
   end
 
@@ -88,12 +100,8 @@ RSpec.describe Llm::Request do
       .to_h { |path| [ path, "Llm::#{File.basename(path, ".rb").camelize}" ] }
   end
 
-  def constant_references(path)
-    syntax_nodes(path, Prism::ConstantPathNode, Prism::ConstantReadNode).map(&:slice)
-  end
-
   def call_receivers(path)
-    syntax_nodes(path, Prism::CallNode).select { |node| node.name == :call }.filter_map { |node| node.receiver&.slice }
+    syntax_nodes(path, Prism::CallNode).select { |node| %i[call new].include?(node.name) }.filter_map { |node| node.receiver&.slice }
   end
 
   def syntax_nodes(path, *types)

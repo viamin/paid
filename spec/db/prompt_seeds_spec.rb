@@ -199,27 +199,26 @@ RSpec.describe Prompt, type: :model do
         .to include("will be automatically dismissed")
     end
 
-    it "seeded template tells reviewers to install bundled gems before Ruby validation" do
+    it "seeded template bounds locked dependency preparation before Ruby validation" do
       template = described_class.global.find_by(slug: "goal.review_pull_request").current_version.template
-      expect(template).to include(
-        "bundle check || BUNDLE_FROZEN=true bundle install --jobs 4 --retry 3"
-      )
-      expect(template).to include("Before running Ruby/Rails commands")
-      expect(template).to match(/bundled gems it needs without\s+changing the lockfile/)
-      expect(template).to include("missing network access")
+      expect(template).to include("run `bundle check`")
+      expect(template).to include("timeout 120s env BUNDLE_FROZEN=true bundle install --jobs 4 --retry 0")
+      expect(template).to include("Do not make a second dependency-preparation attempt")
+      expect(template).to include("Before any Ruby/Rails command")
+      expect(template).to include("Case B is permitted with verified CI evidence and no local tests")
     end
 
-    it "FALLBACK_REVIEW_GOAL_PROMPT tells reviewers to install bundled gems before Ruby validation" do
+    it "FALLBACK_REVIEW_GOAL_PROMPT bounds locked dependency preparation before Ruby validation" do
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
-        .to include(
-          "bundle check || BUNDLE_FROZEN=true bundle install --jobs 4 --retry 3"
-        )
+        .to include("run `bundle check`")
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
-        .to include("Before running Ruby/Rails commands")
+        .to include("timeout 120s env BUNDLE_FROZEN=true bundle install --jobs 4 --retry 0")
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
-        .to match(/bundled gems it needs without\s+changing the lockfile/)
+        .to include("Do not make a second dependency-preparation attempt")
       expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
-        .to include("missing network access")
+        .to include("Before any Ruby/Rails command")
+      expect(Activities::RunAgentActivity::FALLBACK_REVIEW_GOAL_PROMPT)
+        .to include("Case B is permitted with verified CI evidence and no local tests")
     end
 
     # Regression for #839: review JSON posted with inline `-d '...'` breaks
@@ -511,13 +510,34 @@ RSpec.describe Prompt, type: :model do
 
     let(:fallback_template) { PromptAssembly::Sections::IssueTask::FALLBACK_PROMPT }
 
-    it "instructs runs to structurally hold a review-gated PR" do
+    it "does not classify #4922-like ordinary review and verification work as a hold" do # @spec AUTO-MERGE-009
       templates = [ seed_template, fallback_template ]
 
-      expect(templates).to all(include("paid-hold-review"))
-      expect(templates).to all(include('"$GITHUB_API_URL/repos/<owner>/<repo>/issues/<pr_number>/labels"'))
-      expect(templates).to all(include('"X-Agent-Run-Id: $AGENT_RUN_ID"'))
-      expect(templates).to all(include('"X-Proxy-Token: $PROXY_TOKEN"'))
+      expect(templates).to all(include(
+        "user-facing",
+        "screenshots or review",
+        "normal CI or bot review",
+        "verification evidence is missing"
+      ))
+      expect(templates).to all(match(/the pull request this run creates or materially\s+changes/))
+    end
+
+    it "holds #4181-like explicit human-only decisions with structured evidence" do # @spec AUTO-MERGE-009
+      templates = [ seed_template, fallback_template ]
+
+      expect(templates).to all(include(
+        "paid-hold-review",
+        "specific unresolved human-only decision",
+        "material scope or authority change",
+        "why normal delegated checks cannot settle it"
+      ))
+      expect(templates).to all(match(/explicit design or intent\s+approval gate/))
+      expect(templates).to all(match(/PR, run,\s+and issue evidence/))
+      expect(templates).to all(include(
+        '"$GITHUB_API_URL/repos/<owner>/<repo>/issues/<pr_number>/labels"',
+        '"X-Agent-Run-Id: $AGENT_RUN_ID"',
+        '"X-Proxy-Token: $PROXY_TOKEN"'
+      ))
     end
   end
 end

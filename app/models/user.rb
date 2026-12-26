@@ -33,6 +33,8 @@ class User < ApplicationRecord
   has_many :created_chat_sessions, class_name: "ChatSession", foreign_key: :created_by_id, dependent: :nullify, inverse_of: :created_by
   has_many :chat_investigations, foreign_key: :created_by_id, dependent: :restrict_with_exception, inverse_of: :created_by
   has_many :explicit_preferences, dependent: :destroy
+  has_many :outcome_feedback, foreign_key: :author_id, dependent: :restrict_with_exception
+  has_many :outcome_feedback_histories, foreign_key: :actor_id, dependent: :restrict_with_exception
   has_many :personal_access_tokens, dependent: :destroy
   has_many :api_usage_attempts, foreign_key: :actor_id, dependent: :nullify
   has_many :pr_templates, dependent: :destroy
@@ -50,6 +52,14 @@ class User < ApplicationRecord
   # @spec PROJECT-DELEGATION-001
   has_many :selected_delegation_postures, class_name: "ProjectDelegationPosture",
     foreign_key: :selected_by_id, dependent: :nullify, inverse_of: :selected_by
+  # @spec AUTO-MERGE-011
+  has_many :requested_conflict_repair_scope_evidences, class_name: "ConflictRepairScopeEvidence",
+    foreign_key: :requested_by_id, dependent: :nullify, inverse_of: :requested_by
+  has_many :issue_continuation_requests, foreign_key: :requested_by_id,
+    dependent: :nullify, inverse_of: :requested_by
+  has_many :authorized_shared_delivery_evidence_associations,
+    class_name: "SharedDeliveryEvidenceAssociation", foreign_key: :authorized_by_id,
+    dependent: :nullify, inverse_of: :authorized_by
 
   # Include default devise modules. Others available are:
   # :confirmable, :lockable, :timeoutable, :trackable and :omniauthable
@@ -220,6 +230,7 @@ class User < ApplicationRecord
     end
   end
 
+  # @spec ACCOUNT-ADMIN-005 PARTIAL-CLOSEOUT-064
   def revoke_account_access!(account)
     TenantContext.with_system_access do
       with_lock do

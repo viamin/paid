@@ -4,11 +4,17 @@ require "ostruct"
 require "rails_helper"
 
 RSpec.describe Activities::CompleteExistingPrRunActivity do
+  # @spec TEST-SUITE-011, TEST-SUITE-017
+  include_context "with stable project"
+
   before { configure_llm_routing(project: project)
-allow(GithubClient).to receive(:new).and_return(github_client)
+    allow(GithubClient).to receive(:new).and_return(github_client)
     allow(github_client).to receive(:pull_request)
       .with(project.full_name, 42)
       .and_return(pr_data)
+    allow(github_client).to receive(:pull_request_ref_oids) do
+      { base: "base-branch-sha", head: agent_run.result_commit_sha }
+    end
     allow(github_client).to receive(:add_comment)
     allow(github_client).to receive(:add_labels_to_issue)
     allow(github_client).to receive(:remove_label_from_issue)
@@ -29,7 +35,6 @@ allow(GithubClient).to receive(:new).and_return(github_client)
     )
    }
 
-  let(:project) { create(:project) }
   let(:issue) { create(:issue, :pull_request, project: project) }
   let(:agent_run) do
     create(:agent_run, :running, project: project, issue: issue,
@@ -65,6 +70,18 @@ allow(GithubClient).to receive(:new).and_return(github_client)
   end
   let(:summary_base_sha) { agent_run.external_metadata["pre_run_head_sha"] }
 
+  def stub_empty_repair(source, disposition:)
+    allow(github_client).to receive(:pull_request_ref_oids)
+      .with(project.full_name, issue.github_number, named_base: true)
+      .and_return({ base: "a" * 40, head: "b" * 40 })
+    allow(github_client).to receive(:detailed_pull_request_files)
+      .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
+      .and_return([])
+    allow(PartialCloseouts::Assessment).to receive(:call).with(source)
+      .and_return(instance_double(PartialCloseouts::Assessment::Result, assessment: {}))
+    allow(PartialCloseouts::SourceClosureDisposition).to receive(:call).and_return("disposition" => disposition)
+  end
+
 
   describe "#execute" do
     it "marks the agent run as completed with existing PR details" do
@@ -74,6 +91,89 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       expect(agent_run.status).to eq("completed")
       expect(agent_run.pull_request_url).to eq("https://github.com/#{project.full_name}/pull/42")
       expect(agent_run.pull_request_number).to eq(42)
+    end
+
+    it "publishes a withdrawn empty-repair outcome without completing the source issue" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      project.effective_owner.add_role(:owner, project.account)
+      stub_empty_repair(source, disposition: "track")
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(agent_run.reload.reconciliation.fetch("empty_repair_reconciliation")).to include(
+        "outcome" => "withdrawn", "base_sha" => "a" * 40, "head_sha" => "b" * 40
+      )
+      expect(source.reload.paid_state).not_to eq("completed")
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to contain_exactly(
+        hash_including(
+          "key" => "empty_repair_withdrawn", "head_sha" => "b" * 40,
+          "owner_issue_id" => source.id, "owner_issue_number" => source.github_number,
+          "release_condition" => "Complete and verify the source issue acceptance criteria on this PR head."
+        )
+      )
+      expect(github_client).to have_received(:update_pull_request).with(
+        project.full_name, pr_data.number,
+        **{ body: a_string_including("## Delivery closeout", "Repair withdrawn", "Tracks ##{source.github_number}") }
+      )
+    end
+
+    it "publishes represented source acceptance after reconciling an empty repair" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      stub_empty_repair(source, disposition: "close")
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(github_client).to have_received(:update_pull_request).with(
+        project.full_name, pr_data.number,
+        **{ body: a_string_including("## Delivery closeout", "already represented", "Closes ##{source.github_number}") }
+      )
+    end
+
+    it "releases a withdrawn repair blocker after a later repair restores the diff" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      project.effective_owner.add_role(:owner, project.account)
+      PullRequests::TechnicalMergeBlockers.record!(
+        issue:, actor: project.effective_owner, key: "empty_repair_withdrawn", head_sha: "a" * 40,
+        reason: "The repair is empty while source acceptance remains unmet.", owner_issue_id: source.id,
+        release_condition: "Complete and verify the source issue acceptance criteria on this PR head."
+      )
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files)
+        .with(project.full_name, issue.github_number, base_sha: "a" * 40, head_sha: "b" * 40)
+        .and_return([ { filename: "app/services/repair.rb" } ])
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue.reload)).to be_empty
+      expect(project.account.account_activity_events.last.metadata).to include("head_sha" => "b" * 40)
+    end
+
+    it "skips empty-repair reconciliation when its remaining budget is too small" do # @spec FOCUSED-RUN-008
+      allow(activity).to receive(:bounded_request_budget).and_return(0)
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(github_client).not_to have_received(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+    end
+
+    it "continues post-completion work when empty-repair reconciliation fails" do # @spec FOCUSED-RUN-008
+      source = create(:issue, project: project)
+      issue.update!(parent_issue: source)
+      allow(github_client).to receive(:pull_request_ref_oids)
+        .with(project.full_name, issue.github_number, named_base: true)
+        .and_return({ base: "a" * 40, head: "b" * 40 })
+      allow(github_client).to receive(:detailed_pull_request_files).and_raise(StandardError, "unexpected failure")
+
+      expect { activity.execute(agent_run_id: agent_run.id) }
+        .to have_enqueued_job(ProcessRunQueueJob)
+      expect(agent_run.reload.status).to eq("completed")
+      expect(agent_run.reconciliation).not_to have_key("empty_repair_reconciliation")
     end
 
     it "does not add an update comment by default" do
@@ -181,9 +281,396 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       allow(github_client).to receive(:compare_summary).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
 
       expect { activity.execute(agent_run_id: agent_run.id) }
-        .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        .to raise_error(Temporalio::Error::ApplicationError, /awaits scope evidence/)
 
       expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+    end
+
+    describe "current conflict repair refs", :fresh_conflict_refs do
+      before do
+        agent_run.update!(focus: "merge_conflict", external_metadata: { "pre_run_head_sha" => "pre-run-sha" })
+        allow_conflict_repair_comparisons(base_files: [ "docs/base.md" ], result_files: [ "docs/base.md", "app/models/provider.rb" ])
+        allow_scope_assessment(approved: true, base_paths: [ "docs/base.md" ], repair_paths: [ "app/models/provider.rb" ])
+      end
+
+      # @spec AUTO-MERGE-011
+      it "compares against the uncached base instead of stale REST metadata" do
+        allow(github_client).to receive(:pull_request_ref_oids)
+          .and_return(base: "fresh-base", head: agent_run.result_commit_sha)
+        allow(github_client).to receive(:compare_summary)
+          .with(project.full_name, "pre-run-sha", "fresh-base").and_return(files_payload([ "docs/base.md" ]))
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(github_client).to have_received(:compare_summary).with(project.full_name, "pre-run-sha", "fresh-base")
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "integration_base_sha")).to eq("fresh-base")
+      end
+
+      [ { base: "fresh-base", head: "another-head" }, { base: nil, head: nil } ].each do |refs|
+        # @spec AUTO-MERGE-011
+        it "fails unavailable without assessment when current refs are #{refs.inspect}" do
+          allow(github_client).to receive(:pull_request_ref_oids).and_return(refs)
+          expect(github_client).not_to receive(:compare_summary)
+          expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+          expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+        end
+      end
+
+      # @spec AUTO-MERGE-011
+      it "fails unavailable when the uncached ref read fails" do
+        allow(github_client).to receive(:pull_request_ref_oids).and_raise(GithubClient::ApiError.new("unavailable", status: 503))
+        expect(github_client).not_to receive(:compare_summary)
+        expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+      end
+    end
+
+    describe "conflict-repair completion envelope" do # @spec AUTO-MERGE-011
+      before do
+        agent_run.update!(focus: "merge_conflict", external_metadata: { "pre_run_head_sha" => "pre-run-sha" })
+        allow_conflict_repair_comparisons(base_files: [ "docs/base.md" ], result_files: [ "docs/base.md", "Gemfile" ])
+      end
+
+      it "persists a typed unavailable stop when PR metadata stalls" do # @spec AUTO-MERGE-011
+        agent_run.update!(external_metadata: agent_run.external_metadata.merge("history_marker" => "preserved"))
+        allow(activity).to receive(:remaining_activity_seconds).and_return(31.0)
+        allow(Timeout).to receive(:timeout).and_call_original
+        allow(Timeout).to receive(:timeout)
+          .with(16.0, described_class::PullRequestMetadataDeadlineExceeded)
+          .and_raise(described_class::PullRequestMetadataDeadlineExceeded)
+        expect(github_client).not_to receive(:pull_request)
+        expect(github_client).not_to receive(:compare_summary)
+        expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected", non_retryable: true))
+
+        assessment = agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")
+        expect(assessment).to include(
+          "status" => "unavailable",
+          "base_sha" => "pre-run-sha",
+          "integration_base_sha" => nil,
+          "head_sha" => agent_run.result_commit_sha
+        )
+        expect(agent_run.external_metadata["history_marker"]).to eq("preserved")
+        expect(github_client).not_to have_received(:add_comment)
+      end
+
+      it "records the finite metadata budget and skipped publication" do # @spec AUTO-MERGE-011
+        allow(activity).to receive(:remaining_activity_seconds).and_return(31.0)
+        allow(Timeout).to receive(:timeout).and_call_original
+        allow(Timeout).to receive(:timeout)
+          .with(16.0, described_class::PullRequestMetadataDeadlineExceeded)
+          .and_raise(described_class::PullRequestMetadataDeadlineExceeded)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+
+        phase = agent_run.agent_run_phases.find_by(phase_key: "complete_existing_pr_run")
+        expect(phase.metadata).to include(
+          "pr_metadata_budget_seconds" => 16.0,
+          "pr_metadata_elapsed_ms" => kind_of(Numeric),
+          "scope_assessment_status" => "unavailable",
+          "rejection_publication_skipped" => true
+        )
+      end
+
+      it "bounds the assessment request by the deadline remaining after the publication reserve" do
+        allow(activity).to receive(:remaining_activity_seconds).and_return(20.0)
+        allow(Llm::Request).to receive(:call).and_return(approved_request_response)
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(Llm::Request).to have_received(:call)
+          .with(prompt: kind_of(String), agent_run: kind_of(AgentRun),
+            timeout: 20.0 - described_class::PUBLICATION_RESERVE_SECONDS)
+      end
+
+      it "deducts comparison-read time before admitting the assessment request" do # @spec AUTO-MERGE-011
+        remaining = 30.0
+        allow(activity).to receive(:remaining_activity_seconds) { remaining }
+        allow(github_client).to receive(:compare_summary) do |_repository, _base_sha, head_sha|
+          remaining -= 4.0
+          head_sha == pr_data.base.sha ? files_payload([ "docs/base.md" ]) : files_payload([ "docs/base.md", "Gemfile" ])
+        end
+        allow(Llm::Request).to receive(:call).and_return(approved_request_response)
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(Llm::Request).to have_received(:call)
+          .with(prompt: kind_of(String), agent_run: kind_of(AgentRun),
+            timeout: be <= 7.0)
+      end
+
+      it "bounds comparison reads by the assessment budget and fails closed" do # @spec AUTO-MERGE-011
+        allow(activity).to receive(:remaining_activity_seconds)
+          .and_return(described_class::PUBLICATION_RESERVE_SECONDS + 1.0)
+        allow(Timeout).to receive(:timeout).and_call_original
+        allow(Timeout).to receive(:timeout)
+          .with(1.0, described_class::ComparisonDeadlineExceeded)
+          .and_raise(described_class::ComparisonDeadlineExceeded)
+        expect(github_client).not_to receive(:compare_summary)
+        expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error do |error|
+            expect(error).to be_a(Temporalio::Error::ApplicationError)
+            expect(error.type).to eq("ConflictRepairScopeRejected")
+          end
+
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+        expect(Timeout).to have_received(:timeout)
+          .with(1.0, described_class::ComparisonDeadlineExceeded)
+      end
+
+      it "records an unavailable assessment without a request when no assessment budget remains" do
+        allow(activity).to receive_messages(
+          remaining_activity_seconds: described_class::PUBLICATION_RESERVE_SECONDS.to_f,
+          publication_budget_seconds: 0.0
+        )
+        expect(AgentHarness.conductor).not_to receive(:execute_direct)
+        expect(github_client).not_to receive(:compare_summary)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error do |error|
+            expect(error).to be_a(Temporalio::Error::ApplicationError)
+            expect(error.type).to eq("ConflictRepairScopeRejected")
+          end
+
+        assessment = agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")
+        expect(assessment).to include(
+          "status" => "unavailable",
+          "head_sha" => agent_run.result_commit_sha,
+          "integration_base_sha" => nil
+        )
+      end
+
+      it "raises the typed review stop when the assessment request times out" do
+        allow(AgentHarness.conductor).to receive(:execute_direct)
+          .and_raise(AgentHarness::TimeoutError, "LLM request timeout exhausted")
+        allow(activity).to receive(:publication_budget_seconds).and_return(0.0)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error do |error|
+            expect(error).to be_a(Temporalio::Error::ApplicationError)
+            expect(error.type).to eq("ConflictRepairScopeRejected")
+          end
+
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+      end
+
+      it "persists the exact pushed commit before publication and keeps the stop when publication fails" do
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ],
+          explanation: "Gemfile is unrelated tooling")
+        allow(github_client).to receive(:update_pull_request)
+          .and_raise(GithubClient::ApiError.new("slow", status: 504))
+        allow(github_client).to receive(:issue_comments).with(project.full_name, 42).and_raise(
+          GithubClient::ApiError.new("slow", status: 504)
+        )
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error do |error|
+            expect(error).to be_a(Temporalio::Error::ApplicationError)
+            expect(error.type).to eq("ConflictRepairScopeRejected")
+            expect(error.message).to include("Gemfile is unrelated tooling")
+          end
+
+        assessment = agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")
+        expect(assessment).to include("status" => "rejected", "head_sha" => agent_run.result_commit_sha)
+      end
+
+      it "still raises the typed stop when rejection publication exceeds its reserve" do
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+        allow(activity).to receive(:publication_budget_seconds).and_return(1.0)
+        allow(Timeout).to receive(:timeout).and_call_original
+        allow(Timeout).to receive(:timeout)
+          .with(1.0, described_class::RejectionPublicationDeadlineExceeded)
+          .and_raise(described_class::RejectionPublicationDeadlineExceeded)
+        expect(github_client).not_to receive(:update_pull_request)
+        allow(github_client).to receive(:issue_comments).with(project.full_name, 42).and_return([])
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error do |error|
+            expect(error).to be_a(Temporalio::Error::ApplicationError)
+            expect(error.type).to eq("ConflictRepairScopeRejected")
+          end
+
+        expect(github_client).not_to have_received(:add_comment)
+        expect(Timeout).to have_received(:timeout)
+          .with(1.0, described_class::RejectionPublicationDeadlineExceeded)
+
+        phase = agent_run.agent_run_phases.find_by(phase_key: "complete_existing_pr_run")
+        expect(phase.metadata["rejection_publication_skipped"]).to be(true)
+        expect(phase.metadata["publication_elapsed_ms"]).to be_a(Numeric)
+      end
+
+      it "skips rejection publication when no publication budget remains" do
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+        allow(activity).to receive(:publication_budget_seconds).and_return(0.0)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error do |error|
+            expect(error).to be_a(Temporalio::Error::ApplicationError)
+            expect(error.type).to eq("ConflictRepairScopeRejected")
+          end
+
+        expect(github_client).not_to have_received(:update_pull_request)
+        expect(github_client).not_to have_received(:add_comment)
+        expect(agent_run.reload).to be_running
+
+        phase = agent_run.agent_run_phases.find_by(phase_key: "complete_existing_pr_run")
+        expect(phase.metadata).to include("rejection_publication_skipped" => true)
+      end
+
+      context "when upstream comments are disabled" do
+        let(:project) { create(:project, :upstream_pr_target) }
+
+        it "skips rejection comments in upstream mode" do # @spec AUTO-MERGE-011
+          allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+
+          expect(github_client).not_to receive(:issue_comments)
+          expect(github_client).not_to receive(:add_comment)
+
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        end
+      end
+
+      it "skips rejection comment work in quiet mode" do # @spec QUIET-MODE-007
+        project.update!(quiet_mode: true)
+        project.effective_owner.settings.update!(agent_update_comment_mode: "summary")
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+
+        expect(github_client).not_to receive(:issue_comments)
+        expect(github_client).not_to receive(:add_comment)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        expect(AgentHarness.conductor).to have_received(:execute_direct).once
+      end
+
+      it "checks for an existing rejection before generating a retry summary" do # @spec AUTO-MERGE-011
+        project.effective_owner.settings.update!(agent_update_comment_mode: "summary")
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+        range_url = "#{project.github_url}/compare/pre-run-sha...#{agent_run.result_commit_sha}"
+        allow(github_client).to receive(:issue_comments).with(project.full_name, 42)
+          .and_return([ OpenStruct.new(body: "#{described_class::COMMENT_MARKER}\n#{range_url}") ])
+
+        expect(github_client).not_to receive(:add_comment)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        expect(AgentHarness.conductor).to have_received(:execute_direct).once
+      end
+
+      it "reuses the persisted assessment on a retried attempt without re-assessing or duplicating the comment" do
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ],
+          explanation: "Gemfile is unrelated tooling")
+        comments = []
+        allow(github_client).to receive(:issue_comments).with(project.full_name, 42).and_return(comments)
+        allow(github_client).to receive(:add_comment) do |_repo, _number, body|
+          comments << OpenStruct.new(body: body)
+        end
+
+        2.times do
+          expect { activity.execute(agent_run_id: agent_run.id) }
+            .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+        end
+
+        expect(AgentHarness.conductor).to have_received(:execute_direct).once
+        expect(github_client).to have_received(:compare_summary).twice
+        expect(comments.count { |comment| comment.body.include?("Automatic conflict repair") }).to eq(1)
+        assessment = agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")
+        expect(assessment).to include("status" => "rejected", "head_sha" => agent_run.result_commit_sha)
+      end
+
+      it "assesses freshly when the pushed head differs from the persisted assessment" do
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+        allow(github_client).to receive(:issue_comments).with(project.full_name, 42).and_return([])
+        allow(activity).to receive(:publication_budget_seconds).and_return(0.0)
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+
+        agent_run.update!(result_commit_sha: "fff000fff456789012345678901234567890abcd")
+        allow_conflict_repair_comparisons(base_files: [ "docs/base.md" ], result_files: [ "docs/base.md", "app/new.rb" ])
+        allow_scope_assessment(approved: true, base_paths: [ "docs/base.md" ], repair_paths: [ "app/new.rb" ])
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+        expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "head_sha"))
+          .to eq("fff000fff456789012345678901234567890abcd")
+      end
+
+      it "does not republish or re-assess once the run reached a terminal state" do
+        allow_scope_assessment(approved: true, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.status).to eq("completed")
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(AgentHarness.conductor).to have_received(:execute_direct).once
+        expect(github_client).to have_received(:pull_request).once
+      end
+
+      it "records sanitized per-component elapsed diagnostics on the phase" do
+        allow_scope_assessment(approved: false, base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+        allow(activity).to receive(:publication_budget_seconds).and_return(0.0)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+
+        phase = agent_run.agent_run_phases.find_by(phase_key: "complete_existing_pr_run")
+        expect(phase.metadata).to include(
+          "scope_assessment_status" => "rejected",
+          "assessment_budget_seconds" => kind_of(Numeric),
+          "assessment_elapsed_ms" => kind_of(Numeric),
+          "publication_elapsed_ms" => kind_of(Numeric)
+        )
+        expect(phase.metadata.keys).not_to include("prompt")
+      end
+
+      it "bounds the update-summary request by the remaining deadline" do
+        enable_summary_comments
+        allow_conflict_repair_comparisons(
+          base_files: [ "docs/base.md" ],
+          result_files: [ "docs/base.md", "app/models/provider.rb" ]
+        )
+        allow(activity).to receive(:remaining_activity_seconds)
+          .and_return(described_class::PUBLICATION_RESERVE_SECONDS + 9.0)
+        allow(Llm::Request).to receive(:call)
+          .and_return(approved_request_response(repair_paths: [ "app/models/provider.rb" ]))
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(Llm::Request).to have_received(:call)
+          .with(prompt: kind_of(String), agent_run: kind_of(AgentRun),
+            timeout: 9.0).twice
+      end
+    end
+
+    it "deducts the summary comparison read before admitting the summary request" do # @spec TEMPORAL-ORCHESTRATION-018
+      enable_summary_comments
+      remaining = 30.0
+      allow(activity).to receive(:remaining_activity_seconds) { remaining }
+      allow(github_client).to receive(:compare_summary) do |_repository, _base_sha, _head_sha|
+        remaining -= 4.0
+        summary_comparison
+      end
+      allow(Llm::Request).to receive(:call).and_return(summary_response)
+
+      activity.execute(agent_run_id: agent_run.id)
+
+      expect(Llm::Request).to have_received(:call)
+        .with(prompt: kind_of(String), agent_run: kind_of(AgentRun),
+          timeout: be <= 11.0)
     end
 
     # @spec QUIET-MODE-007
@@ -539,6 +1026,23 @@ allow(GithubClient).to receive(:new).and_return(github_client)
           repair_authored_paths: repair_paths
         }.to_json
       )
+    )
+  end
+
+  def approved_request_response(base_paths: [ "docs/base.md" ], repair_paths: [ "Gemfile" ])
+    instance_double(
+      AgentHarness::Response,
+      success?: true,
+      output: {
+        approved: true,
+        explanation: "Repair is in scope",
+        base_imported_paths: base_paths,
+        repair_authored_paths: repair_paths
+      }.to_json,
+      tokens: true,
+      input_tokens: 100,
+      output_tokens: 20,
+      model: "claude-sonnet-4-6"
     )
   end
 

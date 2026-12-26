@@ -27,7 +27,12 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       # Require only 1 consecutive healthy poll (instead of the default 2) so
       # tests are resilient to CI timing variance when nohup bin/dev starts up
       # asynchronously and may not be visible on the very first poll.
-      "DEV_UPDATE_OVERMIND_HEALTHY_CONFIRM_COUNT" => "1"
+      "DEV_UPDATE_OVERMIND_HEALTHY_CONFIRM_COUNT" => "1",
+      # Worker adoption verification polls the readiness flag files; the stub
+      # workers write them immediately, and stale-revision tests rely on the
+      # bounded budget expiring quickly (~0.5s).
+      "DEV_UPDATE_WORKER_ADOPTION_POLL_COUNT" => "25",
+      "DEV_UPDATE_WORKER_DRAIN_POLL_COUNT" => "25"
     }
   end
 
@@ -35,10 +40,154 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   # See spec/lib/dev_script_spec.rb for rationale.
   around do |example|
     previous = ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"]
+    previous_socket = ENV.delete("OVERMIND_SOCKET")
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = "1"
-    example.run
+    # Isolate the worker readiness flag directory (TMPDIR) per example so the
+    # stub workers' flag files cannot leak across examples or into the host's
+    # real /tmp. bin/dev-update and the stubs both resolve the flag directory
+    # from TMPDIR, mirroring Ruby's Dir.tmpdir.
+    Dir.mktmpdir("dev-update-readiness", nil) do |readiness_dir|
+      previous_tmpdir = ENV["TMPDIR"]
+      ENV["TMPDIR"] = readiness_dir
+      example.run
+    ensure
+      ENV["TMPDIR"] = previous_tmpdir
+    end
   ensure
     ENV["DEV_SUPERVISOR_FAST_DIAGNOSTICS"] = previous
+    ENV["OVERMIND_SOCKET"] = previous_socket
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-013
+  it "updates with and without migrations without invoking destructive database pruning" do
+    [ false, true ].each do |migration_trigger|
+      Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+        script_path = prepare_script_fixture(dir)
+        write_executable(File.join(dir, "bin", "prune-worktree-databases"), <<~BASH)
+          #!/usr/bin/env bash
+          touch prune-invoked
+          exit 0
+        BASH
+        %w[poll agent].each { |mode| FileUtils.rm_f(worker_readiness_path(mode)) }
+        env = migration_trigger_env(dir)
+        env.delete("DEV_UPDATE_CHANGED_FILES") unless migration_trigger
+        env.delete("DEV_UPDATE_RESTART_TRIGGER_FILES") unless migration_trigger
+
+        stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+        expect(status.success?).to be(true), "stdout=#{stdout}\nstderr=#{stderr}\n#{read_updater_log(dir)}"
+        expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+        expect(File.exist?(File.join(dir, "prune-invoked"))).to be(false)
+      end
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "leaves a pending rolling handoff serving work without pulling or stopping services" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+
+      _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--full", chdir: dir)
+
+      expect(status.exitstatus).to eq(2)
+      expect(File.exist?(File.join(dir, "calls.log"))).to be(false)
+      expect(read_updater_log(dir)).to include("handoff is pending")
+      expect(read_updater_log(dir)).not_to include("update complete")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "does not fall through to a supervisor restart after a managed generation failure" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(1)\n")
+
+      _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--lightweight", chdir: dir)
+
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "calls.log"))).to be(false)
+      expect(read_updater_log(dir)).to include("no supervisor restart is authorized")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "keeps a pending snapshot out of setup and database pruning" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "routes a pinned snapshot revision through normal generation admission" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"),
+        "import sys, json\nopen('generation-args', 'w').write(json.dumps(sys.argv[1:]))\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot-revision", "c" * 40, chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "generation-args"))).to include('"--mode", "snapshot", "--revision", "' + "c" * 40 + '"')
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-015
+  it "rejects an unpinned snapshot ref before generation operations" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "open('generation-ran', 'w').write('unexpected')\n")
+      _, _, status = Open3.capture3(poll_env, script_path, "--snapshot-revision", "HEAD", chdir: dir)
+      expect(status.exitstatus).to eq(1)
+      expect(File.exist?(File.join(dir, "generation-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "targets the primary supervisor when invoked from a snapshot worker" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      primary_socket = File.join(dir, "primary.sock")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "import os\nopen('target-socket', 'w').write(os.environ['OVERMIND_SOCKET'])\nraise SystemExit(2)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "OVERMIND_SOCKET" => File.join(dir, "snapshot.sock"), "PAID_DEV_UPDATE_OVERMIND_SOCKET" => primary_socket)
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.exitstatus).to eq(2)
+      expect(File.read(File.join(dir, "target-socket"))).to eq(primary_socket)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "does not turn an unsupported snapshot into ordinary maintenance" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(3)\n")
+      env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
+      _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
+      expect(status.success?).to be(false)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "uses ordinary drained maintenance for an unmanaged explicit drained request" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+
+      _stdout, stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--drained", chdir: dir)
+
+      expect(status.success?).to be(true), stderr
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+      expect(read_updater_log(dir)).to include("Full restart update complete")
+    end
   end
 
   # @spec POSTGRESQL-PERSISTENCE-011
@@ -46,6 +195,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     [ false, true ].each do |migration_trigger|
       Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
         script_path = prepare_script_fixture(dir)
+        %w[poll agent].each { |mode| FileUtils.rm_f(worker_readiness_path(mode)) }
         env = migration_trigger_env(dir)
         env.delete("DEV_UPDATE_CHANGED_FILES") unless migration_trigger
         env.delete("DEV_UPDATE_RESTART_TRIGGER_FILES") unless migration_trigger
@@ -124,7 +274,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  it "removes a stale Overmind socket before restarting the dev environment" do
+  it "removes an independently verified stale Overmind socket before restarting the dev environment" do # @spec RAILS-CONTROL-PLANE-055
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
       socket_path = create_stale_socket(dir)
@@ -133,7 +283,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
       updater_log = read_updater_log(dir)
 
-      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}\n#{updater_log}" }
       expect(File.exist?(socket_path)).to be(false)
       expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
       expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
@@ -147,9 +297,59 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  it "stops same-workspace orphaned tmux sessions before setup when the Overmind control socket is missing" do # @spec RAILS-CONTROL-PLANE-019
+  it "preserves a live socket when Overmind status is unavailable" do # @spec RAILS-CONTROL-PLANE-055
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      env = poll_env.merge(
+        "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "OVERMIND_SOCKET" => ".overmind.sock"
+      )
+
+      _stdout, _stderr, status, socket_retained = with_active_overmind_socket(dir) do
+        socket_path = File.join(dir, ".overmind.sock")
+        result = Open3.capture3(env, script_path, "--full", chdir: dir)
+        [ *result, File.socket?(socket_path) ]
+      end
+
+      expect(status.success?).to be(false)
+      expect(socket_retained).to be(true)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(read_updater_log(dir)).to include("failed inspection is unknown, not proof of absence")
+    end
+  end
+
+  it "defers worker adoption instead of killing a same-workspace orphaned tmux session when the control socket is missing" do # @spec TEMPORAL-ORCHESTRATION-019
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      # A missing control socket cannot be quit gracefully, so stop_overmind
+      # would force-kill the orphaned session, interrupting any worker_poll/
+      # worker_agent Temporal workers it still hosts without a quiescence
+      # acknowledgement. The updater must defer before stopping Overmind.
       script_path = prepare_script_fixture(dir, tmux: :same_workspace)
+      create_overmind_tmux_socket(dir)
+      env = poll_env.merge(
+        "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "DEV_SUPERVISOR_TMUX_SOCKET_DIR" => File.join(dir, "tmux")
+      )
+
+      _stdout, _stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+      expect(status.success?).to be(false)
+      expect(File.exist?(File.join(dir, "tmux-session-stopped"))).to be(false)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(File.exist?(File.join(dir, "dev-ran"))).to be(false)
+      calls_log = File.join(dir, "calls.log")
+      expect(File.exist?(calls_log) ? File.read(calls_log) : "").not_to include("tmux kill-session")
+      expect(read_updater_log(dir)).to include("deferring worker adoption before stopping Overmind")
+      expect(read_updater_log(dir)).to include("orphaned Overmind tmux session")
+    end
+  end
+
+  it "stops a worker-free same-workspace orphaned tmux session before setup when the control socket is missing" do # @spec RAILS-CONTROL-PLANE-019
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      # The orphaned session hosts no worker_poll/worker_agent window, so the
+      # worker-quiescence gate verifies no Temporal worker will be stopped and
+      # the session is cleaned up before setup as RAILS-CONTROL-PLANE-019 requires.
+      script_path = prepare_script_fixture(dir, tmux: :same_workspace_worker_free)
       create_overmind_tmux_socket(dir)
       env = poll_env.merge(
         "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
@@ -461,6 +661,314 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-002
+  it "upgrades lightweight to full restart when pull brings in only worker-loaded service changes" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      # PR5271-style change: service code plus its spec, no app/temporal or
+      # config files. Long-lived workers retain loaded constants, so this must
+      # not complete as a "Rails will autoload changes" lightweight update.
+      # The trigger context only reports docs, so the service change is
+      # discovered from the pull diff after fetching.
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb spec/services/llm/request_spec.rb],
+        changed_files: "docs/design.md")
+
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+      expect(File.exist?(File.join(dir, "dev-ran"))).to be(true)
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("Pull included restart-worthy files outside the trigger context; upgrading to full restart.")
+      expect(updater_log).to include("Full restart update complete.")
+      expect(updater_log).not_to include("Lightweight update complete. Rails will autoload changes.")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-002
+  it "upgrades lightweight to full restart when the trigger context includes model and job changes" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+
+      stdout, stderr, status = Open3.capture3(
+        trigger_context_env(dir,
+          "DEV_UPDATE_TRIGGER_MODE" => "lightweight",
+          "DEV_UPDATE_CHANGED_FILES" => "app/models/runner.rb\napp/jobs/source_closure_recovery_job.rb"),
+        script_path,
+        "--lightweight",
+        chdir: dir
+      )
+
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(true)
+      expect(File.exist?(File.join(dir, "dev-ran"))).to be(true)
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("Restart-worthy files were provided with a lightweight request; upgrading to full restart.")
+      expect(updater_log).to include("Full restart update complete.")
+      expect(updater_log).not_to include("Lightweight update complete. Rails will autoload changes.")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-002
+  it "stays lightweight when pull brings in only docs and web-autoloaded files" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[
+          docs/intent/development-environment-update/development-environment-update-design.md
+          app/controllers/projects_controller.rb
+          app/views/projects/index.html.erb
+          README.md
+        ],
+        changed_files: "docs/intent/development-environment-update/development-environment-update-design.md")
+
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("Lightweight update complete.")
+      expect(updater_log).not_to include("upgrading to full restart")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-003
+  it "requests worker adoption once and verifies healthy worker readiness revisions after restart" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true)
+
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+
+      # The graceful restart path was requested exactly once: one Overmind
+      # stop, one dev start — no repeated restart attempts.
+      calls = File.readlines(File.join(dir, "calls.log")).map(&:chomp)
+      expect(calls.count("overmind quit")).to eq(1)
+      expect(calls.count("dev")).to eq(1)
+      expect(calls.count("setup --skip-server")).to eq(1)
+      expect(File).not_to exist(File.join(dir, "worker-admission-barriers-held-at-stop"))
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("Worker adoption verified: poll and agent workers report revision post-pull-sha.")
+
+      # The readiness metadata proves the running workers booted the updated
+      # checkout, using revision identity only (no process arguments/env).
+      expect_worker_readiness_revision("post-pull-sha")
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-019
+  it "defers a full update before stopping the supervisor when a legacy worker is ready" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true,
+        worker_ready: true,
+        worker_active_activities: 1)
+
+      expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("Worker admission could not be verified")
+      expect(updater_log).to include("TEMPORAL-ORCHESTRATION-021")
+      expect(updater_log).not_to include("Full restart update complete.")
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-019
+  it "defers an idle ready worker rather than treating activity count as admission safety" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true,
+        worker_ready: true)
+
+      expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
+      expect(read_updater_log(dir)).to include("Worker admission could not be verified")
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-019
+  it "defers a full update when a running Overmind reports Temporal workers without readiness metadata" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      # Models a worker that failed before mark_ready! (or whose readiness
+      # marker was removed): Overmind still reports the worker processes, so
+      # missing metadata must not be read as proof that no worker owns work.
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true,
+        overmind_worker_processes: true)
+
+      expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("readiness metadata is missing and no safe no-worker supervisor state was verified; deferring worker adoption before stopping Overmind.")
+      expect(updater_log).not_to include("Full restart update complete.")
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-019
+  it "defers a full update when a stale control socket leaves a worker-bearing orphaned tmux session" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      # A stale socket does not authorize force-killing its worker-bearing orphan.
+      script_path = prepare_script_fixture(
+        dir,
+        start_overmind_running: true,
+        tmux: :same_workspace,
+        overmind_status_exit_status: 1,
+        pull_diff_files: %w[app/services/llm/request.rb]
+      )
+      create_overmind_tmux_socket(dir)
+      create_stale_socket(dir)
+      env = stale_socket_worker_orphan_env(dir)
+
+      _stdout, _stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+      expect(status.success?).to be(false)
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+      expect(File.read(File.join(dir, "calls.log"))).not_to include("tmux kill-session")
+      expect(read_updater_log(dir)).to include("no safe no-worker supervisor state was verified")
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-019
+  it "defers a full update when overmind status exits successfully with unparseable output" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      # A zero exit status only proves the command ran, not that its output
+      # parsed as status rows. Garbled text contains no "worker_poll"/
+      # "worker_agent" row not because none exists, but because nothing
+      # parsed; this must not be read as verified absence of a worker.
+      script_path = prepare_script_fixture(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        start_overmind_running: true,
+        overmind_status_malformed: true)
+      env = trigger_context_env(dir,
+        "DEV_UPDATE_TRIGGER_MODE" => "lightweight",
+        "DEV_UPDATE_CHANGED_FILES" => "app/services/llm/request.rb")
+
+      stdout, stderr, status = with_active_overmind_socket(dir) do
+        Open3.capture3(env, script_path, "--lightweight", chdir: dir)
+      end
+
+      expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.readlines(File.join(dir, "calls.log")).map(&:chomp)).to eq([ "git pull" ])
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("overmind status output did not match the expected PROCESS/PID/STATUS format")
+      expect(updater_log).not_to include("Full restart update complete.")
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-019
+  it "proceeds without worker quiescence when a running Overmind reports no Temporal worker processes" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true)
+
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("no Temporal worker is running; no Temporal worker quiescence is required.")
+      expect(updater_log).to include("Full restart update complete.")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-003
+  it "fails the update when a restarted worker reports a stale revision" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true,
+        worker_readiness_revision: "stale-worker-sha")
+
+      expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("poll worker readiness at")
+      expect(updater_log).to include("did not report revision post-pull-sha")
+      expect(updater_log).to include("Workers did not adopt the updated checkout; update cannot be considered complete.")
+      expect(updater_log).not_to include("Full restart update complete.")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-003
+  it "fails the update without claiming completion when the checkout revision is unknown" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      stdout, stderr, status = run_lightweight_with_pull(dir,
+        pull_diff_files: %w[app/services/llm/request.rb],
+        changed_files: "app/services/llm/request.rb",
+        start_overmind_running: true,
+        with_stale_socket: true,
+        unknown_checkout_head: true)
+
+      expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
+      # The restarted environment came up; the failure is the fail-closed
+      # adoption check, not a crash before start.
+      expect(File.exist?(File.join(dir, "dev-ran"))).to be(true)
+      updater_log = read_updater_log(dir)
+      expect(updater_log).to include("git rev-parse HEAD failed; the expected worker revision is unknown.")
+      expect(updater_log).to include("update cannot be considered complete. Resolve the Git checkout state and rerun bin/dev-update --full.")
+      expect(updater_log).not_to include("Worker adoption verified")
+      expect(updater_log).not_to include("adopted revision")
+      expect(updater_log).not_to include("Full restart update complete.")
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007
+  [ "--full", "--lightweight" ].each do |mode|
+    it "applies migrations pulled by #{mode} even when worker admission defers" do
+      Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+        script_path = prepare_script_fixture(dir,
+          pull_diff_files: %w[db/migrate/20260722000000_add_widgets.rb],
+          start_overmind_running: true, worker_ready: true, worker_active_activities: 1)
+        create_stale_socket(dir)
+
+        stdout, stderr, status = Open3.capture3(trigger_context_env(dir,
+          "DEV_UPDATE_CHANGED_FILES" => "docs/example.md"), script_path, mode, chdir: dir)
+
+        expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
+        expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
+        expect(read_updater_log(dir)).to include("Database migrations are current.", "Worker discovery failed:")
+        expect(File.read(File.join(dir, "migrate-schema-env.log")).strip).to eq("1")
+      end
+    end
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007
+  it "reports a pulled migration failure before attempting worker admission or restart" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir,
+        pull_diff_files: %w[db/migrate/20260722000000_add_widgets.rb],
+        rails_migrate_exit_status: 1, start_overmind_running: true, worker_ready: true)
+      create_stale_socket(dir)
+
+      stdout, stderr, status = Open3.capture3(trigger_context_env(dir,
+        "DEV_UPDATE_CHANGED_FILES" => "docs/example.md"), script_path, "--lightweight", chdir: dir)
+
+      expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
+      expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
+      expect(read_updater_log(dir)).to include("bin/rails db:migrate failed")
+      expect(read_updater_log(dir)).not_to include("does not support task-safe worker quiescence", "update complete")
+    end
+  end
+
   it "runs migrations before restarting when trigger context includes migration files" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir, start_overmind_running: true)
@@ -496,7 +1004,8 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = result
 
       expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
-      expect_calls(dir, migration_restart_calls)
+      expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate",
+        "setup --skip-server --skip-database", "rails prompts:sync_defaults", "dev" ])
     end
   end
 
@@ -507,7 +1016,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = run_with_migration_trigger(dir, script_path, "--full")
 
       expect(status.success?).to be(false), -> { "expected failure but got success\nstdout: #{stdout}\nstderr: #{stderr}" }
-      expect_calls(dir, migration_restart_calls[0...-2])
+      expect_calls(dir, [ "git pull", "ensure-worktree-databases", "rails db:migrate" ])
 
       updater_log = read_updater_log(dir)
       expect(updater_log).to include("db:migrate: migration failed")
@@ -548,31 +1057,6 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       expect(File.exist?(File.join(dir, "dev-ran"))).to be(true)
       expect(read_updater_log(dir)).to include("Recovery start succeeded.")
       expect(read_updater_log(dir)).to include("ERROR: Cannot update while the current branch has uncommitted changes.")
-    end
-  end
-
-  it "stays lightweight when pull brings in only autoloadable files" do
-    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
-      script_path = prepare_script_fixture(dir, pull_diff_files: %w[
-        app/models/user.rb
-        app/services/foo.rb
-      ])
-
-      stdout, stderr, status = Open3.capture3(
-        trigger_context_env(dir,
-          "DEV_UPDATE_TRIGGER_MODE" => "lightweight",
-          "DEV_UPDATE_CHANGED_FILES" => "app/models/user.rb"),
-        script_path,
-        "--lightweight",
-        chdir: dir
-      )
-
-      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
-      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
-
-      updater_log = read_updater_log(dir)
-      expect(updater_log).to include("Lightweight update complete.")
-      expect(updater_log).not_to include("upgrading to full restart")
     end
   end
 
@@ -712,7 +1196,9 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
 
   it "does not treat overmind restart as success unless health persists" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
-      script_path = prepare_script_fixture(dir, start_overmind_running: true, status_successes_after_start: 1)
+      # The worker-quiescence gate consumes one successful `overmind status`
+      # call before start_dev runs, so the budget allows that first success.
+      script_path = prepare_script_fixture(dir, start_overmind_running: true, status_successes_after_start: 2)
       env = poll_env.merge(
         "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
         "OVERMIND_SOCKET" => ".overmind.sock",
@@ -961,6 +1447,83 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     File.read(File.join(dir, "log", "dev-update", "dev-update.log"))
   end
 
+  def worker_readiness_path(mode)
+    File.join(ENV.fetch("TMPDIR", "/tmp"), "paid-worker-ready-temporal_worker-#{mode}")
+  end
+
+  def worker_readiness_payload(mode)
+    JSON.parse(File.read(worker_readiness_path(mode)))
+  end
+
+  def expect_worker_readiness_revision(revision)
+    %w[poll agent].each do |mode|
+      payload = worker_readiness_payload(mode)
+      expect(payload["revision"]).to eq(revision)
+      expect(payload.keys).to match_array(%w[pid ready_at revision active_activities])
+    end
+  end
+
+  # Runs a lightweight request whose trigger context reports changed_files
+  # while the pull diff brings in pull_diff_files, returning the captured
+  # result of bin/dev-update --lightweight. Creates a stale Overmind socket
+  # before the run when with_stale_socket is set so the stop path executes.
+  def run_lightweight_with_pull(dir, pull_diff_files:, changed_files:, with_stale_socket: false, **fixture_args)
+    script_path = prepare_script_fixture(dir, pull_diff_files: pull_diff_files, **fixture_args)
+    create_stale_socket(dir) if with_stale_socket
+    env = trigger_context_env(dir,
+      "DEV_UPDATE_TRIGGER_MODE" => "lightweight",
+      "DEV_UPDATE_CHANGED_FILES" => changed_files)
+    Open3.capture3(env, script_path, "--lightweight", chdir: dir)
+  end
+
+  def run_cross_role_arrival(dir)
+    script_path = prepare_script_fixture(dir,
+      pull_diff_files: %w[app/services/llm/request.rb],
+      start_overmind_running: true)
+    create_stale_socket(dir)
+    agent_readiness = worker_readiness_path("agent")
+    agent_payload = JSON.parse(File.read(agent_readiness)).merge("active_activities" => 1)
+    File.write(agent_readiness, agent_payload.to_json)
+
+    File.open("#{agent_readiness}.admission.lock", File::RDWR | File::CREAT, 0o644) do |agent_lock|
+      agent_lock.flock(File::LOCK_SH)
+      run_update_during_agent_activity(dir, script_path, agent_readiness, agent_payload, agent_lock)
+    end
+  end
+
+  def run_update_during_agent_activity(dir, script_path, agent_readiness, agent_payload, agent_lock)
+    env = trigger_context_env(dir,
+      "DEV_UPDATE_TRIGGER_MODE" => "lightweight",
+      "DEV_UPDATE_CHANGED_FILES" => "app/services/llm/request.rb")
+    Open3.popen3(env, script_path, "--lightweight", chdir: dir) do |stdin, stdout, stderr, wait_thread|
+      stdin.close
+      stdout_reader = Thread.new { stdout.read }
+      stderr_reader = Thread.new { stderr.read }
+      wait_for_poll_admission_to_close(dir)
+      poll_admitted = poll_arrival_admitted?
+      File.write(agent_readiness, agent_payload.merge("active_activities" => 0).to_json)
+      agent_lock.flock(File::LOCK_UN)
+      [ wait_thread.value, poll_admitted, stderr_reader.value ]
+    ensure
+      Process.kill("TERM", wait_thread.pid) if wait_thread&.alive?
+      stdout_reader&.join
+      stderr_reader&.join
+    end
+  end
+
+  def wait_for_poll_admission_to_close(dir)
+    Timeout.timeout(5) do
+      Thread.pass until File.exist?(File.join(dir, "log", "dev-update", "dev-update.log")) &&
+        read_updater_log(dir).include?("Worker (poll) activity admission is closed")
+    end
+  end
+
+  def poll_arrival_admitted?
+    File.open("#{worker_readiness_path('poll')}.admission.lock", File::RDWR | File::CREAT, 0o644) do |lock|
+      lock.flock(File::LOCK_SH | File::LOCK_NB) != false
+    end
+  end
+
   def expect_calls(dir, expected)
     expect(File.read(File.join(dir, "calls.log")).lines.map(&:chomp)).to eq(expected)
   end
@@ -1000,9 +1563,9 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     [
       *prefix,
       "git pull",
-      "setup --skip-server --skip-database",
       "ensure-worktree-databases",
       "rails db:migrate",
+      "setup --skip-server --skip-database",
       "rails prompts:sync_defaults",
       "dev"
     ]
@@ -1069,7 +1632,14 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     rails_migrate_exit_status: 0,
     rails_sync_exit_status: 0,
     status_successes_after_start: nil,
-    tmux: nil
+    tmux: nil,
+    worker_readiness_revision: nil,
+    worker_ready: false,
+    overmind_worker_processes: false,
+    overmind_status_exit_status: 0,
+    overmind_status_malformed: false,
+    unknown_checkout_head: false,
+    worker_active_activities: 0
   )
     FileUtils.mkdir_p(File.join(dir, "bin"))
     FileUtils.mkdir_p(File.join(dir, "bin", "lib"))
@@ -1077,6 +1647,14 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.mkdir_p(File.join(dir, "stubbin"))
 
     FileUtils.touch(File.join(dir, "overmind-running")) if start_overmind_running
+    if start_overmind_running && worker_ready
+      %w[poll agent].each do |mode|
+        File.write(
+          worker_readiness_path(mode),
+          { pid: 12_345, ready_at: Time.now.utc.iso8601, revision: "pre-pull-sha", active_activities: worker_active_activities }.to_json
+        )
+      end
+    end
     FileUtils.touch(File.join(dir, "pre-existing-stash")) if pre_existing_stash
     # Model refs/stash: a pre-existing stash occupies the ref until a push
     # creates a new entry or a successful pop consumes it.
@@ -1086,6 +1664,37 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
+    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py dev_worker_snapshot.py dev_local_updates.py].each do |name|
+      FileUtils.cp(File.expand_path("../../bin/lib/#{name}", __dir__), File.join(dir, "bin", "lib", name))
+    end
+
+    # Models the real Temporal workers' readiness flags: when a stub worker
+    # boots it publishes its boot revision so bin/dev-update can verify
+    # effective worker adoption. An explicit worker_readiness_revision forces
+    # a stale worker that never adopts the updated checkout.
+    write_executable(
+      File.join(dir, "write-worker-readiness"),
+      <<~BASH
+        #!/usr/bin/env bash
+        set -euo pipefail
+        revision="${1:-}"
+        if [ -z "$revision" ]; then
+          revision="$(git rev-parse HEAD 2>/dev/null || true)"
+        fi
+        for mode in poll agent; do
+          file="${TMPDIR:-/tmp}/paid-worker-ready-temporal_worker-${mode}"
+          mkdir -p "$(dirname "$file")"
+          printf '{"pid":%s,"ready_at":"%s","revision":"%s","active_activities":%s}\\n' "$$" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "${revision}" "#{worker_active_activities}" > "$file"
+        done
+      BASH
+    )
+    write_worker_readiness_line = %("#{dir}/write-worker-readiness" "#{worker_readiness_revision || ''}")
+
+    # Models a checkout whose HEAD can no longer be resolved once the workers
+    # boot (for example a corrupted .git between the pull and verification):
+    # the stub git fails `rev-parse HEAD` from then on, so bin/dev-update
+    # cannot determine the expected worker revision.
+    unknown_head_line = unknown_checkout_head ? %(touch "#{dir}/head-unknown") : ""
 
     dev_start_line = dev_starts_overmind ? %(touch "#{dir}/overmind-running") : ""
     capture_port_line = capture_port_in_dev ? %(printf '%s\n' "${PORT:-}" > "#{dir}/dev-port.log") : ""
@@ -1153,6 +1762,8 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
         #{capture_port_line}
         #{capture_kill_all_line}
         #{capture_dev_bundler_line}
+        #{unknown_head_line}
+        #{write_worker_readiness_line}
         #{dev_start_line}
         echo "bin/dev booted"
       BASH
@@ -1179,6 +1790,10 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
                 fi
                 ;;
               *)
+                if [ -e "#{dir}/head-unknown" ]; then
+                  echo "fatal: unknown revision" >&2
+                  exit 128
+                fi
                 if [ -f "#{dir}/pull-ran" ]; then
                   echo "post-pull-sha"
                 else
@@ -1240,6 +1855,10 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
         } >> "#{dir}/stubbin/overmind-env.log"
         case "$1" in
           status)
+            if [ #{overmind_status_exit_status} -ne 0 ]; then
+              echo "overmind status unavailable" >&2
+              exit #{overmind_status_exit_status}
+            fi
             [ -e "#{dir}/overmind-running" ]
             running=$?
             if [ "$running" -ne 0 ]; then
@@ -1258,11 +1877,29 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
               rm -f "#{dir}/overmind-running"
               exit 1
             fi
+            if [ "#{overmind_status_malformed ? 1 : 0}" = "1" ]; then
+              echo "private malformed status response"
+              exit 0
+            fi
             echo "PROCESS   PID       STATUS"
             echo "web       12345     running"
+            if [ "#{overmind_worker_processes ? 1 : 0}" = "1" ]; then
+              echo "worker_poll   12346   running"
+              echo "worker_agent  12347   running"
+            fi
             exit 0
             ;;
           quit)
+            barriers_held=1
+            for mode in poll agent; do
+              lock="${TMPDIR:-/tmp}/paid-worker-ready-temporal_worker-${mode}.admission.lock"
+              exec 8<>"$lock"
+              flock -n 8 && barriers_held=0
+              exec 8>&-
+            done
+            if [ "$barriers_held" -eq 1 ]; then
+              touch "#{dir}/worker-admission-barriers-held-at-stop"
+            fi
             printf 'overmind quit\\n' >> "#{dir}/calls.log"
             touch "#{dir}/overmind-quit-ran"
             rm -f "#{dir}/overmind-running"
@@ -1270,6 +1907,8 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
             ;;
           restart)
             touch "#{dir}/overmind-restart-ran"
+            #{unknown_head_line}
+            #{write_worker_readiness_line}
             echo "overmind restarted processes"
             exit 0
             ;;
@@ -1291,6 +1930,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
         case "$command" in
           list-panes)
             [ -e "#{dir}/tmux-session-stopped" ] && exit 0
+            window="web"
             case "#{tmux}" in
               socket_disappeared)
                 rm -f "$socket"
@@ -1304,7 +1944,13 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
                 fi
                 path="$PWD"
                 ;;
-              same_workspace|stop_fails) path="$PWD" ;;
+              same_workspace)
+                # Model a real orphaned dev supervisor: it still hosts a
+                # worker_poll Temporal worker window.
+                path="$PWD"
+                window="worker_poll"
+                ;;
+              same_workspace_worker_free|stop_fails) path="$PWD" ;;
               inspection_fails)
                 echo "error connecting to $socket (Permission denied)" >&2
                 exit 1
@@ -1314,6 +1960,8 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
             esac
             if [[ "$format" == *session_name* ]]; then
               printf 'paid|%s\\n' "$path"
+            elif [[ "$format" == *window_name* ]]; then
+              printf '%s|%s\\n' "$path" "$window"
             else
               printf '%s\\n' "$path"
             fi
@@ -1349,10 +1997,28 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     socket
   end
 
+  def stale_socket_worker_orphan_env(dir)
+    poll_env.merge(
+      "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+      "OVERMIND_SOCKET" => ".overmind.sock",
+      "DEV_SUPERVISOR_TMUX_SOCKET_DIR" => File.join(dir, "tmux"),
+      "DEV_UPDATE_CHANGED_FILES" => "app/services/llm/request.rb"
+    )
+  end
+
   def create_stale_socket(dir)
     socket_path = File.join(dir, ".overmind.sock")
     UNIXServer.open(socket_path) { |server| server.close }
     expect(File.socket?(socket_path)).to be(true)
     socket_path
+  end
+
+  def with_active_overmind_socket(dir)
+    socket_path = File.join(dir, ".overmind.sock")
+    server = UNIXServer.new(socket_path)
+    yield
+  ensure
+    server&.close
+    FileUtils.rm_f(socket_path)
   end
 end

@@ -44,16 +44,29 @@ agent CLIs — Claude Code, Codex, OpenCode, Kilocode, Gemini, Copilot, Oh My Pi
 `agent-harness` installation contracts and read at build time by
 `scripts/extract-provider-install-contract.rb`. Paid does not pin them and must
 not: a Paid-side override would silently diverge from the version
-`agent-harness` was tested against. The only lever Paid controls is which
-`agent-harness` release it depends on, so that gem pin is what `bin/update`
-moves. A verified unreleased upstream correction may temporarily add an
-immutable git ref to that release pin; remove the ref once a containing release
-is available. Where a contract lags real upstream, `bin/update` reports the gap
-so it can be filed against `agent-harness` rather than patched locally.
+`agent-harness` was tested against. Paid declares the published gem in
+`Gemfile` and records the exact release in `Gemfile.lock`. The regular
+`bin/update --lockfiles` Bundler pass updates it with the other gems.
+Release adoption verifies the installed public contract required by
+Paid before relying on it, including managed-credential recovery metadata and
+exchange capabilities. Codex recovery is invoked only against an explicitly
+selected disposable native store, with its generation and account identity,
+and Paid persists the returned credentials envelope through its existing
+canonical-credential validation path. Where a contract lags real upstream,
+`bin/update` reports the gap so it can be filed against `agent-harness`.
 
 **Toolchain pins** — Ruby, Node, Go — are report-only. Moving them is a
 deliberate migration with build, gem, and CI consequences that no automated
 rewrite should decide.
+
+Temporal's temporary source dependency uses Rust 1.100.1 and protoc 34.0 from
+`bin/install-temporal-build-tools`, with per-platform download checksums. These
+SDK build prerequisites are deliberate migration pins, outside automatic pin
+updates. Remove their bootstrap and CI steps when a released native gem
+replaces the source dependency; the Temporal orchestration segment owns that
+release condition. Downloads retry bounded transient transport failures before
+their pinned checksums are verified, so a one-off release-host error does not
+prevent dependency installation.
 
 ## Consistency Groups
 
@@ -69,7 +82,32 @@ rewrites and what the test suite asserts against, so a Dockerfile reworded past
 its own registry pattern is caught by a failing test instead of by a silent
 no-op update months later.
 
+One file can also carry the same pin more than once: a workflow that declares
+the pinned server in two service blocks. The registry reads every declaration
+rather than the first one it finds, so a block that drifts away from the pin
+is visible instead of hiding behind the block that still agrees, and a group
+update reaches all of them.
+
+The PR artifact check requires `BUNDLED WITH` in the Ruby lockfile and compares
+its version with Bundler's checksum entry when present. An absent optional
+checksum entry is valid; it must not fail the strict-shell check before that
+case is handled. A missing required version or a mismatch remains blocking.
+
+CI's ast-grep binary cache follows the same rule (TOOLCHAIN-PIN-055): its key
+hashes `bin/install-ast-grep` and its entry validation replays the version that
+file pins, so the registry's ast-grep rewrite is the only path that can change
+what CI installs or caches. The workflow declares no ast-grep version of its
+own, and a pin update invalidates the cache rather than reusing the superseded
+binary.
+
 ## PostgreSQL Version Coupling
+
+Required CI, system-test, and mutation services pull the pinned PostgreSQL and
+Qdrant images through Google's public Docker Hub cache without changing
+tenant-host service defaults.
+Registry availability remains a setup prerequisite:
+an unavailable image fails CI before tests and cannot establish a test verdict.
+The shared pin registry retains the registry prefix when updating the PostgreSQL version.
 
 PostgreSQL is the most tightly coupled group. The server image version pinned
 in Compose and in every workflow's service block determines the client package
@@ -117,7 +155,10 @@ matching preinstalled client lets tests proceed during a package-mirror outage,
 while the fallback keeps jobs portable to runner revisions without that client.
 That looseness is safe precisely because the binding constraint is a
 major-version one; it is what keeps CI independent of the publication ordering
-the images must wait on.
+the images must wait on. The mutation workflow is one of those GitHub-hosted
+jobs: its PostgreSQL service is a member of the shared pin group, so the pinned
+server moves with every other workflow, and its client installation follows the
+same contract as the CI and system jobs.
 
 Browser system tests install the GLib and GTK runtime libraries in their
 GitHub-hosted job. Those libraries are dependencies of the browser binary, not

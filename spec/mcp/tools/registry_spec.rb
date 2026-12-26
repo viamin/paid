@@ -16,21 +16,34 @@ RSpec.describe Tools::Registry do
   let(:account) { create(:account) }
   let(:user) { create(:user, :member, account: account) }
   let(:write_tool_names) do
+    # This is a reviewed literal inventory, deliberately independent of
+    # production write_operation? declarations. Update it whenever an MCP
+    # tool is added, removed, renamed, or changes write classification.
     %w[
       trigger_agent_run
       start_maintenance_run
+      manage_review_dependency_image
       trigger_readiness_bootstrap
       cancel_agent_run
       retry_source_closure
+      update_technical_merge_blocker
       request_issue_continuation
+      prioritize_coding_retry
+      prioritize_first_implementation
       request_acceptance_audit
       request_layered_verification_audit
+      reassess_conflict_repair_scope
+      manage_shared_delivery_evidence
+      record_operator_acceptance_report
       approve_layered_verification_review_package
+      resolve_verified_layered_verification_finding
       start_cycle_analysis
       repair_cycle_analysis
       resolve_issue_closeout
       resolve_reopen_review
       record_change_intent
+      record_outcome_feedback
+      withdraw_outcome_feedback
       invite_account_member
       update_account_membership
       remove_account_membership
@@ -250,6 +263,10 @@ RSpec.describe Tools::Registry do
       expect(names).to include("list_projects", "get_project", "operator_console_inventory", "start_cycle_analysis")
       # @spec AUTOMATION-PHASES-019
       expect(names).to include("update_project_settings", "revoke_continuation_grant", "extend_continuation_grant")
+      # @spec QUEUE-TIER-008
+      expect(names).to include("prioritize_coding_retry")
+      # @spec FOCUSED-RUN-016
+      expect(names).to include("record_operator_acceptance_report")
       expect(names).not_to include("trigger_agent_run", "present_chat_diagram", "operator_suspend_account")
     end
   end

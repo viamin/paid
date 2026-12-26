@@ -16,7 +16,8 @@ RSpec.describe Activities::FetchIssuesActivity do
       issue_comments_batch: {},
       "rate_limit_remaining!": 100,
       pull_requests: [],
-      pull_request: OpenStruct.new(merged_at: nil, merged: false)
+      pull_request: OpenStruct.new(merged_at: nil, merged: false),
+      pull_request_closing_issue_references: []
     )
     allow(github_client).to receive(:add_comment)
     allow(github_client).to receive(:add_labels_to_issue)
@@ -298,11 +299,15 @@ RSpec.describe Activities::FetchIssuesActivity do
       github_issues = [ 96, 97, 98, 99, 100 ].map { |n| github_pr_issue(n) }
       stub_issues_by_label(nil => github_issues)
 
-      queries = capture_queries do
+      queries = capture_query_payloads do
         activity.execute(project_id: project.id)
       end
 
-      bootstrap_queries = queries.grep(/FROM "agent_runs".*"goal" = 'bootstrap_readiness'/)
+      bootstrap_queries = queries.select do |query|
+        query[:sql].include?('FROM "agent_runs"') && query[:binds].any? do |bind|
+          bind.respond_to?(:name) && bind.name == "goal" && bind.value_for_database == "bootstrap_readiness"
+        end
+      end
       expect(bootstrap_queries.size).to eq(1)
     end
   end
@@ -2524,10 +2529,10 @@ RSpec.describe Activities::FetchIssuesActivity do
 
         allow(github_client).to receive(:issue_comments_batch).and_return(
           70 => [
-            build_comment(login: "viamin", body: "Depends on #100", created_at: 2.hours.ago,
+            build_comment(login: "viamin", body: bounded_dependency_fixture("Depends on #100"), created_at: 2.hours.ago,
               html_url: "https://github.com/owner/repo/issues/70#issuecomment-100"),
-            build_comment(login: "attacker", body: "Depends on #999", created_at: 1.hour.ago),
-            build_comment(login: "trusted-dev", body: "Depends on #200", created_at: 30.minutes.ago)
+            build_comment(login: "attacker", body: bounded_dependency_fixture("Depends on #999"), created_at: 1.hour.ago),
+            build_comment(login: "trusted-dev", body: bounded_dependency_fixture("Depends on #200"), created_at: 30.minutes.ago)
           ]
         )
 
@@ -2548,8 +2553,8 @@ RSpec.describe Activities::FetchIssuesActivity do
         second_github_issue = github_issue.dup
         second_github_issue.id = 7002
         second_github_issue.number = 71
-        github_issue.body = "Depends on #100"
-        second_github_issue.body = "Depends on #200"
+        github_issue.body = bounded_dependency_fixture("Depends on #100")
+        second_github_issue.body = bounded_dependency_fixture("Depends on #200")
         create(:issue, project: project, github_number: 100, github_state: "open")
         create(:issue, project: project, github_number: 200, github_state: "open")
         stub_issues_by_label(nil => [ github_issue, second_github_issue ])
@@ -2563,7 +2568,7 @@ RSpec.describe Activities::FetchIssuesActivity do
 
       it "skips dependency parsing when comment fetch fails" do
         create(:issue, project: project, github_number: 50, github_state: "open")
-        github_issue.body = "Depends on #50"
+        github_issue.body = bounded_dependency_fixture("Depends on #50")
 
         allow(github_client).to receive(:issue_comments_batch)
           .and_raise(GithubClient::Error.new("API error"))
@@ -2576,7 +2581,7 @@ RSpec.describe Activities::FetchIssuesActivity do
 
       it "re-raises rate limit errors so Temporal can retry" do
         create(:issue, project: project, github_number: 50, github_state: "open")
-        github_issue.body = "Depends on #50"
+        github_issue.body = bounded_dependency_fixture("Depends on #50")
 
         allow(github_client).to receive(:issue_comments_batch)
           .and_raise(GithubClient::RateLimitError.new(Time.current + 3600))

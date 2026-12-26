@@ -12,6 +12,7 @@ class PromptVersion < ApplicationRecord
 
   has_many :agent_runs, dependent: :nullify
   has_many :ab_test_variants, dependent: :restrict_with_error
+  has_many :repair_ab_test_variants, class_name: "AbTestVariant", foreign_key: :repair_prompt_version_id, dependent: :restrict_with_error
   has_many :quality_metrics, dependent: :nullify
   has_many :llm_output_metrics, dependent: :nullify
   has_many :configuration_bundles, dependent: :nullify
@@ -46,8 +47,10 @@ class PromptVersion < ApplicationRecord
   #
   # @param vars [Hash] Variable name-value pairs to interpolate
   # @return [String] The rendered template
+  # An optional block transforms the template before variable interpolation.
   def render(vars = {})
-    Prompts::Render.interpolate(template, vars)
+    source = block_given? ? yield(template) : template
+    Prompts::Render.interpolate(source, vars)
   end
 
   def pending_review?

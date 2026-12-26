@@ -5,12 +5,21 @@ require "json"
 module ConflictRepairs
   # Makes the semantic boundary decision after the agent has produced a repair.
   # Git comparisons provide the evidence, but only the harness may judge whether
-  # an author-side edit belongs to the already-approved PR task.
-  # @spec AUTO-MERGE-010
+  # an author-side edit belongs to the already-approved PR task. The prompt
+  # carries the complete bounded path inventory with mechanically verified base
+  # imports separated from paths needing classification, so the validator never
+  # demands classification of evidence it did not supply (#5312).
+  # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
   class AssessScope
+    SCOPE_RECOVERY_PROTOCOL = 3
     TIMEOUT = 45
+    MINIMUM_REQUEST_SECONDS = 1
     MAX_COMPARE_FILES = 300
-    Result = Data.define(:status, :explanation, :base_imported_paths, :repair_authored_paths) do
+    Result = Data.define(:status, :explanation, :base_imported_paths, :repair_authored_paths, :failure_category) do
+      def initialize(status:, explanation:, base_imported_paths:, repair_authored_paths:, failure_category: nil)
+        super
+      end
+
       def approved? = status == "approved"
 
       def to_h
@@ -34,56 +43,76 @@ module ConflictRepairs
       Existing PR task:
       %{task}
 
-      Paths introduced by the base branch:
-      %{base_import}
+      Complete result-path inventory (%{result_count} paths; no other path
+      changed between the pre-run commit and the result head). Markers:
+      [verified-base-import] means Git blob SHAs prove the result content is
+      byte-identical to the base-branch import, so the path carries no
+      repair-authored content; [base-import-modified] means the base branch
+      changed the path and the result content differs; [authored-candidate]
+      means the base-import range did not change the path.
 
-      Paths in the pre-run-to-result range, with diff evidence:
-      %{result}
+      %{result_inventory}
+
+      Diff evidence for the %{candidate_count} unverified path(s). Every patch
+      is complete or truthfully excerpt-marked; binary or compare-API-omitted
+      diffs are named explicitly:
+
+      %{candidate_evidence}
 
       Return exactly one JSON object with:
       - approved: true only when every repair-authored change is in scope
       - explanation: concise evidence-based reason
-      - base_imported_paths: every applicable base-import path
+      - base_imported_paths: unverified paths classified as base imports
       - repair_authored_paths: every author-side repair or conflict-edit path
-      Every result path must appear in at least one of the two path arrays.
+      Every unverified inventory path must appear in at least one of the two
+      path arrays. Paid assembles mechanically verified imports into the final
+      assessment. Do not repeat mechanically verified imports in either output array.
     PROMPT
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:)
+    def initialize(agent_run:, base_comparison:, result_comparison:, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
       @agent_run = agent_run
       @base_comparison = base_comparison
       @result_comparison = result_comparison
+      @timeout = timeout
+      @deadline = deadline
+      @cleanup_deadline = cleanup_deadline
     end
 
     def call
-      return unavailable("Repair comparison may be truncated") if comparisons_may_be_truncated?
+      return unavailable("Repair comparison may be truncated", failure_category: "deterministic_incomplete") if comparisons_may_be_truncated?
+      return unavailable("Scope assessment exceeded the enclosing activity deadline") if @timeout.to_f < MINIMUM_REQUEST_SECONDS
 
-      response = Llm::Request.call(prompt: prompt, agent_run: @agent_run, timeout: TIMEOUT)
+      coverage_failure = evidence.coverage_failure
+      return unavailable(coverage_failure, failure_category: "deterministic_incomplete") if coverage_failure
+
+      options = { prompt: prompt, agent_run: @agent_run, timeout: @timeout }
+      options[:deadline] = @deadline if @deadline
+      options[:cleanup_deadline] = @cleanup_deadline if @cleanup_deadline
+      response = Llm::Request.call(**options)
       return unavailable("Scope assessment did not complete") unless response.success?
 
       result_from(response.output) || unavailable("Scope assessment returned an invalid response")
     rescue AgentHarness::Error => e
-      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name, error: e.message)
-      unavailable("Scope assessment was unavailable")
+      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name)
+      unavailable("Scope assessment was unavailable (#{e.class.name})", failure_category: harness_failure_category(e))
     end
 
     private
 
     attr_reader :agent_run, :base_comparison, :result_comparison
 
+    def evidence
+      @evidence ||= ScopeEvidence.new(base_comparison: base_comparison, result_comparison: result_comparison)
+    end
+
     def prompt
-      format(PROMPT, task: task_evidence, base_import: comparison_evidence(base_comparison), result: comparison_evidence(result_comparison))
+      format(PROMPT, task: task_evidence, **evidence.prompt_variables)
     end
 
     def task_evidence
       [ agent_run.issue&.title, agent_run.issue&.body, agent_run.custom_prompt ].compact.join("\n").truncate(10_000)
-    end
-
-    def comparison_evidence(comparison)
-      Array(comparison[:files] || comparison["files"]).map do |file|
-        "#{file[:filename] || file["filename"]}\n#{file[:patch] || file["patch"]}".truncate(4_000)
-      end.join("\n\n").truncate(30_000)
     end
 
     def result_from(output)
@@ -92,6 +121,7 @@ module ConflictRepairs
 
       base_paths = normalized_paths(payload["base_imported_paths"])
       repair_paths = normalized_paths(payload["repair_authored_paths"])
+      base_paths = (base_paths | evidence.verified_base_import_paths).sort if base_paths
       return unless paths_complete?(base_paths, repair_paths)
 
       Result.new(
@@ -105,24 +135,17 @@ module ConflictRepairs
     end
 
     def normalized_paths(paths)
-      return unless paths.is_a?(Array)
+      return unless paths.is_a?(Array) && paths.all? { |path| path.is_a?(String) && path.present? }
 
-      paths.filter_map { |path| path.to_s.presence }.uniq.sort
+      paths.uniq.sort
     end
 
     def paths_complete?(base_paths, repair_paths)
       return false unless base_paths && repair_paths
 
-      base_paths.all? { |path| base_import_paths.include?(path) } &&
-        (base_paths | repair_paths).sort == result_paths
-    end
-
-    def base_import_paths = paths_for(base_comparison)
-
-    def result_paths = paths_for(result_comparison)
-
-    def paths_for(comparison)
-      Array(comparison[:files] || comparison["files"]).filter_map { |file| (file[:filename] || file["filename"]).to_s.presence }.uniq.sort
+      base_paths.all? { |path| evidence.base_import_paths.include?(path) } &&
+        (repair_paths & evidence.verified_base_import_paths).empty? &&
+        (base_paths | repair_paths).sort == evidence.result_paths
     end
 
     def comparisons_may_be_truncated?
@@ -131,8 +154,22 @@ module ConflictRepairs
       end
     end
 
-    def unavailable(explanation)
-      Result.new(status: "unavailable", explanation:, base_imported_paths: [], repair_authored_paths: [])
+    def harness_failure_category(error)
+      case error
+      when AgentHarness::AuthenticationError, AgentHarness::AuthorizationError then "authentication_failure"
+      when AgentHarness::ConfigurationError then "configuration_failure"
+      when AgentHarness::TimeoutError then "transient_harness_timeout"
+      when AgentHarness::RateLimitError then "transient_provider"
+      else
+        causes = [ error.original_error, error.cause ]
+        return "transient_transport" if causes.any? { |cause| cause.is_a?(Faraday::TimeoutError) || cause.is_a?(Faraday::ConnectionFailed) || cause.is_a?(Faraday::SSLError) }
+
+        "deterministic_unavailable"
+      end
+    end
+
+    def unavailable(explanation, failure_category: "deterministic_unavailable")
+      Result.new(status: "unavailable", explanation:, base_imported_paths: [], repair_authored_paths: [], failure_category:)
     end
   end
 end

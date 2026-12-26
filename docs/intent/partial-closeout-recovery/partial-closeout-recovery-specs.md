@@ -4,24 +4,169 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
-- [x] **PARTIAL-CLOSEOUT-057** — When a current partial-closeout assessment
+- [x] **PARTIAL-CLOSEOUT-075** — When a current partial-closeout assessment
   identifies one source-retained agent-owned gap and its normal continuation
   prerequisites permit work, Paid SHALL use the effective bounded-delivery
   policy to record the agent's bounded technical choice and queue at most one
   implementation continuation for that gap's source and intent revision. It
-SHALL persist that bounded action, its ActionPlan evidence, and the source and
-intent identity as authoritative admission data, then recheck each at dequeue;
-an unavailable action, changed posture or policy, or changed identity SHALL
-cancel and supersede the queued continuation. It SHALL preserve the normal
-scoped continuation admission and dequeue guards,
+  SHALL persist that bounded action, its ActionPlan evidence, and the source and
+  intent identity as authoritative admission data, then recheck each at dequeue;
+  an unavailable action, changed posture or policy, or changed identity SHALL
+  cancel and supersede the queued continuation. It SHALL preserve the normal
+  scoped continuation admission and dequeue guards,
   retain the prior evidence and remaining-work scope, and require one focused
   human decision for unavailable delegation or a changed revision. A prior
   closed owner SHALL not satisfy the criterion.
   *Code:* `app/services/partial_closeouts/advance.rb`,
-`app/services/issues/request_continuation.rb`,
-`app/services/agent_runs/recheck_issue_eligibility.rb`.
-*Test:* `spec/services/partial_closeouts/advance_spec.rb`,
-`spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
+  `app/services/issues/request_continuation.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`.
+  *Test:* `spec/services/partial_closeouts/advance_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-071** — When a bounded audit input was incomplete when
+  it was assessed and the packet built now delivers it complete for the same
+  source and approved-intent revisions, Paid SHALL admit one report-only
+  assessment for that recovered input through the ordinary operator request
+  and automatic sweep paths. The admission SHALL bind to the recorded
+  incomplete coverage and the recovered merged PR identities, SHALL spend the
+  source generation's existing attempt budget, and SHALL admit at most one
+  assessment per recovered packet. Unchanged incomplete input, a drifted
+  source or intent, an incomplete residual component, an already-complete
+  current assessment, and an exhausted attempt budget SHALL NOT admit a
+  recovery. A recovered input SHALL NOT satisfy a criterion, close the issue,
+  resolve a human prerequisite, renew a spent native allowance, or authorize
+  implementation.
+  *Code:* `app/services/partial_closeouts/recovered_audit_input.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`,
+  `app/services/issues/request_continuation.rb`.
+  *Test:* `spec/services/partial_closeouts/recovered_audit_input_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-073** — When an isolated source-closure assessment
+  fails after starting a runner, Paid SHALL retain only bounded, non-secret
+  attempt provenance sufficient to distinguish setup, provider execution, and
+  cleanup failure: the allowed phase durations and executor exit, signal,
+  memory, OOM, and diagnostic-status fields. It SHALL retain neither provider
+  output nor credentials. Missing historical provenance SHALL remain visibly
+  unknown and SHALL NOT be reconstructed from a stop reason.
+  *Code:* `app/services/llm/request.rb`,
+  `app/services/partial_closeouts/acceptance_audit_failure.rb`.
+  *Test:* `spec/services/partial_closeouts/acceptance_audit_failure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-070** — When the system cancels an acceptance audit
+  before execution because its governing authority was withdrawn, Paid SHALL
+  record a typed deferral marker in the same run update as cancellation.
+  Phase cancellations of non-audit work SHALL NOT carry this
+  closeout-recovery marker.
+  A sweep MAY admit a fresh report-only audit only through current authority
+  and ordinary admission, preserving the cancelled run, consumed request and
+  source-generation attempt budget. Restored delegated closure authority SHALL
+  permit a fresh request with the current policy signature without restarting
+  or rewriting the cancelled execution. Nondelegated audits SHALL report their
+  actual phase blocker rather than a closure withdrawal that never occurred.
+  An automatic, never-started pre-marker acceptance audit with the exact
+  historical system-generated phase-disabled cancellation value MAY recover
+  through those same guards. Other unmarked and intentional cancellations,
+  and cancellations after execution started SHALL NOT be revived. Partial
+  cancellation metadata SHALL merge with current persisted metadata under the
+  run lock, preserving unrelated keys. Repeated sweeps SHALL retain one open request and one live
+  audit; recovery SHALL NOT grant coding or closure authority.
+  *Code:* `AgentRuns::RecheckIssueEligibility`, `AgentRun#cancel!`,
+  `PartialCloseouts::AutoAudit`.
+  *Test:* `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-066** — When Paid accepts a refreshed source-closure
+  assessment, it SHALL bind the result to the complete criterion inventory from
+  the current approved-intent revision, retaining stable criterion identities
+  and revision provenance. First and revised-intent inventories SHALL be established
+  by a separate source-intent semantic request before completion verdicts; a
+  verdict SHALL NOT define its own completeness baseline. Every inventory criterion SHALL occur exactly once
+  in the assessment; a missing, duplicate, reworded, or mismatched identity
+  SHALL leave the assessment unresolved and SHALL NOT become acceptance by
+  disappearance. Successful native validations may support their matching
+  criteria but SHALL retain unrelated release, downstream-adoption, human, or
+  external requirements. A changed source/intent revision SHALL require a
+  fresh semantic assessment and preserve prior inventory history; a legacy
+  or provenance-mismatched assessment is incomplete for automatic or owner
+  closeout, is not an accepted projection, and its recorded inventory SHALL
+  remain eligible for a bounded inventory refresh. For an unchanged intent
+  revision, a fresh extraction SHALL receive and retain the union of recorded
+  inventories and distinct criteria across every assessment for that revision,
+  and SHALL be rejected when it omits or substitutes
+  any criterion from that scope. A persisted bounded rejection diagnostic SHALL
+  retain the omitted count and representative criterion labels. Scope beyond the supported extraction bound
+  SHALL remain unresolved, preserve every obligation, and report unavailable
+  scope capacity before issuing a semantic request. Deterministic code validates inventory
+  identity and completeness. Reused inventories and the final source-closing
+  disposition and accepted read projection SHALL also retain the complete same-intent historical scope.
+  A narrower provenance-bound record SHALL NOT retire an older obligation;
+  omitted obligations SHALL be presented as unknown without rewriting the stored
+  assessment. It SHALL request a normal bounded refresh without creating closure authority
+  or resetting the evidence-generation attempt allowance;
+  `agent_harness` remains the semantic assessor. Inventory lookup and closure
+  decisions SHALL remain scoped to the source issue and its account/project.
+  *Code:* `app/services/llm/analyze_partial_closeout.rb`,
+  `app/services/partial_closeouts/assessment.rb`,
+  `app/services/partial_closeouts/source_closure_disposition.rb`,
+  `app/services/partial_closeouts/audit_refresh_needed.rb`,
+  `app/services/partial_closeouts/auto_audit.rb`.
+  *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_disposition_spec.rb`,
+  `spec/services/partial_closeouts/audit_refresh_needed_spec.rb`,
+  `spec/services/partial_closeouts/assessment_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`,
+  `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
+  `spec/services/issues/auto_resolve_closeout_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-063** — When an authorized operator records a durable shared-delivery association from an open source issue to one same-account, same-project merged pull request, Paid SHALL bind the association to that pull request's canonical URL and immutable merged revision without changing its original parent or producer history. Only while that exact PR remains merged at that revision and the association is unrevoked SHALL `Issues::CloseoutEvidence` admit it as terminal delivery evidence and the eager queue suppress replacement implementation work; a changed, revoked, unmerged, cross-project, or otherwise mismatched association SHALL fail closed. SQL admission SHALL bind both referenced issue rows to the association project, including same-account cross-project attempts; freshness and evidence consumption SHALL independently reject legacy project mismatches. The association SHALL admit only the ordinary, bounded report-only acceptance-audit path; it SHALL not satisfy acceptance criteria, bypass closure gates, or infer authority from dependencies or issue text.
+  *Code:* `app/mcp/tools/manage_shared_delivery_evidence.rb`,
+  `app/models/shared_delivery_evidence_association.rb`,
+  `app/services/issues/associate_shared_delivery_evidence.rb`,
+  `app/services/issues/closeout_evidence.rb`.
+  *Test:* `spec/models/shared_delivery_evidence_association_spec.rb`,
+  `spec/mcp/tools/manage_shared_delivery_evidence_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_shared_delivery_evidence_spec.rb`,
+  `spec/services/issues/closeout_evidence_spec.rb`,
+  `spec/services/automation/strategies/auto_pick/default_candidate_source_spec.rb`,
+  `spec/security/tenant_context_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-064** — When normal account-membership removal deletes
+  a user who requested a queued or consumed acceptance audit, Paid SHALL retain
+  the request, audit, and run lineage while nullifying only the historical
+  requester reference. When it deletes a user who authorized shared-delivery
+  evidence, Paid SHALL retain the association's account, project, source,
+  producer, URL, revision, and revocation lineage while nullifying only the
+  authorizer reference; that association SHALL no longer be current and SHALL
+  fail closed for closeout evidence and audit admission. The same removal with
+  a successor membership or no historical artifacts SHALL retain its existing
+  behavior. Historical attribution SHALL NOT grant queued work execution
+  authority after revocation.
+  An authorized, confirmed operator revocation SHALL remain usable after the
+  historical authorizer reference is nullified, preserving that row and allowing
+  a separately authorized replacement association. New authorless associations
+  and ordinary updates clearing a live authorizer SHALL remain invalid.
+  When the requester survives in a successor account, current-authority denial
+  SHALL still cancel the original queued run and supersede the request without
+  rewriting its initiator or project. This historical-attribution exception
+  SHALL NOT permit new cross-account initiation, resumption, or reassignment.
+  Rollback of the nullifying migration SHALL refuse before changing foreign keys
+  or tenant policy because missing historical attribution cannot be reconstructed.
+  *Code:* `app/models/issue_continuation_request.rb`,
+  `app/models/shared_delivery_evidence_association.rb`,
+  `app/models/agent_run.rb`,
+  `db/migrate/20261125140307_nullify_historical_actor_references_on_user_deletion.rb`,
+  `app/models/user.rb`.
+  *Test:* `spec/services/accounts/remove_membership_spec.rb`,
+  `spec/models/shared_delivery_evidence_association_spec.rb`,
+  `spec/models/agent_run_historical_initiator_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/migrations/nullify_historical_actor_references_on_user_deletion_spec.rb`,
+  `spec/mcp/tools/manage_shared_delivery_evidence_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-056** — When a report-only acceptance-audit execution
   attempt under one logical audit identity — the issue plus the closeout-evidence
@@ -30,8 +175,10 @@ scoped continuation admission and dequeue guards,
   execution attempt for that same identity through the shared retry mechanism
   (`RetryableAttempts::RetryAttempt` with
   `AgentRuns::AcceptanceAuditRetryPolicy`),
-  after bounded increasing backoff (30, then 60 minutes) and at most three
-  attempts per source revision, counting operator-requested attempts. The
+  after bounded increasing backoff (30 minutes, then capped at 60 minutes)
+  and within the effective project acceptance-audit maximum, defaulting to five
+  total attempts per source revision, counting the initial audit and
+  operator-requested attempts. The
   claim SHALL recheck, under the issue lock, that the failed attempt is still
   the current transient attempt, that terminal evidence has not changed the
   logical identity, that no continuation authorization is open, and that
@@ -63,6 +210,18 @@ scoped continuation admission and dequeue guards,
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
   `spec/temporal/activities/mark_agent_run_failed_activity_spec.rb`,
   `spec/requests/inbox_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-001** — Where a project has no acceptance-audit attempt override, Paid SHALL resolve `acceptance_audit_max_attempts` to five total attempts for both existing and new projects; when an authorized project updater saves an override, Paid SHALL accept only positive integers and SHALL restore the default when the override is cleared.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-002** — When an authorized user reads or changes a project's acceptance-audit maximum through project settings or Paid's project-settings tool, Paid SHALL expose the same effective value, validation and project-update authorization; unauthorized or cross-tenant requests SHALL NOT change the setting. When a terminal audit stops at the shared limit, the Inbox SHALL link authorized project updaters to that setting, show administrator guidance to other viewers, and SHALL NOT offer an audit request that the exhausted allowance cannot admit; an allocated queued or running audit SHALL NOT prompt a limit-change decision.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/mcp/tools/get_project_spec.rb`, `spec/requests/inbox_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-003** — When a project's acceptance-audit maximum changes, Paid SHALL retain every counted audit for each issue and source-evidence revision, SHALL permit exhausted transient failures to resume through ordinary sweep and admission when the increased limit and existing backoff allow it, and SHALL refuse further admissions at or above a decreased limit without cancelling existing queued or running audits; approved-intent edits SHALL NOT reset the retained count.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/services/partial_closeouts/auto_audit_concurrency_spec.rb`, `spec/services/partial_closeouts/auto_audit_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-CONFIG-004** — When Paid reports or admits an acceptance-audit retry, automatic sweeps, delayed jobs, operator requests and status projections SHALL use the current effective project maximum and the same source-generation attempt count; admission SHALL retain locked deduplication and current trust, dependency, pause, cost and execution-authority guards, SHALL NOT retry a usable semantic verdict to obtain a different result, and SHALL NOT renew acceptance-check mapping or post-push source-closure recovery allowances. Retry diagnostics SHALL preserve a substantive or authentication/configuration stop reason before considering allowance exhaustion, and status reads SHALL fetch only the newest audit independently of the configured attempt maximum.
+  *Tests:* `spec/models/project_acceptance_audit_allowance_spec.rb`, `spec/services/partial_closeouts/retry_acceptance_audit_spec.rb`, `spec/jobs/acceptance_audit_retry_job_spec.rb`, `spec/services/issues/request_acceptance_audit_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-058** — When a report-only acceptance-audit response
   is transport-successful but fails JSON or strict assessment validation, Paid
@@ -107,6 +266,21 @@ scoped continuation admission and dequeue guards,
   `spec/mcp/tools/get_agent_run_audit_diagnostics_spec.rb`,
   `spec/system/acceptance_audit_diagnostics_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-059** — When a report-only acceptance request exhausts
+  its routed candidates or raises, Paid SHALL persist the bounded actual route
+  trace from `Llm::Request` with its final diagnostic. The trace SHALL identify
+  the selected producing attempt rather than infer provider/model from the
+  configured primary runner, preserve the existing authentication/configuration
+  precedence and substantive-verdict behavior, and mark non-executed candidates
+  as `skipped`. Existing safe reconciliation and diagnostic projections SHALL
+  allowlist the trace and tolerate rows recorded before it existed.
+  *Code:* `app/services/llm/request.rb`,
+  `app/services/llm/analyze_partial_closeout.rb`,
+  `app/services/partial_closeouts/acceptance_audit_failure.rb`.
+  *Test:* `spec/services/llm/request_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`,
+  `spec/services/partial_closeouts/acceptance_audit_failure_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-057** — When Paid builds the criterion-level
   acceptance-audit packet and source revision for an issue, it SHALL include
   each matching terminal `closeout_verification` record — keyed by issue,
@@ -116,8 +290,15 @@ scoped continuation admission and dequeue guards,
   mismatched criterion/scope, and changed or unavailable underlying recipes
   SHALL make the result stale. Omitted or truncated verification input SHALL
   mark audit coverage incomplete, and omitted records SHALL still affect the
-  source revision. Complete native stdout and stderr up to 20,000 bytes each
-  SHALL pass through unchanged within the eight-record bound; the independent
+  source revision. The packet SHALL retain every current distinct criterion
+  receipt up to the bounded current-criterion page capacity, independently of
+  its bounded stale-history capacity; current criteria SHALL NOT be displaced
+  by historical retries. If current criteria exceed that capacity, the packet
+  SHALL name a bounded prefix of omitted current criteria and digest them, defer audit
+  admission with a resumable incomplete-evidence reason, and never infer
+  success from the omission. Complete native stdout and stderr up to 20,000
+  bytes each SHALL pass through unchanged within the bounded current and
+  history capacities; the independent
   trusted-measurement result bound SHALL remain 2,000 bytes. Capture SHALL
   explicitly record output clipping before a UTF-8-safe byte cut, and the
   packet SHALL preserve that incomplete status even when retained output is
@@ -261,7 +442,9 @@ scoped continuation admission and dequeue guards,
   graph, blocker, eligibility, and assessment state only and SHALL make no
   GitHub or LLM calls or change priorities or dependencies. Graph issue rows SHALL
   preload shared project records separately rather than repeat project audit
-  history in each joined issue row.
+  history in each joined issue row. Recursive traversal SHALL evaluate the
+  account-scoped blocking-edge joins once per traversal, rather than once per
+  ancestor depth.
   *Code:* `app/services/issues/root_prerequisite_ranking.rb`,
   `app/controllers/inbox_controller.rb`,
   `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`.
@@ -275,15 +458,24 @@ scoped continuation admission and dequeue guards,
   branch and commit, attempt count, sanitized category, and next retry time;
   it SHALL retain the issue/PR work slot, release its idle execution environment,
   and SHALL NOT mark the coding result terminally failed solely for that
-  transport outage. A typed activity timeout SHALL remain recoverable when
+  transport outage. New source-closure activity commands SHALL allow 420 seconds
+  for the primary within a 480-second shared request budget, a 540-second activity
+  deadline, and a 1,800-second schedule deadline for three attempts. Replay SHALL
+  retain pre-patch inputs and deadlines. A typed activity timeout SHALL remain recoverable when
   its retry state is either `TIMEOUT` or `MAXIMUM_ATTEMPTS_REACHED`; replay of
   executions predating the timeout-cause patch SHALL retain their recorded path.
+  New histories SHALL publish that parking state through the existing bounded
+  Temporal control capacity; a finite publication failure is not proof that it
+  executed and SHALL not create a PR, completion, assessment, authority, or
+  fresh recovery budget. Legacy histories retain their recorded activity
+  command and queue.
   *Code:* `app/services/partial_closeouts/source_closure_recovery.rb`,
   `app/temporal/activities/assess_source_closure_activity.rb`,
   `app/temporal/workflows/agent_execution_workflow.rb`,
   `app/temporal/workflows/source_closure_recovery_workflow.rb`.
   *Test:* `spec/services/partial_closeouts/source_closure_recovery_spec.rb`,
   `spec/temporal/activities/assess_source_closure_activity_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`,
   `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-045** — When a waiting source-closure recovery is due
@@ -301,7 +493,7 @@ scoped continuation admission and dequeue guards,
   if ownership changed since its status check. Successful recovery
   SHALL run the same best-effort screenshot, decision-record, and applicable
   LID-planning post-publication steps as the primary workflow. A branch mismatch
-  SHALL remain visibly parked for authorized manual retry without scheduling
+  SHALL remain visibly parked without scheduling
   automatic retries or provisioning additional assessment environments.
   Authorized chat/MCP clients SHALL inspect bounded recovery diagnostics through
   `get_agent_run` and request the same recovery job through confirmed
@@ -319,6 +511,186 @@ scoped continuation admission and dequeue guards,
   `spec/requests/projects/source_closure_recovery_spec.rb`,
   `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-073** — When the revision-bound source-closure PR
+  publication guard rejects a recovery, Paid SHALL retain bounded expected and
+  observed head identities and classify the comparison as `verified`, `moved`,
+  `missing`, or `unavailable`. A missing ref SHALL remain distinct from a moved
+  ref, and a GitHub or transport failure SHALL be retained as an `unavailable`
+  comparison and SHALL raise through normal retry handling rather than being
+  represented as either drift or success. The
+  original run, branch, result commit, assessment and recovery counters SHALL
+  remain authoritative. A confirmed authorized recovery MAY bind a `moved`
+  observation as its publication revision under the locked claim, SHALL record
+  that disposition without replacing the original result commit, and SHALL
+  reassess that selected revision before applying the expected-head publication
+  guard again. A reassessment SHALL refuse an assessment snapshot decided for
+  another revision and SHALL bind its result to the selected revision. A
+  duplicate recovery SHALL NOT replace the claimed revision;
+  concurrent movement SHALL park with its new observation. Missing and
+  unavailable revisions SHALL NOT be selected, and an automatic claim SHALL NOT
+  select one. The run Inbox and authorized
+  run-inspection tool SHALL
+  expose the recorded comparison so a later authorized reconciliation can make
+  a revision-bound continuation or supersession decision without inferring
+  equivalence from commit messages or prior agent prose.
+  *Code:* `app/temporal/activities/create_pull_request_activity.rb`,
+  `app/temporal/workflows/source_closure_recovery_workflow.rb`,
+  `app/temporal/activities/assess_source_closure_activity.rb`,
+  `app/services/partial_closeouts/assessment.rb`,
+  `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/jobs/source_closure_recovery_job.rb`,
+  `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/temporal/activities/create_pull_request_activity_spec.rb`,
+  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`,
+  `spec/temporal/activities/assess_source_closure_activity_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_recovery_spec.rb`,
+  `spec/jobs/source_closure_recovery_job_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-066** — When an authorized operator requests
+  source-closure recovery, Paid SHALL inspect the original waiting run's
+  current recovery ownership, finite operator allowance, and current admission
+  guards before queueing, and SHALL evaluate that disposition without the cost
+  guard's period rollover or threshold-alert bookkeeping. A request blocked by
+  an unchanged exhausted allowance or current admission denial SHALL retain
+  the original run, SHALL record the refusal as the run's visible stop reason
+  unless the run stopped waiting or a current claim owns the recovery, SHALL
+  enqueue neither recovery nor coding work, and SHALL report the actionable
+  disposition. A queued request SHALL remain explicitly distinct from
+  admission or execution, and the job SHALL recheck the same guards under its
+  locked claim because they may change after queueing.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/services/partial_closeouts/source_closure_recovery_admission.rb`,
+  `app/services/partial_closeouts/request_source_closure_recovery.rb`,
+  `app/services/cost_budgets/check.rb`,
+  `app/controllers/projects/agent_runs_controller.rb`,
+  `app/mcp/tools/retry_source_closure.rb`, `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`,
+  `spec/mcp/tools/retry_source_closure_spec.rb`,
+  `spec/services/cost_budgets/check_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-061** — When recoverable source-closure assessment
+  failures re-park the same original run, pushed commit, failed step, and
+  lineage across workflow epochs or process restarts, Paid SHALL admit no more
+  than the current project automatic source-closure recovery limit (five by
+  default) in recovery claims, including the legacy
+  `recovery_attempt` claim history recorded before the automatic counter was
+  introduced; once the dedicated automatic counter is present, operator claims
+  SHALL NOT consume automatic capacity. It SHALL preserve prior claim history,
+  failure category, branch, and commit, retain a visible
+  `automatic_recovery_budget_exhausted` stop, and schedule no successor after
+  exhaustion. Assessment request provenance and actual request count SHALL be
+  retained separately from claim counts. Delayed duplicate jobs, stale leases,
+  and unavailable ownership RPCs retain the existing ownership guard and SHALL
+  not mint a claim or an assessment environment. At every locked claim
+  boundary, Paid SHALL recheck current automatic-phase authorization, source
+  issue trust, project and issue pause state, and project cost budget through
+  the existing policy and budget contracts. A denial SHALL retain the original
+  run, branch, commit and counters, make its actionable reason visible, and
+  start neither an environment nor an assessment request. Each recovery
+  workflow SHALL have a finite total execution deadline, and its assessment
+  activity SHALL have a shorter finite schedule-to-close deadline covering
+  queue delay and retries; expiry SHALL return through the ordinary parked
+  recovery and cleanup path without replacing the original record or renewing
+  exhausted capacity.
+  The periodic reconciliation sweep SHALL schedule a bounded batch of
+  unscheduled, unclaimed recoveries for recoverable assessment failures when
+  the current limit permits another claim and automatic admission is open.
+  It SHALL reconsider prior automatic allowance and admission denials,
+  preserve terminal stops and consumed claims, and persist the retry marker
+  with the enqueue. A resumed job SHALL claim only the retry marker it was
+  queued for and release that marker if it fails before claiming. The existing
+  recovery job SHALL retain its ownership and locked admission checks.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/services/partial_closeouts/source_closure_recovery_admission.rb`,
+  `app/jobs/source_closure_recovery_job.rb`,
+  `app/temporal/activities/park_source_closure_recovery_activity.rb`,
+  `app/temporal/activities/assess_source_closure_activity.rb`,
+  `app/temporal/workflows/source_closure_recovery_workflow.rb`.
+  *Test:* `spec/services/partial_closeouts/source_closure_recovery_spec.rb`,
+  `spec/jobs/source_closure_recovery_job_spec.rb`,
+  `spec/jobs/source_closure_recovery_job_ownership_spec.rb`,
+  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-060** — When an authorized operator explicitly
+  requests source-closure recovery through the existing run-detail or confirmed
+  MCP boundary, Paid SHALL consume separately recorded operator
+  recovery claims up to the current project operator limit (five by default) without resetting automatic claims or creating a replacement
+  run. The locked claim SHALL recheck the requesting operator's current run
+  permission without requiring automatic picking, and SHALL retain current
+  source-trust, pause, and hard-cost-budget guards. A denied request SHALL not
+  consume either claim counter. Operator allowance exhaustion SHALL remain
+  visible as `operator_recovery_budget_exhausted`. Both limits SHALL be
+  independently configurable as nullable positive integers through project
+  settings and authorized agent tools. Claim admission, scheduling and remaining
+  allowance projections SHALL use current persisted values. Raising a limit
+  SHALL preserve consumed claims; lowering it SHALL not revoke an active claim.
+  Changing a limit SHALL leave dispatch to the periodic sweep and SHALL not
+  bypass trust, pause, ownership or cost-budget guards. Status SHALL preserve branch/head mismatch
+  guidance after a limit increase and SHALL report a concurrent admission denial
+  without raising or authorizing recovery from stale displayed allowance.
+  Cost-budget denial SHALL remain distinguishable from claim-count exhaustion.
+  Inbox guidance SHALL use current run state and request-scoped project limits
+  without per-notification settings queries, mutating notification history,
+  resolving notifications or dispatching recovery.
+  The recovery SHALL remain assessment-only and retain the original commit, branch, failure evidence,
+  and publication checks. When an operator recovery parks after a recoverable
+  assessment failure, the independently-budgeted automatic retry chain SHALL
+  remain scheduled while automatic capacity remains; `next_retry_at` SHALL be
+  nil whenever no automatic retry is scheduled.
+  *Code:* `app/mcp/tools/retry_source_closure.rb`,
+  `app/controllers/projects/agent_runs_controller.rb`,
+  `app/jobs/source_closure_recovery_job.rb`,
+  `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/services/partial_closeouts/source_closure_recovery_admission.rb`,
+  `app/temporal/workflows/source_closure_recovery_workflow.rb`.
+  *Test:* `spec/mcp/tools/retry_source_closure_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_recovery_spec.rb`,
+  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-065** — When an authorized operator's waiting
+  source-closure recovery request is accepted through either the run-detail or
+  confirmed MCP boundary, Paid SHALL persist an account-scoped
+  `agent_run.source_closure_recovery_requested` audit event through the
+  existing audit recorder. The event SHALL identify the actor and original
+  AgentRun and retain the pinned branch, result/source commit identity,
+  requested phase, boundary, and queued job provenance; it SHALL NOT represent
+  an execution or claim. Paid SHALL serialize the waiting-state check and request
+  acceptance against transitions of the original AgentRun.
+  An enqueue refusal, unconfirmed request, authorization
+  denial, tenant denial, or non-waiting run SHALL create no accepted-request
+  event. If queueing succeeds but audit persistence fails, Paid SHALL report
+  the queued-but-unaudited partial outcome without retrying the job or
+  misrepresenting a recovery execution.
+  *Code:* `app/services/partial_closeouts/request_source_closure_recovery.rb`,
+  `app/controllers/projects/agent_runs_controller.rb`,
+  `app/mcp/tools/retry_source_closure.rb`, `app/models/account_activity_event.rb`.
+  *Test:* `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_call_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`.
+  *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When a source-closure recovery record is
+  rendered or inspected, Paid SHALL distinguish a scheduled automatic retry,
+  a lease-current claim, a blocked or exhausted record, a branch/head mismatch,
+  an unscheduled legacy record, an authoritatively completed run lifecycle, and
+  an inactive run that ended without completing recovery. An expired claim
+  SHALL remain historical metadata and SHALL NOT hide current operator
+  admission. A missing `next_retry_at` or `stop_reason` SHALL NOT prove
+  completion. The web detail and `get_agent_run` SHALL show preserved-work status, automatic and
+  operator allowance remaining, whether automation will retry, and only the
+  currently supported next action. A confirmed retry request SHALL recheck
+  current admission before queueing, SHALL refuse a spent allowance or active
+  claim with actionable guidance, and SHALL state that an accepted queue request
+  is not an admission or completed recovery.
+  *Code:* `app/services/partial_closeouts/source_closure_recovery_status.rb`,
+  `app/services/partial_closeouts/request_source_closure_recovery.rb`,
+  `app/views/agent_runs/_detail.html.erb`, `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/services/partial_closeouts/source_closure_recovery_status_spec.rb`,
+  `spec/services/partial_closeouts/request_source_closure_recovery_spec.rb`,
+  `spec/requests/projects/source_closure_recovery_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-031** — When Paid assesses closeout for an agent
   run, it SHALL use that run's effective configured runner, policy-permitted
@@ -382,8 +754,8 @@ scoped continuation admission and dequeue guards,
       and invalidate the closeout assessment source revision so a subsequent
       bounded assessment uses the collected record. The validation run
       SHALL be report-only: it SHALL NOT inherit the implementation-admission
-      gate of an implementation goal, and it SHALL NOT be dispatched through
-      the agent execution queue. When an operator cancels a running validation,
+      gate of an implementation goal, and it SHALL NOT start an LLM agent
+      execution workflow. When an operator cancels a running validation,
       execution SHALL stop cooperatively before the next provisioning or
       command boundary and SHALL clean up any environment already provisioned.
       When the partial-closeout Inbox pane has a validation record, it SHALL
@@ -573,6 +945,24 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `app/services/partial_closeouts/source_closure_disposition.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-069** — When a trusted merged PR description exceeds
+  the former 6,000-character prefix limit, Paid SHALL supply its complete current
+  text once within a finite 72,000-character limit while retaining the PR identity,
+  body digest, tenant/project scope, and current revision check. If the finite
+  description limit is exhausted, the assessment SHALL remain incomplete and
+  SHALL name the affected merged PR body and Paid-owned retrieval recovery;
+  it SHALL retain the assessor's substantive next action for resumption after
+  evidence recovery. Fresh legacy reason-only truncation records SHALL recover
+  affected PR identities from the same tenant-bound linked evidence using the
+  former limit, without changing the persisted assessment. Incomplete PR evidence
+  SHALL not support acceptance or
+  closure, reset audit allowances, rerun native checks, or rewrite a prior
+  verdict.
+  *Code:* `app/services/partial_closeouts/audit_evidence.rb`,
+  `app/services/partial_closeouts/assessment.rb`.
+  *Test:* `spec/services/partial_closeouts/audit_evidence_spec.rb`,
+  `spec/services/partial_closeouts/assessment_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-028** — When a trusted, open non-PR issue has merged
   closeout evidence and is held in `manual_review`, the bounded legacy
   reconciler SHALL perform at most one durable criterion assessment and reuse
@@ -637,7 +1027,10 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   SHALL coalesce repeated invalidations so each project has at most one queued
   recomputation in addition to any recomputation already running; and SHALL keep
   `DefaultCandidateSource.eligible_scope` as the final admission authority at
-  continuation preflight, at the dequeue recheck, and at run start. The
+  continuation preflight, at the dequeue recheck, and at run start.
+  Each durable input scope SHALL compute its count and latest update in one
+  grouped query per batch without changing fingerprints, including empty groups
+  and deletion of a row older than the latest update. The
   projection SHALL be tenant-isolated and SHALL never grant a continuation or
   mutate `paid_state`.
   PostgreSQL SHALL isolate both checkpoint and entry reads and writes by the
@@ -650,7 +1043,8 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `RecomputePartialCloseoutProjectionJob`,
   `PartialCloseoutProjectionReconciliationSweepJob`, `Inbox::Queue`,
   `Inbox::Count`, `Inbox::Availability`.
-  *Test:* `spec/services/issues/stalled_closeout_projection_spec.rb`,
+  *Test:* `spec/services/issues/partial_closeout_projection_input_watermark_spec.rb`,
+  `spec/services/issues/stalled_closeout_projection_spec.rb`,
   `spec/security/partial_closeout_projection_spec.rb`,
   `spec/services/issues/stalled_closeout_projection_invalidation_spec.rb`,
   `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
@@ -1212,8 +1606,9 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   timeout that ends the audit before it can record a typed failure, and an
   exhausted runner pool that
   never reached one — and the issue remains eligible for an audit, Paid SHALL
-  retry after bounded increasing delays, with at most three attempts for the
-  current source revision, counting operator-requested attempts and attempts
+  retry after bounded increasing delays within the configured project maximum,
+  defaulting to five total attempts for the current source revision, counting
+  operator-requested attempts and attempts
   made under an earlier approved-intent revision. A changed approved intent MAY
   permit a further attempt against the same source revision, but SHALL NOT
   reset that revision's attempt budget. Paid SHALL NOT automatically repeat a
@@ -1244,9 +1639,13 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/llm/request_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-041** — When the automatic acceptance-audit sweep has
-  more than one project or more than 50 candidate issues in a project, each
-  perform SHALL examine at most one project and 50 issues, carry a stable
-  continuation cursor, and preserve the per-project new-audit limit.
+  candidate work, each perform SHALL process at most one project and one
+  candidate issue, including eligibility preparation, closeout diagnosis and
+  acceptance-audit evaluation, before yielding through the existing continuation.
+  Refused, non-stalled and errored candidates SHALL also yield, advancing only
+  past that candidate. Continuations SHALL preserve the captured cycle end IDs,
+  stable cursors and the per-project limit of three new audits; a delivery whose
+  carried limit is spent SHALL not prepare or evaluate another candidate.
   *Code:* `app/jobs/partial_closeout_acceptance_audit_sweep_job.rb`.
   *Test:* `spec/jobs/partial_closeout_acceptance_audit_sweep_job_spec.rb`.
 
@@ -1306,6 +1705,11 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   digest as `pending_sync` and SHALL not report the repair as reconciled until
   the authoritative GitHub issue sync returns a matching body. An incremental
   response that omits the source issue SHALL leave its confirmation pending.
+  The repair SHALL retain each persisted target's repository identity: a
+  target in the source Paid project is local, while a target in another Paid
+  project or an unresolved external target is qualified. It SHALL retain deployment-required edge
+  semantics for either reference form; an already equivalent live body SHALL
+  not be rewritten.
   *Code:* `app/services/partial_closeouts/reconcile.rb`,
   `app/services/partial_closeouts/confirm_sync.rb`,
   `app/temporal/activities/fetch_issues_activity.rb`.
@@ -1367,6 +1771,22 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/partial_closeouts/confirm_sync_spec.rb`,
   `spec/models/notification_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-062** — When the semantic acceptance assessor proposes
+  the specialized `facet_confidence_closeout_evaluation` human workflow, it
+  SHALL add it only when the current source intent explicitly owns that exact
+  acceptance criterion and a supplied, revision-bound policy or evaluation
+  target applies. The returned gap SHALL cite both source-intent and
+  policy/evaluation-target provenance. Full-LID wording, unrelated open work,
+  an AI-producing run, merged PR prose, or the workflow option itself SHALL
+  not create that criterion. Deterministic code SHALL validate this typed
+  provenance boundary without deciding textual applicability; an unsupported
+  addition is rejected while substantive criterion verdicts and real human
+  policy prerequisites remain intact. Unknown ownership and stale-policy
+  selection remain explicit bounded states and SHALL not silently substitute
+  solo review for team review.
+  *Code:* `app/services/llm/analyze_partial_closeout.rb`.
+  *Test:* `spec/services/llm/analyze_partial_closeout_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-059** — When an authorized operator reviews a native
   technical or staged-closeout recipe, Paid SHALL persist an integer execution
   limit from 1 through 900 seconds, defaulting to 300 seconds, and expose the limit
@@ -1390,3 +1810,150 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/jobs/technical_prerequisite_validation_job_spec.rb`,
   `spec/services/staged_closeout_adoption/mappings_spec.rb`,
   `spec/services/closeout_verifications/execute_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When an authorized project operator submits a bounded UTF-8 unified patch
+  with a recorded immutable parent revision, digest, reviewed command, and
+  criterion, Paid SHALL retain those identities on one synthetic technical-
+  prerequisite validation run and submit it through the ordinary shared
+  scheduler. Paid SHALL reject cross-project actors or issues, parent
+  revisions that do not resolve through the project's repository credential,
+  digest mismatch,
+  traversal, credential-bearing paths, links, binary patches, unsafe modes,
+  oversized input, hunk bodies that diverge from their declared line counts,
+  and parent/patch races before execution. The isolated
+  execution environment SHALL clone the parent, recheck the patch digest,
+  apply the patch only there, retain the tested paths and command
+  capture/cleanup result, and recheck actor authorization before execution. A
+  local-snapshot pass SHALL remain private validation evidence and SHALL NOT
+  close an issue, publish source, or establish merged or operating adoption.
+  A selected prepared environment SHALL be a registered immutable image with a
+  successful project dependency build whose exact manifest inputs match the
+  submitted parent revision and remain outside the patch; missing capability SHALL
+  be reported as a technical prerequisite without rebuilding or substitution.
+  *Code:* `TechnicalPrerequisites::StartLocalSnapshotValidation`,
+  `Projects::AgentRunsController#validate_local_snapshot`,
+  `TechnicalPrerequisites::ValidateExecution`, `Containers::GitOperations`,
+  `ReviewDependencyImages::Selection`.
+  *Test:* `spec/services/technical_prerequisites/start_local_snapshot_validation_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`,
+  `spec/services/technical_prerequisites/validate_execution_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-067** — Native prerequisite validations and
+  merged-revision native closeout checks SHALL enter ordinary
+  `ProcessRunQueueJob` candidate selection and its account fairness, priority,
+  pause/control and compatible-host policies. Unrelated synthetic operations,
+  mismatched goal/role records and live-target read-only observations SHALL NOT
+  enter this dispatch path.
+  Only the main queue SHALL admit native execution; sharing its lock or
+  capacity predicate alone SHALL NOT constitute queue integration.
+  Before native prerequisite validation starts, Paid SHALL apply the shared
+  capacity and infrastructure/spend gates for a compatible host, and reserve that
+  host through the existing running AgentRun before provisioning. A busy
+  scheduler or denied admission SHALL leave the same run queued with a factual
+  deferral reason and unchanged reviewed command, revision and attempt identity.
+  Bounded periodic reconciliation SHALL recover queued validations. Each claim
+  SHALL durably hand off to the existing native execution job without an LLM
+  runner or agent Temporal workflow. Reservation and job persistence SHALL be
+  atomic; failed handoff SHALL leave the same run queued. Duplicate or legacy
+  execution-job deliveries SHALL NOT bypass main queue selection, and each
+  dispatch identity SHALL permit at most one execution.
+  Unstarted dispatch reservations older than the stale-claim threshold SHALL
+  be rechecked under the run lock, released without replacing the run or renewing
+  execution allowance, and returned to ordinary queue selection. Recovery SHALL
+  consume the existing bounded stale-requeue budget; exhaustion SHALL terminate
+  the reservation. Executing dispatches and provisioned resources SHALL remain
+  owned, and an expired delivery identity SHALL NOT claim a later reservation.
+  A capacity-parked native closeout run SHALL recover only against its complete
+  reviewed execution identity: issue, source/merge target, criterion, mapping,
+  recipe version and digest, and generation. An active run for a distinct
+  reviewed criterion on the same issue or source PR SHALL NOT supersede it;
+  ordinary coding issue/PR duplicate exclusion remains unchanged. A genuine
+  same-identity collision SHALL retain an actionable native recovery
+  disposition without fabricating dispatch, execution, cleanup, or result
+  evidence. A native record with started, provisioning, dispatch, workflow, or
+  resource ownership SHALL remain parked for reconciliation rather than having
+  its ownership metadata cleared by recovery.
+  Admission SHALL reserve capacity before the execution worker starts, while
+  `started_at` SHALL reflect
+  actual native execution. Each execution claim
+  SHALL recheck existing authorization and performance-pause policy; duplicate
+  delivery and cancellation SHALL NOT execute another command. Execution SHALL
+  use the admitted host or fail closed if it is no longer compatible. This SHALL
+  NOT reset retry allowances, grant acceptance or change project scheduling
+  policy or priority.
+  An authorized project operator MAY queue a non-performance recipe against an
+  explicit immutable revision and same-project issue without a source run;
+  Paid SHALL record project-revision provenance, refuse cross-tenant or
+  unauthorized input, and SHALL NOT manufacture implementation history.
+  Each deferred project-revision claim SHALL recheck the initiating operator's
+  current project-update permission. Its bounded result SHALL remain discoverable
+  through canonical issue evidence and audit source revisions on its own
+  synthetic validation run. Other run kinds, mismatched issue/project scope,
+  or an ambiguous source-run identity SHALL NOT use this projection fallback.
+  *Code:* `ProcessRunQueueJob`, `AgentRun`, `TechnicalPrerequisiteValidationJob`,
+  `TechnicalPrerequisiteValidationSweepJob`, `StaleRunDetectorJob`,
+  `TechnicalPrerequisites::ExecutionAdmission`,
+  `TechnicalPrerequisites::StartProjectValidation`,
+  `TechnicalPrerequisites::Evidence`,
+  `TechnicalPrerequisites::ValidateExecution`.
+  *Test:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/jobs/technical_prerequisite_validation_job_spec.rb`,
+  `spec/services/technical_prerequisites/start_project_validation_spec.rb`,
+  `spec/services/technical_prerequisites/execution_admission_spec.rb`,
+  `spec/jobs/stale_run_detector_job_spec.rb`,
+  `spec/jobs/stale_run_detector_job_native_dispatch_spec.rb`,
+  `spec/services/technical_prerequisites/evidence_spec.rb`,
+  `spec/jobs/technical_prerequisite_validation_sweep_job_spec.rb`,
+  `spec/services/technical_prerequisites/validate_execution_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-068** — When prefiltering stalled-closeout candidates,
+  Paid SHALL bound run-recorded merged-PR evidence to the source issue before
+  joining and filtering evidence, preventing repeated broad goal-index scans.
+  It SHALL preserve
+  parent-linked and no-code evidence, repository-qualified PR URL matching,
+  tenant isolation, and every existing admission exclusion.
+  *Code:* `app/models/issue.rb`, `app/services/issues/stalled_closeouts.rb`.
+  *Test:* `spec/services/issues/stalled_closeouts_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-072** — When an authenticated owner explicitly
+  withdraws a prerequisite from current intent and that decision resolves the
+  prerequisite notification with `owner_requirement_withdrawn`, Paid SHALL
+  release that notification's admission hold and recheck normal issue
+  eligibility. It SHALL preserve historical evidence, unrelated holds and
+  existing budgets, and SHALL NOT infer acceptance or closure from withdrawal.
+  Generic notification resolution and dismissal SHALL remain insufficient.
+  Withdrawal SHALL require current owner authority, a reason, the current
+  intent revision and the named occurrence under lock, and SHALL atomically
+  retain its audit record. Mixed notifications SHALL retain unrelated
+  occurrences. A bare release marker SHALL be rejected. A valid withdrawal
+  after generic resolution SHALL recheck admission. Paid SHALL deliver the
+  withdrawal through an owner-authorized project-scoped action reachable from
+  the partial-closeout Inbox detail, which SHALL show the per-occurrence
+  withdrawal control only to the project's effective owner with project
+  update authority and SHALL return argument failures to the originating
+  entry.
+  *Tests:* `spec/models/notification_spec.rb`,
+  `spec/services/partial_closeouts/withdraw_requirement_spec.rb`,
+  `spec/requests/projects/closeout_requirement_withdrawals_spec.rb`,
+  `spec/requests/inbox_spec.rb`.
+  *Code:* `app/services/partial_closeouts/withdraw_requirement.rb`,
+  `app/models/notification.rb`,
+  `app/controllers/projects/closeout_requirement_withdrawals_controller.rb`,
+  `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
+  `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.
+- [x] **PARTIAL-CLOSEOUT-074** — When a closeout audit receives delivery
+  evidence, Paid SHALL provide each normal or shared delivery's repository,
+  pull-request number, and authoritative merged revision as a typed identity,
+  distinct from reviewed head and producer-result revisions. A missing,
+  conflicting, or unavailable merge revision SHALL remain explicitly unknown.
+  An assessment may propose a native verification target only by that typed
+  identity, which Paid SHALL structurally match to a confirmed delivery before
+  persistence; SHA prose, a PR head, a producer result, or default-branch
+  state SHALL NOT be promoted to an executable target.
+  *Code:* `app/services/issues/closeout_evidence.rb`,
+  `app/services/partial_closeouts/audit_evidence.rb`,
+  `app/services/llm/analyze_partial_closeout.rb`.
+  *Test:* `spec/services/issues/closeout_evidence_spec.rb`,
+  `spec/services/partial_closeouts/audit_evidence_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`.
+  *Issue:* #6100.

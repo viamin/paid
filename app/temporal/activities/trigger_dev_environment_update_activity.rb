@@ -8,19 +8,26 @@ module Activities
   # TenantSetting.self_repo_full_name or the PAID_REPO_FULL_NAME env var).
   #
   # Lightweight update (git pull only):
-  #   Any changes that do not match FULL_RESTART_PATTERNS. This includes most
-  #   Rails-autoloaded app/ code as well as non-critical files such as docs.
+  #   Changes no long-lived worker process retains — docs, specs, and
+  #   web-autoloaded code such as controllers and views.
   #
   # Full restart (git pull + Overmind stop + bin/setup):
-  #   Any changes matching FULL_RESTART_PATTERNS: Temporal code under
-  #   app/temporal/, config changes, database migrations, Gemfile/lockfile
-  #   or JS dependency/lockfile changes, bin/ scripts, lib/ code, or the
-  #   Procfile.
+  #   Any changes matching FULL_RESTART_PATTERNS: worker-loaded application
+  #   code (app/temporal/, app/services/, app/models/, app/jobs/ — the
+  #   Temporal and GoodJob workers boot Rails once and keep the constants
+  #   they loaded, so a pull alone cannot make them run new code), config
+  #   changes, database migrations, Gemfile/lockfile or JS dependency/
+  #   lockfile changes, bin/ scripts, lib/ code, or the Procfile. This list
+  #   must stay in sync with bin/dev-update's restart_required_for_file.
   class TriggerDevEnvironmentUpdateActivity < BaseActivity
     activity_name "TriggerDevEnvironmentUpdate"
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-002
     FULL_RESTART_PATTERNS = [
       %r{\Aapp/temporal/},
+      %r{\Aapp/services/},
+      %r{\Aapp/models/},
+      %r{\Aapp/jobs/},
       %r{\Aconfig/},
       %r{\Adb/migrate/},
       %r{\AGemfile},
@@ -43,6 +50,15 @@ module Activities
           pr_number: pr_number
         )
         return { triggered: false, reason: "not_self_repo" }
+      end
+
+      if ENV["PAID_EXECUTOR_REVISION"].present?
+        logger.info(
+          message: "dev_update.skipped_pinned_executor",
+          project_id: project.id,
+          pr_number: pr_number
+        )
+        return { triggered: false, reason: "pinned_recovery_executor" }
       end
 
       changed_files = fetch_changed_files(project, pr_number)
@@ -105,7 +121,8 @@ module Activities
     end
 
     def trigger_update(mode:, project_id:, pr_number:, changed_files:, restart_trigger_files:)
-      script = File.expand_path("../../../bin/dev-update", __dir__)
+      workspace = ENV.fetch("PAID_DEV_UPDATE_WORKSPACE", Rails.root.to_s)
+      script = File.join(workspace, "bin/dev-update")
       flag = mode == "full" ? "--full" : "--lightweight"
       log_path = Rails.root.join("log", "dev-update", "dev-update.log")
       log_path.dirname.mkpath
@@ -114,6 +131,10 @@ module Activities
       # is not the parent — setsid creates a new session.
       pid = Process.spawn(
         {
+          "WORKER_READINESS_FILE" => nil,
+          "PAID_WORKER_STANDBY" => nil,
+          "TEMPORAL_WORKER_MODE" => nil,
+          "TEMPORAL_PROMETHEUS_BIND_ADDRESS" => nil,
           "BUNDLE_BIN_PATH" => nil,
           "BUNDLE_GEMFILE" => nil,
           "BUNDLER_SETUP" => nil,

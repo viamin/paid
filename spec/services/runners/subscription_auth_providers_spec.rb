@@ -12,11 +12,11 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(claude_provider.rotation_risk).to eq("server_refresh_only")
     end
 
-    it "returns a Codex provider adapter that is not yet remote-safe (#2962)" do
+    it "returns a remote-safe Codex native-file provider adapter" do
       codex_provider = described_class.for_runner("codex")
 
       expect(codex_provider).not_to be_nil
-      expect(codex_provider.remote_safe?).to be(false)
+      expect(codex_provider.remote_safe?).to be(true)
       expect(codex_provider.rotation_risk).to eq("container_may_rotate")
       expect(codex_provider.materialization_mode).to eq("native_file")
     end
@@ -174,20 +174,31 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
   describe "Claude refresh contract" do
     let(:provisioner) { instance_double(Containers::Provision) }
 
-    it "coerces a truthy non-true refresh outcome into performed: true" do
-      # refresh_claude_subscription_credential! delegates to
-      # refresh_claude_credentials_if_near_expiry! which returns nil on early
-      # exits and an AuthAttemptRecorder::Result (never literal true) when a
-      # refresh runs. The adapter must coerce that to a boolean so keep-warm
-      # telemetry reports refreshed: true.
+    it "reports a successful provider exchange as performed" do
       allow(provisioner).to receive(:refresh_claude_subscription_credential!)
-        .and_return(Runners::AuthAttemptRecorder::Result.new(recorded: true, error: nil))
+        .and_return(true)
 
       result = claude_provider.refresh(provisioner: provisioner)
 
       expect(result.supported?).to be(true)
       expect(result.performed?).to be(true)
       expect(result.reason).to eq("refreshed")
+    end
+
+    it "does not mistake a telemetry result for a successful provider exchange" do
+      allow(provisioner).to receive(:refresh_claude_subscription_credential!)
+        .and_return(Runners::AuthAttemptRecorder::Result.new(recorded: true, error: nil))
+
+      expect(claude_provider.refresh(provisioner: provisioner).performed?).to be(false)
+    end
+
+    it "reports provider exchange failure without claiming refresh success" do
+      allow(provisioner).to receive(:refresh_claude_subscription_credential!).and_return(false)
+
+      result = claude_provider.refresh(provisioner: provisioner)
+
+      expect(result.performed?).to be(false)
+      expect(result.reason).to eq("refresh_failed")
     end
 
     it "reports performed: false when no refresh runs" do
@@ -215,7 +226,7 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(status.refreshable?).to be(true)
       expect(status.expires_at).to eq(Time.at(4_102_444_800, in: "UTC"))
       expect(status.materialization_mode).to eq("native_file")
-      expect(status.remote_safe?).to be(false)
+      expect(status.remote_safe?).to be(true)
       expect(materialization.supported?).to be(true)
       expect(materialization.mode).to eq("native_file")
       expect(materialization.files.keys).to contain_exactly("/home/agent/.codex/auth.json")
@@ -485,13 +496,15 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(serialized).not_to include("managed-gemini-refresh-token")
     end
 
-    it "returns unsupported refresh and harvest until the provider lifecycle lands" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "keeps Gemini refresh gated on the pinned harness Google OAuth exchange (#5946)" do
       provisioner = instance_double(Containers::Provision)
 
       refresh_result = gemini_provider.refresh(provisioner: provisioner)
       harvest_result = gemini_provider.harvest(provisioner: provisioner)
 
-      expect(refresh_result.supported?).to be(false)
+      expect(refresh_result.supported?).to be(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini))
+      expect(refresh_result.performed?).to be(false)
       expect(harvest_result.supported?).to be(false)
     end
   end

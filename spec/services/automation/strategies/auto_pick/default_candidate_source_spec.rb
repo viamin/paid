@@ -3,7 +3,8 @@
 require "rails_helper"
 
 RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
-  let(:project) { create(:project, auto_pick_enabled: true) }
+  # @spec TEST-SUITE-017
+  include_context "with stable auto-pick project"
 
   # @spec OPERATOR-INBOX-016
   it "limits closeout eligibility checks to supplied candidates without bypassing guards" do
@@ -121,6 +122,33 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
       scope = described_class.eligible_scope(project)
 
       expect(scope.pluck(:id)).to contain_exactly(eligible.id)
+    end
+
+    %w[completed recommend_close].each do |paid_state|
+      it "excludes an issue blocked by an open #{paid_state} PR at dequeue" do # @spec DEPENDENCY-DECLARATIONS-011
+        issue = create(:issue, project: project, github_state: "open")
+        pr = create(:issue, :pull_request, project: project, github_state: "open", paid_state: paid_state)
+        create(:issue_dependency, issue: issue, depends_on_issue: pr)
+        queued = create(:agent_run, :queued, :automatic, project: project, issue: issue, goal: "create_pr", auto_pick: true)
+
+        expect(described_class.eligible_scope(project)).not_to include(issue)
+        expect(described_class.eligible_for_dequeue?(project, issue.id, excluding_run_id: queued.id)).to be(false)
+      end
+    end
+
+    %w[completed recommend_close].each do |paid_state|
+      it "excludes an issue blocked by a tracked external open #{paid_state} PR at dequeue" do # @spec DEPENDENCY-DECLARATIONS-011
+        sibling_project = create(:project, account: project.account, owner: "viamin", repo: "agent-harness")
+        issue = create(:issue, project: project, github_state: "open")
+        create(:issue, :pull_request, project: sibling_project, github_number: 42,
+          github_state: "open", paid_state: paid_state)
+        create(:issue_dependency, issue: issue, depends_on_issue: nil,
+          depends_on_owner: "viamin", depends_on_repo: "agent-harness", depends_on_number: 42)
+        queued = create(:agent_run, :queued, :automatic, project: project, issue: issue, goal: "create_pr", auto_pick: true)
+
+        expect(described_class.eligible_scope(project)).not_to include(issue)
+        expect(described_class.eligible_for_dequeue?(project, issue.id, excluding_run_id: queued.id)).to be(false)
+      end
     end
 
     it "keeps tracker-like implementation issues with contextual open and unknown references eligible" do # @spec AUTO-PICK-QUEUE-013
@@ -318,6 +346,31 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
         scope = described_class.eligible_scope(project)
 
         expect(scope.pluck(:id)).to contain_exactly(no_selection.id)
+      end
+
+      # @spec AUTO-PICK-QUEUE-011
+      it "skips the candidate-history query when only another project has selections" do
+        issue = create(:issue, project: project, github_state: "open")
+        other_project = create(:project, account: project.account)
+        other_issue = create(:issue, project: other_project, github_state: "open")
+        other_run = create(:agent_run, project: other_project, issue: other_issue, status: "failed")
+        create(:model_selection, agent_run: other_run, tier: "high")
+
+        queries = capture_queries do
+          expect(described_class.eligible_scope(project).pluck(:id)).to eq([ issue.id ])
+        end
+
+        expect(queries).not_to include(a_string_matching(/SELECT "agent_runs"\."issue_id", "model_selections"\."tier"/))
+      end
+
+      # @spec AUTO-PICK-QUEUE-011
+      it "observes newly pinned history after an empty-history lookup" do
+        issue = create(:issue, project: project, github_state: "open")
+        expect(described_class.eligible_scope(project).pluck(:id)).to eq([ issue.id ])
+
+        pin_tier(issue: issue, tier: "high", created_at: 1.hour.ago)
+
+        expect(described_class.eligible_scope(project).pluck(:id)).to be_empty
       end
 
       # @spec AUTO-PICK-QUEUE-011
@@ -627,6 +680,49 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
       scope = described_class.eligible_scope(project)
 
       expect(scope.pluck(:id)).to contain_exactly(issue.id)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-063
+    it "suppresses replacement coding for current shared delivery evidence" do
+      issue = create(:issue, project:, paid_state: "completed")
+      pull_request = create(:issue, :pull_request, :closed, project:, github_number: 5371,
+        pr_review_phase: "merged", github_html_url: "#{project.github_url}/pull/5371",
+        merged_commit_sha: "a" * 40)
+      actor = create(:user, :member, account: project.account)
+      Issues::AssociateSharedDeliveryEvidence.call(
+        issue:, pull_request:, actor:)
+
+      expect(described_class.eligible_scope(project).pluck(:id)).to be_empty
+    end
+
+    # @spec PARTIAL-CLOSEOUT-063
+    it "permits replacement coding when shared delivery evidence is reopened" do
+      issue = create(:issue, project:, paid_state: "completed")
+      pull_request = create(:issue, :pull_request, :closed, project:, github_number: 5371,
+        pr_review_phase: "merged", github_html_url: "#{project.github_url}/pull/5371",
+        merged_commit_sha: "a" * 40)
+      actor = create(:user, :member, account: project.account)
+      Issues::AssociateSharedDeliveryEvidence.call(issue:, pull_request:, actor:)
+      pull_request.update!(github_state: "open")
+
+      expect(described_class.eligible_scope(project).pluck(:id)).to contain_exactly(issue.id)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-063
+    it "fails open to replacement coding for legacy evidence with a wrong repository URL" do
+      issue = create(:issue, project:, paid_state: "completed")
+      pull_request = create(:issue, :pull_request, :closed, project:, github_number: 5371,
+        pr_review_phase: "merged", github_html_url: "https://github.com/other/repo/pull/5371",
+        merged_commit_sha: "a" * 40)
+      actor = create(:user, account: project.account)
+      SharedDeliveryEvidenceAssociation.insert!({
+        account_id: project.account_id, project_id: project.id, issue_id: issue.id,
+        pull_request_id: pull_request.id, authorized_by_id: actor.id,
+        pull_request_url: pull_request.github_html_url, revision: pull_request.merged_commit_sha,
+        created_at: Time.current, updated_at: Time.current
+      })
+
+      expect(described_class.eligible_scope(project).pluck(:id)).to contain_exactly(issue.id)
     end
 
     it "excludes completed issues when the produced PR has not been synced yet" do

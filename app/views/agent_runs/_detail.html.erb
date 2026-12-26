@@ -31,7 +31,7 @@
           </p>
         </div>
         <div class="flex items-center space-x-3">
-          <%= agent_run_status_badge(agent_run.status) %>
+          <%= agent_run_status_badge(agent_run.status, run: agent_run) %>
         </div>
       </div>
     </div>
@@ -46,23 +46,30 @@
         </p>
       </div>
     <% end %>
+    <dl class="border-t border-gray-200 px-4 py-4 sm:px-6 dark:border-gray-700">
+      <dt class="text-sm font-semibold text-gray-500 dark:text-gray-400">Environment</dt>
+      <dd class="mt-1 text-sm text-gray-900 dark:text-gray-100"><%= agent_run_environment_display(agent_run) %></dd>
+    </dl>
   </div>
+
+  <%= render "agent_runs/workspace_retention", retention: Containers::RetainFailedWorkspace.summary_for(agent_run) %>
 
   <%= render "agent_runs/criterion_evidence", agent_run: agent_run %>
   <%= render "agent_runs/assessment_diagnostics", diagnostic: PartialCloseouts::AcceptanceAuditFailure.diagnostic_for(agent_run) %>
 
   <% if (recovery = agent_run.reconciliation.to_h["source_closure_recovery"]).present? %>
-    <% recovery_state = if agent_run.waiting_recovery?
-                          recovery["claimed_at"].present? ? "Retrying" : "Waiting for recovery"
-                        else
-                          "Recovered"
-                        end %>
+    <% recovery_status = PartialCloseouts::SourceClosureRecoveryStatus.for(agent_run:, actor: current_user) %>
     <div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/30">
-      <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-200"><%= recovery_state %>: source-closure assessment</h2>
-      <dl class="mt-2 grid gap-2 text-sm text-amber-800 dark:text-amber-300 sm:grid-cols-3">
+      <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-200"><%= recovery_status.state.humanize %>: source-closure assessment</h2>
+      <p class="mt-1 text-sm text-amber-800 dark:text-amber-300"><%= recovery_status.guidance %></p>
+      <dl class="mt-2 grid gap-2 text-sm text-amber-800 dark:text-amber-300 sm:grid-cols-4">
         <div><dt class="font-medium">Failed step</dt><dd><%= recovery["failed_step"].to_s.humanize %></dd></div>
         <div><dt class="font-medium">Category</dt><dd><%= recovery["failure_category"].to_s.humanize %></dd></div>
-        <div><dt class="font-medium"><%= agent_run.waiting_recovery? ? "Next retry" : "Recovery" %></dt><dd><%= agent_run.waiting_recovery? && recovery["next_retry_at"].present? ? local_time(Time.zone.parse(recovery["next_retry_at"])) : "Completed" %></dd></div>
+        <div>
+          <dt class="font-medium">Automatic recovery</dt>
+          <dd><%= recovery_status.automatic_retry ? "Scheduled" : "Not scheduled" %></dd>
+        </div>
+        <div><dt class="font-medium">Allowances</dt><dd>Automatic <%= recovery_status.automatic_remaining %>; operator <%= recovery_status.operator_remaining %></dd></div>
       </dl>
     </div>
   <% end %>
@@ -488,6 +495,11 @@
           <br><span class="text-amber-600 dark:text-amber-400"><%= agent_run.error_message %></span>
         <% end %>
       </p>
+    </div>
+  <% elsif ReviewThreads::FollowupAssessment.outcome_for(agent_run) %>
+    <div class="mt-6 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">No Git changes</h2>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">The recorded agent-answer and review-verification evidence is shown above.</p>
     </div>
   <% elsif agent_run.error_message.present? %>
     <div class="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/30">

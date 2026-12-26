@@ -121,6 +121,51 @@ The same failure window reset that accompanies an operator's retry-abandonment
 clear also starts a fresh backoff streak. Old failures do not impose a long
 delay on a repaired issue.
 
+### Produced-work hold on ordinary admission (#4989)
+
+For a failed auto-picked `create_pr` source, the shared retry mechanism
+(`AgentRuns::AutoPickCreatePrRetryPolicy` via
+`Issue#schedule_failed_auto_pick_create_pr_retry`) is not the only route back
+to a run: periodic eligibility sweeps (`AutoPickEligibilitySweepJob` /
+`Issues::BulkEnqueueEligible`), delayed `Issues::ReenqueueEligibleJob`
+delivery, and sync-driven seeding all call `Issues::EnqueueEligible`
+directly. A produced-work refusal recorded by the shared policy therefore
+cannot be the whole guard — ordinary admission once minted a fresh
+implementation attempt for work the policy had just refused (the #4711
+run-30353 → run-30371 bypass), duplicating observable main-agent work.
+
+`Issue#auto_pick_create_pr_admission_hold` closes that route: when the
+issue has a still-current failed `create_pr` producer, manual or automatic,
+that produced implementation work (`AgentRun#implementation_work_produced?`
+— a published or retained unpublished revision, a PR or issue side effect, or
+observable main-agent execution), or an automatic producer is awaiting owned
+in-place rate-limit recovery (`#recoverable_rate_limited?`),
+`Issues::EnqueueEligible` refuses to seed a fresh `create_pr` run and logs
+`enqueue_eligible.implementation_work_held`. The hold is bounded by the same
+authorized operator reset window as the failure streak: a failure created
+before `runner_retry_failure_window_reset_at` no longer holds admission, so
+clearing retry abandonment re-arms ordinary admission cleanly. A failed
+reconciliation that retains an assessment with gaps is a partial-closeout
+re-audit, not a blind implementation retry: it bypasses this hold and returns
+to normal eligibility, which verifies the assessment is current before a
+continuation can be admitted. Explicitly
+authorized continuations (`Issues::RequestContinuation`) mint their run
+outside `Issues::EnqueueEligible` and are unaffected, `no_output` sources
+and `analyze_issue` goals keep their existing paths, and manual runs never
+pass through this admission.
+
+The dequeue-time companion
+(`AgentRuns::RecheckIssueEligibility#produced_work_replacement?`) cancels a
+queued automatic replacement that raced the hold before it starts, and its
+cancellation reason distinguishes an in-place rate-limit recovery — whose
+re-queue the parked producer owns — from preserved produced work that should
+be published and reviewed. Both the hold and that cancellation are scoped to
+source-issue replacement implementation: a `create_pr` run scoped to an
+existing pull request (a set `source_pull_request_number`, or an issue row
+that is itself a PR) is an ordinary PR repair with its own retry semantics,
+never replacement coding, and the ordinary dequeue eligibility recheck
+(EAGER-QUEUE-006) continues to apply only to eagerly-seeded auto-pick runs.
+
 When the same goal reaches the effective issue retry cap, Paid parks the issue
 in the retry-limited Inbox instead of scheduling another automatic attempt.
 This covers failures after successful runner execution, such as a PR write
@@ -323,7 +368,7 @@ the merge itself or from aggregate result counts.
 ## Idempotent PR/issue link repair (#4052)
 
 `Issues::ReconcilePullRequestSource.candidate_source_issues` exposes the same
-evidence-matching `sources` lookup `#call` uses, without writing, so the
+run-first evidence ranking `#call` uses, without writing, so the
 `issues:repair_pull_request_source_links` rake task can report and backfill
 missing `parent_issue_id` links for PRs that synced before their originating
 run's evidence was reconciled (e.g. a PR that stayed open past

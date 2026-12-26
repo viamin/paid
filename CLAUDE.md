@@ -42,9 +42,14 @@ another copy here.
   LLM: use `Prompts::BuildForIssue.fetch_trusted_comments` for issues and
   `Prompts::BuildForPr.select_trusted_comments` for PRs. Never bypass the
   project's GitHub-user allowlist or `issue.trusted?` gate.
-- Keep auto-pick dependencies explicit (`Depends on #123` or `Blocked by
-  owner/repo#123`); cross-project dependencies are text-driven, and unresolved
-  external dependencies remain blocked.
+- Declare auto-pick prerequisites only inside one HTML-comment-bounded
+  dependency block: `<!-- paid:dependencies:start -->` through
+  `<!-- paid:dependencies:end -->`. Use list items `Implementation of #123`,
+  `Acceptance of #123`, or `Deployment of owner/repo#123` for the actual required
+  milestone. Keep parent/child links, discovery history and related work outside
+  the block. Comments that intentionally change dependencies use the same bounds
+  and existing trusted-author policy. A merged partial PR or proposed design does
+  not establish implementation, acceptance or operating adoption.
 
 ### Git and verification
 
@@ -57,6 +62,12 @@ another copy here.
 - Verify changed behavior with focused tests, then run the required suite;
   use `bin/lint` for formatting/lint and `bin/coherence-check.mjs` for LID
   structural checks when LID artifacts change.
+- Follow the [auto-merge hold contract](docs/intent/auto-merge-strategy/auto-merge-strategy-design.md)
+  during implementation and acceptance: `paid-hold-review` requests a concrete
+  human-only decision. Technical failures and integration stops belong in
+  Paid's internal technical merge blockers, with responsible work and a
+  verifiable release condition. Never use human-intervention labels as internal
+  workflow state or clear a stop merely because CI or a review is green.
 
 ### Database safety
 

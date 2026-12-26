@@ -40,7 +40,7 @@ RSpec.describe FeatureIntents::CompleteForwardWork do
     expect(result).to be_success
     expect(result.item.status).to eq("applied")
     expect(implementation_issue.reload.body).to include("Retain the discarded draft.")
-    expect(remote_bodies.fetch(700)).to include("Depends on #701")
+    expect(remote_bodies.fetch(700)).to include("Acceptance of #701")
     expect(completion_issue.reload.dependencies).to include(implementation_issue)
   end
 
@@ -108,7 +108,7 @@ RSpec.describe FeatureIntents::CompleteForwardWork do
     expect(result).to be_success
     expect(implementation_issue.reload.body).not_to include("Retain the parked run's scope.")
     expect(result.item.follow_up_issue.github_number).to eq(702)
-    expect(remote_bodies.fetch(700)).to include("Depends on #702")
+    expect(remote_bodies.fetch(700)).to include("Acceptance of #702")
   end
 
   it "keeps a remote dependency write pending when its read-back fails" do
@@ -124,7 +124,7 @@ RSpec.describe FeatureIntents::CompleteForwardWork do
   end
 
   it "does not mistake a longer dependency number for the required dependency" do # @spec CONFIDENCE-DELIVERY-011
-    remote_bodies[completion_issue.github_number] = "Completion\n\n- Depends on #7012"
+    remote_bodies[completion_issue.github_number] = "Completion\n\n- Acceptance of #7012"
     allow(client).to receive(:update_issue) do |_repo, number, body: nil, **_options|
       remote_bodies[number] = body if body && number != completion_issue.github_number
     end
@@ -154,15 +154,22 @@ RSpec.describe FeatureIntents::CompleteForwardWork do
     expect(client).to have_received(:create_issue)
   end
 
-  it "loads account dependency adjacency for the preflight and each persisted dependency" do # @spec CONFIDENCE-DELIVERY-011
+  it "loads preflight adjacency once and validates both persisted leaf dependencies" do # @spec CONFIDENCE-DELIVERY-011
     second_issue = create(:issue, project:, github_number: 702, body: "Second implementation")
     FeatureIntentIssue.create!(feature_intent:, issue: second_issue)
     remote_bodies[second_issue.github_number] = second_issue.body
     allow(IssueDependency).to receive(:account_adjacency).and_call_original
+    allow(Issues::DependencyCycle).to receive(:call).and_call_original
 
-    described_class.reconcile(feature_intent:, completion_issue:, client:)
+    result = described_class.reconcile(feature_intent:, completion_issue:, client:)
 
-    expect(IssueDependency).to have_received(:account_adjacency).with(project.account).exactly(3).times
+    expect(result).to be_success
+    expect(IssueDependency).to have_received(:account_adjacency).with(project.account).once
+    expect(completion_issue.dependencies).to contain_exactly(implementation_issue, second_issue)
+    [ implementation_issue, second_issue ].each do |issue|
+      expect(Issues::DependencyCycle).to have_received(:call)
+        .with(have_attributes(issue_id: completion_issue.id, depends_on_issue_id: issue.id)).once
+    end
   end
 
   it "refuses completion until every dependency and acceptance/release check is satisfied" do
@@ -195,7 +202,7 @@ RSpec.describe FeatureIntents::CompleteForwardWork do
     expect(result).to be_success
     expect(completion.reload).to have_attributes(status: "pending", cycle: prior_cycle + 1, completed_at: nil)
     expect(completion.pending_operations).to be_empty
-    expect(remote_bodies.fetch(completion_issue.github_number)).to include("Depends on #701")
+    expect(remote_bodies.fetch(completion_issue.github_number)).to include("Acceptance of #701")
   end
 
   it "reports a dependency cycle instead of treating it as reconciled" do

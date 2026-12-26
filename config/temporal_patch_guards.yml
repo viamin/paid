@@ -14,12 +14,42 @@ workflows:
     create-sub-issues-idempotent-retry-v1:
       introduced_on: "2026-07-04"
   Workflows::GitHubPollWorkflow:
+    github-poll-followup-admission-v1:
+      introduced_on: "2026-12-21"
+    github-poll-system-dismissal-no-followup-v1:
+      introduced_on: "2026-12-08"
+    github-poll-pr-handoff-progress-v1:
+      introduced_on: "2026-11-28"
+    github-poll-pr-scan-pages-v1:
+      introduced_on: "2026-11-28"
+    github-poll-pr-scan-timeout-v1:
+      introduced_on: "2026-12-21"
     github-poll-activity-heartbeats-v1:
       introduced_on: "2026-07-08"
   Workflows::AgentExecutionWorkflow:
+    no-output-execution-ownership-v1:
+      introduced_on: "2026-12-20"
+    agent-execution-quality-gate-v1:
+      introduced_on: "2026-04-21"
+    provision_mcp_servers_v1:
+      introduced_on: "2026-05-04"
+    check_proxy_health_before_clone:
+      introduced_on: "2026-04-01"
+    cleanup-after-workflow-outcome-v1:
+      introduced_on: "2026-12-06"
+    source-closure-cli-budget-v1:
+      introduced_on: "2026-11-29"
+    evidence-backed-followup-review-resolution-v1:
+      introduced_on: "2026-11-22"
+    cleanup-owned-resources-v1:
+      introduced_on: "2026-11-21"
     proxy-health-control-routing-v1:
       introduced_on: "2026-11-21"
     failure-bookkeeping-control-v1:
+      introduced_on: "2026-11-21"
+    source-closure-recovery-control-routing-v1:
+      introduced_on: "2026-11-21"
+    enqueue-janitor-control-routing-v1:
       introduced_on: "2026-11-21"
     source-closure-timeout-cause-v1:
       introduced_on: "2026-11-16"
@@ -50,6 +80,14 @@ workflows:
     agent-execution-maintenance-tool-evidence-v1:
       introduced_on: "2026-11-19"
   Workflows::SourceClosureRecoveryWorkflow:
+    source-closure-recovery-revision-reassessment-v1:
+      introduced_on: "2026-12-25"
+    source-closure-recovery-revision-observation-v1:
+      introduced_on: "2026-12-25"
+    source-closure-recovery-cli-budget-v1:
+      introduced_on: "2026-11-29"
+    source-closure-recovery-control-routing-v1:
+      introduced_on: "2026-11-21"
     source-closure-timeout-cause-v1:
       introduced_on: "2026-11-16"
     source-closure-recovery-post-pr-v1:
@@ -58,6 +96,12 @@ workflows:
       introduced_on: "2026-11-07"
     source-closure-retry-unsuccessful-response-v1:
       introduced_on: "2026-11-12"
+    source-closure-recovery-auto-retry-v1:
+      introduced_on: "2026-11-22"
+    source-closure-recovery-deadline-v1:
+      introduced_on: "2026-11-22"
+    source-closure-recovery-operator-auto-retry-v1:
+      introduced_on: "2026-11-22"
   Workflows::ParallelAgentExecutionWorkflow:
     parallel-agent-execution-remove-pr-aggregation-v1:
       introduced_on: "2026-09-03"

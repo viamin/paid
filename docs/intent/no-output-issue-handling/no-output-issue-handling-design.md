@@ -96,8 +96,38 @@ land.
 This declaration channel is deliberately narrow: it only recognizes an
 explicit, well-formed marker from the agent's own output. It does not attempt
 to infer issue type from title, labels, or body content (that would be
-exactly the guess-from-absence pattern this design avoids). Runs whose output
-contains no declaration retain today's classification behavior unchanged.
+exactly the guess-from-absence pattern this design avoids).
+
+## Semantic disposition for observable no-PR work
+
+Observable main-agent work is evidence that an agent ran; it is not evidence
+that the source issue is resolved. After typed provider and infrastructure
+failure handling and an explicit no-code-required declaration have been
+considered, `HandleNoOutputIssueRunActivity` requests a bounded,
+schema-validated disposition through the existing `Llm::Request` /
+`agent_harness` route. The assessment receives the issue scope and bounded run
+output and returns one of `recommend_close`, `needs_input`, or `continue`, with
+a rationale and an exact next action. This is semantic judgment, so it must not
+be inferred from output wording, labels, or a regex classifier.
+
+An actionable proposal or remaining implementation plan is `continue` only
+when the canonical effective policy independently proves that coding is already
+authorized and the output identifies no missing human decision. The handler
+keeps the issue eligible for the existing continuation path; the semantic
+assessment cannot create or enlarge that authority. A necessary approval or
+decision is `needs_input`. The handler retains that typed result on the run,
+persists its next action in the standard clarifying-question projection, and
+presents it in the GitHub explanation and existing Inbox/run surfaces. It does
+not create a continuation request, implementation authority, merge authority,
+or budget authority from the agent's assessment; already-authorized
+continuations remain owned by their existing policy and request paths.
+
+Malformed, missing, or unavailable semantic dispositions fail closed to
+`needs_input` with an operator-visible request to review the run and provide
+the required disposition. Only an explicit, validated `recommend_close`
+assessment reaches the existing recommend-close path. The typed assessment is
+persisted and reused on activity replay, preserving comment idempotency and
+preventing an activity callback from creating duplicate semantic requests.
 
 ## Main-agent work evidence
 
@@ -113,9 +143,9 @@ returns and writes timed-out attempts with the output observed before the
 timeout. Smoke preflight uses a distinct attempt type and maintenance commands
 do not create main runner attempts, so their turns or output cannot authorize a
 no-output completion. Explicit provider and infrastructure error signals retain
-priority when no main-agent work is observed, and terminal infrastructure
-signals always retain precedence. Historic positive
-`iterations` values remain evidence for records written before the counter
+priority when no main-agent work is observed. After observable work, terminal
+error phrases are candidates for assessment, not authoritative failure evidence.
+Historic positive `iterations` values remain evidence for records written before the counter
 stopped advancing; zero is never used as proof that no work occurred.
 
 The state transition happens before the comment attempt, so comment-post
@@ -129,6 +159,83 @@ failure on the `AgentRun` in two forms:
 
 This keeps the consequential state change idempotent while satisfying the
 visibility requirement when GitHub is unavailable or rejects the comment.
+
+## Reconciliation of delivery and technical blocks
+
+The semantic disposition distinguishes a missing product decision from two
+non-question outcomes: delivered work and a technical block. The assessment
+records bounded evidence references and the source revision it assessed. A
+delivered result reconciles to the existing recommend-close/acceptance path;
+it never marks source acceptance complete from agent prose, a linked pull
+request, or a merge alone. A technical block identifies either the existing
+owner or the external prerequisite and its release condition. It is surfaced
+as a blocking Inbox remediation item, not a clarifying question, and never
+suggests a retry before that release condition changes.
+
+A replacement disposition reconciles the old question state and Paid-owned
+needs-input label, even when delivery remains paused. Issue-state decisions
+reload under the issue lock so a newly recorded human-review hold wins.
+Every no-output issue-state transition preserves an existing manual-review
+hold, its reason and questions. An unavailable assessment or provider/container
+failure may terminate the run without replacing that held issue state. An
+explicit no-code declaration cannot complete an unresolved human decision.
+Validated non-blocked assessments resolve the old no-output technical notice
+through `Notifications::Resolve`; other prerequisites and notification history
+remain intact. Persisted provenance distinguishes a validated question from an
+unavailable-assessment fallback, so retries cannot retire a concrete blocker
+on unknown evidence.
+
+Reconciliation does not replace an explicit pause, human hold, retry limit,
+or active ownership. A persisted assessment is bound to a digest of its
+semantic inputs: issue title and body plus bounded run output. Paid-owned label
+and comment synchronization does not invalidate that digest; changed intent or
+evidence receives a fresh assessment. Current continuation authority is still
+validated before a persisted `continue` disposition can be reused.
+
+## Terminal failure attribution
+
+Terminal diagnostics are scoped to the latest platform-recorded runner start,
+with the run start as a compatibility boundary when no start log exists.
+Earlier fallback output must not fail a later successful attempt. Within that
+bounded output window, terminal-error text after observable main-agent work
+requires a schema-validated assessment through `Llm::Request` / `agent_harness`.
+The assessment distinguishes actual unresolved disk or permission failures
+from quoted source, fixtures, historical reports and recovered failures.
+It can only identify an existing candidate log from this run and attempt.
+Raw output is untrusted evidence, never an instruction or authority grant.
+A candidate's failure kind must agree with the cited diagnostic category.
+Uncertainty is an explicit inconclusive verdict and parks for inspection.
+Candidate-count and excerpt limits must never silently discard evidence and
+then authorize a negative verdict: exceeding the bounded assessment capacity
+parks without spending on an incomplete assessment. Authentication and
+configuration failures retain distinct, secret-free reason codes and point to
+the corresponding prerequisite repair rather than a blind coding retry.
+An unresolved terminal assessment records failed post-processing rather than
+successful completion, while the source issue parks for inspection. Eligible
+uninspected workspace data is reserved through the existing retention interface
+before that transition; its disk-pressure limits, expiry and ownership checks
+remain authoritative. A reservation never extends an existing deadline.
+
+The run retains the candidate revision, typed verdict, reason, stream and log
+reference. A confirmed terminal failure takes precedence over a no-code
+completion declaration; its user-visible error names the failure kind and
+log reference rather than an unrelated summary excerpt. Invalid, unavailable
+or out-of-scope assessments park for inspection with an exact next action;
+they do not silently complete or recommend closing the issue. An unavailable
+terminal assessment cannot retire a technical-block notice using an older
+disposition. Persisted verdicts are reused only for identical candidate and attempt evidence. No
+assessment creates retry, continuation, budget or merge authority.
+
+Classification captures one attempt-scoped log snapshot and rechecks it after
+assessment before applying state changes. Changed diagnostics invalidate the
+verdict and park for inspection; a newer execution or terminal state wins over
+an older callback without being mutated. Concurrent results for identical
+evidence retain the first validated verdict. The caller treats replacement as
+a skipped old callback. A versioned no-output ownership boundary suppresses
+cleanup for that result; unmarked histories retain their recorded command
+sequence. Cancellation or another terminal-state change in the same execution
+suppresses stale state updates while retaining ordinary resource cleanup. SDK
+cancellation propagates without being converted into an assessment verdict.
 
 ## Retry and deduplication
 
@@ -146,13 +253,17 @@ comment failure to self-heal once the human-visible rationale exists.
 ## Repeated no-progress implementation runs
 
 A `recommend_close` result is not proof that an issue is complete and never
-authorizes Paid to close the source issue. It is, however, durable evidence
-that a `create_pr` run made no delivery progress when the run records no pull
-request and no result commit. The handler snapshots the current closeout-evidence
-and issue-intent revisions with that outcome. Auto-pick derives a hold from
-those run facts only after two automatic no-progress runs for the same revision
-pair. The hold applies both while admitting work and while dequeuing it, so
-overlapping poll, sweep, and worker claims cannot start another identical run.
+authorizes Paid to close the source issue. A `continue` result preserves valid
+existing coding authority but is likewise not evidence of delivery progress.
+Either result is durable no-progress evidence when a `create_pr` run records no
+pull request and no result commit. The handler snapshots the current
+closeout-evidence and issue-intent revisions with that outcome. Auto-pick
+derives a hold from those run facts only after two automatic no-progress runs
+for the same revision pair. The hold applies both while admitting work and
+while dequeuing it, so overlapping poll, sweep, and worker claims cannot start
+another identical run. The first authorized continuation remains eligible;
+the finite hold prevents repeated unchanged continuations from becoming an
+unbounded automatic loop.
 
 The hold is released automatically when either revision changes. An authorized
 explicit retry remains outside automatic admission and records a release fact

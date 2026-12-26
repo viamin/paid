@@ -79,6 +79,29 @@ RSpec.describe Issues::RootPrerequisiteRanking do
     expect(ranking.paths.sole.issues).to eq([ root, blocked ])
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-011, PARTIAL-CLOSEOUT-048
+  it "evaluates each prerequisite's lifecycle independently from a recommend-close dependent" do
+    dependent = issue(1)
+    dependent.update!(paid_state: "recommend_close")
+    fulfilled_issue = create(:issue, :completed, project:, github_number: 2, github_state: "open")
+    open_pr = create(:issue, :pull_request, :completed, project:, github_number: 3, github_state: "open")
+    closed_unmerged_pr = create(:issue, :pull_request, :recommend_close, project:, github_number: 4,
+      github_state: "closed", pr_review_phase: "ready")
+    undeployed_merged_pr = create(:issue, :pull_request, project:, github_number: 5, github_state: "closed",
+      pr_review_phase: "merged", deployed_at: nil)
+    deployed_merged_pr = create(:issue, :pull_request, project:, github_number: 6, github_state: "closed",
+      pr_review_phase: "merged", deployed_at: Time.current)
+    [ fulfilled_issue, open_pr, closed_unmerged_pr, undeployed_merged_pr, deployed_merged_pr ].each do |prerequisite|
+      create(:issue_dependency, issue: dependent, depends_on_issue: prerequisite,
+        requires_deployment: prerequisite == undeployed_merged_pr || prerequisite == deployed_merged_pr)
+    end
+
+    ranking = described_class.call(account:, queue_issue_ids: [ dependent.id ])
+
+    expect(ranking.map(&:root)).to contain_exactly(open_pr, closed_unmerged_pr)
+    expect(ranking.flat_map(&:paths).map(&:completion_alone_makes_runnable)).to all(be(false))
+  end
+
   # @spec PARTIAL-CLOSEOUT-048
   it "does not claim sole unblockability while an undeployed merged PR also blocks the work" do
     root = issue(1)
@@ -92,6 +115,20 @@ RSpec.describe Issues::RootPrerequisiteRanking do
 
     expect(ranking.root).to eq(root)
     expect(ranking.paths.sole.completion_alone_makes_runnable).to be(false)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-011, PARTIAL-CLOSEOUT-048
+  it "excludes a fulfilled merged and deployed PR prerequisite from root ranking" do
+    root = issue(1)
+    blocked = issue(2)
+    fulfilled_prerequisite = create(:issue, :pull_request, project:, github_number: 3, github_state: "closed",
+      paid_state: "completed", pr_review_phase: "merged", deployed_at: Time.current)
+    depends(blocked, root)
+    depends(blocked, fulfilled_prerequisite)
+
+    ranking = described_class.call(account:, queue_issue_ids: [ blocked.id ])
+
+    expect(ranking.map(&:root)).to eq([ root ])
   end
 
   # @spec PARTIAL-CLOSEOUT-048
@@ -108,6 +145,22 @@ RSpec.describe Issues::RootPrerequisiteRanking do
     ranking = described_class.call(account:, queue_issue_ids: [ blocked.id ]).sole
 
     expect(ranking.paths.sole.completion_alone_makes_runnable).to be(true)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-011, PARTIAL-CLOSEOUT-048
+  it "retains a tracked external open completed PR for a recommend-close dependent" do
+    upstream_project = create(:project, account:)
+    dependent = issue(1)
+    dependent.update!(paid_state: "recommend_close")
+    external_pr = create(:issue, :pull_request, :completed, project: upstream_project, github_number: 2,
+      github_state: "open")
+    create(:issue_dependency, issue: dependent, depends_on_issue: nil, depends_on_owner: upstream_project.owner,
+      depends_on_repo: upstream_project.repo, depends_on_number: external_pr.github_number)
+
+    ranking = described_class.call(account:, queue_issue_ids: [ dependent.id ])
+
+    expect(ranking.sole.root).to eq(external_pr)
+    expect(ranking.sole.paths.sole.issues).to eq([ external_pr, dependent ])
   end
 
   # @spec PARTIAL-CLOSEOUT-048
@@ -206,7 +259,8 @@ RSpec.describe Issues::RootPrerequisiteRanking do
 
   # @spec PARTIAL-CLOSEOUT-048
   it "seeds bounded graph loading from visible queue work" do
-    500.times { |number| issue(number + 10) }
+    stub_const("#{described_class}::MAX_NODES", 5)
+    described_class::MAX_NODES.times { |number| issue(number + 10) }
     root = issue(1_000)
     blocked = issue(1_001)
     depends(blocked, root)
@@ -218,8 +272,9 @@ RSpec.describe Issues::RootPrerequisiteRanking do
 
   # @spec PARTIAL-CLOSEOUT-048
   it "reports unavailable coverage instead of ranking a truncated relevant graph" do
+    stub_const("#{described_class}::MAX_NODES", 5)
     blocked = issue(1)
-    500.times { |number| depends(blocked, issue(number + 10)) }
+    described_class::MAX_NODES.times { |number| depends(blocked, issue(number + 10)) }
 
     result = described_class.call(account:, queue_issue_ids: [ blocked.id ])
 
@@ -333,7 +388,7 @@ RSpec.describe Issues::RootPrerequisiteRanking do
 
   # @spec PARTIAL-CLOSEOUT-048
   it "evaluates admission only for roots that can appear in the bounded ranking" do
-    queue_issue_ids = 12.times.flat_map do |project_number|
+    queue_issue_ids = (described_class::MAX_RANKED_ROOTS + 1).times.flat_map do |project_number|
       candidate_project = create(:project, account:, auto_pick_enabled: true, active: true)
       root = issue((project_number * 100) + 1, project: candidate_project)
       (project_number + 1).times.map do |reach_number|
@@ -356,11 +411,12 @@ RSpec.describe Issues::RootPrerequisiteRanking do
   # @spec PARTIAL-CLOSEOUT-048
   it "loads a maximum-depth linear graph in a bounded number of queries" do
     chain = 500.times.map { |number| issue(number + 1) }
-    chain.each_cons(2) { |prerequisite, dependent| depends(dependent, prerequisite) }
+    # Leaf-first construction avoids walking a growing ancestor chain during cycle validation.
+    chain.each_cons(2).reverse_each { |prerequisite, dependent| depends(dependent, prerequisite) }
     queries = []
     subscriber = lambda do |*args|
       payload = ActiveSupport::Notifications::Event.new(*args).payload
-      queries << payload[:sql] if payload[:name] != "SCHEMA" && payload[:sql].start_with?("SELECT")
+      queries << payload[:sql] if payload[:name] != "SCHEMA" && payload[:sql].start_with?("SELECT", "WITH")
     end
 
     result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do

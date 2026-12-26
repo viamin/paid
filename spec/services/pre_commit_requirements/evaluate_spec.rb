@@ -15,6 +15,20 @@ RSpec.describe PreCommitRequirements::Evaluate do # @spec QUALITY-LOOPS-002 # @s
   before { allow(agent_run).to receive(:log!) }
 
   describe ".call" do
+    # @spec QUALITY-LOOPS-010
+    it "keeps acceptance-only recipes out of ordinary pre-commit execution" do
+      create(:pre_commit_requirement, project:, account:, name: "focused acceptance",
+        command: "bin/acceptance", run_before_commit: false)
+      regular = create(:pre_commit_requirement, project:, account:, name: "ordinary lint", command: "bin/lint")
+      allow(agent_run).to receive(:execute_in_execution_environment).and_return(success_result)
+
+      result = described_class.call(agent_run:)
+
+      expect(result[:results].pluck(:requirement_id)).to eq([ regular.id ])
+      expect(agent_run).not_to have_received(:execute_in_execution_environment).with("bin/acceptance", stream: false)
+      expect(agent_run).to have_received(:execute_in_execution_environment).with("bin/lint", stream: false)
+    end
+
     context "with no requirements" do
       it "returns passed with empty results" do
         result = described_class.call(agent_run: agent_run)

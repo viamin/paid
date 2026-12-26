@@ -61,10 +61,25 @@ provider runtime when the harness chooses its transport. The disposable
 executor removes that key from the Docker exec environment and retrieves it
 inside the container through the scoped credential identity. A host key must
 never substitute for the runner's selected credential.
+
+Codex commands do not hold the shared credential file lease. Authentication
+bootstrap serializes canonical refresh before execution. Post-command writeback
+uses a short database lease and skips a revoked or changed credential generation.
+A bootstrap refresh after the executor captured its generation can conservatively
+skip that executor's later harvest; it cannot overwrite the newer canonical state.
+
 Rotating managed credentials (Codex, OpenCode, OMP) reuse the provisioner's
 refresh/lease/harvest lifecycle — `Runners::ManagedCredentialLifecycle` — so a
 standalone request materializes a refreshed token and writes an in-container
 rotation back into the canonical credential once before the container is deleted.
+When a native rotation has been read but its canonical write cannot finish by
+the candidate deadline, the executor transfers the captured rotation and its
+lockfile lease to a recovery write. The request returns at its deadline; the
+recovery keeps the lease until the atomic write completes or its fixed database
+statement budget expires, and records a deferred harvest rather than dropping
+or overwriting the captured credential. If recovery-thread admission fails,
+the executor releases the transferred lease deterministically before surfacing
+the admission failure, so no unowned lease can block later materialization.
 The command, preparation, and prompt travel through an upgraded Docker exec
 stdin connection, not as exec environment entries, because a single `execve`
 environment string is capped near 128 KiB. The materializer checks that every
@@ -87,6 +102,25 @@ Structured callers include their response contract in the prompt and validate
 JSON locally. They do not require a vendor's schema-only API. Provenance records
 the actual response model rather than an assumed vendor model.
 
+Acceptance requests retain a bounded route-attempt trace at the shared request
+boundary. Each entry names the owned candidate runner, its resolved provider and
+model once execution begins, ordinal, allocated and elapsed budget, phase,
+normalized outcome, and correlation identifiers. A policy-, availability-,
+credential-, or deadline-skipped candidate is explicitly `skipped`, never
+represented as an execution failure. The selected terminal error is bound to
+the attempt that produced it; configured-primary values are retained separately
+as configuration context and never presented as observed failure provenance.
+The trace is allowlisted and bounded before persistence, so it contains no
+prompt, output, credentials, secret-bearing URL, HTTP body, or error message.
+Frozen responses and failures retain their traces across garbage collection
+while reachable. Separate subjects retain separate traces even when value-equal;
+unreachable subjects and their traces remain collectible.
+Frozen subjects use separate native weak-key stores indexed by object identity,
+without defining singleton classes. This preserves equal frozen String values
+as separate subjects while retaining their traces until collection. The index
+holds weak references and removes dead metadata on later writes. Noncollectible
+immediate values retain the existing weak-value storage.
+
 Isolated text commands use a process-group deadline before the container
 watchdog, with a short cleanup margin. Their immutable orphan-sweep label uses
 a fixed ten-minute lifetime from creation, so it remains a worker-death safety
@@ -95,6 +129,24 @@ cancellation, timeout, and worker interruption all remove the disposable
 container. Failed provisioning is terminal for that candidate and never falls
 back to host execution. Timing out an assessment must not stop a live run's
 container or make all retries fail.
+Each route candidate receives an absolute monotonic deadline derived from the
+single request deadline and its allocated slice. Provisioning, including Docker
+network lookup or creation and upgraded exec creation, credential
+materialization and refresh, command execution, and output handling consume
+that same slice; an executor retains the short cleanup margin before it starts
+a command. The command transport and container watchdog share the executable
+allocation; they cannot consume the reserved cleanup time even when output
+keeps streaming. Stop, delete, and credential cleanup retain the original
+candidate deadline. Thus slow setup cannot obtain a fresh command timeout and a
+spent request deadline cannot start another fallback. Cleanup is bounded and
+best-effort: the executor attempts removal during the remaining candidate
+deadline, and its immutable orphan-sweep label recovers a container when a
+Docker cleanup call cannot finish. Managed credential lease acquisition and
+the container read share that deadline; a read that cannot finish is deferred
+and logged without extending the candidate lifetime. Once a native rotation
+has been read, persistence that cannot finish by the candidate deadline moves
+to a bounded recovery write retaining the lease. That handoff never extends
+command execution or the candidate response lifetime.
 The closeout assessment allows 60 seconds for CLI startup and reasoning,
 within its 120-second activity budget including authentication and cleanup.
 Background session summaries and error diagnosis use project-owner text routing because run cleanup can precede
@@ -116,9 +168,11 @@ credential mode, provenance, retries, and disposable-container cleanup.
 | Execution context | Callers |
 | --- | --- |
 | Account-only background work | `AgentRunPatterns::Diagnose` |
-| Project-only review, knowledge, design, evidence, and evolution work | `AgentRuns::DiagnoseError`, `DesignAmendments::ImpactReview`, `FeatureIntents::{AssessDesignArtifactCandidates,AssessFacet,CriteriaClarityReview}`, `IntentConformance::ReviewerLlm`, `Issues::PartialCompletionAssessment`, `Knowledge::{ContextIntake::GenerateQuestions,Decisions::Draft}`, `PartialCloseouts::{AssessEvidence,ValidateSubmittedEvidence}`, `PromptEvolution::Mutate`, `Reviews::Verification::LlmSession`, `StrategyEvolution::Mutate`, `StyleGuideEvolution::Mutate`, `StyleGuides::{Compress,Extract}`, and the analyze-issue, analyze-knowledge-gaps, and decompose-feature activities. |
+| Audit-run semantic scope discovery | `LayeredVerification::UnmappedMaterial` injects `Llm::Request` with the audit's `agent_run` and a bounded timeout. The text assessment uses disposable-container isolation; the audit run does not authorize host execution. |
+| Project-owned development diagnostics | `Development::PgHeroOverview::PlanRepairs` uses `Llm::Request` for bounded scope selection and detailed repair assessment. Both retain project-owner runner permissions, privacy policy, credential isolation and request deadlines; failed inference defers publication. |
+| Project-only review, knowledge, design, evidence, and evolution work | `AgentRuns::DiagnoseError`, `Automation::AssessBoundedScope`, `DesignAmendments::ImpactReview`, `FeatureIntents::{AssessDesignArtifactCandidates,AssessFacet,CriteriaClarityReview}`, `IntentConformance::ReviewerLlm`, `Issues::PartialCompletionAssessment`, `Knowledge::{ContextIntake::GenerateQuestions,Decisions::Draft}`, `PartialCloseouts::{AssessEvidence,ValidateSubmittedEvidence}`, `PromptEvolution::Mutate`, `Reviews::Verification::LlmSession`, `StrategyEvolution::Mutate`, `StyleGuideEvolution::Mutate`, `StyleGuides::{Compress,Extract}`, and the analyze-issue, analyze-knowledge-gaps, assess-followup-review-threads, and decompose-feature activities. |
 | Live-run optional work | `ConflictRepairs::AssessScope`, `CycleAnalyses::Analyze`, `Features::ClarifyingQuestions::Analyze`, `Models::MetaAgentSelector`, and `Screenshots::DeriveHints`. A live run never authorizes host execution. `CycleAnalyses::Analyze` dependency-injects `Llm::Request`; the inventory treats that supported call shape like a literal request call. |
-| Post-run / cleanup-race work | `Llm::{AnalyzePartialCloseout,GenerateAgentUpdateSummary,GenerateIssueTitle,GeneratePrDescription,GenerateSessionSummary}`, `AgentRuns::DiagnoseError`, `Knowledge::SessionSummaries::Capture`, `PartialCloseouts::ReconcileLegacy`, and the assess-source-closure, complete-existing-PR-run, create-GitHub-issue, create-pull-request, reconcile-partial-closeout, and run-acceptance-audit activities. They continue through the disposable text container after a run’s container has been removed. The inventory discovers every `Llm::*` request wrapper from its `Request` reference, then source-checks every wrapper `.call` consumer. |
+| Post-run / cleanup-race work | `Llm::{AnalyzePartialCloseout,AssessNoOutputDisposition,AssessTerminalFailure,GenerateAgentUpdateSummary,GenerateIssueTitle,GeneratePrDescription,GenerateSessionSummary}`, `AgentRuns::DiagnoseError`, `Knowledge::SessionSummaries::Capture`, `PartialCloseouts::ReconcileLegacy`, and the assess-source-closure, complete-existing-PR-run, create-GitHub-issue, create-pull-request, handle-no-output-issue-run, reconcile-partial-closeout, and run-acceptance-audit activities. They continue through the disposable text container after a run’s container has been removed. The inventory discovers every `Llm::*` request wrapper from its `Request` reference, then source-checks every wrapper `.call` consumer. |
 
 ## Decisions
 
@@ -126,4 +180,41 @@ credential mode, provenance, retries, and disposable-container cleanup.
 | --- | --- | --- |
 | Reuse existing runner preferences | Keeps credentials, model policy and provider selection together | Separate provider preference per helper fragments configuration |
 | Validate JSON locally | Subscription runners can perform text assessments | Requiring schema APIs excludes otherwise capable runners |
+| Reserve cleanup from candidate deadline | Prevents setup from receiving a second full execution allocation while retaining bounded removal and orphan-sweep recovery | Give cleanup unbounded time after execution |
 | Explicit failure without ownership | Prevents billing another tenant or silently using host credentials | Global vendor fallback hides incomplete configuration |
+
+## Isolated process failure evidence
+
+The standalone text wrapper records a failed child's return code and termination
+signal before translating it into the exec exit status. A signal is reported
+only from a negative child return code; exit 247 alone does not establish SIGKILL.
+The same receipt includes available cgroup v2 OOM-kill deltas, memory peak and
+memory limit. On failure it also records the wrapper's pre-child cgroup-current
+baseline, bounded sampled high-water observations for cgroup `anon`, `file`
+and `shmem`, and byte counts for the command, argv, preparation, stdin and
+materialized environment, never their values. The
+component observations distinguish anonymous runtime growth, filesystem-cache
+growth, shared tmpfs growth, retained pre-child state and bounded input
+workload without claiming process attribution. Missing kernel observations
+remain unknown.
+
+The executor retrieves a bounded, per-command receipt before container removal,
+within the existing request deadline and a short diagnostic observation limit.
+Missing or malformed receipts and diagnostic timeouts cannot replace the original
+execution outcome. Only allowlisted structural fields enter request attempt
+traces, assessment receipts and structured logs. No command text, environment,
+credential, provider output or raw diagnostic errors are retained. Memory limits,
+provider classification and retry policy remain unchanged.
+
+Report-only acceptance audits budget criterion inventory and verdict as two
+stages within the existing 300-second assessment ceiling. Each runner attempt
+retains its existing 60-second ceiling; stages and fallbacks share one monotonic
+request budget. Failure diagnostics identify inventory versus assessment.
+Automatic coding-host defaults do not impose a selected-only runner restriction
+on lightweight issue analysis/enhancement. Issue analysis uses the existing
+isolated text executor backend; other backend candidates are unavailable until
+that executor supports host selection, so local saturation cannot authorize an
+admission attributed to remote hardware. Enhancement remains a containerized
+coding run with ordinary default and fallback placement: it resolves its runner
+before host selection, so an API-key runner places it on the API default host
+with the configured fallback. Explicit runner restrictions remain authoritative.

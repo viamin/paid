@@ -34,7 +34,7 @@ RSpec.describe DockerDiskCleanupJob do
   # @spec DOCKER-DISK-CLEANUP-001
   it "has a daily maintenance schedule and concurrency limits" do
     schedule = Rails.application.config.good_job.cron.fetch(:docker_disk_cleanup)
-    expect(schedule).to include(cron: "17 4 * * * UTC", class: "DockerDiskCleanupJob", queue: "maintenance")
+    expect(schedule).to include(cron: "17 4 * * * UTC", class: "DockerDiskCleanupJob")
     expect(described_class.perform_timeout).to eq(20.minutes.to_i)
     expect(described_class.good_job_concurrency_config).to include(
       total_limit: 1, enqueue_limit: 1, key: "docker_disk_cleanup"
@@ -61,6 +61,15 @@ RSpec.describe DockerDiskCleanupJob do
       message: "container_manager.disk_cleanup_complete", images_removed: 0,
       cache_bytes_reclaimed: 789, image_bytes_estimate: 0, duration_ms: a_kind_of(Integer)
     ))
+  end
+
+  # @spec CONTAINER-RUNTIME-066
+  it "retains successful unpublished preparation artifacts" do
+    ENV["PAID_DOCKER_DISK_CLEANUP_ENABLED"] = "true"
+    identity = "sha256:#{'e' * 64}"
+    create(:review_dependency_build, status: "succeeded", receipt: { "local_image_id" => identity })
+    described_class.new.perform
+    expect(connection).to have_received(:get).with("/images/#{identity}/json")
   end
 
   # @spec DOCKER-DISK-CLEANUP-004

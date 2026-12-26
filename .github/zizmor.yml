@@ -37,6 +37,11 @@ rules:
       #   checks out trusted `main` code, not the PR head.
       - pr-screenshots-publish.yml:3
       - pr-screenshots.yml:4
+      # The baseline evaluator accepts only same-repository main push events,
+      # checks out trusted default-branch code, and uses contents/actions read.
+      # Producer artifacts are bounded primitive JSON; no producer code or
+      # dependencies execute. Provenance and archive tests enforce this boundary.
+      - test-impact-baseline.yml:3
 
   github-env:
     ignore:

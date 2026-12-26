@@ -15,6 +15,19 @@ module Containers
         true
       end
 
+      # Whether a container-create config's top-level "NetworkDisabled"
+      # flag is honored for containers this backend starts. Backends that
+      # pass configs straight to the Docker Engine API honor it (the
+      # daemon creates the container with no network); backends that
+      # translate configs into a different runtime API must override this
+      # to return false when that runtime cannot express a
+      # network-disabled container, so isolation-dependent callers can
+      # refuse to start one.
+      # @spec RUST-SDK-BUILD-012
+      def supports_network_disabled_containers?
+        true
+      end
+
       def owns_host?(_host)
         false
       end
@@ -25,6 +38,14 @@ module Containers
 
       def system_info
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
+      end
+
+      # Returns a safe observation of the filesystem backing this execution
+      # backend, or a named reason why that observation is unavailable. A
+      # backend must never substitute the control-plane filesystem for a
+      # daemon it cannot prove shares that storage.
+      def backing_storage_observation(now: Time.current)
+        { reason: "backing_storage_unsupported" }
       end
 
       def capacity_snapshot_list_container_options
@@ -42,33 +63,36 @@ module Containers
         identifier
       end
 
-      def get_container(_id)
+      def get_container(_id, deadline: nil)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
-      def create_container(_config)
+      # `deadline` is an operation-level, monotonic remaining-time budget. Docker
+      # implementations must apply it to their client transport rather than
+      # relying on callers to asynchronously interrupt a request.
+      def create_container(_config = nil, deadline: nil, **)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
-      def start_container(_container)
+      def start_container(_container, deadline: nil)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
-      def stop_container(_container, **)
+      def stop_container(_container, deadline: nil, **)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
-      def delete_container(_container, **)
+      def delete_container(_container, deadline: nil, **)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
-      def exec_in_container(_container, _command, **)
+      def exec_in_container(_container, _command, deadline: nil, **)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
       # The command must read a known byte count. This transport keeps stdin
       # open until exec exits; the caller must enforce its execution deadline.
-      def exec_in_container_with_stdin(_container, _command, stdin:, wait:, **, &)
+      def exec_in_container_with_stdin(_container, _command, stdin:, wait:, deadline: nil, **, &)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
@@ -104,11 +128,11 @@ module Containers
         list_containers(filters: { label: [ "#{Previews::TunnelManager::PREVIEW_TUNNEL_LABEL}=true" ] }.to_json)
       end
 
-      def get_network(_name)
+      def get_network(_name, deadline: nil)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
-      def create_network(_name, _config)
+      def create_network(_name, _config = nil, deadline: nil, **)
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end
 
@@ -141,6 +165,10 @@ module Containers
       #   resolve consistently everywhere.
       # @return [Docker::Image, Array<Docker::Image>] the built image, or one
       #   built image per host for backends that build on multiple hosts
+      def commit_container(_container, deadline: nil, **)
+        raise NotImplementedError, "#{self.class} does not support image preparation"
+      end
+
       def build_image(_dockerfile, _opts = {})
         raise NotImplementedError, "#{self.class} must implement ##{__method__}"
       end

@@ -34,12 +34,196 @@ RSpec.describe Capacity::RunAdmission do
   end
 
   before do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
     user.settings.update!(
       run_concurrency_mode: "auto",
       max_concurrent_runs: nil,
       container_memory_bytes: 6.gigabytes
     )
     allow(Capacity::InfrastructureLimits).to receive(:current).and_return(infra_limits)
+  end
+
+  # @spec CONTAINER-RUNTIME-027
+  it "uses the candidate host memory for both its capacity check and recorded request" do
+    host = create(:docker_host, account: account, default_agent_memory_gib: 3)
+    docker_snapshot[:effective_agent_budget_bytes] = 3.5.gigabytes
+    decision = described_class.preview(user: user, project: project, selected_host: host.identifier,
+      docker_snapshot: docker_snapshot)
+
+    expect(decision[:allowed]).to be(true)
+    expect(decision[:requested_memory_bytes]).to eq(3.gigabytes)
+    expect(decision[:requested_resources]).to include(memory_bytes: 3.gigabytes)
+  end
+
+  # @spec CONTAINER-RUNTIME-027
+  it "keeps the workload preset in the request returned to the dispatcher" do
+    run = create(:agent_run, project: project, external_metadata: { "requested_resources" => { "profile" => "small" } })
+    decision = described_class.preview(user: user, project: project, agent_run: run, docker_snapshot: docker_snapshot)
+
+    expect(decision[:requested_resources]).to include(profile: "small")
+  end
+
+  # @spec CONTAINER-RUNTIME-064
+  it "admits the explicit build request rather than the user's agent default" do
+    infra_limits[:max_execution_memory_bytes_limit] = 2.gigabytes
+    decision = described_class.call(user: user, project: project, docker_snapshot: docker_snapshot,
+      requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 3.gigabytes })
+    expect(decision[:allowed]).to be(true)
+  end
+
+  # @spec CONTAINER-RUNTIME-064
+  it "rejects nonpositive resource overrides before admission" do
+    expect {
+      described_class.call(user: user, requested_resources: { cpu_quota: -1, memory_bytes: 1, disk_bytes: 1 })
+    }.to raise_error(ArgumentError, /positive/)
+  end
+
+  context "when an image request has a scheduler capacity promise" do
+    let(:build_request) { create(:review_dependency_build, project: project, user: user, status: "pending_admission") }
+    let!(:reservation) { create(:execution_reservation, review_dependency_build: build_request) }
+
+    before do
+      user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 10,
+        max_parallel_agents_per_project: 1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "does not reserve capacity for an ordinary requested record" do
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:allowed]).to be(true)
+      expect(decision[:project_active_count]).to eq(0)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "prevents an agent refill from taking the image's promised project slot" do
+      reservation.update!(state: "waiting")
+
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:allowed]).to be(false)
+      expect(decision[:reason]).to eq("project_hard_ceiling")
+      expect(decision[:project_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003
+    it "releases an unstarted promise when its finite request window expires" do
+      reservation.update!(state: "waiting")
+
+      travel_to(reservation.request_expires_at + 1.second) do
+        decision = described_class.call(user: user, project: project)
+        expect(decision[:allowed]).to be(true)
+        expect(decision[:project_active_count]).to eq(0)
+      end
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "does not count the promise again after the source build owns admission" do
+      reservation.update!(state: "waiting")
+      reservation.update!(state: "admitted", admitted_at: Time.current)
+      build_request.update!(status: "queued")
+
+      decision = described_class.call(user: user, project: project)
+
+      expect(decision[:project_active_count]).to eq(1)
+      expect(decision[:global_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "preserves global slots even when the later candidate belongs to another project" do
+      reservation.update!(state: "waiting")
+      allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 1)
+      other_project = create(:project, account: account, created_by: user)
+
+      decision = described_class.call(user: user, project: other_project)
+
+      expect(decision[:allowed]).to be(false)
+      expect(decision[:global_active_count]).to eq(1)
+    end
+
+    # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+    it "excludes only the matching candidate's own waiting claim" do
+      reservation.update!(state: "waiting")
+
+      decision = described_class.call(user: user, project: project, selected_host: "local",
+        execution_reservation: reservation, requested_resources: reservation.requested_resources,
+        docker_snapshot: docker_snapshot)
+
+      expect(decision[:allowed]).to be(true)
+      expect(decision[:project_active_count]).to eq(0)
+      expect(decision[:current_global_requested_memory_bytes]).to eq(0)
+    end
+
+    # @spec EXECUTION-ADMISSION-003
+    it "refuses an exclusion that does not match the candidate's declared resources" do
+      reservation.update!(state: "waiting")
+
+      expect {
+        described_class.call(user: user, project: project, selected_host: "local",
+          execution_reservation: reservation,
+          requested_resources: reservation.requested_resources.merge(memory_bytes: 1.gigabyte))
+      }.to raise_error(ArgumentError, /match/)
+    end
+
+    %w[manual auto].each do |mode|
+      # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "protects promised memory against a #{mode} agent that fits the remaining quota slots" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: mode, max_parallel_agents_per_project: 10)
+
+        decision = described_class.call(user: user, project: project,
+          docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 4.gigabytes),
+          requested_resources: { cpu_quota: 100_000, memory_bytes: 2.gigabytes, disk_bytes: 1.gigabyte })
+
+        expect(decision[:allowed]).to be(false)
+        expect(decision[:reason]).to eq("insufficient_docker_capacity")
+        expect(decision[:available_memory_bytes]).to eq(1.gigabyte)
+      end
+
+      # @spec EXECUTION-ADMISSION-003
+      it "retains another tenant's unobserved growth when protecting promises in #{mode} mode" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: mode, max_parallel_agents_per_project: 10)
+        other_project = create(:project, account: create(:account))
+        create(:agent_run, :running, project: other_project, container_host: "local",
+          external_metadata: { "requested_resources" => {
+            "cpu_quota" => 100_000, "memory_bytes" => 4.gigabytes, "disk_bytes" => 1.gigabyte
+          } })
+        allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 99)
+
+        decision = TenantContext.with(account) do
+          described_class.call(user: user, project: project,
+            docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 5.gigabytes, agent_memory_bytes: 1.gigabyte),
+            requested_resources: { cpu_quota: 100_000, memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte })
+        end
+
+        expect(decision[:allowed]).to be(false)
+        expect(decision[:reason]).to eq("insufficient_docker_capacity")
+        expect(decision[:available_memory_bytes]).to eq(0)
+      end
+    end
+
+    [ 0, 512.megabytes ].each do |observed_bytes|
+      # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009
+      it "reserves the admitted small profile with #{observed_bytes} observed bytes instead of the agent default" do
+        reservation.update!(state: "waiting")
+        user.settings.update!(run_concurrency_mode: "auto", max_parallel_agents_per_project: 10,
+          container_memory_bytes: 4.gigabytes)
+        create(:agent_run, :running, project: project, container_host: "local",
+          external_metadata: requested_resource_metadata(cpu_quota: 100_000,
+            memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte))
+        allow(Capacity::GlobalLimit).to receive_messages(enabled?: true, max_concurrent_executions: 99)
+
+        decision = described_class.call(user: user, project: project,
+          docker_snapshot: docker_snapshot.merge(effective_agent_budget_bytes: 5.gigabytes, agent_memory_bytes: observed_bytes),
+          requested_resources: { cpu_quota: 100_000, memory_bytes: 1.gigabyte, disk_bytes: 1.gigabyte })
+
+        expect(decision[:allowed]).to be(true)
+        expect(decision[:reserved_agent_memory_bytes]).to eq(1.gigabyte)
+        expect(decision[:available_memory_bytes]).to eq(1.gigabyte + observed_bytes)
+      end
+    end
   end
 
   def admission_for(host:, limit:)
@@ -49,6 +233,15 @@ RSpec.describe Capacity::RunAdmission do
       docker_snapshot: docker_snapshot,
       selected_host: host,
       selected_host_limit: limit
+    )
+  end
+
+  def low_backing_storage_snapshot
+    docker_snapshot.merge(
+      backing_storage_available: true,
+      backing_storage_scope: "configured_docker_backing_store_probe",
+      backing_storage_available_bytes: 5.gigabytes,
+      backing_storage_observed_at: Time.current
     )
   end
 
@@ -105,11 +298,95 @@ RSpec.describe Capacity::RunAdmission do
       sql = payload[:sql]
       return unless sql.include?('FROM "agent_runs"') && sql.include?("COALESCE(NULLIF(container_host")
 
+      return if sql.include?('JOIN "projects"') || sql.include?('"agent_runs"."project_id"')
+
       states << TenantContext.bypass_enabled?
     end
   end
 
   describe ".call" do
+    # @spec CONTAINER-RUNTIME-055
+    it "defers a low-request run when fresh backing-store headroom reaches the reserve" do
+      result = described_class.call(
+        user: user,
+        project: project,
+        mode: UserSetting::RUN_CONCURRENCY_MODE_MANUAL,
+        docker_snapshot: low_backing_storage_snapshot,
+        selected_host: "local",
+        selected_host_limit: 8
+      )
+
+      expect(result).to include(
+        allowed: false,
+        reason: "backing_storage_reserve_exhausted",
+        backing_storage_scope: "configured_docker_backing_store_probe",
+        backing_storage_available_bytes: 5.gigabytes,
+        backing_storage_operator_action: "Reclaim or expand the measured Docker backing store; do not delete volumes or database data automatically."
+      )
+      expect(result[:rate_limited_until]).to be_within(1.second).of(1.minute.from_now)
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "does not deny healthy recovery or unavailable backing-store evidence" do
+      healthy = docker_snapshot.merge(
+        backing_storage_available: true,
+        backing_storage_available_bytes: 6.gigabytes,
+        backing_storage_observed_at: Time.current
+      )
+      unavailable = docker_snapshot.merge(
+        backing_storage_available: false,
+        backing_storage_reason: "backing_storage_unsupported"
+      )
+
+      expect(described_class.call(user: user, project: project, docker_snapshot: healthy, selected_host: "local", selected_host_limit: 8)[:allowed]).to be(true)
+      expect(described_class.call(user: user, project: project, docker_snapshot: unavailable, selected_host: "local", selected_host_limit: 8)[:allowed]).to be(true)
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    it "keeps a direct backing-store probe timeout unavailable" do
+      backend = instance_double(
+        Containers::Backends::LocalDocker,
+        all_host_identifiers: [ "local" ],
+        remote?: false
+      )
+      allow(backend).to receive(:backing_storage_observation).and_raise(Timeout::Error)
+      allow(Containers).to receive(:backend_for).with("local").and_return(backend)
+
+      result = described_class.call(
+        user: user,
+        project: project,
+        mode: UserSetting::RUN_CONCURRENCY_MODE_MANUAL,
+        selected_host: "local",
+        selected_host_limit: 8
+      )
+
+      expect(result).to include(
+        allowed: true,
+        backing_storage_available: false,
+        backing_storage_reason: "backing_storage_unavailable"
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-055
+    [ nil, "not-a-byte-count", -1 ].each do |available_bytes|
+      it "keeps #{available_bytes.inspect} injected backing-store evidence unavailable" do
+        malformed = docker_snapshot.merge(
+          backing_storage_available: true,
+          backing_storage_scope: "configured_docker_backing_store_probe",
+          backing_storage_available_bytes: available_bytes,
+          backing_storage_observed_at: Time.current
+        )
+
+        result = described_class.call(user: user, project: project, docker_snapshot: malformed, selected_host: "local", selected_host_limit: 8)
+
+        expect(result).to include(
+          allowed: true,
+          backing_storage_available: false,
+          backing_storage_reason: "backing_storage_measurement_invalid"
+        )
+      end
+    end
+
     it "counts active runs against the selected host limit only" do
       create(:agent_run, :running, project: project, container_host: "local")
       3.times { create(:agent_run, :running, project: project, container_host: "elguapo") }
@@ -366,7 +643,8 @@ RSpec.describe Capacity::RunAdmission do
       end
     end
 
-    it "still enforces user guardrails across all hosts" do
+    # @spec CONTAINER-RUNTIME-073
+    it "applies the user hardware limit independently on another host" do
       user.settings.update!(run_concurrency_mode: "manual", max_concurrent_runs: 2)
       create(:agent_run, :running, project: project, container_host: "local")
       create(:agent_run, :running, project: project, container_host: "aws-runner-1")
@@ -378,9 +656,75 @@ RSpec.describe Capacity::RunAdmission do
         selected_host_limit: 4
       )
 
-      expect(result[:allowed]).to be false
-      expect(result[:reason]).to eq("user_hard_ceiling")
-      expect(result[:host_active_count]).to eq(0)
+      expect(result).to include(allowed: true, user_active_count: 0,
+        project_active_count: 0, host_active_count: 0, selected_host: "elguapo")
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "keeps a saturated local project from consuming remote project slots" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      create(:agent_run, :running, project: project, container_host: "local")
+
+      expect(admission_for(host: "local", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling", project_active_count: 1)
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: true, project_active_count: 0, user_active_count: 0)
+    end
+
+    # @spec CONTAINER-RUNTIME-074
+    it "retains the tenant owner quota across hosts" do
+      account.tenant_setting!.update!(max_concurrent_runs: 1)
+      user.settings.update!(max_concurrent_runs: 4)
+      create(:agent_run, :running, project: project, container_host: "local")
+
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: false, reason: "tenant_user_hard_ceiling", user_active_count: 0,
+        tenant_user_active_count: 1, tenant_user_max_concurrent_runs: 1)
+    end
+
+    # @spec CONTAINER-RUNTIME-074
+    it "retains the account create-PR quota across hosts" do
+      account.tenant_setting!.update!(max_concurrent_create_pr_runs: 1)
+      create(:agent_run, :running, project: project, container_host: "local", goal: "create_pr")
+
+      result = described_class.call(user: user, project: project, goal: "create_pr",
+        selected_host: "elguapo", selected_host_limit: 4, docker_snapshot: docker_snapshot)
+
+      expect(result).to include(allowed: false, reason: "create_pr_hard_ceiling", create_pr_active_count: 1)
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "charges planned-host reservations to remote hardware before provisioning" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      create(:agent_run, :queued, project: project, temporal_workflow_id: "claimed",
+        container_host: nil, external_metadata: { "planned_container_host" => "elguapo" })
+
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling", project_active_count: 1)
+      expect(admission_for(host: "local", limit: 4)).to include(allowed: true, project_active_count: 0)
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "keeps legacy unassigned work in the local hardware bucket" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      create(:agent_run, :running, project: project, container_host: nil)
+
+      expect(admission_for(host: "local", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling")
+      expect(admission_for(host: "elguapo", limit: 4)).to include(allowed: true, project_active_count: 0)
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "counts declared backend aliases in one project hardware bucket" do
+      user.settings.update!(max_parallel_agents_per_project: 1)
+      backend = instance_double(Containers::Backends::Base, all_host_identifiers: %w[elguapo elguapo-old],
+        remote?: true, backing_storage_observation: { reason: "backing_storage_unsupported" })
+      allow(Containers).to receive(:backend_for).and_call_original
+      allow(Containers).to receive(:backend_for).with("elguapo").and_return(backend)
+      create(:agent_run, :running, project: project, container_host: "elguapo-old")
+
+      expect(admission_for(host: "elguapo", limit: 4)).to include(
+        allowed: false, reason: "project_hard_ceiling", project_active_count: 1)
     end
 
     it "uses account tenant caps when the user has no explicit manual limit" do

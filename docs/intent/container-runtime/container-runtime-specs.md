@@ -1,8 +1,156 @@
 # EARS Specs: Container Runtime
 
+- [x] **CONTAINER-RUNTIME-089** — When an account API-runner host preference or
+  the legacy `API_RUNNER_CONTAINER_HOST` default names a configured backend,
+  queued runs using an API-key-authenticated runner SHALL
+  default to that backend after runner binding and before host admission.
+  Subscription and unconfigured defaults SHALL remain unchanged. Explicit and
+  stored preferred hosts SHALL take precedence. Invalid configuration SHALL
+  fail clearly; normal compatibility, execution controls, capacity and quotas
+  SHALL remain enforced, and existing running ownership SHALL NOT change.
+  Unclaimed runs using the API default without an explicit runner restriction
+  SHALL retain automatic runner fallback and recompute auth-dependent host
+  placement for the replacement runner. Host admission deferrals SHALL NOT
+  manufacture selected-only runner restrictions
+  or stored API-default host preferences. Only a successful dispatch claim SHALL
+  snapshot selected-runner-only execution and preserve that admitted runner
+  through automatic workflow startup and resume, and disable host fallback;
+  explicit or stored preferred selections SHALL retain
+  their existing runner policy and preflight rerouting, and the lightweight
+  goals of LLM-ROUTING-015 SHALL retain automatic runner and host fallback.
+  Admission SHALL preserve the observed API placement decision when configuration
+  changes after host selection. Existing container ownership SHALL remain pinned
+  even when the API default is removed.
+  Account owners and administrators SHALL manage the API preference through
+  account Docker-host placement settings. It SHALL persist in the database,
+  reference an enabled host belonging to that account, take precedence over
+  the deployment default, and apply to subsequent dispatch without requiring
+  an environment reload. Other runner preferences SHALL remain unchanged.
+  *Code:* `TenantSetting`, `Containers::HostRegistry`,
+  `Containers::ApiRunnerHost`, `Containers::BackendScheduler`,
+  `ProcessRunQueueJob`, `Activities::CreateAgentRunActivity`.
+  *Tests:* `spec/services/containers/host_registry_spec.rb`,
+  `spec/services/containers/api_runner_host_spec.rb`,
+  `spec/services/containers/backend_scheduler_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/models/tenant_setting_spec.rb`,
+  `spec/requests/account_docker_host_preferences_spec.rb`,
+  `spec/requests/tenant_configurations_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`.
+
 > Testable claims for the shipped container execution, routing, service, and
 > capacity model.
 > Status markers: `[x]` implemented · `[ ]` active gap · `[D]` deferred.
+
+- [x] **CONTAINER-RUNTIME-091** — Remote workspace deletion SHALL use the
+  owning backend connection and SHALL NOT delete a same-name volume on the
+  default daemon. Remote missing/error responses SHALL retain their existing
+  idempotency/failure behavior. Workspace janitors SHALL preserve queued,
+  running, paused, rate-limited and recovery-waiting owners and unexpired
+  retention on their owning backend, including planned-host ownership after
+  container references are cleared. Recorded host SHALL take precedence;
+  unfinished work with unknown placement SHALL remain protected. Cleanup SHALL
+  reread and lock an existing owner through deletion, preserve mounted-volume
+  protection, and retain pool/collector behavior and tenant boundaries. Per-run
+  cleanup SHALL apply the same lifecycle protection and SHALL treat the persisted
+  `/workspace` mount as a named volume, preserving actual host bind mounts.
+  *Tests:* `spec/services/containers/backends/remote_docker_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/jobs/agent_run_resource_janitor_job_spec.rb`,
+  `spec/models/agent_run_spec.rb`.
+  *Code:* `Containers::Backends::RemoteDocker`, `DockerOrphanCleanupJob`,
+  `AgentRunResourceJanitorJob`, `AgentRun`.
+
+- [x] **CONTAINER-RUNTIME-088** — When provisioning a new ordinary agent container,
+  Paid SHALL default Bundler dependencies and Cargo registry/cache state beneath the
+  configured disk-backed workspace in a Git-excluded directory, rather than the
+  bounded `/tmp` tmpfs. The directory SHALL remain run-scoped and retain existing
+  workspace cleanup and isolation. Prepared review images SHALL retain their
+  verified Bundler path. The environment override SHALL work with existing agent
+  images and custom workspace mounts without an additional Codex writable path.
+  Maintenance and layered-verification audit runs SHALL default writable dependency
+  state to container-temporary storage outside their sealed checkout. Execution
+  in an existing ordinary container SHALL retain its configured dependency paths
+  so reconnecting or claiming a warm container does not discard installed gems
+  or Cargo state. Explicit command environment overrides SHALL retain precedence.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+
+- [x] **CONTAINER-RUNTIME-086** — Before an ordinary coding image is admitted
+  for a repository revision whose frozen dependencies require Temporal's native
+  source build, Paid SHALL provide the repository-pinned Rust, Cargo, protoc,
+  libclang, and unzip inputs in that nonroot isolated image and smoke-test the
+  frozen dependency installation and `require "temporalio"` against the exact
+  lockfile revision. The receipt SHALL retain the image digest when available;
+  a mutable tag remains unavailable provenance rather than an asserted image
+  identity. A failed readiness check SHALL prevent that image from being
+  represented as ready and name rebuilding/publishing a compatible image as
+  the bounded recovery; it SHALL not retry coding work or reset its allowance.
+  *Tests:* `spec/config/agent_image_build_script_spec.rb`,
+  `scripts/test-agent-image-inner.sh`.
+
+- [x] **CONTAINER-RUNTIME-058** — When a selected run host differs from a
+  configured service's host, Paid SHALL provision a separate host-scoped runtime
+  on the selected host without moving or stopping existing consumers. Runtime
+  identity SHALL survive cleanup; run references, database credentials,
+  metrics, and cleanup SHALL identify the actual runtime. Service declarations
+  and environment keys SHALL preserve the configured name. Concurrent requests
+  SHALL reuse one runtime per source and host within the same account.
+  Runtime names SHALL be opaque internal identifiers so an unrelated configured
+  service name does not prevent runtime creation.
+  A differing runtime configuration SHALL fail explicitly until drained and
+  recreated. Source deletion SHALL be rejected while runtimes reference it.
+  Account teardown SHALL remove runtime children before their configured sources.
+  *Tests:* `spec/services/containers/service_provisioner_spec.rb`,
+  `spec/models/service_container_spec.rb`, `spec/requests/service_containers_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-059** — Agent containers SHALL receive read-only
+  rootfs, dropped capabilities except `NET_RAW`, and no-new-privileges through
+  Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
+  by the configured non-root agent. Claude global configuration and its atomic
+  replacement files SHALL use the private writable Claude directory through
+  `CLAUDE_CONFIG_DIR`. OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
+  mode-0700 tmpfs with agent ownership established through both batched and
+  fallback setup. Docker inspection SHALL report the effective restrictions,
+  and ordinary agent execs SHALL NOT gain setup privileges.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/provision_for_chat_spec.rb`,
+  `spec/services/containers/mcp_provisioner_tool_install_arm_spec.rb`.
+  *Code:* `Containers::Provision#host_config`, `Containers::ProvisionForChat#host_config`,
+  `Containers::McpProvisioner#create_hardened_tool_sidecar_container`.
+
+- [x] **CONTAINER-RUNTIME-062** — When CodeGraph configures Claude Code in a
+  hardened agent container, it SHALL honor `CLAUDE_CONFIG_DIR` and write the
+  effective global MCP configuration in the existing writable private Claude
+  directory. The image smoke acceptance SHALL execute that setup under the
+  production automatic-target command, writable config mounts, read-only
+  rootfs, non-root user, dropped-capability, and no-new-privileges contract,
+  then inspect the CodeGraph MCP entry. A setup failure SHALL remain explicit
+  while normal agent execution continues without the optional integration.
+  *Tests:* `scripts/test-agent-image.sh`,
+  `spec/services/containers/token_optimization_spec.rb`.
+  *Code:* `docker/agent/Dockerfile`, `Containers::TokenOptimization`.
+
+- [x] **CONTAINER-RUNTIME-060** — Trusted ownership, credential-directory,
+  sealing, and firewall setup SHALL execute with bounded temporary root
+  privileges on the owning backend. Setup SHALL use absolute trusted executable
+  paths and clear inherited container environment values before execution,
+  including loader and shell startup variables. Missing inspection data,
+  exhausted deadlines, failed commands, and unavailable exit status SHALL fail
+  explicitly without logging command arguments or inherited environment values.
+  *Tests:* `spec/services/containers/exec_trusted_setup_spec.rb`,
+  `spec/services/network_policy_spec.rb`.
+  *Code:* `Containers::ExecTrustedSetup`, `NetworkPolicy.apply_firewall_rules`.
+
+- [x] **CONTAINER-RUNTIME-061** — A restricted remote run SHALL fail closed
+  when its firewall or required egress gateway cannot be established, including
+  in the operating development environment. Cleanup SHALL preserve the failure
+  and remove only the run's resources. Open-network intents SHALL retain their
+  explicit policy, and existing local development compatibility SHALL remain.
+  *Tests:* `spec/services/execution_runners/local_docker_runner_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `ExecutionRunners::LocalDockerRunner`, `Containers::Provision`.
 
 - [x] **CONTAINER-RUNTIME-048** — When a failed workflow retains its Docker
   environment for diagnostics, retention SHALL reserve its container and
@@ -27,8 +175,10 @@
 - [x] **CONTAINER-RUNTIME-001** — When an agent run is provisioned without an
   explicit `worktree_path`, the system SHALL use a per-run Docker named volume
   for `/workspace` so the repository clone happens inside the container. When a
-  `worktree_path` is supplied explicitly, the system SHALL treat it as a legacy
-  bind-mount compatibility path instead of the normal default.
+  distinct host `worktree_path` is supplied explicitly, the system SHALL treat
+  it as a legacy bind-mount compatibility path. A persisted container working
+  directory of `/workspace` SHALL retain named-volume semantics across queue
+  checks, provisioning retries, and reconnection.
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/models/agent_run_spec.rb`
   *Code:* `Containers::Provision`, `AgentRun#provision_execution_environment`
@@ -56,6 +206,8 @@
   startup, provision or reuse the services on the selected backend/network,
   inject per-service environment variables into the run, and stop services only
   after no in-flight runs still reference them.
+  Removing a project configuration link SHALL NOT hide an existing consumer
+  from cleanup's reference count. Counts SHALL remain account-scoped.
   *Tests:* `spec/services/containers/service_provisioner_spec.rb`
   *Code:* `Containers::ServiceProvisioner`
 
@@ -72,7 +224,19 @@
   backend, the system SHALL classify visible usage into Paid control-plane,
   Paid agent, Paid service-container, and other-Docker buckets, cache the
   snapshot briefly, and degrade conservatively when daemon reads or container
-  sampling fail.
+  sampling fail. Missing or non-map Docker stats, required metrics, or malformed
+  required numeric metrics SHALL be explicit per-container sampling failures
+  that retain classification/counting and deny an available-memory budget rather
+  than representing unknown memory as zero; measured zeros and optional metrics
+  SHALL remain valid observations.
+  A failed sample MAY be excluded only when a bounded independent inspection
+  confirms that exact container is absent or stopped. Unknown or still-running
+  containers SHALL retain degraded sampling, and newly started containers SHALL
+  continue to invalidate the observation. An excluded container that is running
+  again at the final inventory check SHALL also invalidate the observation.
+  Supported Docker/Excon transport failures and unexpected collection failures
+  SHALL return the existing cached/degraded observation without rescue-time
+  exception-constant failures masking the original error.
   *Tests:* `spec/services/capacity/docker_snapshot_spec.rb`
   *Code:* `Capacity::DockerSnapshot`
 
@@ -84,6 +248,41 @@
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/jobs/process_run_queue_job_spec.rb`
   *Code:* `Capacity::RunAdmission`
+
+- [x] **CONTAINER-RUNTIME-055** — When a supported execution backend supplies
+  a fresh, bounded physical backing-storage observation at or below the
+  documented 5 GiB reserve, normal execution admission (including provisioning
+  and image-build consumers) SHALL defer new work with the named
+  `backing_storage_reserve_exhausted` reason, a one-minute recheck, safe scope,
+  available-byte and timestamp evidence, and an operator action. The local
+  backend SHALL measure only an explicitly configured probe whose supported
+  mount metadata identifies the selected daemon root's empty measurement child
+  as the source for that probe path, after matching its configured daemon root
+  to that daemon's `DockerRootDir`. When kernel and daemon root namespaces
+  differ, the backend SHALL require the selected daemon's inspection of this
+  container to attest the exact bind source, target and read-only mode, plus
+  a read-only kernel mount at that target. Container identity and hostname
+  SHALL match; absent or mismatched inspection SHALL not authorize a probe.
+  Provenance reads SHALL be bounded. It SHALL decode single-backslash octal path
+  escapes from kernel mountinfo before matching the source or target; supported
+  local deployment configuration
+  SHALL mount only that child directory read-only, not the Docker data-root
+  tree, and configure the probe to use it. Absent, unverified,
+  wrong-filesystem, remote-mismatched, unavailable, and stale observations SHALL
+  remain explicitly distinguishable and SHALL NOT be mistaken for local
+  control-plane disk capacity. The guard
+  SHALL not change requested-resource
+  ceilings or cleanup authority, and SHALL leave cancellation and cleanup
+  admission paths available. A local probe SHALL terminate and reap its
+  process group within its deadline. Only a nonnegative integer byte
+  measurement is known headroom; missing, malformed, or negative measurements,
+  including cached evidence, SHALL remain unavailable.
+  *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
+  `spec/services/capacity/docker_snapshot_spec.rb`,
+  `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Containers::Backends::Base#backing_storage_observation`,
+  `Containers::Backends::LocalDocker#backing_storage_observation`,
+  `Capacity::DockerSnapshot`, `Capacity::RunAdmission`.
 
 - [x] **CONTAINER-RUNTIME-007** — The system SHALL define a provider-neutral
   runner interface (`ExecutionRunners::Base`: `provision`, `start`, `running?`,
@@ -206,6 +405,10 @@
   reuse a still-running environment or clean up a dead/missing one before
   provisioning fresh. Recovery SHALL work for all states: running (reuse), dead
   (cleanup + reprovision), and missing (no error, clean state, reprovision).
+  After a successful compare-and-set clears persisted environment references,
+  the in-memory record SHALL acknowledge only those persisted field changes so
+  subsequent authentication-provenance locking succeeds. Unrelated unsaved
+  changes and a concurrently replaced environment SHALL remain intact.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and
@@ -402,7 +605,17 @@
   carrying stable Paid ownership tags whose `paid.run_id` has no corresponding
   active `AgentRun`; and
   3. retry transient cleanup failures from a durable database-backed queue with
-  backoff until cleanup succeeds or an operator intervenes.
+  backoff until cleanup succeeds or an operator intervenes. The scheduled job
+  SHALL also reconcile due `ExecutionResource` environment cleanup records from the legacy
+  ledger, without replacing the newer provisioning-intent cleanup queue.
+  Active owners, retention holds and future retry deadlines SHALL be preserved.
+  Legacy retries SHALL revalidate provider, resource state and ownership under
+  the owner lock, use the recorded container identity when direct references
+  were cleared, and refuse conflicting current container identities. They SHALL
+  skip busy owners without waiting, preserve durable failure backoff and limit
+  each pass to 25 attempts. A modern
+  discovery failure SHALL NOT suppress legacy retries or become a successful
+  job result; job deadline exceptions SHALL stop processing.
   *Tests:* `spec/jobs/execution_resource_reconciliation_job_spec.rb`,
   `spec/models/execution_resource_cleanup_spec.rb`
   *Code:* `ExecutionResourceCleanup`,
@@ -527,6 +740,22 @@
   *Code:* `ExecutionRunners::ExecutionResources`,
   `ExecutionRunners::RunSpec`, `Capacity::RunAdmission`
 
+  Host memory defaults SHALL be configurable per account and host. Candidate
+  admission SHALL resolve explicit workload values or named presets before the
+  host default, falling back to the user setting when the host has no default.
+  Missing dimensions in partial requests SHALL inherit their defaults. The
+  winning request SHALL be recorded before workflow dispatch and reused by
+  provisioning and reservations despite subsequent host configuration changes.
+  In auto memory mode, a recorded default-derived request SHALL continue to use
+  a learned workload-profile memory limit; an explicit workload request SHALL
+  remain fixed.
+  Changing defaults SHALL NOT resize admitted or running work. Spend timestamps
+  SHALL remain conditional on successful workflow dispatch.
+  *Tests:* `spec/services/capacity/requested_resources_spec.rb`,
+  `spec/models/docker_host_spec.rb`, `spec/requests/docker_hosts_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/services/technical_prerequisites/execution_admission_spec.rb`
+
 - [x] **CONTAINER-RUNTIME-028** — The system SHALL expose a coarse,
   provider-neutral networking intent vocabulary on
   `ExecutionRunners::NetworkingPolicy` with six intents:
@@ -638,6 +867,37 @@
   regressing restricted-only remote placement.
   *Tests:* `spec/models/docker_host_spec.rb`, `spec/requests/agent_runs_spec.rb`, `spec/services/docker_hosts/setup_action_runner_spec.rb`, `spec/services/docker_hosts/setup_guide_spec.rb`.
   *Code:* `DockerHost`, `Containers::ResolveHostForRun`, `Projects::AgentRunsController`, `DockerHosts::SetupActionRunner`, `DockerHosts::SetupGuide`.
+- [x] **CONTAINER-RUNTIME-056** — When a remote setup callback or dry-run
+  probe executes, the system SHALL retain its container until its exit status
+  is read, verify the step only for a reported zero exit status, and explicitly
+  clean up after success or failure. Missing containers or exit statuses SHALL
+  remain failures. Setup feedback and recorded failures SHALL display the
+  message from Docker JSON error envelopes without the envelope, and preserve
+  plain-text errors.
+  Callback probes SHALL accept only HTTP(S) health URLs without embedded
+  credentials, use `/up` for a base URL, require HTTP 200, and bound their
+  connection and total request time. Repeating authorized network creation
+  SHALL verify an existing network instead of invalidating a healthy host.
+  *Tests:* `spec/services/docker_hosts/setup_action_runner_spec.rb`.
+  *Code:* `DockerHosts::SetupActionRunner`.
+
+- [x] **CONTAINER-RUNTIME-057** — When an operator submits a remote Docker
+  setup helper, the system SHALL show success or failure feedback beside the
+  originating helper controls, target that feedback on redirect, and expose
+  success as a status and failure as an alert without rendering external text
+  as HTML. One-time server private keys SHALL remain limited to their immediate
+  response with cache prevention, including exclusion from Turbo history snapshots.
+  Browser Back restoration SHALL NOT redisplay the private key.
+  Browser submissions SHALL display that response
+  rather than discard it through a redirect-only Turbo submission.
+  Every editable setup input SHALL have an associated label. Docker hosts SHALL be
+  discoverable as Docker Hosts through Operations on desktop and mobile. Setup and inventory
+  SHALL fit phone viewports while retaining access to overflowing table columns.
+  *Tests:* `spec/requests/docker_hosts_spec.rb`,
+  `spec/requests/navigation_spec.rb`, `spec/system/docker_hosts_management_spec.rb`.
+  *Code:* `DockerHostsController`, `app/views/docker_hosts/setup.html.erb`,
+  `app/views/docker_hosts/_setup_feedback.html.erb`.
+
 - [x] **CONTAINER-RUNTIME-031** — When a contract-owned CLI install block in
   the agent image fails a post-install Oh My Pi assertion, the Dockerfile
   SHALL identify which check failed and print enough local diagnostic state to
@@ -908,3 +1168,439 @@
   workflow/environment cleanup without a second lifecycle transition.
   *Tests:* `spec/services/agent_runs/cancel_spec.rb`.
   *Code:* `AgentRuns::Cancel`, `AgentRun#cleanup_execution_environment`.
+
+- [x] **CONTAINER-RUNTIME-054** — When execution preparation temporarily
+  materializes a provider settings file in a repository, Paid SHALL keep the
+  generated target and all preparation snapshot state out of ordinary agent
+  commits and pushed pull-request diffs throughout the preparation lifetime.
+  Snapshot state SHALL live outside the repository. The runtime SHALL preserve
+  and restore an original missing target, tracked file, untracked user file, or
+  symlink, including original regular-file bytes and mode, without disabling
+  heartbeat configuration. The Git protection SHALL apply to targets that
+  physically resolve inside the checkout (including relative and
+  symlink-traversed paths); only a plain cached index entry SHALL be flagged,
+  with skip-worktree, already-flagged, and unmerged entries left untouched; the
+  exclusion append SHALL keep its marker on its own line and record its undo
+  state before mutating the exclude file; cleanup SHALL un-flag only a recorded
+  cached entry that still carries the flag, and exclusion removal and flag
+  restoration SHALL fail explicitly and independently rather than
+  short-circuiting each other. Successful execution, command failure, and
+  cancellation SHALL retain the existing restoration and explicit
+  cleanup-failure behavior. When applying a preparation write fails after the
+  target was replaced or part of the run-local Git protection was applied, the
+  runtime SHALL roll back the partially applied write — restoring the original
+  target bytes, mode, and symlink and removing partial exclusion and index
+  changes — before propagating the original failure; an unknown snapshot state
+  SHALL be treated as nothing to restore, and a rollback that cannot restore
+  SHALL invalidate the container without replacing the original failure,
+  including when the rollback exec fails at the connection level.
+  *Tests:* `spec/services/containers/provision_spec.rb`.
+  *Code:* `Containers::Provision#materialize_preparation_file`,
+  `#materialize_script`, `#rollback_partial_preparation`, `#cleanup_script`.
+
+## Opt-in prepared review dependencies
+
+- [x] **CONTAINER-RUNTIME-090** — When an admitted merged-revision native
+  closeout check selects a prepared dependency image, Paid SHALL reuse the
+  registered image, manifest, provisioning and checkout-verification boundary
+  under separate default-off project authority, retaining normal scheduler,
+  mapping, target, recipe and cleanup controls.
+  *Tests:* `spec/services/review_dependency_images/closeout_selection_spec.rb`.
+  *Code:* `app/services/review_dependency_images/closeout_selection.rb`.
+
+Implementation contracts below are covered by
+`spec/services/review_dependency_images/`,
+`spec/models/review_dependency_build_spec.rb`,
+`spec/mcp/tools/manage_review_dependency_image_spec.rb` and the capacity,
+cleanup and Temporal activity regression tests. The real operating pilot
+remains separately unchecked in CONTAINER-RUNTIME-070.
+
+- [x] **CONTAINER-RUNTIME-064** — When a project owner confirms dependency
+  preparation for the Paid pilot, Paid SHALL admit at most one isolated build
+  per project/dependency identity, record its finite limits and terminal receipt,
+  and retain failed/exhausted attempts without automatic renewal. Scoped calls
+  SHALL apply each remaining Docker request budget to their read timeout
+  and monotonic request deadline without changing shared connection defaults.
+  A shorter inherited read timeout SHALL NOT cut off a valid image commit.
+  Preparation SHALL use the `low_priority` queue. A pre-execution capacity deferral or enqueue
+  failure SHALL remain unspent and require a new confirmed request
+  to requeue. Reconciliation SHALL preserve an unspent deferral's requeue
+  eligibility and original failure reason. Queue expiry SHALL use the latest confirmed enqueue time, and
+  prior deferral cleanup SHALL NOT prevent expired reservation reconciliation.
+  Reservation SHALL serialize with normal queue admission and reserve its
+  provisioning-rate permit until execution or release. Memory reservations SHALL
+  use each receipt's admitted ceiling, with a conservative configured fallback
+  when that value is unavailable. Physical headroom SHALL count a verified running
+  build's observed usage toward that ceiling exactly once in both Docker and
+  host-memory limits. Queued or unresolved builds and unverified samples SHALL
+  retain their full reservation. Path dependencies outside
+  the hashed vendor tree SHALL be refused. Unknown or
+  insufficient physical storage or memory SHALL defer before resource creation.
+- [x] **CONTAINER-RUNTIME-065** — When preparing a review dependency image,
+  Paid SHALL execute public source only inside the admitted local container,
+  without host mounts, provider credentials or a daemon socket, with a maximum
+  of one CPU, 3 GiB RAM, 128 PIDs and 2,700 seconds. A changed approved envelope
+  SHALL create a new recipe identity without renewing spent receipts or their
+  original deadlines. Before image commit, fresh nonroot native bridge and worker
+  lifecycle/boot checks SHALL pass inside the same admitted container and deadline;
+  a failure SHALL prevent commit without creating another container or attempt.
+  Before repository execution,
+  Paid SHALL enforce public HTTP/HTTPS egress, block private/reserved IPv4
+  destinations and disable IPv6; enforcement failure SHALL stop the build.
+  Loopback and Docker DNS SHALL remain available. Timeout or failure SHALL
+  terminate owned work and record cleanup; phase output SHALL be bounded before
+  accumulation in the control plane, with partial diagnostics retained on transport
+  failure. Unresolved cleanup SHALL retain capacity and block deletion until
+  reconciled. A storage-monitor failure or its forced-delete cleanup failure
+  SHALL NOT escape terminal finalization: Paid SHALL persist the failed terminal
+  status and original execution receipt, retain the consumed attempt without
+  automatic retry or budget renewal, and retain sanitized primary-monitor and
+  secondary-cleanup errors separately. A concurrent delete or NotFound SHALL
+  be idempotent only when an independent lookup proves owned-container absence.
+  A deferral before a container creation request SHALL verify cleanup without a
+  container lookup; after creation is requested, a missing container handle
+  SHALL remain unverified until ownership-bound daemon evidence resolves it.
+  No incomplete image SHALL be selectable.
+- [x] **CONTAINER-RUNTIME-066** — When registering a prepared review image,
+  Paid SHALL require a successful cleaned-up build and the exact published OCI
+  artifact, retain its project/input/runtime/recipe identity in AgentImage
+  provenance and reject unpublished local IDs as registry manifest digests.
+- [x] **CONTAINER-RUNTIME-067** — When a confirmed PR review explicitly selects
+  a prepared AgentImage, Paid SHALL enforce tenant/project identity and active
+  status, snapshot provenance, use the exact published image through existing
+  provisioning and pool matching, and reject revoked or changed provenance.
+- [x] **CONTAINER-RUNTIME-068** — After cloning a PR selected for a prepared
+  environment, Paid SHALL verify actual image, dependency inputs, Ruby ABI and
+  platform, and a bounded nonroot bundle check before provider execution. The
+  prepared bundle SHALL remain visible through normal runtime tmpfs mounts and
+  a read-only root filesystem. Docker privilege and read-only flags SHALL be
+  supplied through HostConfig so the daemon enforces them. A mismatch SHALL stop as unavailable without
+  renewing installation or review authority. A source-only head change SHALL remain reusable when all
+  dependency inputs match, without reusing an old review result.
+- [x] **CONTAINER-RUNTIME-069** — Paid SHALL expose preparation receipts,
+  eligible prepared image identities and selected run capability through
+  project-authorized operator tools. Preparation SHALL return the persisted
+  status and receipt after enqueueing, including updates from inline execution.
+  These operations SHALL remain opt-in and
+  SHALL NOT enable automatic review defaults, merge, worker adoption or
+  acceptance mapping approval.
+
+- [ ] **CONTAINER-RUNTIME-070** — Before enabling an operating pilot review,
+  Paid SHALL retain its successful real build, verified cleanup, a fresh nonroot
+  matching checkout with actual native/boot test results and the exact published
+  OCI identity. Pilot completion SHALL additionally require an authorized
+  current-head submitted review before broader use. Private diagnostic evidence
+  SHALL remain distinct from operating rollout.
+
+- [x] **CONTAINER-RUNTIME-071** — Confirmed dependency preparation and artifact
+  registration SHALL use a separate default-off project guard from review
+  selection. Preparation MAY run with review selection disabled, and SHALL NOT
+  enable selection as a side effect. Disabling preparation SHALL NOT revoke an
+  already registered image's separately authorized review selection.
+  *Tests:* `spec/services/review_dependency_images/prepare_spec.rb`,
+  `spec/services/review_dependency_images/register_spec.rb`,
+  `spec/services/review_dependency_images/selection_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-072** — The root `docker-compose.yml` dev/test stack
+  SHALL be launched only through a guard that resolves its Compose project
+  name from the last explicit `-p`, attached `-pNAME`, or `--project-name`
+  option in Docker Compose's global-option prefix, else
+  the effective `COMPOSE_PROJECT_NAME` (the process environment, then selected
+  `--env-file` values or the project `.env`), else a deterministic checkout-scoped default distinct
+  from the operating devcontainer and other checkouts. Before invoking Docker
+  Compose, the guard SHALL reject a
+  resolved name that matches the operating devcontainer's Compose project
+  (`paid`) or its implicit rails-app build image (`paid-rails-app`), without
+  starting a build, tag, recreate, or cleanup action. An accepted non-default
+  name SHALL be forwarded without duplicating the project-name flag.
+  *Tests:* `spec/lib/dev_compose_spec.rb`.
+  *Code:* `bin/dev-compose`.
+
+- [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
+  Paid SHALL apply user manual concurrency and project parallelism to that
+  backend's agent and dependency-build reservations only, including its declared
+  host aliases, planned-host reservations, and conservative legacy-local rows.
+  Unresolved placement SHALL use a known default or fail closed. Fresh execution-runner
+  provisioning SHALL retain the admitted host as planned placement, route the
+  actual backend through it, and retain unrelated run metadata. Resource ownership
+  SHALL be recorded only after successful creation or pool claim. Fresh workflow
+  child records SHALL retain the planned host before provisioning, and creation
+  retries SHALL preserve existing resource ownership. A fresh child SHALL
+  validate its inherited planned host against its actual resolved runner's native
+  subscription-auth eligibility before inserting the run. Incompatible placement
+  SHALL fail closed rather than route credentials to a different host or silently
+  change the admitted host. API-only planning SHALL not require credential mounts
+  for a CLI runner it does not execute.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`,
+  `spec/models/agent_run_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/check_project_run_capacity_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
+  `spec/temporal/workflows/feature_orchestration_workflow_spec.rb`,
+  `spec/temporal/workflows/parallel_agent_execution_workflow_spec.rb`.
+  *Code:* `Capacity::RunAdmission`, `Containers::ResolveHostForRun`, `AgentRun`,
+  `Activities::CreateAgentRunActivity`, `Workflows::AgentExecutionWorkflow`,
+  `Automation::LabelPolicy`, `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`, `Workflows::FeatureOrchestrationWorkflow`,
+  `Workflows::ParallelAgentExecutionWorkflow`.
+
+- [x] **CONTAINER-RUNTIME-074** — When host hardware limits allow work, Paid
+  SHALL still enforce tenant owner quotas, account create-PR quotas, deployment
+  ceilings, resource budgets, spend limits, and rate limits in their existing
+  cross-host scopes, with separate host and policy evidence in admission results.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::RunAdmission`.
+
+- [ ] **CONTAINER-RUNTIME-075** — When one host denies hardware admission,
+  Paid SHALL retain eligible work for another host for the same owner and
+  project in the same bounded scheduler pass, while preserving fairness,
+  scope-wide policy exclusions, and atomic host reservations. Settings and
+  queue explanations SHALL identify the scope of the binding limit.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/requests/user_settings_spec.rb`,
+  `spec/temporal/activities/check_run_capacity_activity_spec.rb`,
+  `spec/temporal/activities/detect_labels_activity_spec.rb`,
+  `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`.
+  *Code:* `ProcessRunQueueJob`, `Capacity::RunAdmission`,
+  `UserSettingsController`, `Automation::LabelPolicy`,
+  `Activities::CheckRunCapacityActivity`,
+  `Workflows::GitHubPollWorkflow`.
+
+- [x] **CONTAINER-RUNTIME-076** — When an owner explicitly confirms a local
+  image digest after a commit-response timeout, reconciliation MAY recognize the
+  artifact from that same consumed attempt only after verifying complete zero-exit
+  native phases, independent container absence, immutable image ownership,
+  admitted base/architecture, creation after the recorded failed response, and
+  creation within the original execution budget.
+  It SHALL retain the original failed status, terminal receipt and completion time
+  in the recovery record, record the actor, and never execute or renew the attempt.
+  Missing, mismatched, incomplete or late evidence SHALL leave the failure intact.
+  Phase evidence SHALL include a SHA-256 digest and an integer output size within
+  its original output budget. Artifact layers SHALL extend the admitted base
+  layer chain, and its entrypoint SHALL match that base.
+  Publication, registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-077** — Before executing a container command, Paid
+  SHALL record argument and exec-environment override counts, total byte sizes
+  including string terminators, and largest entry sizes without retaining their
+  values in these diagnostics. Exec-environment sizes SHALL describe overrides
+  only, without claiming to measure the inherited container environment. The
+  standalone text executor SHALL additionally record argument bytes and the final
+  child-environment byte size after credential materialization and
+  bootstrap-variable removal. Failed command results SHALL retain these sizes for
+  runner-attempt diagnostics without claiming kernel argument-limit usage.
+  *Code:* `Containers::Provision`, `Containers::StandaloneTextExecutor`,
+  `Activities::RunAgentActivity`.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture
+  container identity, observation time, available lifecycle timestamps, state and
+  memory limit before cleanup. Paid watchdog stop requests and their outcomes
+  SHALL retain the container identity. Inspection failure SHALL be explicit;
+  absence of OOM evidence SHALL NOT identify an external killer or prove OOM.
+  Watchdog events SHALL be persisted by the execution thread so database logging
+  cannot block container termination or change another thread's tenant context.
+  *Code:* `Containers::Provision`.
+  *Test:* `spec/services/containers/provision_spec.rb`.
+- [x] **CONTAINER-RUNTIME-079** — When an owner explicitly confirms an image
+  already recorded by a failed build, reconciliation MAY recognize its completed
+  artifact only after verifying successful complete native phases and commit,
+  the original immutable digest, no monitoring failure, matching artifact
+  ownership/base/architecture/runtime, creation before the original completion
+  time and within its admitted budget, and independent container absence.
+  Recovery SHALL preserve the original failed receipt, status, completion time
+  and confirming actor without executing or renewing the attempt. Publication,
+  registration and review selection SHALL retain their separate gates.
+  *Tests:* `spec/services/review_dependency_images/reconcile_artifact_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-080** — When a project opts into automatic prepared
+  review dependencies, a new automatic PR review MAY reuse only an exact
+  compatible registered image using uncached head identity and bounded immutable
+  dependency inputs. The match SHALL include project/account, admitted host,
+  successful cleanup, active image, base image, recipe, Ruby runtime and platform.
+  Selection SHALL be idempotent and retain fresh-checkout verification. Disabled
+  mode SHALL discard unused automatic selections and use ordinary review execution
+  with a fallback receipt and no image lookups. Manual/non-review runs, explicit
+  selections and live environments SHALL
+  retain their existing behavior. Selection SHALL NOT build/register images,
+  execute repository code on the host or alter pilot flags.
+  *Code:* `ReviewDependencyImages::AutomaticSelection`,
+  `ReviewDependencyImages::Selection`, `AgentRun`.
+  *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/services/review_dependency_images/selection_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-081** — Automatic prepared-image selection SHALL be
+  an optional fast path. Missing, incompatible, unregistered or unavailable images
+  and bounded lookup failures SHALL record a sanitized fallback outcome and permit
+  ordinary isolated review execution with bounded in-container dependency setup.
+  Disabling the fast path SHALL avoid image/input lookups without blocking review
+  execution or changing the flag. Explicit image selections and selected-image
+  provisioning/checkout verification SHALL retain their trust checks.
+  Historical environment stops, including limited reviews, MAY receive one ordinary
+  fallback attempt per current PR head within existing review budgets. Active-run
+  exclusion and queue uniqueness SHALL prevent duplicate runs. A limited fallback
+  review at an unchanged head SHALL NOT cause an automatic retry loop, grant clean
+  review credit or satisfy missing merge validation. Actual unposted execution
+  failures SHALL retain bounded provider retries. A newly compatible unattempted
+  image, a changed head, or newly usable authenticated CI validation for that
+  exact head MAY permit normal recovery within existing budgets. CI recovery SHALL
+  bind its durable claim to the current head and exact successful check/workflow
+  attempt context, and SHALL not treat stale, incomplete, failed or unavailable
+  CI as passing evidence. A changed CI context authorizes only a review attempt;
+  it SHALL NOT grant clean-review credit, merge permission, an allowance, or a
+  counter reset.
+  Queue admission SHALL validate the CI context shape and fingerprint against the
+  locked issue's project, PR identity and current scanned head before claiming it;
+  stale or malformed contexts SHALL NOT create a run. Queue admission SHALL
+  recheck the durable claim under its existing admission
+  lock before creating a run, including when the earlier review is terminal.
+  Attempt and retry identity SHALL use the recorded checkout head, then legacy
+  pre-run head, then admitted head when checkout provenance is absent. A merge-base
+  SHALL NOT establish the reviewed head or override later checkout provenance.
+  *Code:* `ReviewDependencyImages::AutomaticSelection`,
+  `Activities::ScanPaidPrsActivity`.
+  *Tests:* `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-082** — When a local or remote Docker operation
+  receives a remaining transport budget, Paid SHALL apply that budget to the
+  total HTTP request and its connect, read and write limits, with transport
+  retries disabled. An inherited phase limit SHALL NOT prematurely terminate
+  an otherwise admitted request. Scoped options SHALL preserve connection and
+  TLS settings without mutating the original connection; calls without a
+  supplied budget SHALL preserve their existing transport options. Temporary
+  container connections SHALL be restored after success or failure. No caller
+  deadline, execution allowance or spent attempt SHALL be renewed (#6150).
+  Explicit stop grace, including zero, SHALL reach the daemon's stop query
+  rather than being dropped or serialized only in the request body. The
+  daemon grace and remaining HTTP budget SHALL remain independent, and an
+  omitted grace SHALL preserve the daemon default.
+  *Tests:* `spec/services/containers/backends/local_docker_spec.rb`,
+  `spec/services/containers/backends/remote_docker_spec.rb`.
+  *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
+
+- [x] **CONTAINER-RUNTIME-083** — Optional preparation SHALL reuse a verified
+  compatible registered image or join one scheduler-owned preparation per
+  project/host/fingerprint. Image building, admission deferral and registration
+  SHALL NOT be prerequisites for reviewer execution. Independent prewarming and
+  preparation SHALL retain authorization, capacity, expiry, finite attempts,
+  cleanup and separate registration controls. Shared requirements and selection
+  SHALL preserve fresh provisioning and checkout verification. A spent build
+  attempt SHALL NOT be silently renewed.
+  *Tests:* `spec/services/review_dependency_images/admission_spec.rb`,
+  `spec/services/review_dependency_images/automatic_selection_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-084** — When an automatic review records a versioned
+  unavailable `compatible_image_unavailable` receipt, failure streaks and review
+  round counts SHALL exclude it consistently in Ruby and database queries.
+  Other goals, manual runs and other receipt outcomes SHALL retain their
+  existing accounting. Exclusion SHALL NOT reset history or grant review credit.
+  *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
+  `spec/services/pull_requests/progress_state_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_retry_limit_spec.rb`.
+
+- [x] **CONTAINER-RUNTIME-085** — When fallback publication stages a changed
+  `Gemfile.lock` or `gems.locked`, Paid SHALL validate its checksum metadata with
+  Bundler in the existing owning container before committing. Option-like paths
+  SHALL remain literal validator arguments. Invalid metadata,
+  empty RubyGems checksums on any recorded platform, or unavailable validation
+  SHALL refuse the commit while preserving staged work. Failure SHALL identify
+  affected staged paths and a Bundler repair/retry route in bounded diagnostics,
+  without including file contents or raw command output. Paid-owned verification
+  SHALL NOT publish lockfile mutations it introduces, including otherwise valid
+  metadata changes; intended agent edits present before verification SHALL remain.
+  Lockfile failures SHALL use existing post-run failure retention and SHALL NOT
+  mark the responsible run successful. Inspection SHALL preserve bounded
+  reconnect retries and cancellation outcomes; a reconnect failure reported
+  through inspection SHALL retain the existing operational-failure
+  classification for PR escalation.
+  Validation SHALL support installed Bundler 2 and 4 APIs and resolve PATH
+  sources against the lockfile's adjacent Gemfile or gems.rb. Invalid metadata
+  and unavailable parser/environment context SHALL have distinct diagnostics.
+  Staged and inspected Git path boundaries SHALL survive normal execution
+  sanitation without merging filenames or losing embedded whitespace. Invalid
+  or unavailable path transport SHALL refuse publication, not truncate evidence.
+  Verification inspection SHALL run only when resolved before-commit checks
+  execute; empty, performance-only and after-commit-only configurations SHALL
+  retain their no-container evaluation path.
+  Valid intentional
+  upgrades, legacy checksum-free locks and non-RubyGems sources SHALL retain
+  their native semantics. Validation SHALL NOT rewrite pins, fetch dependencies,
+  create another container, renew authority or replace normal CI/review gates.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`,
+  `Activities::RunAgentActivity#evaluate_pre_commit_requirements`.
+
+- [x] **CONTAINER-RUNTIME-087** — During a fallback commit with one verified
+  incoming merge parent, the existing per-focus file limit SHALL exclude staged
+  nondeleted paths whose indexed content and mode equal that parent. The parent
+  SHALL match the source PR's current named base or, for a run without a source
+  PR, the current default branch; a prior parent requires provider-confirmed
+  ancestry to that tip. Local tracking refs SHALL NOT supply that authority.
+  Missing, changed, ambiguous, malformed or unavailable evidence SHALL retain the ordinary
+  count. Agent edits and conflict resolutions differing from the parent SHALL
+  count; the staged path list SHALL refresh after provider I/O, and all staged
+  paths SHALL retain artifact and lockfile validation. Rejection
+  SHALL preserve merge metadata and staged work without changing limits, attempts
+  or publication authority.
+  *Tests:* `spec/services/containers/git_operations_merge_commit_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`.
+  *Code:* `Containers::GitOperations#validate_staged_files!`.
+
+- [x] **CONTAINER-RUNTIME-092** — When a started `create_pr` execution fails or
+  times out, cleanup SHALL reserve its named workspace on the recorded owning
+  backend before destructive preparation or terminal-run cleanup. Container
+  teardown SHALL still stop execution. The reservation SHALL retain the original
+  failure, identify its execution and workspace, remain pending inspection, and
+  use the existing bounded diagnostic retention and disk-pressure policy.
+  Repeated cleanup SHALL NOT extend or renew an expired execution reservation.
+  A later authorized execution SHALL bind a separate reservation to its own
+  start and container. Pre-agent
+  failures, successful runs, cancellations and stale container owners SHALL NOT
+  create this reservation. Normal cleanup and no-container fallback SHALL honor
+  it until expiry, after which ordinary cleanup SHALL reclaim the workspace.
+  While reserved, the workspace SHALL block blind replacement and destructive
+  provider-fallback re-cloning; pre-agent fallback SHALL remain available.
+  Janitors SHALL reserve discovered existing workspaces before first deletion,
+  including volume-only ownership. Recorded terminal failures SHALL anchor that
+  period to completion, not discovery. Pool deletion SHALL recheck ownership
+  under the run lock. Full diagnostic retention SHALL preserve its container
+  protection and pending-work guard after a confirmed stop; a failed or superseded
+  stop SHALL NOT report that promotion successful.
+  Retained or superseded cleanup SHALL NOT clear the owner's handles, schedule
+  its resource for deletion or report successful removal. Automatic cleanup
+  SHALL defer for a current running/claimed owner or full diagnostic retention.
+  Retention SHALL NOT grant execution, publication, acceptance or retry authority.
+  *Tests:* `spec/services/containers/retain_failed_workspace_spec.rb`,
+  `spec/services/containers/retain_failed_workspace_cleanup_review_spec.rb`,
+  `spec/services/containers/provision_failed_workspace_spec.rb`,
+  `spec/services/containers/pool_manager_workspace_retention_spec.rb`,
+  `spec/jobs/agent_run_resource_janitor_job_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/mcp/tools/get_agent_run_spec.rb`,
+  `spec/views/agent_runs/workspace_retention_partial_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_workspace_retention_spec.rb`.
+  *Code:* `Containers::RetainFailedWorkspace`, `Containers::Provision`, `AgentRun`,
+  `Containers::PoolManager`, `AgentRunResourceJanitorJob`, `DockerOrphanCleanupJob`,
+  `Tools::GetAgentRun`, `Activities::RunAgentActivity`, `Activities::CleanupContainerActivity`,
+  `app/views/agent_runs/_workspace_retention.html.erb`.
+
+- [x] **CONTAINER-RUNTIME-090** — Queue dispatch SHALL evaluate and cache capacity
+  policy per candidate backend. Exhausted memory and sampling-budget failures
+  SHALL deny only that backend, including during manual fallback, while eligible
+  work on another host remains dispatchable in the same bounded pass.
+  Automatic-mode downgrades and unavailable-policy manual fallback SHALL apply
+  per backend, and an automatic owner's downgraded backend SHALL retain its
+  sampled memory ceiling. Manual-only passes SHALL retain lazy policy sampling; a cached
+  host-safety denial SHALL remain effective for later owners on that host.
+  Existing placement constraints and global policy limits SHALL remain enforced.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
+  *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.

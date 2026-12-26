@@ -4,7 +4,7 @@
 # every collector's working set in Puma for an entire collection cycle.
 # @spec KNOWLEDGE-014
 class RunCollectorBatchJob < RunCollectorsJob
-  queue_as :knowledge
+queue_as :within_5_minutes
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -48,7 +48,8 @@ class RunCollectorBatchJob < RunCollectorsJob
 
     Project.find(project_id).update!(knowledge_status: "ready")
     KnowledgeArtifact.bust_artifact_counts_cache(project_id)
-  rescue ActiveRecord::RecordNotFound, Knowledge::ArtifactStore::LockUnavailable
+  rescue ActiveRecord::RecordNotFound, Knowledge::ArtifactStore::LockUnavailable,
+    Knowledge::ContainerizedRunner::ProvisionError, Knowledge::ContainerizedRunner::CloneTimeoutError
     raise
   rescue StandardError
     mark_knowledge_collection_failed(Project.find_by(id: project_id))

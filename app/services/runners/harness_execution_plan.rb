@@ -3,7 +3,7 @@
 module Runners
   # @spec AGENT-HARNESS-001
   class HarnessExecutionPlan
-    Result = Struct.new(:command, :env, :preparation, keyword_init: true)
+    Result = Struct.new(:command, :env, :preparation, :stdin_data, keyword_init: true)
 
     def initialize(runner:, prompt:, options: {}, provider_runtime: nil, project: nil)
       @runner = runner
@@ -31,7 +31,7 @@ module Runners
     # @param prompt [String] the prompt to execute
     # @param options [Hash] options forwarded to the harness provider
     # @param provider_runtime [AgentHarness::ProviderRuntime, nil] optional pinned model/runtime
-    # @return [Result] command, env, and preparation
+    # @return [Result] command, env, preparation, and optional stdin_data
     def self.for_runner_key(runner_key:, prompt:, options: {}, provider_runtime: nil)
       harness_key = RunnerSupport.harness_runner_key_for(runner_key).to_sym
       runner_instance = build_harness_provider(harness_key)

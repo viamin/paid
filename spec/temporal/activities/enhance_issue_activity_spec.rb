@@ -4,8 +4,10 @@ require "rails_helper"
 require "ostruct"
 
 RSpec.describe Activities::EnhanceIssueActivity do
+  # @spec TEST-SUITE-011, TEST-SUITE-017
+  include_context "with stable project"
+
   let(:activity) { described_class.new }
-  let(:project) { create(:project) }
   let(:issue) do
     create(:issue, :in_progress,
       project: project,
@@ -40,6 +42,80 @@ RSpec.describe Activities::EnhanceIssueActivity do
     allow(client).to receive(:remove_label_from_issue)
     allow(ProcessRunQueueJob).to receive(:perform_later)
     allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
+  end
+
+  # @spec EXCEPTION-NOTIFY-005
+  it "records an incident repair target in the source issue before implementation" do
+    create(:exception_incident, account: project.account, project: project,
+      github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+    issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: issue.body))
+    allow(client).to receive(:update_issue)
+    log_agent_stdout({ sufficient_context: true, comment_body: structured_comment_body,
+      repair_target: "Collector provisioning retries are bounded and the timeout is reported for assessment." }.to_json)
+
+    activity.execute(agent_run_id: agent_run.id)
+
+    expect(issue.reload.body).to include("Collector provisioning retries are bounded")
+    expect(client).to have_received(:update_issue).with(project.full_name, issue.github_number,
+      body: a_string_including("Collector provisioning retries are bounded"))
+  end
+
+  # @spec EXCEPTION-NOTIFY-005
+  it "preserves the pending incident target when clarification output is invalid" do
+    create(:exception_incident, account: project.account, project: project,
+      github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+    pending_body = "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}"
+    issue.update!(body: pending_body)
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: pending_body))
+    allow(client).to receive(:update_issue)
+    log_agent_stdout({ sufficient_context: false, comment_body: structured_comment_body,
+      repair_target: "Investigate collector timeouts; the collector owner must identify a bounded recovery check." }.to_json)
+
+    expect {
+      activity.execute(agent_run_id: agent_run.id)
+    }.to raise_error(Temporalio::Error::ApplicationError) { |error| expect(error.type).to eq("EnhanceIssueUnparseableOutput") }
+
+    expect(issue.reload.body).to eq(pending_body)
+    expect(client).not_to have_received(:update_issue)
+    expect(issue.paid_state).to eq("manual_review")
+  end
+
+  # @spec EXCEPTION-NOTIFY-005
+  it "preserves the pending incident target when an otherwise valid output omits it" do
+    create(:exception_incident, account: project.account, project: project,
+      github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+    pending_body = "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}"
+    issue.update!(body: pending_body)
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: pending_body))
+    allow(client).to receive(:update_issue)
+    log_agent_stdout({ sufficient_context: true, comment_body: structured_comment_body }.to_json)
+
+    expect {
+      activity.execute(agent_run_id: agent_run.id)
+    }.to raise_error(Temporalio::Error::ApplicationError) { |error| expect(error.type).to eq("EnhanceIssueUnparseableOutput") }
+
+    expect(issue.reload.body).to eq(pending_body)
+    expect(client).not_to have_received(:update_issue)
+  end
+
+  # @spec EXCEPTION-NOTIFY-005
+  it "preserves the pending incident target when an otherwise valid output has a non-string target" do
+    create(:exception_incident, account: project.account, project: project,
+      github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+    pending_body = "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}"
+    issue.update!(body: pending_body)
+    allow(client).to receive(:issue).and_return(OpenStruct.new(body: pending_body))
+    allow(client).to receive(:update_issue)
+    log_agent_stdout({ sufficient_context: true, comment_body: structured_comment_body,
+      repair_target: { criterion: "Collector provisioning is bounded." } }.to_json)
+
+    expect {
+      activity.execute(agent_run_id: agent_run.id)
+    }.to raise_error(Temporalio::Error::ApplicationError) { |error| expect(error.type).to eq("EnhanceIssueUnparseableOutput") }
+
+    expect(issue.reload.body).to eq(pending_body)
+    expect(client).not_to have_received(:update_issue)
   end
 
   # @spec AUTOMATION-PHASES-008

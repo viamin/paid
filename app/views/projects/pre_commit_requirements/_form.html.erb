@@ -60,6 +60,8 @@
     </div>
   </div>
 
+  <%= render "projects/pre_commit_requirements/execution_scope_fields", form: f, field_id: "pre_commit_requirement_run_before_commit" %>
+
   <div class="flex items-center gap-x-3">
     <%= f.check_box :enabled, checked: f.object.new_record? ? true : f.object.enabled?,
       class: "h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600" %>

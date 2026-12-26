@@ -4,6 +4,11 @@ require "rails_helper"
 
 RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATION-003
   let(:workflow) { described_class.new }
+  let(:thread_version) { "sha256:#{"a" * 64}" }
+
+  before do
+    allow(Temporalio::Workflow).to receive(:deprecate_patch)
+  end
 
   describe "class" do
     it "inherits from BaseWorkflow" do
@@ -41,6 +46,22 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
   end
 
   describe "source-closure assessment recovery" do
+    before do
+      allow(Temporalio::Workflow).to receive(:patched).and_return(true)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-044
+    it "preserves the original assessment command before the CLI budget patch" do
+      allow(Temporalio::Workflow).to receive(:patched).with("source-closure-cli-budget-v1").and_return(false)
+      allow(workflow).to receive(:run_activity).and_return({})
+
+      expect(workflow.send(:assess_source_closure_or_park, 42)).to eq(waiting: false)
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::AssessSourceClosureActivity, { agent_run_id: 42 }, timeout: 120,
+        retry_policy: described_class::SOURCE_CLOSURE_RETRY_POLICY
+      )
+    end
+
     def source_closure_activity_error(cause, retry_state:)
       begin
         begin
@@ -75,14 +96,56 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       error = source_closure_activity_error(timeout, retry_state: Temporalio::Error::RetryState::TIMEOUT)
       allow(workflow).to receive(:run_activity).and_raise(error)
       allow(workflow).to receive(:run_activity)
-        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30)
+        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30,
+          task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120)
         .and_return({})
 
       expect(workflow.send(:assess_source_closure_or_park, 42)).to eq(waiting: true)
       expect(workflow).to have_received(:run_activity).with(
         Activities::ParkSourceClosureRecoveryActivity,
-        { agent_run_id: 42, category: "timeout", attempts: 3 }, timeout: 30
+        { agent_run_id: 42, category: "timeout", attempts: 3 }, timeout: 30,
+        task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
       )
+    end
+
+    # @spec PARTIAL-CLOSEOUT-044 TEMPORAL-ORCHESTRATION-017
+    it "keeps long assessment work on its queue while parking on bounded control capacity" do
+      timeout = Temporalio::Error::TimeoutError.new(
+        "start to close timeout", type: Temporalio::Error::TimeoutError::TimeoutType::START_TO_CLOSE,
+        last_heartbeat_details: []
+      )
+      error = source_closure_activity_error(timeout, retry_state: Temporalio::Error::RetryState::TIMEOUT)
+      allow(Temporalio::Workflow).to receive(:patched)
+        .with("source-closure-recovery-control-routing-v1").and_return(true)
+      allow(workflow).to receive(:run_activity).and_raise(error)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::ParkSourceClosureRecoveryActivity, anything,
+          timeout: 30, task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120).and_return({})
+
+      workflow.send(:assess_source_closure_or_park, 42)
+
+      expect(workflow).to have_received(:run_activity).with(Activities::AssessSourceClosureActivity,
+        { agent_run_id: 42, extended_cli_budget: true }, timeout: 540,
+        schedule_to_close_timeout: 1800, retry_policy: described_class::SOURCE_CLOSURE_RETRY_POLICY)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-044 TEMPORAL-ORCHESTRATION-017
+    it "preserves legacy park routing and bounds for an unpatched history" do
+      timeout = Temporalio::Error::TimeoutError.new(
+        "start to close timeout", type: Temporalio::Error::TimeoutError::TimeoutType::START_TO_CLOSE,
+        last_heartbeat_details: []
+      )
+      error = source_closure_activity_error(timeout, retry_state: Temporalio::Error::RetryState::TIMEOUT)
+      allow(Temporalio::Workflow).to receive(:patched)
+        .with("source-closure-recovery-control-routing-v1").and_return(false)
+      allow(workflow).to receive(:run_activity).and_raise(error)
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30).and_return({})
+
+      workflow.send(:assess_source_closure_or_park, 42)
+
+      expect(workflow).to have_received(:run_activity).with(Activities::ParkSourceClosureRecoveryActivity,
+        { agent_run_id: 42, category: "timeout", attempts: 3 }, timeout: 30)
     end
 
     # @spec PARTIAL-CLOSEOUT-044
@@ -95,12 +158,14 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       allow(Temporalio::Workflow).to receive(:patched).with("source-closure-timeout-cause-v1").and_return(true)
       allow(workflow).to receive(:run_activity).and_raise(error)
       allow(workflow).to receive(:run_activity)
-        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30).and_return({})
+        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30,
+          task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120).and_return({})
 
       expect(workflow.send(:assess_source_closure_or_park, 42)).to eq(waiting: true)
       expect(workflow).to have_received(:run_activity).with(
         Activities::ParkSourceClosureRecoveryActivity,
-        { agent_run_id: 42, category: "timeout", attempts: 3 }, timeout: 30
+        { agent_run_id: 42, category: "timeout", attempts: 3 }, timeout: 30,
+        task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
       )
     end
 
@@ -124,13 +189,15 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         .with("source-closure-unsuccessful-response-recovery-v1").and_return(true)
       allow(workflow).to receive(:run_activity).and_raise(unsuccessful_source_closure_error)
       allow(workflow).to receive(:run_activity)
-        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30)
+        .with(Activities::ParkSourceClosureRecoveryActivity, anything, timeout: 30,
+          task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120)
         .and_return({})
 
       expect(workflow.send(:assess_source_closure_or_park, 42)).to eq(waiting: true)
       expect(workflow).to have_received(:run_activity).with(
         Activities::ParkSourceClosureRecoveryActivity,
-        { agent_run_id: 42, category: "unsuccessful_response", attempts: 3 }, timeout: 30
+        { agent_run_id: 42, category: "unsuccessful_response", attempts: 3 }, timeout: 30,
+        task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
       )
     end
 
@@ -784,6 +851,20 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       end
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "carries selected placement into child creation and provisioning" do
+      stub_review_activities
+
+      workflow.execute(input.merge(container_host: "remote"))
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::CreateAgentRunActivity, hash_including(container_host: "remote"), timeout: 30
+      )
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::ProvisionContainerActivity, hash_including(container_host: "remote"), any_args
+      )
+    end
+
     it "runs CompleteReviewGoalActivity after a successful agent run" do
       stub_review_activities
 
@@ -1060,6 +1141,91 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
 
       workflow.execute(input)
     end
+
+    # @spec NO-OUTPUT-ISSUE-010
+    it "allows no-output semantic assessment and cleanup to use their full activity budget" do
+      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
+        case activity_class.name
+        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42, runner_attempt_count: 1 }
+        when "Activities::RunAgentActivity"
+          { success: true, has_changes: false, output_present: true }
+        else {}
+        end
+      end
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity).with(
+        Activities::HandleNoOutputIssueRunActivity,
+        { agent_run_id: 42, output_present: true }, timeout: 120
+      )
+    end
+  end
+
+  describe "no-output execution ownership" do
+    let(:input) { { project_id: 1, issue_id: 1, goal: "create_pr" } }
+    let(:called_activities) { [] }
+    let(:no_output_result) { { agent_run_id: 42, outcome: "execution_changed", skipped: true } }
+
+    before do
+      allow(Rails.application.config.x).to receive(:agent_timeout).and_return(3600)
+      allow(Temporalio::Workflow).to receive_messages(logger: Rails.logger, patched: true)
+      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
+        called_activities << activity_class
+        case activity_class.name
+        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42, runner_attempt_count: 1 }
+        when "Activities::RunAgentActivity" then { success: true, has_changes: false, output_present: true }
+        when "Activities::HandleNoOutputIssueRunActivity" then no_output_result
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
+        else {}
+        end
+      end
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "does not clean up resources belonging to the newer execution" do
+      expect(workflow.execute(input)).to include(success: true, agent_run_id: 42, skipped: true, outcome: "execution_changed")
+      expect(called_activities).not_to include(Activities::ResolveCleanupOwnershipActivity,
+        Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity, Activities::EnqueueJanitorActivity)
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "retains cleanup command behavior for histories without the ownership guard" do
+      allow(Temporalio::Workflow).to receive(:patched).with("no-output-execution-ownership-v1").and_return(false)
+
+      workflow.execute(input)
+
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "cleans up the original execution after its state changes to cancelled" do
+      no_output_result.replace(agent_run_id: 42, outcome: "run_state_changed", skipped: true)
+
+      expect(workflow.execute(input)).to include(skipped: true, outcome: "run_state_changed")
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
+
+    context "with a legacy empty activity result" do
+      let(:no_output_result) { nil }
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "preserves the recorded cleanup behavior" do
+        workflow.execute(input)
+
+        expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+      end
+    end
+
+    # @spec NO-OUTPUT-ISSUE-013
+    it "retains ordinary cleanup for previously supported no-output results" do
+      no_output_result.replace(agent_run_id: 42, outcome: "needs_input")
+
+      workflow.execute(input)
+
+      expect(called_activities).to include(Activities::CleanupContainerActivity, Activities::CleanupWorktreeActivity)
+    end
   end
 
   describe "verification browser patch guard" do
@@ -1334,15 +1500,49 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         .with(Activities::DraftDecisionRecordActivity, any_args)
     end
 
-    it "passes prompt-captured review thread ids when resolving after pushing commits" do
+    # @spec FOCUSED-RUN-011
+    it "resolves a repaired captured thread after an evidence-backed assessment" do
       stub_existing_pr_followup(pr_review_phase: "ready")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::AssessFollowupReviewThreadsActivity, any_args)
+        .and_return(authorized: true, head_sha: "current-head", thread_ids: [ "thread_1" ],
+          rationales: { "thread_1" => "The current head repairs the validation path." },
+          thread_versions: { "thread_1" => thread_version })
 
       workflow.execute(input)
 
       expect(workflow).to have_received(:run_activity)
         .with(Activities::ResolveReviewThreadsActivity,
-          { agent_run_id: 42, thread_ids: [ "thread_1" ] },
-          timeout: 60)
+          { agent_run_id: 42, thread_ids: [ "thread_1" ], expected_head_sha: "current-head",
+            rationales: { "thread_1" => "The current head repairs the validation path." },
+            thread_versions: { "thread_1" => thread_version } }, timeout: 60)
+    end
+
+    # Stubs the real SDK boundary (Temporalio::Workflow.execute_activity) instead of
+    # run_activity, so run_activity's actual deep_symbolize_keys normalization runs on the
+    # assessment result: nested Hash String keys become Symbols while the thread_ids
+    # Array's String elements are untouched. A validator that looked up either map by
+    # the original String thread_id would reject every genuine assessment.
+    # @spec FOCUSED-RUN-011
+    it "resolves a repaired finding once BaseWorkflow#run_activity symbolizes the rationale map's keys" do
+      allow(Temporalio::Workflow).to receive(:execute_activity) do |activity_class, _input, **_opts|
+        case activity_class.name
+        when "Activities::AssessFollowupReviewThreadsActivity"
+          { "authorized" => true, "head_sha" => "current-head", "thread_ids" => [ "thread_1" ],
+            "rationales" => { "thread_1" => "The current head repairs the validation path." },
+            "thread_versions" => { "thread_1" => thread_version } }
+        when "Activities::ResolveReviewThreadsActivity"
+          {}
+        end
+      end
+
+      workflow.send(:resolve_followup_review_threads_with_evidence, 42, [ "thread_1" ])
+
+      expect(Temporalio::Workflow).to have_received(:execute_activity)
+        .with(Activities::ResolveReviewThreadsActivity,
+          { agent_run_id: 42, thread_ids: [ "thread_1" ], expected_head_sha: "current-head",
+            rationales: { "thread_1" => "The current head repairs the validation path." },
+            thread_versions: { "thread_1" => thread_version } }, any_args)
     end
 
     it "does not resolve review threads after pushing commits when the prompt captured none" do
@@ -1352,6 +1552,94 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
 
       expect(workflow).not_to have_received(:run_activity)
         .with(Activities::ResolveReviewThreadsActivity, anything, timeout: anything)
+    end
+
+    it "keeps findings actionable when verification activity fails" do
+      stub_existing_pr_followup(pr_review_phase: "ready")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::AssessFollowupReviewThreadsActivity, any_args)
+        .and_raise(Temporalio::Error::ApplicationError.new("verification unavailable"))
+
+      expect { workflow.execute(input) }.not_to raise_error
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::ResolveReviewThreadsActivity, anything, timeout: anything)
+    end
+
+    it "replays the pre-assessment resolution command when the compatibility guard is absent" do
+      allow(Temporalio::Workflow).to receive(:patched).and_return(false)
+      stub_existing_pr_followup(pr_review_phase: "ready")
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::ResolveReviewThreadsActivity,
+          { agent_run_id: 42, thread_ids: [ "thread_1" ] }, timeout: 60)
+    end
+
+    it "keeps the existing-PR completion envelope on its existing queue, deadline, and retry policy" do # @spec TEMPORAL-ORCHESTRATION-018
+      stub_existing_pr_followup(pr_review_phase: "ready")
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::CompleteExistingPrRunActivity, { agent_run_id: 42 }, timeout: 60)
+      # The completion activity keeps its default retry policy and stays on
+      # the agent queue — its bounded control bookkeeping is the only thing
+      # allowed on the poll queue.
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::CompleteExistingPrRunActivity, anything, hash_including(:retry_policy, :task_queue))
+    end
+
+    def stub_existing_pr_scope_stop(called_activities: nil, explanation: "out of scope")
+      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
+        called_activities&.<< (activity_class)
+        case activity_class.name
+        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42, runner_attempt_count: 1 }
+        when "Activities::ProvisionServicesActivity" then {}
+        when "Activities::ProvisionContainerActivity" then {}
+        when "Activities::CloneRepoActivity" then {}
+        when "Activities::RebaseBranchActivity" then { rebase_succeeded: true }
+        when "Activities::PreparePrPromptActivity" then { review_thread_ids: [] }
+        when "Activities::RunAgentActivity" then { success: true, has_changes: true }
+        when "Activities::PushBranchActivity" then {}
+        when "Activities::ResolveReviewThreadsActivity" then {}
+        when "Activities::CompleteExistingPrRunActivity"
+          raise Temporalio::Error::ApplicationError.new(
+            "Automatic conflict repair requires human review: #{explanation}",
+            type: "ConflictRepairScopeRejected",
+            non_retryable: true
+          )
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
+        when "Activities::RetainContainerActivity" then { retained: true }
+        else {}
+        end
+      end
+    end
+
+    it "publishes the typed ConflictRepairScopeRejected failure type for the run" do # @spec TEMPORAL-ORCHESTRATION-018
+      stub_existing_pr_scope_stop(explanation: "Scope assessment returned an invalid response")
+
+      expect { workflow.execute(input) }
+        .to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::MarkAgentRunFailedActivity,
+          hash_including(
+            agent_run_id: 42,
+            failure_type: "ConflictRepairScopeRejected"
+          ), any_args)
+    end
+
+    it "retains diagnostic container ownership for the typed scope stop" do # @spec TEMPORAL-ORCHESTRATION-018
+      called_activities = []
+      stub_existing_pr_scope_stop(called_activities:)
+
+      expect { workflow.execute(input) }.to raise_error(Temporalio::Error::ApplicationError, /requires human review/)
+
+      expect(called_activities).to include(Activities::RetainContainerActivity)
+      expect(called_activities).to include(Activities::EnqueueJanitorActivity)
+      expect(called_activities).not_to include(Activities::CleanupContainerActivity)
     end
   end
 
@@ -1371,7 +1659,7 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         when "Activities::ProvisionContainerActivity" then {}
         when "Activities::CloneRepoActivity" then {}
         when "Activities::RebaseBranchActivity" then { rebase_succeeded: true }
-        when "Activities::PreparePrPromptActivity" then { includes_review_threads: false, review_thread_ids: [] }
+        when "Activities::PreparePrPromptActivity" then { includes_review_threads: true, review_thread_ids: [ "thread_1" ] }
         when "Activities::RunAgentActivity" then { success: true, has_changes: false }
         when "Activities::MarkAgentRunCompleteActivity" then {}
         when "Activities::RequestReviewActivity" then {}
@@ -1433,7 +1721,7 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         when "Activities::CheckProxyHealthActivity" then {}
         when "Activities::CloneRepoActivity" then {}
         when "Activities::RebaseBranchActivity" then { rebase_succeeded: true, branch_changed: true }
-        when "Activities::PreparePrPromptActivity" then { includes_review_threads: false, review_thread_ids: [] }
+        when "Activities::PreparePrPromptActivity" then { includes_review_threads: true, review_thread_ids: [ "thread_1" ] }
         when "Activities::RunAgentActivity" then { success: true, has_changes: false }
         when "Activities::PushBranchActivity" then {}
         when "Activities::CompleteExistingPrRunActivity" then { pr_review_phase: "ready" }
@@ -1505,15 +1793,19 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         .with(Activities::RequestReviewActivity, any_args)
     end
 
-    it "resolves review threads when a no-change PR follow-up reports they were already addressed" do
+    # @spec FOCUSED-RUN-011
+    it "resolves a supported no-code disposition after assessment" do
       stub_no_changes_followup_with_marker
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::AssessFollowupReviewThreadsActivity, any_args)
+        .and_return(authorized: true, head_sha: "current-head", thread_ids: [ "thread_1" ],
+          rationales: { "thread_1" => "The finding is already fixed at the current head." },
+          thread_versions: { "thread_1" => thread_version })
 
       workflow.execute(input)
 
       expect(workflow).to have_received(:run_activity)
-        .with(Activities::ResolveReviewThreadsActivity,
-          { agent_run_id: 42, thread_ids: [ "thread_1" ] },
-          timeout: 60)
+        .with(Activities::ResolveReviewThreadsActivity, hash_including(expected_head_sha: "current-head"), timeout: 60)
     end
 
     it "does not resolve review threads on a no-change PR follow-up unless the prompt included review threads" do
@@ -1527,6 +1819,43 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
 
     it "does not resolve review threads on a no-change PR follow-up when the prompt captured no thread ids" do
       stub_no_changes_followup_with_marker_without_review_thread_ids
+
+      workflow.execute(input)
+
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::ResolveReviewThreadsActivity, anything, timeout: anything)
+    end
+
+    it "keeps findings actionable when assessment lacks an explanation" do
+      stub_no_changes_followup_with_marker
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::AssessFollowupReviewThreadsActivity, any_args)
+        .and_return(authorized: true, head_sha: "current-head", thread_ids: [ "thread_1" ], rationales: { "thread_1" => "" })
+
+      workflow.execute(input)
+
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::ResolveReviewThreadsActivity, anything, timeout: anything)
+    end
+
+    # @spec FOCUSED-RUN-011
+    it "replays the pre-#5288 no-change resolution command when the compatibility guard is absent" do
+      allow(Temporalio::Workflow).to receive(:patched).and_return(false)
+      stub_no_changes_followup_with_marker
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::ResolveReviewThreadsActivity,
+          { agent_run_id: 42, thread_ids: [ "thread_1" ] }, timeout: 60)
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::AssessFollowupReviewThreadsActivity, any_args)
+    end
+
+    # @spec FOCUSED-RUN-011
+    it "does not replay the legacy resolution when the agent did not report the feedback addressed" do
+      allow(Temporalio::Workflow).to receive(:patched).and_return(false)
+      stub_no_changes_followup
 
       workflow.execute(input)
 
@@ -1554,6 +1883,16 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
           timeout: 30)
     end
 
+    # @spec FOCUSED-RUN-011
+    it "keeps captured review threads open after a rebase-only head update" do
+      stub_rebase_only_followup
+
+      workflow.execute(input)
+
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::ResolveReviewThreadsActivity, anything, timeout: anything)
+    end
+
     it "queues a refactor follow-up after a successful test_fixing run" do
       stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
 
@@ -1568,6 +1907,19 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
             tdd_phase: "refactor"
           ),
           timeout: 30)
+    end
+
+    it "queues one refactor follow-up after a no-change test_fixing run" do # @spec TEMPORAL-ORCHESTRATION-019
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
+
+      workflow.execute(input)
+
+      expect(workflow).to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity,
+          hash_including(tdd_phase: "refactor", runner_id: 7), timeout: 30).once
     end
 
     it "does not queue a refactor follow-up when the run returned the PR to test review" do
@@ -1592,10 +1944,28 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
     end
 
     it "does not queue a refactor follow-up for a no-change test_fixing run that returned to test review" do
-      stub_no_changes_followup
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
       allow(workflow).to receive(:run_activity)
         .with(Activities::MarkAgentRunCompleteActivity, any_args)
         .and_return({ agent_run_id: 42, skipped: false, cancelled: false, tdd_returned_to_test_review: true })
+
+      workflow.execute(input)
+
+      expect(workflow).not_to have_received(:run_activity)
+        .with(Activities::QueueAgentRunActivity, anything, timeout: 30)
+    end
+
+    it "does not queue a refactor follow-up when a no-change test_fixing run was cancelled" do # @spec TEMPORAL-ORCHESTRATION-019
+      stub_tdd_existing_pr_followup(tdd_phase: "test_fixing")
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::RunAgentActivity, any_args)
+        .and_return({ success: true, has_changes: false })
+      allow(workflow).to receive(:run_activity)
+        .with(Activities::MarkAgentRunCompleteActivity, any_args)
+        .and_return({ agent_run_id: 42, skipped: true, cancelled: true })
 
       workflow.execute(input)
 
@@ -1941,6 +2311,8 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         when "Activities::CreateAgentRunActivity" then { agent_run_id: 42 }
         when "Activities::RunAgentActivity" then { success: true, has_changes: false }
         when "Activities::MarkAgentRunCompleteActivity" then {}
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
         when "Activities::CleanupContainerActivity" then {}
         when "Activities::CleanupServicesActivity" then {}
         when "Activities::CleanupWorktreeActivity" then {}
@@ -1969,6 +2341,9 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         .with(Activities::CreateAgentRunActivity, anything, timeout: 30)
         .and_return(agent_run_id: 42)
       allow(workflow).to receive(:run_activity)
+        .with(Activities::ResolveCleanupOwnershipActivity, anything, anything)
+        .and_return(container: true, mcp_servers: true, services: true, worktree: true, janitor: true)
+      allow(workflow).to receive(:run_activity)
         .with(Activities::RunAgentActivity, anything, anything)
         .and_raise(Temporalio::Error::CanceledError, "workflow canceled")
     end
@@ -1984,7 +2359,9 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
               timeout: 300,
               cancellation: an_instance_of(Temporalio::Cancellation),
               start_to_close_timeout: 10,
-              retry_policy: an_instance_of(Temporalio::RetryPolicy))
+              retry_policy: an_instance_of(Temporalio::RetryPolicy),
+              task_queue: Paid::POLL_TASK_QUEUE,
+              schedule_to_close_timeout: 120)
     end
 
     it "invokes cleanup activities with CLEANUP_RETRY_POLICY and schedule_to_close_timeout" do
@@ -2079,6 +2456,8 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         when "Activities::RetainContainerActivity"
           raise retain_error if retain_error
           retain_result
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
         when "Activities::CleanupContainerActivity" then {}
         when "Activities::CleanupServicesActivity" then {}
         when "Activities::CleanupWorktreeActivity" then {}
@@ -2098,8 +2477,7 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
       expect(called_activities).not_to include(Activities::CleanupContainerActivity)
     end
 
-    it "cleans up normally when agent step fails (known failure)" do
-      called_activities = []
+    def stub_known_agent_failure(called_activities)
       allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
         called_activities << activity_class
         case activity_class.name
@@ -2109,6 +2487,8 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
             "All providers exhausted", type: "AllProvidersExhausted", non_retryable: true
           )
         when "Activities::MarkAgentRunFailedActivity" then {}
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
         when "Activities::CleanupContainerActivity" then {}
         when "Activities::CleanupServicesActivity" then {}
         when "Activities::CleanupWorktreeActivity" then {}
@@ -2116,6 +2496,29 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
         else {}
         end
       end
+    end
+
+    def stub_successful_completion(called_activities)
+      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
+        called_activities << activity_class
+        case activity_class.name
+        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42 }
+        when "Activities::RunAgentActivity" then { success: true, has_changes: false }
+        when "Activities::MarkAgentRunCompleteActivity" then {}
+        when "Activities::ResolveCleanupOwnershipActivity"
+          { container: true, mcp_servers: true, services: true, worktree: true, janitor: true }
+        when "Activities::CleanupContainerActivity" then {}
+        when "Activities::CleanupServicesActivity" then {}
+        when "Activities::CleanupWorktreeActivity" then {}
+        when "Activities::EnqueueJanitorActivity" then {}
+        else {}
+        end
+      end
+    end
+
+    it "cleans up normally when agent step fails (known failure)" do
+      called_activities = []
+      stub_known_agent_failure(called_activities)
 
       expect { workflow.execute(input) }.to raise_error(Temporalio::Error::ApplicationError)
 
@@ -2125,19 +2528,7 @@ RSpec.describe Workflows::AgentExecutionWorkflow do # @spec TEMPORAL-ORCHESTRATI
 
     it "cleans up normally on success (no workflow error)" do
       called_activities = []
-      allow(workflow).to receive(:run_activity) do |activity_class, _input, **_opts|
-        called_activities << activity_class
-        case activity_class.name
-        when "Activities::CreateAgentRunActivity" then { agent_run_id: 42 }
-        when "Activities::RunAgentActivity" then { success: true, has_changes: false }
-        when "Activities::MarkAgentRunCompleteActivity" then {}
-        when "Activities::CleanupContainerActivity" then {}
-        when "Activities::CleanupServicesActivity" then {}
-        when "Activities::CleanupWorktreeActivity" then {}
-        when "Activities::EnqueueJanitorActivity" then {}
-        else {}
-        end
-      end
+      stub_successful_completion(called_activities)
 
       workflow.execute(input)
 

@@ -97,7 +97,7 @@ module ExecutionRunners
     # @raise [ExecutionError] workload failed to execute
     # @spec CONTAINER-RUNTIME-019
     def start(handle:, command:, timeout:, startup_timeout:, idle_timeout:,
-              abort_patterns:, preparation:, heartbeat_path:, &block)
+              abort_patterns:, preparation:, heartbeat_path:, stdin_data: nil, &block)
       raise NotImplementedError, "#{self.class} must implement ##{__method__}"
     end
 
@@ -150,7 +150,7 @@ module ExecutionRunners
     #
     # @param handle [RunnerHandle]
     # @param force [Boolean] force-kill rather than graceful stop
-    # @return [void]
+    # @return [Boolean] whether cleanup is confirmed
     def cleanup(handle:, force: false)
       raise NotImplementedError, "#{self.class} must implement ##{__method__}"
     end

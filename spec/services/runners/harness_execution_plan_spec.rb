@@ -5,6 +5,38 @@ require "securerandom"
 
 # @spec AGENT-HARNESS-001
 RSpec.describe Runners::HarnessExecutionPlan do
+  # @spec AGENT-HARNESS-009
+  describe "OpenCode unattended container permissions", :no_db do
+    it "carries the public harness permission policy into the container environment" do
+      plan = described_class.for_runner_key(
+        runner_key: "opencode", prompt: "Inspect the repository",
+        options: { dangerous_mode: true }
+      )
+
+      expect(JSON.parse(plan.env.fetch("OPENCODE_PERMISSION"))).to eq("*" => "allow")
+    end
+
+    it "keeps text-only tools denied even when unattended mode is requested" do
+      plan = described_class.for_runner_key(
+        runner_key: "opencode", prompt: "Assess supplied evidence",
+        options: { dangerous_mode: true, tools: :none }
+      )
+
+      expect(plan.env["OPENCODE_PERMISSION"]).to be_nil
+      expect(JSON.parse(plan.preparation.file_writes.first.content).fetch("permission")).to eq("*" => "deny")
+    end
+  end
+
+  # @spec AGENT-HARNESS-001
+  it "preserves Codex stdin bytes without adding them to argv", :no_db do
+    prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+    plan = described_class.for_runner_key(runner_key: "codex", prompt: prompt)
+
+    expect(plan.stdin_data).to eq(prompt)
+    expect(plan.command.last).to eq("-")
+    expect(plan.command.sum(&:bytesize)).to be < 4_096
+  end
+
   describe ".for_runner_key", :no_db do
     let(:configured_mcp_servers) do
       [
@@ -173,7 +205,8 @@ RSpec.describe Runners::HarnessExecutionPlan do
 
       plan = described_class.call(runner: runner, prompt: "ping")
 
-      expect(plan.command).to eq(%w[opencode run ping])
+      expect(plan.command).to eq(%w[opencode run --format json])
+      expect(plan.stdin_data).to eq("ping")
       expect(plan.env).to include(
         "OPENROUTER_API_KEY" => "sk-openrouter-secret",
         "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1",
@@ -205,6 +238,21 @@ RSpec.describe Runners::HarnessExecutionPlan do
       )
     end
 
+    it "keeps the ordinary external-directory allowlist when the run does not request unattended execution" do
+      runner = create_opencode_runner(
+        api_provider: "openrouter",
+        model: "moonshotai/kimi-k2-0905",
+        api_service_type: "openrouter",
+        api_key: "sk-openrouter-secret"
+      )
+
+      plan = described_class.call(runner: runner, prompt: "ping")
+
+      config = JSON.parse(plan.preparation.file_writes.first.content)
+      expect(config.dig("permission", "external_directory")).to include("/tmp/**" => "allow")
+      expect(plan.env).not_to have_key("OPENCODE_PERMISSION")
+    end
+
     it "writes opencode.json with runner as record, not string" do
       user = create(
         :user,
@@ -228,6 +276,23 @@ RSpec.describe Runners::HarnessExecutionPlan do
       expect(parsed).not_to have_key("provider")
       expect(parsed["model"]).to eq("openrouter/moonshotai/kimi-k2-0905")
       expect(parsed).not_to have_key("baseURL")
+    end
+
+    it "writes required OpenRouter privacy routing to provider request options" do # @spec MODEL-POLICY-022
+      runner = create_opencode_runner(
+        api_provider: "openrouter",
+        model: "moonshotai/kimi-k2-0905",
+        api_service_type: "openrouter",
+        api_key: "sk-openrouter-secret"
+      )
+      project = build(:project, data_classification: "restricted")
+
+      plan = described_class.call(runner: runner, prompt: "ping", project: project)
+      parsed = JSON.parse(plan.preparation.file_writes.first.content)
+
+      expect(parsed.dig("provider", "openrouter", "options", "extraBody", "provider")).to eq(
+        "data_collection" => "deny", "zdr" => true
+      )
     end
 
     it "constructs the harness runner with external sandboxing enabled", :no_db do

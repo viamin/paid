@@ -3,7 +3,8 @@
 require "rails_helper"
 
 RSpec.describe CloseoutVerifications::Evidence do
-  let(:project) { create(:project) }
+  # @spec TEST-SUITE-011, TEST-SUITE-017
+  include_context "with stable project"
   let(:maintainer) { create(:user, :owner, account: project.account) }
   let(:source_issue) { create(:issue, project:, body: "## Acceptance\n- Merged evidence") }
   let(:source_pr) { create(:issue, :pull_request, project:, github_number: 42, pr_review_phase: "merged", merged_commit_sha: "a" * 40) }
@@ -17,18 +18,18 @@ RSpec.describe CloseoutVerifications::Evidence do
   end
 
   def persist_assessment!(issue: source_issue, criterion_keys: criteria)
-    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+    create(:agent_run, :completed, project: issue.project, issue:, reconciliation: { "assessment" => {
       "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
       "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => criterion_keys.map { |key| { "criterion" => key, "state" => "unmet" } }, "gaps" => []
     } })
   end
 
-  def approve_mapping(issue: source_issue, criterion_key: "Merged evidence")
+  def approve_mapping(issue: source_issue, criterion_key: "Merged evidence", retry_policy: {})
     StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
       criterion_key:, stage: "merged_revision", phase: "release_deployment",
       target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
-      target_key: recipe.id, freshness_seconds: 60
+      target_key: recipe.id, freshness_seconds: 60, retry_policy:
     })
   end
 
@@ -73,12 +74,13 @@ RSpec.describe CloseoutVerifications::Evidence do
   end
 
   def create_verification_run(mapping:, pr: source_pr, merged_sha: pr.merged_commit_sha, outcome: "passed",
-    status: nil, error: nil, issue: source_issue)
+    status: nil, error: nil, issue: source_issue, generation: 0)
     status ||= outcome == "cancelled" ? "cancelled" : (outcome == "passed" ? "completed" : "failed")
-    create(:agent_run, project:, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+    create(:agent_run, project: issue.project, issue:, agent_type: "internal_agent", goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
       synthetic: true, status:, completed_at: Time.current,
       source_pull_request_number: pr.github_number, base_commit_sha: merged_sha,
       closeout_mapping_id: mapping.id, closeout_criterion_key: mapping.criterion_key,
+      closeout_verification_generation: generation,
       closeout_recipe_version: mapping.target_version, closeout_recipe_digest: mapping.target_digest,
       verification_result: { "closeout_verification" => {
         "source_issue_id" => issue.id, "criterion" => mapping.criterion_key,
@@ -87,6 +89,244 @@ RSpec.describe CloseoutVerifications::Evidence do
         "mapping_id" => mapping.id, "outcome" => outcome, "recorded_at" => Time.current.iso8601,
         "error" => error
       }.compact })
+  end
+
+  def record_valid_receipt_digest(run)
+    receipt = run.verification_result.fetch("closeout_verification").merge(
+      "technical_evidence" => { "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
+                                "cleanup" => { "completed" => true } }
+    )
+    run.update!(closeout_receipt_digest: described_class.receipt_digest(receipt),
+      verification_result: { "closeout_verification" => receipt,
+                             "closeout_verification_digest" => described_class.receipt_digest_for(receipt) })
+    receipt
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with reviewed version-bound evidence" do
+    let(:prepared_build) do
+      build = create(:review_dependency_build, project:, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+      build.update!(dependency_key: ReviewDependencyImages::Manifest.new(build.manifest).key)
+      build
+    end
+    let(:prepared_image) do
+      image = create(:agent_image, account: project.account, architecture: prepared_build.manifest.fetch("architecture"),
+        provenance: { "review_dependencies" => prepared_build.manifest })
+      prepared_build.update!(agent_image: image)
+      image
+    end
+
+    def approve_version_mapping(environment_class: Rails.env.to_s, stage: "merged_revision", max_attempts: 1)
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
+        criterion_key: "Merged evidence", stage:, phase: "release_deployment",
+        target_shape: stage == "merged_revision" ? "source_pr_merged_revision" : "live_signal",
+        execution_path: "technical_prerequisite", target_key: recipe.id, freshness_seconds: 60,
+        environment_class:, retry_policy: { "max_attempts" => max_attempts, "evidence_validity" => "version_bound" }
+      })
+    end
+
+    def version_receipt(mapping, generation: 0)
+      run = create_verification_run(mapping:, generation:)
+      receipt = run.verification_result.fetch("closeout_verification").merge(
+        "environment" => { "mapping_environment_class" => mapping.environment_class },
+        "technical_evidence" => { "checkout" => source_pr.merged_commit_sha,
+                                  "tool_identity" => [], "tool_endpoints" => [], "tool_sidecars" => [],
+                                  "mcp_identity" => [], "mcp_sidecars" => [],
+                                  "native" => { "exit_code" => 0, "stdout" => "verified", "stderr" => "" },
+                                  "cleanup" => { "completed" => true } })
+      receipt["immutable_inputs"] = {
+        "version" => 1, "contract" => "prepared_dependencies_v1",
+        "run_id" => run.id, "mapping_id" => mapping.id, "mapping_revision" => mapping.revision,
+        "recipe_digest" => mapping.target_digest, "target_revision" => source_pr.merged_commit_sha,
+        "agent_image_id" => prepared_image.id, "build_id" => prepared_build.id,
+        "dependency_key" => prepared_build.dependency_key, "manifest" => prepared_build.manifest.deep_dup,
+        "image" => prepared_image.digest_reference, "local_image_id" => prepared_build.receipt.fetch("local_image_id"),
+        "capability" => { "status" => "available", "bundle_exit_code" => 0, "native_load_exit_code" => 0,
+                          "exit_code" => 0, "checked_at" => Time.current.utc.iso8601(6) }
+      }
+      receipt["recorded_at"] = Time.current.iso8601(6)
+      receipt["generation"] = generation unless generation.zero?
+      run.update!(completed_at: Time.current, closeout_environment: mapping.environment_class)
+      store_version_receipt(run, receipt)
+      run
+    end
+
+    def store_version_receipt(run, receipt)
+      run.update!(verification_result: { "closeout_verification" => receipt,
+        "closeout_verification_digest" => described_class.receipt_digest_for(receipt) })
+    end
+
+    def aged_record
+      travel(2.days) { described_class.records_for(source_issue).sole }
+    end
+
+    before { persist_assessment! }
+
+    it "bounds current auxiliary configuration reads across historical immutable observations" do
+      reviewed = approve_version_mapping(max_attempts: 3)
+      3.times { |generation| version_receipt(reviewed, generation:) }
+      queries = []
+      subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+      ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+        expect(described_class.records_for(source_issue)).not_to be_empty
+      end
+
+      expect(queries.grep(/FROM "project_service_containers"/).size).to be <= 1
+      expect(queries.grep(/FROM "project_mcp_servers"/).size).to be <= 1
+    end
+
+    it "keeps unchanged revision-bound evidence current after wall-time expiry" do
+      version_receipt(approve_version_mapping)
+
+      expect(aged_record).to include("current" => true, "expires_at" => nil)
+    end
+
+    it "rejects version-bound approval without a reviewed environment identity" do
+      expect { approve_version_mapping(environment_class: nil) }
+        .to raise_error(StagedCloseoutAdoption::Error, /environment/)
+    end
+
+    it "keeps live observations time-bound" do
+      expect { approve_version_mapping(stage: "live_environment") }
+        .to raise_error(StagedCloseoutAdoption::Error, /merged revision/)
+    end
+
+    it "invalidates an aged receipt when its target changes" do
+      version_receipt(approve_version_mapping)
+      source_pr.update!(merged_commit_sha: "b" * 40)
+
+      expect(aged_record).to include(
+        "current" => false, "stale_reasons" => include("target_changed"))
+    end
+
+    it "invalidates an aged receipt when its reviewed recipe changes" do
+      version_receipt(approve_version_mapping)
+      recipe.update!(command: "bin/replaced-version-check")
+
+      expect(aged_record).to include(
+        "current" => false, "stale_reasons" => include("recipe_changed"))
+    end
+
+    it "invalidates an aged receipt with a missing environment binding" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").except("environment")
+      run.update!(verification_result: { "closeout_verification" => receipt })
+
+      expect(aged_record).to include(
+        "current" => false, "stale_reasons" => include("environment_changed"))
+    end
+
+    it "refuses an aged sealed result without recorded immutable inputs" do
+      run = version_receipt(approve_version_mapping)
+      store_version_receipt(run, run.verification_result.fetch("closeout_verification").except("immutable_inputs"))
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "invalidates an aged result when its recorded toolchain provenance changes" do
+      version_receipt(approve_version_mapping)
+      prepared_build.update!(manifest: prepared_build.manifest.merge("ruby_version" => "0.0.0"))
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "invalidates an aged result when the dependency manifest is replaced" do
+      version_receipt(approve_version_mapping)
+      manifest = prepared_build.manifest.deep_dup
+      manifest.fetch("inputs")["Gemfile.lock"] = "e" * 64
+      prepared_build.update!(manifest:, dependency_key: ReviewDependencyImages::Manifest.new(manifest).key)
+      prepared_image.update!(provenance: { "review_dependencies" => manifest })
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses a runtime image identity different from the verified build" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("immutable_inputs")["local_image_id"] = "sha256:#{'f' * 64}"
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "invalidates an aged result after its image provenance is revoked" do
+      version_receipt(approve_version_mapping)
+      prepared_image.block!(reason: "Prepared provenance revoked")
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses an observed checkout that differs from the immutable target" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence")["checkout"] = "b" * 40
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "refuses immutable provenance belonging to another project" do
+      run = version_receipt(approve_version_mapping)
+      other = create(:project, account: project.account)
+      other_build = create(:review_dependency_build, project: other, status: "succeeded")
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("immutable_inputs")["build_id"] = other_build.id
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "keeps unrecorded auxiliary service inputs unavailable" do
+      run = version_receipt(approve_version_mapping)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence")["services"] = { "container_ids" => { "database" => "fixture-container" } }
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    def declared_empty_tools_receipt(run)
+      receipt = run.verification_result.fetch("closeout_verification").deep_dup
+      receipt.fetch("technical_evidence").merge!("tool_identity" => [], "tool_endpoints" => {}, "tool_sidecars" => {})
+      receipt
+    end
+
+    it "accepts explicitly recorded empty tool collections" do
+      run = version_receipt(approve_version_mapping)
+      store_version_receipt(run, declared_empty_tools_receipt(run))
+
+      expect(aged_record).to include("current" => true, "expires_at" => nil)
+    end
+
+    it "does not infer absent tools from a missing tool collection" do
+      run = version_receipt(approve_version_mapping)
+      receipt = declared_empty_tools_receipt(run)
+      receipt.fetch("technical_evidence").delete("tool_sidecars")
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
+
+    it "keeps an unrecorded declared tool unavailable even when no endpoints were recorded" do
+      run = version_receipt(approve_version_mapping)
+      receipt = declared_empty_tools_receipt(run)
+      receipt.fetch("technical_evidence")["tool_identity"] = [ { "name" => "unrecorded", "image" => "fixture:latest" } ]
+      store_version_receipt(run, receipt)
+
+      expect(aged_record).to include("current" => false,
+        "stale_reasons" => include("immutable_inputs_unavailable_or_changed"))
+    end
   end
 
   it "includes a passing terminal record keyed by criterion, PR, target SHA, and recipe version" do
@@ -99,6 +339,42 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(record).to include("criterion_key" => "Merged evidence", "pr_number" => 42,
       "target_sha" => "a" * 40, "recipe_version" => mapping.target_version,
       "outcome" => "passed", "current" => true, "stale_reasons" => [])
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "rejects a mutated version-bound receipt" do
+    persist_assessment!
+    mapping = approve_mapping(retry_policy: {
+      "max_attempts" => 1, "max_renewals" => 1
+    })
+    run = create_verification_run(mapping:, outcome: "passed")
+    receipt = record_valid_receipt_digest(run)
+    expect(described_class.records_for(source_issue).first).to include("current" => true)
+
+    changed = receipt.deep_merge("technical_evidence" => { "native" => { "stdout" => "changed" } })
+    run.update!(verification_result: { "closeout_verification" => changed })
+
+    expect(described_class.records_for(source_issue).first).to include(
+      "current" => false, "stale_reasons" => include("receipt_integrity_changed")
+    )
+
+    create(:agent_run, :completed, project:, issue: source_issue,
+      pull_request_number: source_pr.github_number, result_commit_sha: "b" * 40)
+    outcome = CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: source_pr.merged_commit_sha)
+
+    expect(outcome).not_to be_admitted
+    expect(outcome.reason).to eq("renewal_evidence_invalid")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "keeps the legacy receipt digest stable when no stored digest exists" do
+    persist_assessment!
+    mapping = approve_mapping
+    run = create_verification_run(mapping:, outcome: "passed")
+    evidence = run.reload.verification_result.fetch("closeout_verification")
+
+    expect(described_class.records_for(source_issue).sole.fetch("receipt_digest"))
+      .to eq(Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))))
   end
 
   it "includes a failed record visibly without ever marking it satisfied" do
@@ -131,13 +407,47 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(described_class.records_for(source_issue)).to be_empty
   end
 
-  it "does not leak a record scoped to a different issue" do
-    persist_assessment!
-    mapping = approve_mapping
-    create_verification_run(mapping:, outcome: "passed")
-    other_issue = create(:issue, project:)
+  context "with valid receipts in two tenants" do
+    let(:other_project) { create(:project) }
+    let(:other_issue) { create(:issue, project: other_project, body: source_issue.body) }
+    let(:run) do
+      persist_assessment!
+      create_verification_run(mapping: approve_mapping)
+    end
+    let(:other_run) do
+      other_pr = create(:issue, :pull_request, project: other_project, github_number: 42,
+        pr_review_phase: "merged", merged_commit_sha: "b" * 40)
+      actor = create(:user, :owner, account: other_project.account)
+      requirement = create(:pre_commit_requirement, project: other_project, account: other_project.account, enabled: true)
+      FeatureFlags.enable!(:automation_phases, project: other_project)
+      other_project.update!(automation_phase_settings: { "phases" => { "release_deployment" => true } })
+      StagedCloseoutAdoption::Enroll.call(project: other_project, actor:, enabled: true)
+      persist_assessment!(issue: other_issue)
+      other_mapping = StagedCloseoutAdoption::Mappings.approve(project: other_project, actor:, issue: other_issue,
+        attributes: { criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+                      target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
+                      target_key: requirement.id, freshness_seconds: 60 })
+      create_verification_run(mapping: other_mapping, pr: other_pr, issue: other_issue)
+    end
 
-    expect(described_class.records_for(other_issue)).to be_empty
+    it "keeps each receipt with the issue and tenant that own it" do
+      own_id = run.id
+      other_id = other_run.id
+      expect(other_project.account_id).not_to eq(project.account_id)
+      TenantContext.with(project.account) do
+        expect(described_class.records_for(source_issue)).to contain_exactly(include(
+          "verification_run_id" => own_id, "source_issue_id" => source_issue.id, "current" => true))
+        expect(described_class.records_for(other_issue)).to be_empty
+      end
+      TenantContext.with(other_project.account) do
+        expect(described_class.records_for(other_issue)).to contain_exactly(include(
+          "verification_run_id" => other_id, "source_issue_id" => other_issue.id, "current" => true))
+        expect(described_class.records_for(source_issue)).to be_empty
+      end
+      packets = described_class.records_for_issues([ source_issue, other_issue ])
+      expect(packets.fetch(source_issue.id)).to contain_exactly(include("verification_run_id" => own_id))
+      expect(packets.fetch(other_issue.id)).to contain_exactly(include("verification_run_id" => other_id))
+    end
   end
 
   it "keys distinct records by criterion when multiple mappings cover the same issue" do
@@ -204,7 +514,8 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(record).to include("current" => false, "stale_reasons" => [ "intent_changed" ])
   end
 
-  it "bounds the number of records returned per issue" do
+  # @spec PARTIAL-CLOSEOUT-057
+  it "retains every current distinct criterion beyond the historical packet limit" do
     criterion_keys = (1..9).map { |n| "Criterion #{n}" }
     persist_assessment!(criterion_keys:)
     # Every mapping is reviewed against the still-fresh assessment before any
@@ -214,7 +525,11 @@ RSpec.describe CloseoutVerifications::Evidence do
     mappings = criterion_keys.map { |key| approve_mapping(criterion_key: key) }
     mappings.each { |mapping| create_verification_run(mapping:, outcome: "passed") }
 
-    expect(described_class.records_for(source_issue).size).to eq(described_class::MAX_RECORDS)
+    records = described_class.records_for(source_issue)
+
+    expect(records.map { |record| record["criterion_key"] }).to eq(criterion_keys)
+    expect(records).to all(include("current" => true))
+    expect(described_class.audit_ready_records?(records)).to be(true)
   end
 
   it "produces a stable revision across replayed reads within the reviewed freshness window" do
@@ -294,7 +609,7 @@ RSpec.describe CloseoutVerifications::Evidence do
 
   # @spec PARTIAL-CLOSEOUT-057
   it "changes the revision when an omitted criterion loses its reviewed mapping" do
-    stub_const("#{described_class}::MAX_RECORDS", 1)
+    stub_const("#{described_class}::MAX_HISTORY_RECORDS", 1)
     persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
     mappings = [ "Merged evidence", "Second check" ].map { |key| approve_mapping(criterion_key: key) }
     mappings.each { |mapping| create_verification_run(mapping:) }
@@ -318,10 +633,42 @@ RSpec.describe CloseoutVerifications::Evidence do
       outcome: "failed", error: "new terminal result")
 
     records = described_class.records_for(source_issue)
-    expect(records.map { |record| record["criterion_key"] }).to eq(criterion_keys.drop(2) + [ criterion_keys.first ])
+    expect(records.map { |record| record["criterion_key"] }).to eq(criterion_keys.drop(1) + [ criterion_keys.first ])
     expect(described_class.current_for_run?(replay)).to be(true)
     expect(records.last).to include("verification_run_id" => replay.id, "outcome" => "failed", "error" => "new terminal result", "current" => true)
     expect(described_class.revision_for(source_issue, records:)).not_to eq(before_revision)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
+  it "keeps bounded stale retry history without omitting current criteria" do
+    persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
+    first_mapping = approve_mapping(criterion_key: "Merged evidence")
+    second_mapping = approve_mapping(criterion_key: "Second check")
+    create_verification_run(mapping: first_mapping, outcome: "failed")
+    source_pr.update!(merged_commit_sha: "b" * 40)
+    create_verification_run(mapping: first_mapping, outcome: "passed", merged_sha: source_pr.merged_commit_sha)
+    create_verification_run(mapping: second_mapping, outcome: "passed", merged_sha: source_pr.merged_commit_sha)
+
+    records = described_class.records_for(source_issue)
+
+    expect(records.select { |record| record["current"] }.map { |record| record["criterion_key"] })
+      .to contain_exactly("Merged evidence", "Second check")
+    expect(records).to include(include("outcome" => "failed", "current" => false))
+    expect(described_class.audit_ready_records?(records)).to be(true)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-057
+  it "marks an overfull current-criterion page incomplete without treating omitted proof as success" do
+    stub_const("#{described_class}::MAX_CURRENT_RECORDS", 1)
+    persist_assessment!(criterion_keys: [ "Merged evidence", "Second check" ])
+    mappings = [ "Merged evidence", "Second check" ].map { |key| approve_mapping(criterion_key: key) }
+    mappings.each { |mapping| create_verification_run(mapping:) }
+
+    records = described_class.records_for(source_issue)
+
+    expect(records.size).to eq(1)
+    expect(records.first).to include("omitted_current_record_count" => 1, "omitted_current_criteria" => [ "Merged evidence" ])
+    expect(described_class.audit_ready_records?(records)).to be(false)
   end
 
   %w[failed unavailable cancelled passed].each do |prior_outcome|

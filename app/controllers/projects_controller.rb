@@ -3,7 +3,8 @@
 class ProjectsController < ApplicationController
   include AuditLogging
 
-  before_action :set_project, only: [ :show, :edit, :update, :destroy, :toggle_auto_pick, :toggle_auto_merge, :toggle_pause, :update_issue_control_state, :refresh_code_scanning_availability, :quality_resume, :detect_services, :detect_screenshot_settings, :commit_screenshot_config, :ensure_labels, :cleanup_paid_labels, :cleanup_stale_runs, :start_preview, :stop_preview, :restart_preview, :start_lid, :start_setup_chat, :finish_setup ]
+  before_action :set_project, only: [ :show, :edit, :update, :destroy, :toggle_auto_pick, :toggle_auto_merge, :toggle_pause, :update_issue_control_state, :refresh_code_scanning_availability, :enable_dependabot_alerts, :quality_resume, :detect_services, :detect_screenshot_settings, :commit_screenshot_config, :ensure_labels, :cleanup_paid_labels, :cleanup_stale_runs, :start_preview, :stop_preview, :restart_preview, :start_lid, :start_setup_chat, :finish_setup ]
+  before_action :load_dependabot_ingestion_notification, only: [ :edit, :update ]
   skip_after_action :verify_authorized, only: :index
 
   NULLS_LAST_SORT_ATTRIBUTES = %w[last_agent_run_at last_github_activity_at].freeze
@@ -172,13 +173,25 @@ class ProjectsController < ApplicationController
     @github_installations = policy_scope(GithubInstallation).active
     @github_auth_source = selected_github_auth_source
     @paid_agents_installation = @project.paid_agents_installation(installations: @github_installations)
-    @available_service_containers = policy_scope(ServiceContainer).where.not(id: @project.service_container_ids).order(:name)
+    @available_service_containers = policy_scope(ServiceContainer).configured_services.where.not(id: @project.service_container_ids).order(:name)
     @available_mcp_server_definitions = policy_scope(McpServerDefinition).where.not(id: @project.mcp_server_definition_ids).order(:name)
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
     load_screenshot_settings_context
   end
 
+  # Runs for edit and update so a failed settings save that re-renders the
+  # edit page keeps the Dependabot ingestion warning and its recovery action
+  # visible instead of silently dropping both.
+  # @spec DEPENDABOT-COVERAGE-002
+  def load_dependabot_ingestion_notification
+    @dependabot_ingestion_notification = Notification.active.find_by(
+      account: @project.account, source: "dependabot_alert_coverage_ingestion", subject: @project
+    )
+  end
+  private :load_dependabot_ingestion_notification
+
+  # @spec PR-ESCALATION-030 PR-ESCALATION-031 PARTIAL-CLOSEOUT-CONFIG-002
   def update
     authorize @project
     @github_tokens = policy_scope(GithubToken).where(revoked_at: nil)
@@ -224,7 +237,11 @@ class ProjectsController < ApplicationController
     label_provisioning_result = provision_labels_after_opt_in(previous_label_mode)
     refresh_code_scanning_after_enable if enabling_security_scan?(update_params)
 
-    audit_event("project.updated", metadata: { name: @project.name, changed_fields: @project.saved_changes.except("updated_at").keys })
+    metadata = { name: @project.name, changed_fields: @project.saved_changes.except("updated_at").keys }
+    if update_params.key?(:pr_escalation_limits_suspended_until)
+      metadata[:pr_escalation_limits_suspended_until] = @project.pr_escalation_limits_suspended_until&.utc&.iso8601(6)
+    end
+    audit_event("project.updated", metadata: metadata)
     if label_provisioning_result&.any_errors?
       return redirect_to edit_project_path(@project, anchor: "labels"),
         alert: "Project settings were saved, but GitHub labels were not fully synced: #{label_provisioning_result.notice_message}. Retry with Sync Labels to GitHub."
@@ -236,7 +253,7 @@ class ProjectsController < ApplicationController
       alert: "Project settings were saved, but GitHub labels could not be synced: #{e.message}. Retry with Sync Labels to GitHub."
   rescue ActiveRecord::RecordInvalid
     ensure_github_app_installation_error
-    @available_service_containers = policy_scope(ServiceContainer).where.not(id: @project.service_container_ids).order(:name)
+    @available_service_containers = policy_scope(ServiceContainer).configured_services.where.not(id: @project.service_container_ids).order(:name)
     @available_mcp_server_definitions = policy_scope(McpServerDefinition).where.not(id: @project.mcp_server_definition_ids).order(:name)
     @project_mcp_servers = @project.project_mcp_servers.includes(:mcp_server_definition).to_a
     @upstream_prefill = load_upstream_prefill
@@ -288,6 +305,22 @@ class ProjectsController < ApplicationController
     redirect_to edit_project_path(@project), notice:
   rescue => e
     redirect_to edit_project_path(@project), alert: "Could not refresh code-scanning availability: #{e.message}"
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  def enable_dependabot_alerts
+    authorize @project, :update?
+    result = SecurityAlerts::EnableDependabotAlerts.call(project: @project)
+    audit_event("project.dependabot_alerts_enabled", subject: @project, metadata: {
+      repository: @project.full_name, result: result.status
+    })
+    notice = result.status == :already_enabled ? "Dependabot alerts were already enabled; alert discovery was verified." : "Dependabot alerts and the dependency graph are enabled; alert discovery was verified. Automatic security update pull requests remain a separate GitHub choice."
+    redirect_to edit_project_path(@project), notice: notice
+  rescue GithubClient::Error, Faraday::Error => e
+    audit_event("project.dependabot_alerts_enablement_failed", subject: @project, metadata: {
+      repository: @project.full_name, error_class: e.class.name
+    })
+    redirect_to edit_project_path(@project), alert: "GitHub could not enable or verify Dependabot alerts: #{e.message}. Check Administration: write and Dependabot alerts read access at #{@project.github_security_settings_url}."
   end
 
   def toggle_auto_pick
@@ -723,6 +756,7 @@ class ProjectsController < ApplicationController
       :owner_reviewer_login, :merge_method, :max_draft_review_rounds, :auto_pick_enabled, :auto_merge_mode,
       :quiet_mode,
       :max_pr_auto_continue_tokens,
+      :pr_escalation_limits_suspended_until,
       :intent_threshold, :technical_threshold,
       :pr_approval_escalation_hours,
       :allow_bot_authored_pr_auto_merge, :auto_fix_merge_conflicts, :auto_scan_security,
@@ -741,6 +775,9 @@ class ProjectsController < ApplicationController
       :auto_release_granularity,
       :plan_review_timeout_hours,
       :max_issue_runner_failures,
+      :acceptance_audit_max_attempts,
+      :source_closure_automatic_max_attempts,
+      :source_closure_operator_max_attempts,
       :agent_run_lifecycle_sync_enabled,
       :pr_target, :upstream_full_name,
       auto_pick_skip_labels: [],
@@ -814,6 +851,8 @@ class ProjectsController < ApplicationController
     rs = params.require(:project).permit(
       review_settings: [
         :enabled, :wait_for_reviews, :address_all_bot_reviews,
+        { ci_stages: { ready_checks: [], deferred_checks: [] } },
+        { main_ci_recovery: [ :enabled, :executor_revision, :required_workflows_text ] },
         { methods: {
           copilot: [ :enabled, termination_permit ],
           paid_agent: [ :enabled, :review_depth, termination_permit ],
@@ -826,7 +865,14 @@ class ProjectsController < ApplicationController
 
     return {} unless rs
 
+    # @spec STAGED-CI-006
     settings = rs.to_h
+    if !settings.key?("ci_stages") && @project.review_settings.is_a?(Hash) && @project.review_settings.key?("ci_stages")
+      settings["ci_stages"] = @project.review_settings["ci_stages"]
+    end
+    if !settings.key?("main_ci_recovery") && @project.review_settings.is_a?(Hash) && @project.review_settings.key?("main_ci_recovery")
+      settings["main_ci_recovery"] = @project.review_settings["main_ci_recovery"]
+    end
     cast_review_settings(settings)
   end
 
@@ -834,6 +880,7 @@ class ProjectsController < ApplicationController
     settings["enabled"] = ActiveModel::Type::Boolean.new.cast(settings["enabled"]) if settings.key?("enabled")
     settings["wait_for_reviews"] = ActiveModel::Type::Boolean.new.cast(settings["wait_for_reviews"]) if settings.key?("wait_for_reviews")
     settings["address_all_bot_reviews"] = ActiveModel::Type::Boolean.new.cast(settings["address_all_bot_reviews"]) if settings.key?("address_all_bot_reviews")
+    normalize_main_ci_recovery_settings(settings)
 
     if settings["methods"].is_a?(Hash)
       settings["methods"].each_value do |config|
@@ -868,6 +915,17 @@ class ProjectsController < ApplicationController
     end
 
     settings
+  end
+
+  # @spec MAIN-CI-007
+  def normalize_main_ci_recovery_settings(settings)
+    recovery = settings["main_ci_recovery"]
+    return unless recovery.is_a?(Hash)
+
+    recovery["enabled"] = ActiveModel::Type::Boolean.new.cast(recovery["enabled"]) if recovery.key?("enabled")
+    recovery["executor_revision"] = recovery["executor_revision"].to_s.strip.presence if recovery.key?("executor_revision")
+    workflow_paths = recovery.delete("required_workflows_text")
+    recovery["required_workflows"] = workflow_paths.to_s.lines.map(&:strip).reject(&:blank?) unless workflow_paths.nil?
   end
 
   def build_screenshot_settings
@@ -999,7 +1057,7 @@ class ProjectsController < ApplicationController
   def load_screenshot_settings_context
     @screenshot_settings = @project.effective_screenshot_settings
     @screenshot_status = @project.effective_screenshot_status
-    @screenshot_service_options = policy_scope(ServiceContainer).order(:name)
+    @screenshot_service_options = policy_scope(ServiceContainer).configured_services.order(:name)
     @screenshot_repo_config_result ||= load_screenshot_repo_config_result
     @screenshot_preview_config = @project.screenshot_preview_config(
       repo_config: @screenshot_repo_config_result.config

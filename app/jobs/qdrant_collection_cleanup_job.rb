@@ -3,7 +3,7 @@
 class QdrantCollectionCleanupJob < ApplicationJob
   ProjectStub = Struct.new(:id, :account_id)
 
-  queue_as :default
+queue_as :within_5_minutes
   retry_on QdrantClient::ConnectionError, wait: :polynomially_longer, attempts: 5
 
   def perform(project_id, account_id)

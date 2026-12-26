@@ -33,6 +33,9 @@ chain per project commit and skip when a continuation is already pending;
 continuation jobs can enqueue despite that limit and share an execution key with
 legacy full collection. A queued batch stops when its branch has advanced to a
 newer commit, allowing the current commit's chain to use the knowledge worker.
+Collector registration is published as one complete replacement during Rails
+reload preparation, so a concurrently running targeted batch cannot observe a
+partially rebuilt registry.
 The import-time enqueue job and collector execution retry transient worktree
 and PostgreSQL connection failures with bounded backoff; they report the
 failure only when that retry policy is exhausted. Terminal failure marking at
@@ -40,6 +43,9 @@ exhaustion is best-effort: if the project lookup still cannot reach the
 database, the skipped status write is logged and the original collection error
 is still notified and re-raised. Each collector releases its container before the
 next starts; Ruby heap memory remains subject to garbage collection. The
+collector execution job also retries a Docker failure while provisioning its
+isolated collector container with the same bounded backoff, retaining the
+project's collecting status until the retry policy is exhausted.
 tree-sitter and symbol-index collectors scan at most 25 source files per
 continuation. Their stable relative-path cursor is persisted on the unique
 collector run for a project version and collector type only after that shard's
@@ -48,9 +54,14 @@ lost. Each shard streams artifacts to the store instead of accumulating the
 repository's matches or artifacts in Puma. A paged parser timeout, unexpected
 exit status, or malformed output fails the collector and retains its last
 persisted checkpoint; it cannot authorize stale-artifact finalization. The
-exact ast-grep no-matches status remains a valid empty shard. A collector run completes only
-after its final page; direct full collection retains its existing single-call
-behavior. The final continuation checks every collector's
+exact ast-grep no-matches status remains a valid empty shard. The churn-hotspot
+collector pages the same way: it recomputes its repo-wide revision/complexity
+ranking each continuation but only stores at most 500 ranked files per
+perform, resuming from the last-stored file as cursor, since storing an
+unbounded one-artifact-per-file ranking for a large repository — not the
+ranking computation itself — was what could exceed the job's perform_timeout.
+A collector run completes only after its final page; direct full collection
+retains its existing single-call behavior. The final continuation checks every collector's
 persisted status before marking older artifacts stale and the project ready;
 skipped collectors that preserve existing artifacts remain exempt from staling.
 Artifact identity serialization uses PostgreSQL transaction-scoped advisory
@@ -140,6 +151,27 @@ shallow host-side fetch of the pinned commit. That fetch has its own five-minute
 budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.
+Any failed host-side Git command identifies the complete invocation, exit status,
+and available command output so operators can diagnose the collection failure.
+
+A host-side Git command that exceeds its budget is terminated rather than left
+running, because a thread-level timeout alone strands a live `git` process
+inside the temporary checkout the runner then removes (#6518). The timeout
+raises a distinct `CloneTimeoutError` naming the invocation and the budget, and
+is classified like the other transient collection failures (lock contention,
+provisioning, database connectivity): `RunCollectorsJob` retries it with its
+bounded backoff policy while the project keeps its `collecting` status, then
+marks the collection failed, reports the terminal exception, and re-raises it
+once that policy is exhausted. A one-off network stall during the fetch
+therefore recovers on retry instead of immediately failing the project.
+
+After a collector container is provisioned, workspace setup failures retain the
+setup action and the underlying Docker error in the raised collection error.
+Those exec failures are classified as provisioning failures (`ProvisionError`)
+rather than the base container error, so the collector jobs' bounded retry
+policy covers transient setup failures before terminal failure marking. This
+makes a failed setup diagnosable without logging repository contents or
+environment values.
 
 ### Derived vector indexing
 
@@ -225,6 +257,8 @@ schema — Postgres/Qdrant remain the runtime retrieval engine:
   `Knowledge::DashboardStats#usage_by_lane` bucket existing
   `knowledge_usage_stats` rows (already keyed by `artifact_type`) into
   curated/derived totals rather than requiring a new usage-tracking column.
+  The account dashboard reuses one aggregate grouped by artifact type and goal
+  for all three usage summaries, avoiding repeated scans without caching usage.
 - **Context bundles** — `Knowledge::ContextBundle::Build::SECTION_ORDER`
   places every curated section (business context, imported documents, OKF,
   decisions, change intents) before every derived section (routes, symbols,

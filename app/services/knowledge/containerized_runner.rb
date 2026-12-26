@@ -29,7 +29,12 @@ module Knowledge
   class ContainerizedRunner
     class Error < StandardError; end
     class ContainerError < Error; end
+    class ProvisionError < ContainerError; end
     class CloneError < Error; end
+    # A host-side Git command that exceeded its wall-clock budget. Distinct from
+    # other clone failures so the collector job can retry it as transient
+    # network/infrastructure failure instead of failing the collection (#6518).
+    class CloneTimeoutError < CloneError; end
     class TimeoutError < ContainerError; end
 
     # Matches the agent container memory budget (Containers::Provision
@@ -55,6 +60,7 @@ module Knowledge
     PROJECT_NAME_PATTERN = %r{\A[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+\z}
     ALLOWED_NETWORK_MODES = %w[none bridge].freeze
     HOST_FETCH_TIMEOUT_SECONDS = 5.minutes.to_i
+    GIT_TERMINATE_GRACE_SECONDS = 1
 
     # Minimal database.yml stub written over the repo's copy so the routes
     # collector can boot the target Rails app regardless of the original
@@ -238,6 +244,7 @@ module Knowledge
       raise CloneError, "Failed to clone repo: #{e.message}"
     end
 
+    # @spec KNOWLEDGE-017
     def provision_container!
       log("containerized_runner.provision.start")
 
@@ -248,7 +255,7 @@ module Knowledge
       log("containerized_runner.provision.success", container_id: @container.id)
     rescue Docker::Error::DockerError => e
       cleanup!
-      raise ContainerError, "Failed to provision collector container: #{e.message}"
+      raise ProvisionError, "Failed to provision collector container: #{e.message}"
     end
 
     # Creates a Docker named volume for the workspace. Named volumes are
@@ -284,24 +291,11 @@ module Knowledge
       # explicit chown is required.
       exec_setup!([ "chown", "-R", "root:root", workspace ], "set workspace ownership")
 
-      # Pre-create Rails writable directories BEFORE locking the workspace
-      # down. The routes collector boots the target Rails app via
-      # `bin/rails routes`, and Rails initializes its logger by writing to
-      # log/<env>.log during boot. Without writable log/, Rails aborts with
-      # "Unable to access log file. Please ensure that
-      # /workspace/log/development.log exists and is writable". tmp/ is
-      # similarly expected by bootsnap and other boot-time writers. The
-      # mkdir MUST precede the chmod below: after `chmod -R a=rX`,
-      # /workspace has no write bit, and CapDrop: ALL strips
-      # CAP_DAC_OVERRIDE so even root cannot create new entries there.
+      # Rails route collection boots its logger and temporary-file writers.
+      # Create their writable paths before sealing the source tree.
       exec_setup!([ "mkdir", "-p", *writable_paths ], "create Rails writable directories")
 
-      # Overwrite config/database.yml with a minimal stub so the routes
-      # collector can boot the target Rails app regardless of the original
-      # file's content.  Must happen BEFORE chmod — after `chmod -R a=rX`,
-      # CapDrop: ALL strips CAP_DAC_OVERRIDE so even root cannot write.
-      # Only overwrites when the repo already has a config/database.yml;
-      # non-Rails repos are unaffected.
+      # Replace the existing non-symlink Rails database configuration before sealing.
       write_database_yml_stub!(workspace)
 
       # Set read + execute (for directories) for all users so the agent can
@@ -324,14 +318,19 @@ module Knowledge
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 
-    # Runs a workspace setup command as root and raises ContainerError on
-    # non-zero exit. Centralizes the exec+check pattern so the order and
-    # error shape of seed_workspace! is easy to read at a glance.
+    # Runs a workspace setup command as root and raises ProvisionError on
+    # non-zero exit, classifying the failure as provisioning so the collector
+    # jobs' bounded retry policy applies to transient Docker exec failures.
+    # Centralizes the exec+check pattern so the order and error shape of
+    # seed_workspace! is easy to read at a glance.
+    # @spec KNOWLEDGE-018
     def exec_setup!(command, failing_action)
-      _stdout, _stderr, status = Containers.backend.exec_in_container(@container, command, user: "root")
-      return if status.to_i.zero?
-
-      raise ContainerError, "Failed to #{failing_action} (exit #{status})"
+      Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
+    rescue Docker::Error::DockerError => e
+      stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
+      message = "Failed to #{failing_action}: #{e.message}"
+      message << " stderr: #{stderr}" if stderr.present?
+      raise ProvisionError, message
     end
 
     def write_database_yml_stub!(workspace)
@@ -366,9 +365,6 @@ module Knowledge
         "Image" => options[:image],
         "name" => container_name,
         "User" => "agent",
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => host_config,
         "Env" => environment_variables,
         "WorkingDir" => options[:workspace_mount],
@@ -384,6 +380,9 @@ module Knowledge
 
     def host_config
       {
+        "ReadonlyRootfs" => true,
+        "CapDrop" => [ "ALL" ],
+        "SecurityOpt" => [ "no-new-privileges:true" ],
         "Memory" => options[:memory_bytes],
         "MemorySwap" => options[:memory_bytes],
         "CpuPeriod" => 100_000,
@@ -449,15 +448,83 @@ module Knowledge
       raise CloneError, "Invalid project name: #{name.inspect}"
     end
 
+    # @spec KNOWLEDGE-018
     def run_host_git(*args, timeout: 30)
-      stdout, stderr, status = nil
-      Timeout.timeout(timeout) do
-        stdout, stderr, status = Open3.capture3("git", *args)
+      stdout, stderr, status = capture_host_git([ "git", *args ], timeout: timeout)
+
+      unless status&.success?
+        output = stderr.presence || stdout.presence || "no output"
+        raise CloneError, "git #{args.join(" ")} failed (exit #{status&.exitstatus}): #{output.first(500)}"
       end
-      unless status.success?
-        raise CloneError, "git #{args.first} failed: #{stderr.first(500)}"
-      end
+
       stdout
+    end
+
+    # Runs a host-side Git command under a wall-clock budget. A thread-level
+    # timeout alone interrupts only this thread and strands the Git process
+    # inside the temporary checkout the caller removes, so on expiry — or any
+    # other interrupt such as the job-level perform timeout — the Git process
+    # group is terminated before the error propagates (#6518).
+    # @spec KNOWLEDGE-016
+    def capture_host_git(argv, timeout:)
+      stdout_str = +""
+      stderr_str = +""
+      status = nil
+
+      Open3.popen3(*argv, pgroup: true) do |stdin, stdout, stderr, wait_thr|
+        stdin.close
+        readers = [ spawn_host_git_reader(stdout, stdout_str), spawn_host_git_reader(stderr, stderr_str) ]
+
+        begin
+          Timeout.timeout(timeout) do
+            status = wait_thr.value
+            readers.each(&:join)
+          end
+        rescue Timeout::Error
+          terminate_host_git_process_group(wait_thr.pid)
+          raise CloneTimeoutError, "#{argv.join(" ")} timed out after #{timeout} seconds"
+        rescue StandardError
+          terminate_host_git_process_group(wait_thr.pid)
+          raise
+        ensure
+          close_host_git_stream(stdout)
+          close_host_git_stream(stderr)
+          readers.each { |reader| join_host_git_reader(reader) }
+        end
+      end
+
+      [ stdout_str, stderr_str, status ]
+    end
+
+    def spawn_host_git_reader(stream, buffer)
+      Thread.new do
+        Thread.current.report_on_exception = false
+        buffer << stream.read.to_s
+      rescue IOError
+        # Stream closed during timeout cleanup — expected
+      end
+    end
+
+    def close_host_git_stream(stream)
+      stream.close unless stream.closed?
+    end
+
+    def join_host_git_reader(reader)
+      return if reader.join(5)
+
+      reader.kill
+      reader.join
+    end
+
+    # TERM-then-KILL of the spawned process group, mirroring the teardown
+    # Knowledge::BaseCollector applies to timed-out collector commands.
+    def terminate_host_git_process_group(pid)
+      pgid = Process.getpgid(pid)
+      Process.kill("TERM", -pgid)
+      sleep GIT_TERMINATE_GRACE_SECONDS
+      Process.kill("KILL", -pgid)
+    rescue Errno::ESRCH, Errno::EPERM
+      # Process already exited or cannot be signaled
     end
 
     # Starts a watchdog thread that stops the container to unblock a stuck exec

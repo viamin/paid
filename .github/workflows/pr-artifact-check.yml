@@ -26,13 +26,23 @@ jobs:
 
       - name: Check for artifact files in PR diff
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DIFF_FILES: 500
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
+
+          # @spec STAGED-CI-011
+          if ! BASE_SHA=$(git rev-parse --verify --end-of-options "refs/remotes/origin/${BASE_REF}^{commit}"); then
+            echo "::error::Cannot resolve fetched PR base reference; refusing to skip artifact validation."
+            exit 1
+          fi
+          if [[ ! "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${HEAD_SHA}^{commit}"; then
+            echo "::error::Cannot resolve exact PR head; refusing to skip artifact validation."
+            exit 1
+          fi
 
           echo "=== PR #${PR_NUMBER} artifact check ==="
           echo "Base: ${BASE_SHA}"
@@ -157,7 +167,7 @@ jobs:
           if [ -n "${violations}" ]; then
             violation_count=$(echo "${violations}" | wc -l)
             echo "::error::Found ${violation_count} files in forbidden artifact directories:"
-            echo "${violations}" | sed 's/^/  /'
+            printf '  %s\n' "${violations//$'\n'/$'\n  '}"
             echo ""
             echo "These are build artifacts that should not be committed."
             echo "Check .gitignore and .git/info/exclude to ensure these patterns are excluded."
@@ -189,7 +199,7 @@ jobs:
           if [ -n "${binary_violations}" ]; then
             bv_count=$(echo "${binary_violations}" | wc -l)
             echo "::error::Found ${bv_count} binary artifact files:"
-            echo "${binary_violations}" | sed 's/^/  /'
+            printf '  %s\n' "${binary_violations//$'\n'/$'\n  '}"
             echo ""
             echo "Binary files (compiled objects, packages, databases) should not be committed."
             exit 1
@@ -203,7 +213,7 @@ jobs:
           set -euo pipefail
 
           bundled_with=$(awk '/^BUNDLED WITH$/{getline; gsub(/^ +/, "", $0); print $0}' Gemfile.lock)
-          checksums_bundler=$(grep -E "^  bundler \([0-9]" Gemfile.lock | sed -E 's/.*bundler \(([^)]+)\).*/\1/' | head -n 1)
+          checksums_bundler=$(awk '/^  bundler \([0-9]/ { version=$2; gsub(/[()]/, "", version); print version; exit }' Gemfile.lock)
 
           if [ -z "${bundled_with}" ]; then
             echo "::error::Could not read BUNDLED WITH from Gemfile.lock"

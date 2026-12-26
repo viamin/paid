@@ -1,0 +1,232 @@
+{
+  "rows": [
+    {
+      "mode": "v03",
+      "mean_ms": 314.98566666666665,
+      "updates": 3,
+      "operation": "last_agent_run_at",
+      "elapsed_ms": 944.957,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "v03",
+      "mean_ms": 280.503,
+      "updates": 3,
+      "operation": "last_github_activity_at",
+      "elapsed_ms": 841.509,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "v03",
+      "mean_ms": 289.76,
+      "updates": 3,
+      "operation": "cost_totals",
+      "elapsed_ms": 869.28,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "v03",
+      "mean_ms": 437.9533333333333,
+      "updates": 3,
+      "operation": "agent_runs_count",
+      "elapsed_ms": 1313.86,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91289,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "v03",
+      "mean_ms": 436.3996666666667,
+      "updates": 3,
+      "operation": "completed_agent_runs_count",
+      "elapsed_ms": 1309.199,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91289,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "v03",
+      "mean_ms": 426.794,
+      "updates": 3,
+      "operation": "readiness_evaluated_at",
+      "elapsed_ms": 1280.382,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91289,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "v03",
+      "mean_ms": 115.944,
+      "updates": 3,
+      "operation": "no_op",
+      "elapsed_ms": 347.832,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 16.895666666666667,
+      "updates": 3,
+      "operation": "last_agent_run_at",
+      "elapsed_ms": 50.687,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 16.976,
+      "updates": 3,
+      "operation": "last_github_activity_at",
+      "elapsed_ms": 50.928,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 18.166333333333334,
+      "updates": 3,
+      "operation": "cost_totals",
+      "elapsed_ms": 54.499,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 185.105,
+      "updates": 3,
+      "operation": "agent_runs_count",
+      "elapsed_ms": 555.315,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91289,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 191.56833333333333,
+      "updates": 3,
+      "operation": "completed_agent_runs_count",
+      "elapsed_ms": 574.705,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91289,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 184.007,
+      "updates": 3,
+      "operation": "readiness_evaluated_at",
+      "elapsed_ms": 552.021,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91289,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "optimized_v03",
+      "mean_ms": 33.16266666666667,
+      "updates": 3,
+      "operation": "no_op",
+      "elapsed_ms": 99.488,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.07733333333333334,
+      "updates": 3,
+      "operation": "last_agent_run_at",
+      "elapsed_ms": 0.232,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.06633333333333333,
+      "updates": 3,
+      "operation": "last_github_activity_at",
+      "elapsed_ms": 0.199,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.07566666666666666,
+      "updates": 3,
+      "operation": "cost_totals",
+      "elapsed_ms": 0.227,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.09266666666666666,
+      "updates": 3,
+      "operation": "agent_runs_count",
+      "elapsed_ms": 0.278,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.057666666666666665,
+      "updates": 3,
+      "operation": "completed_agent_runs_count",
+      "elapsed_ms": 0.173,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.06666666666666667,
+      "updates": 3,
+      "operation": "readiness_evaluated_at",
+      "elapsed_ms": 0.2,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    },
+    {
+      "mode": "disabled",
+      "mean_ms": 0.07233333333333333,
+      "updates": 3,
+      "operation": "no_op",
+      "elapsed_ms": 0.217,
+      "seed_text_bytes": 9373097,
+      "history_versions": 91286,
+      "seed_physical_bytes": 2958265
+    }
+  ],
+  "passed": true,
+  "captured_at": "2026-11-28T14:14:29.154440+00:00",
+  "environment": "Isolated PostgreSQL 16.15 acceptance container; nonsuperuser fixture role; no operating data",
+  "baseline": "logidze_logger_v05 with projects trigger v03 exclusions",
+  "prototype": "Temporary function; excludes inline journal from business-row conversions; not implemented as a migration",
+  "synthetic_versions": 91286,
+  "synthetic_text_bytes": 9373097,
+  "synthetic_physical_bytes": 2958265,
+  "temporary_memory_bytes": 1073741824,
+  "restored_memory_bytes": 268435456,
+  "schema_and_data_unchanged_after_rollback": true,
+  "limitations": [
+    "Three sequential writes per shape; cache/order bias and no concurrent lock contention",
+    "Synthetic journal is larger than the sampled operating journal; timings are not operating acceptance",
+    "History counts verified, but full payload/type/detached-history compatibility still unverified",
+    "Counter/readiness writes remain above 100ms",
+    "Initial 256MiB fixture runs exhausted private memory; only the completed 1GiB run is accepted"
+  ]
+}

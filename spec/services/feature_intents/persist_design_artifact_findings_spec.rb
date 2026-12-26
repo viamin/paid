@@ -163,6 +163,86 @@ RSpec.describe FeatureIntents::PersistDesignArtifactFindings do
     expect(project.design_artifact_findings.open_findings.pluck(:state)).to contain_exactly("missing_tree", "unverifiable")
   end
 
+  context "with incomplete semantic response fields" do
+    before { configure_llm_routing(project: project) }
+    after { Current.user = nil }
+
+    # @spec DESIGN-RECONCILIATION-001
+    it "persists unknown coverage without inventing missing work or another issue" do
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      response = instance_double(AgentHarness::Response, success?: true, output: "{}")
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
+      candidates = [ { repository: "acme/widget", number: 10, state: "open", revision: "issue-revision" } ]
+
+      expect do
+        2.times do
+          described_class.call(project:, revision:,
+            artifacts: [ artifact.merge(body: "Implementation prerequisite: #10") ], issues: candidates)
+        end
+      end.not_to change(Issue, :count)
+
+      expect(DesignArtifactFinding.sole).to have_attributes(
+        state: "unverifiable", status: "open",
+        evidence: [ "No explicit qualified issue links were found", "Semantic assessment returned an invalid response" ]
+      )
+      expect(DesignArtifactAssociation.count).to eq(0)
+      expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+    end
+
+    # @spec DESIGN-RECONCILIATION-001
+    it "retains an assigned gap while coverage is unknown and resolves it only after verified recovery" do
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      owner = create(:issue, project:, github_number: 10)
+      finding = create(:design_artifact_finding, project:, account: project.account,
+        artifact_path: artifact[:path], revision:, state: "missing_tree", status: "assigned",
+        resolution_issue: owner, resolution_actor: project.created_by,
+        resolution_reason: "Existing implementation owner", resolution_metadata: { "revision" => revision })
+      candidates = [ { repository: "acme/widget", number: 10, state: "open", revision: "issue-revision" } ]
+      semantic_artifact = artifact.merge(body: "Implementation prerequisite: #10")
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::Error, "provider unavailable")
+
+      described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: candidates)
+
+      expect(finding.reload).to have_attributes(status: "assigned", resolution_issue: owner,
+        resolution_actor: project.created_by, resolution_metadata: { "revision" => revision })
+      expect(project.design_artifact_findings.find_by!(state: "unverifiable").status).to eq("open")
+
+      repaired = instance_double(AgentHarness::Response, success?: true,
+        output: '{"issue_identity":"acme/widget#10","explanation":"It implements the RDR scope."}')
+      allow(AgentHarness.conductor).to receive(:execute_direct).and_return(repaired)
+
+      described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: candidates)
+
+      expect(finding.reload).to have_attributes(status: "resolved", resolution_issue: owner)
+      expect(project.design_artifact_findings.pending_findings).to be_empty
+    end
+  end
+
+  it "preserves revision-bound operator ownership while unavailable coverage is retried and clears it only after a repaired assessment" do
+    unavailable = instance_double(FeatureIntents::AssessDesignArtifactCandidates::Result, covered?: false, complete?: false, evidence: "Semantic assessment was unavailable")
+    covered = instance_double(FeatureIntents::AssessDesignArtifactCandidates::Result, covered?: true, complete?: true, identity: "acme/widget#10", evidence: "Candidate covers the artifact")
+    allow(FeatureIntents::AssessDesignArtifactCandidates).to receive(:call).and_return(unavailable, unavailable, covered)
+    issue = create(:issue, project:, github_number: 10)
+    semantic_artifact = artifact.merge(body: "Implementation prerequisite: #10")
+    described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: [ { repository: "acme/widget", number: 10, state: "open" } ])
+    finding = DesignArtifactFinding.sole
+    finding.update!(status: "assigned", resolution_state: "assigned", resolution_issue: issue, resolution_reason: "Owned by #10")
+    described_class.call(project:, revision:, artifacts: [ semantic_artifact ], issues: [ { repository: "acme/widget", number: 10, state: "open" } ])
+
+    expect(DesignArtifactFinding.sole).to have_attributes(
+      revision:, state: "unverifiable", status: "assigned", resolution_issue: issue
+    )
+    described_class.call(
+      project:, revision: "b" * 40, artifacts: [ semantic_artifact ],
+      issues: [ { repository: "acme/widget", number: 10, state: "open", revision: "issue-revision" } ]
+    )
+
+    expect(finding.reload).to have_attributes(status: "resolved", resolution_issue: issue)
+    expect(DesignArtifactAssociation.sole).to have_attributes(
+      artifact_revision: "b" * 40, issue_identity: "acme/widget#10"
+    )
+  end
+
   # @spec OPERATOR-INBOX-018 DESIGN-RECONCILIATION-001
   it "carries a deferred decision across an unrelated artifact revision" do
     described_class.call(project:, revision:, artifacts: [ artifact ], issues: [])

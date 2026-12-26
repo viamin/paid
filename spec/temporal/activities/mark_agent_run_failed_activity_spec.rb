@@ -3,27 +3,22 @@
 require "rails_helper"
 
 RSpec.describe Activities::MarkAgentRunFailedActivity do
+  # @spec TEST-SUITE-011, TEST-SUITE-017
+  include_context "with stable project"
+
   let(:activity) { described_class.new }
-  let(:project) { create(:project) }
 
   describe "#execute" do
-    it "marks the agent run as failed with error message" do
-      agent_run = create(:agent_run, :running, project: project)
-
-      activity.execute(agent_run_id: agent_run.id, error: "Container crashed")
-
-      agent_run.reload
-      expect(agent_run.status).to eq("failed")
-      expect(agent_run.error_message).to eq("Container crashed")
-    end
-
-    it "logs the failure" do
+    it "marks the agent run as failed and logs the error", :aggregate_failures do
       agent_run = create(:agent_run, :running, project: project)
 
       expect {
         activity.execute(agent_run_id: agent_run.id, error: "Container crashed")
       }.to change(AgentRunLog, :count).by(1)
 
+      agent_run.reload
+      expect(agent_run.status).to eq("failed")
+      expect(agent_run.error_message).to eq("Container crashed")
       log = agent_run.agent_run_logs.last
       expect(log.content).to include("Container crashed")
     end
@@ -35,6 +30,93 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
       activity.execute(agent_run_id: agent_run.id, error: "Timeout")
 
       expect(issue.reload.paid_state).to eq("failed")
+    end
+
+    it "parks a source issue for recovery when create_pr leaves a draft PR" do # @spec OPERATOR-INBOX-002M
+      issue = create(:issue, :in_progress, project:)
+      pull_request = create(:issue, :pull_request, project:, github_number: 72, pr_review_phase: "draft")
+      agent_run = create(:agent_run, :running, project:, issue:, goal: "create_pr",
+        pull_request_number: pull_request.github_number)
+
+      activity.execute(agent_run_id: agent_run.id, error: "Container stopped")
+
+      expect(issue.reload).to have_attributes(
+        paid_state: "manual_review",
+        manual_review_reason: "Draft PR #72 stopped before review readiness: Container stopped"
+      )
+    end
+
+    it "parks a source issue for recovery when create_pr leaves a restarted draft PR" do # @spec OPERATOR-INBOX-002M
+      issue = create(:issue, :in_progress, project:)
+      pull_request = create(:issue, :pull_request, project:, github_number: 73, pr_review_phase: "restarted")
+      agent_run = create(:agent_run, :running, project:, issue:, goal: "create_pr",
+        pull_request_number: pull_request.github_number)
+
+      activity.execute(agent_run_id: agent_run.id, error: "Container stopped")
+
+      expect(issue.reload).to have_attributes(
+        paid_state: "manual_review",
+        manual_review_reason: "Draft PR #73 stopped before review readiness: Container stopped"
+      )
+    end
+
+    it "preserves draft recovery when a replacement fails before recording the PR number" do # @spec OPERATOR-INBOX-002M
+      issue = create(:issue, project:, paid_state: "manual_review",
+        manual_review_reason: "Draft PR #74 stopped before review readiness: Runner stopped")
+      pull_request = create(:issue, :pull_request, project:, github_number: 74, pr_review_phase: "draft")
+      create(:agent_run, :retried, project:, issue:, goal: "create_pr",
+        pull_request_number: pull_request.github_number)
+      replacement = create(:agent_run, :running, project:, issue:, goal: "create_pr",
+        pull_request_number: nil)
+
+      activity.execute(agent_run_id: replacement.id, error: "Provisioning failed")
+
+      expect(issue.reload).to have_attributes(
+        paid_state: "manual_review",
+        manual_review_reason: "Draft PR #74 stopped before review readiness: Runner stopped"
+      )
+    end
+
+    # @spec ISSUE-ENHANCEMENT-021
+    it "parks a transient automatic enhancement failure with durable technical provenance" do
+      issue = create(:issue, :in_progress, project: project, github_updated_at: Time.current.change(usec: 0))
+      agent_run = create(:agent_run, :running, :automatic, :enhance_issue_goal, project: project, issue: issue)
+
+      allow(IssueEnhancements::StopForManualReview).to receive(:call)
+      allow(RecoverTechnicalEnhancementStopJob).to receive(:set).and_return(double(perform_later: true))
+
+      activity.execute(agent_run_id: agent_run.id, error: AgentRun::ACTIVITY_TIMEOUT_MESSAGE)
+
+      expect(agent_run.reload.external_metadata.dig("technical_stop_recovery", "classification")).to eq("transport")
+      expect(IssueEnhancements::StopForManualReview).to have_received(:call).with(
+        project: project, issue: issue,
+        reason: "Paid could not complete the enhancement run because its provider connection was interrupted."
+      )
+    end
+
+    # @spec ISSUE-ENHANCEMENT-021
+    it "preserves a consumed technical recovery claim when failure delivery is replayed" do
+      issue = create(:issue, :in_progress, project:, paid_state: "manual_review",
+        manual_review_reason: "Paid could not validate the enhancement agent's structured output.")
+      original = create(:agent_run, :failed, :automatic, :enhance_issue_goal, project:, issue:,
+        error_message: "EnhanceIssue agent produced unparseable structured output: unexpected token")
+      claimed_at = 1.minute.ago.iso8601
+      original.update!(external_metadata: {
+        "technical_stop_recovery" => {
+          "classification" => "parser", "issue_revision" => issue.github_updated_at&.iso8601,
+          "attempt" => 0, "root_run_id" => original.id, "recovery_claimed_at" => claimed_at
+        }
+      })
+      create(:agent_run, :failed, :automatic, :enhance_issue_goal, project:, issue:,
+        error_message: "EnhanceIssue agent produced unparseable structured output: unexpected token")
+      allow(RecoverTechnicalEnhancementStopJob).to receive(:set).and_return(double(perform_later: true))
+
+      activity.execute(agent_run_id: original.id, error: original.error_message)
+
+      expect(original.reload.external_metadata.dig("technical_stop_recovery", "recovery_claimed_at")).to eq(claimed_at)
+      expect(IssueEnhancements::TechnicalStopRecovery.call(agent_run: original))
+        .to have_attributes(outcome: :skipped, reason: :not_eligible)
+      expect(AgentRun.where(project:, issue:, goal: "enhance_issue").count).to eq(2)
     end
 
     # @spec ISSUE-ANALYSIS-010
@@ -447,15 +529,17 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
     # @spec MANUAL-RUN-RETRY-001 MANUAL-RUN-RETRY-002 MANUAL-RUN-RETRY-003 MANUAL-RUN-RETRY-004
     context "with a failed manual run that has no issue/PR attachment (#4222)" do
       it "schedules a retry for a failed manual run with no issue/PR attachment and no observable work" do
-        agent_run = create(:agent_run, :running, :manual, :with_custom_prompt, project: project, goal: "create_pr")
+        freeze_time do
+          agent_run = create(:agent_run, :running, :manual, :with_custom_prompt, project: project, goal: "create_pr")
 
-        expect {
-          activity.execute(agent_run_id: agent_run.id, error: "All runners exhausted: claude")
-        }.to have_enqueued_job(RetryFailedManualRunJob)
-          .with(agent_run.id, 1)
-          .at(a_value_within(1.second).of(RetryFailedManualRunJob.retry_delay(1).from_now))
+          expect {
+            activity.execute(agent_run_id: agent_run.id, error: "All runners exhausted: claude")
+          }.to have_enqueued_job(RetryFailedManualRunJob)
+            .with(agent_run.id, 1)
+            .at(RetryFailedManualRunJob.retry_delay(1).from_now)
 
-        expect(agent_run.reload.status).to eq("failed")
+          expect(agent_run.reload.status).to eq("failed")
+        end
       end
 
       it "does not schedule a retry when the run is attached to an issue" do
@@ -523,6 +607,25 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
         }.not_to have_enqueued_job(RetryFailedManualRunJob)
       end
 
+      it "refuses replacement when publication retained an unpublished local commit" do
+        agent_run = create(:agent_run, :running, :manual, :with_custom_prompt, project: project, goal: "create_pr",
+          result_commit_sha: nil, unpublished_result_commit_sha: "a" * 40, iterations: 0, runners_attempted: [])
+
+        expect {
+          activity.execute(agent_run_id: agent_run.id, error: "Publication lease rejected")
+        }.not_to change(AgentRun, :count)
+        expect(ActiveJob::Base.queue_adapter.enqueued_jobs.none? { |job| job[:job] == RetryFailedManualRunJob }).to be(true)
+
+        expect(agent_run.reload).to have_attributes(
+          status: "failed",
+          error_message: "Publication lease rejected",
+          result_commit_sha: nil,
+          unpublished_result_commit_sha: "a" * 40
+        )
+        expect(agent_run.manual_retry_attempt).to eq(0)
+        expect(OrchestrationDecision.last.outputs["reason"]).to eq("implementation_work_produced")
+      end
+
       it "does not schedule a retry when the run already performed iterations" do
         agent_run = create(:agent_run, :running, :manual, :with_custom_prompt, project: project, goal: "create_pr",
           iterations: 3)
@@ -579,6 +682,22 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
             activity.execute(agent_run_id: agent_run.id, error: "All runners exhausted: claude")
           }.to have_enqueued_job(RetryFailedManualRunJob).with(agent_run.id, 1)
         end
+      end
+    end
+
+    # @spec MANUAL-RUN-RETRY-010 AGENT-RETRY-019 EAGER-QUEUE-019
+    context "with a failed manual issue implementation" do
+      it "schedules bounded recovery independently of disabled auto-pick" do
+        project.update!(auto_pick_enabled: false, retry_failed_manual_runs: true)
+        issue = create(:issue, :in_progress, project: project)
+        agent_run = create(:agent_run, :running, project: project, issue: issue,
+          goal: "create_pr", trigger_type: "manual", auto_pick: false)
+
+        expect {
+          activity.execute(agent_run_id: agent_run.id, error: "Runner unavailable")
+        }.to have_enqueued_job(RetryFailedManualIssueCreatePrJob).with(agent_run.id, 1)
+
+        expect(OrchestrationDecision.last.context).to include("decision_status" => "scheduled")
       end
     end
 
@@ -675,7 +794,7 @@ RSpec.describe Activities::MarkAgentRunFailedActivity do
     context "with a failed report-only acceptance audit (#4992)" do
       let(:account) { create(:account) }
       let(:owner) { create(:user, account: account) }
-      let(:audit_project) { create(:project, account: account, created_by: owner, auto_pick_enabled: true) }
+      let(:audit_project) { create(:project, acceptance_audit_max_attempts: 3, account: account, created_by: owner, auto_pick_enabled: true) }
 
       def audit_issue_with_run
         issue = create(:issue, project: audit_project, github_state: "open", paid_state: "completed")

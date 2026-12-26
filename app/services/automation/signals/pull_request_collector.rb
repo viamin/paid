@@ -52,11 +52,24 @@ module Automation
       # Returns the raw check-run hashes the scanner already consumes
       # (preserving +output_text+, +job_id+ and the raw status/conclusion
       # strings the transient-failure detector relies on). See the class
-      # docs for why this signal stays client-backed.
+      # docs for why this signal stays client-backed. The Checks API can omit
+      # Actions runs waiting for approval, so include workflow runs in the
+      # signal rather than presenting a partial check list as complete CI.
+      # @spec AUTO-MERGE-014
       def fetch_check_runs(pr_data:)
         return [] unless pr_data
 
-        client.check_runs_for_ref(providers.repo, pr_data.head.sha)
+        sha = pr_data.head.sha
+        checks = client.check_runs_for_ref(providers.repo, sha)
+        workflow_runs = client.workflow_runs_for_sha(providers.repo, sha)
+        checks = Ci::CheckRuns.current(checks: checks, workflow_runs: workflow_runs, head_sha: sha)
+
+        # @spec STAGED-CI-001
+        policy = Ci::StagePolicy.new(providers.project.review_settings)
+        if pr_data.draft != true && !policy.ready?(checks: checks, head_sha: sha, workflow_runs: workflow_runs)
+          checks = checks + [ { name: "Ready CI validation required", status: "pending", conclusion: nil, ci_stage_policy: true } ]
+        end
+        checks + workflow_runs.map { |run| workflow_run_check(run) }
       rescue GithubClient::AuthenticationError
         raise
       rescue GithubClient::Error => e
@@ -155,8 +168,10 @@ module Automation
         nil
       end
 
-      def dependency_comment_bodies(issue:)
-        fetch_issue_comments(issue:).filter_map(&:body)
+      def dependency_comment_bodies(issue:) # @spec DEPENDENCY-DECLARATIONS-014
+        fetch_issue_comments(issue:)
+          .select { |comment| providers.project.trusted_github_user?(comment.author_login) }
+          .filter_map(&:body)
       end
 
       # A "Depends on #N" ref can point to either a PR or an issue. Treat
@@ -288,6 +303,24 @@ module Automation
         mark_base_merge_range_status(:not_evaluated, false)
       end
 
+      # Distinguishes genuine top-level-only feedback from a review that had
+      # inline comments whose threads are now resolved. Unknown stays explicit
+      # so scanner admission fails closed instead of treating a fetch failure
+      # as an empty review.
+      # @spec FOCUSED-RUN-012
+      def review_inline_comment_state(issue:, review:)
+        review_id = review[:id]
+        return :unavailable if review_id.nil?
+
+        review_comments = fetch_review_comments(issue:)
+        return :unavailable if review_comments.nil?
+
+        inline_comment = review_comments.any? do |comment|
+          comment[:pull_request_review_id].to_s == review_id.to_s
+        end
+        inline_comment ? :present : :absent
+      end
+
       # Returns true when the diff between the review's commit and the PR
       # HEAD touches a file named in the review's inline comments.
       def review_diff_touches_reviewed_files?(issue:, review:, pr_data: nil)
@@ -335,6 +368,22 @@ module Automation
       end
 
       private
+
+      def workflow_run_check(run)
+        conclusion = run[:conclusion].to_s
+        prefix = conclusion == "action_required" ? "Workflow approval required" : "Workflow"
+
+        {
+          id: "workflow-run-#{run[:id]}",
+          workflow_run_id: run[:id],
+          name: "#{prefix}: #{run[:name]}",
+          status: run[:status],
+          conclusion: run[:conclusion],
+          head_sha: run[:head_sha],
+          details_url: run[:html_url],
+          workflow_run: true
+        }.merge(run.slice(:run_attempt))
+      end
 
       def pull_request_merged?(pr_data)
         dependency_value(pr_data, :merged) == true || dependency_value(pr_data, :merged_at).present?
