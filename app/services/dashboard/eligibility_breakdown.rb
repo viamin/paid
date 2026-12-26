@@ -77,6 +77,7 @@ module Dashboard
       eligible_scope = Automation::Strategies::AutoPick::DefaultCandidateSource
         .eligible_scope(project, tier_feasibility: tier_feasibility)
       eligible = materialize_eligible_scope(eligible_scope)
+      eligible_count = eligible.count
       excluded = open.where.not(id: eligible)
       row = excluded.pick(
         Arel.sql("COUNT(*)"),
@@ -84,7 +85,7 @@ module Dashboard
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'completed')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state IN ('new','planning','failed','analyzed'))")
       ) || [ 0, 0, 0, 0 ]
-      { eligible_count: eligible.count, excluded:, row: }
+      { eligible_count:, excluded:, row: }
     end
 
     # PostgreSQL temporary tables keep a render's canonical eligible set on the
