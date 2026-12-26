@@ -111,6 +111,10 @@ module CloseoutVerifications
     end
 
     def self.separate_budgets?(mapping) = modern_policy?(policy_for(mapping))
+    def self.evidence_integrity?(mapping)
+      original = mapping.retry_policy
+      version_bound?(mapping) || (modern_policy?(original) && policy(original) != DEFAULT_POLICY)
+    end
     def self.modern_policy?(raw)
       return false unless raw.is_a?(Hash)
 

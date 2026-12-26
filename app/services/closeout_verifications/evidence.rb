@@ -237,13 +237,12 @@ module CloseoutVerifications
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
       if RetryPolicy.version_bound?(mapping) ||
-          (RetryPolicy.separate_budgets?(mapping) && evidence.key?("immutable_inputs"))
+          (RetryPolicy.evidence_integrity?(mapping) && evidence.key?("immutable_inputs"))
         unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
           reasons << "immutable_inputs_unavailable_or_changed"
         end
       end
-      if RetryPolicy.version_bound?(mapping) ||
-          (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
+      if RetryPolicy.evidence_integrity?(mapping)
         if row.receipt_digest.present? && row.receipt_digest != receipt_digest_for(evidence)
           reasons << "receipt_integrity_changed"
         end

@@ -54,9 +54,9 @@ module Api
         def amend_policy
           authorize @project, :update?
           mapping = @project.staged_closeout_mappings.find(params[:id])
-          record = StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project: @project, actor: current_user,
+          result = StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project: @project, actor: current_user,
             retry_policy: params.require(:retry_policy).to_unsafe_h)
-          render json: { mapping: mapping.slice(*mapping_fields), policy_amendment: record.slice(:id, :retry_policy, :reviewed_at) }
+          render json: amendment_payload(mapping, result)
         rescue StagedCloseoutAdoption::Error, ActiveRecord::RecordInvalid => error
           invalid_request(error)
         end
@@ -77,6 +77,15 @@ module Api
 
         def mapping_fields
           StagedCloseoutAdoption::Projection::MAPPING_FIELDS
+        end
+
+        def amendment_payload(mapping, result)
+          state = result.preview.retry_state
+          { mapping: mapping.slice(*mapping_fields),
+            policy_amendment: result.amendment.slice(:id, :retry_policy, :reviewed_at),
+            preview: { eligible: result.preview.eligible?, reason: result.preview.reason,
+                       remaining_attempts: state.max_attempts - state.failure_attempts,
+                       remaining_renewals: state.max_renewals - state.renewals } }
         end
 
         def mapping_batch_params

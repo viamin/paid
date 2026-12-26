@@ -41,11 +41,23 @@ class StagedCloseoutMapping < ApplicationRecord
 
   # @spec STAGED-CLOSEOUT-ADOPTION-021
   def effective_retry_policy
-    amendments = policy_amendments.loaded? ? policy_amendments : policy_amendments.order(:id)
-    amendments.last&.retry_policy || retry_policy
+    @effective_retry_policy ||= latest_policy_amendment&.retry_policy || retry_policy
+  end
+
+  def apply_effective_retry_policy!(policy) = @effective_retry_policy = policy
+
+  def reset_effective_retry_policy!
+    remove_instance_variable(:@effective_retry_policy) if defined?(@effective_retry_policy)
+    policy_amendments.reset
   end
 
   private
+
+  def latest_policy_amendment
+    return policy_amendments.max_by(&:id) if policy_amendments.loaded?
+
+    policy_amendments.order(id: :desc).first
+  end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-007
   def reviewed_inputs_are_immutable

@@ -8,6 +8,8 @@ module StagedCloseoutAdoption
     Preview = Data.define(:eligible, :reason, :retry_state) do
       def eligible? = eligible
     end
+    Result = Data.define(:amendment, :preview)
+    AMENDABLE_FIELDS = %w[max_attempts max_renewals retryable_outcomes].freeze
 
     def self.preview(...) = new(...).preview
     def self.amend(...) = new(...).amend
@@ -20,7 +22,7 @@ module StagedCloseoutAdoption
     end
 
     def preview
-      return Preview.new(false, "retry_policy_invalid", nil) unless CloseoutVerifications::RetryPolicy.valid?(retry_policy)
+      return Preview.new(false, "retry_policy_invalid", nil) unless proposed_policy
 
       eligibility = Mappings.eligible_for(mapping:, project:, issue: mapping.issue)
       return Preview.new(false, eligibility.reason, nil) unless eligibility.eligible?
@@ -31,14 +33,16 @@ module StagedCloseoutAdoption
 
     def amend
       authorize!
-      raise Error, "policy amendment must increase an existing allowance" unless increased_allowance?
 
       mapping.with_lock do
+        validate_amendment!
         result = preview
         raise Error, result.reason unless result.eligible?
 
-        StagedCloseoutPolicyAmendment.create!(account: project.account, project:, staged_closeout_mapping: mapping,
-          reviewed_by: actor, retry_policy:, reviewed_at: Time.current)
+        amendment = StagedCloseoutPolicyAmendment.create!(account: project.account, project:, staged_closeout_mapping: mapping,
+          reviewed_by: actor, retry_policy: proposed_policy, reviewed_at: Time.current)
+        mapping.apply_effective_retry_policy!(proposed_policy)
+        Result.new(amendment, result)
       end
     end
 
@@ -51,19 +55,45 @@ module StagedCloseoutAdoption
       raise Error, "mapping does not belong to this project" unless mapping.project_id == project.id
     end
 
+    def validate_policy!
+      raise Error, "retry policy must use bounded reviewed allowances" unless proposed_policy
+    end
+
+    def validate_amendment!
+      mapping.reset_effective_retry_policy!
+      remove_instance_variable(:@proposed_policy) if defined?(@proposed_policy)
+      validate_policy!
+      raise Error, "policy amendment must increase an existing allowance" unless increased_allowance?
+    end
+
     def history
       @history ||= AgentRun.where(project:, issue: mapping.issue, closeout_mapping_id: mapping.id,
         goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true).order(:closeout_verification_generation).to_a
     end
 
     def proposed_mapping
-      Data.define(:retry_policy, :execution_path).new(retry_policy, mapping.execution_path)
+      Data.define(:retry_policy, :execution_path).new(proposed_policy, mapping.execution_path)
     end
 
     def increased_allowance?
-      current = mapping.effective_retry_policy
-      CloseoutVerifications::RetryPolicy.limit(retry_policy) >= CloseoutVerifications::RetryPolicy.limit(current) &&
-        retry_policy.fetch("max_renewals", 0).to_i >= current.fetch("max_renewals", 0).to_i
+      return false unless proposed_policy
+
+      proposed_limit >= current_limit && proposed_renewals >= current_renewals &&
+        (proposed_limit > current_limit || proposed_renewals > current_renewals)
     end
+
+    def proposed_policy
+      return @proposed_policy if defined?(@proposed_policy)
+      return @proposed_policy = nil unless retry_policy.is_a?(Hash)
+
+      policy = current_policy.merge(retry_policy.slice(*AMENDABLE_FIELDS))
+      @proposed_policy = policy if CloseoutVerifications::RetryPolicy.valid?(policy)
+    end
+
+    def current_policy = mapping.effective_retry_policy.to_h.stringify_keys
+    def current_limit = CloseoutVerifications::RetryPolicy.limit(current_policy).to_i
+    def current_renewals = current_policy.fetch("max_renewals", 0).to_i
+    def proposed_limit = CloseoutVerifications::RetryPolicy.limit(proposed_policy).to_i
+    def proposed_renewals = proposed_policy.fetch("max_renewals", 0).to_i
   end
 end
