@@ -141,6 +141,17 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       expect { described_class.call(agent_run: agent_run) }.to raise_error(AgentHarness::Error, /assessment failed/)
     end
 
+    # @spec PARTIAL-CLOSEOUT-074
+    it "rejects a proposed native target that is not an authoritative delivery identity" do
+      allow(llm_response).to receive(:output).and_return({ gaps: [], next_action: {
+        kind: "native_verification", explanation: "Run the requested native check.",
+        proposed_native_verification_target: { repository: project.full_name, pull_request_number: 99,
+          merge_commit_sha: "a" * 40 }
+      } }.to_json)
+
+      expect { described_class.call(agent_run:) }.to raise_error(AgentHarness::Error, /assessment failed/)
+    end
+
     # @spec PARTIAL-CLOSEOUT-030
     it "supplies the JSON response contract to subscription callers" do
       described_class.call(agent_run: agent_run)

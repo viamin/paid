@@ -95,7 +95,11 @@ module Llm
         },
         classification: { type: "string", enum: VALID_CLASSIFICATIONS },
         next_action: {
-          type: "object", properties: { kind: { type: "string" }, explanation: { type: "string" } },
+          type: "object", properties: { kind: { type: "string" }, explanation: { type: "string" },
+            proposed_native_verification_target: {
+              type: "object", properties: { repository: { type: "string" }, pull_request_number: { type: "integer" }, merge_commit_sha: { type: "string" } },
+              required: %w[repository pull_request_number merge_commit_sha], additionalProperties: false
+            } },
           required: %w[kind explanation], additionalProperties: false
         }
       }, required: [ "gaps" ], additionalProperties: false
@@ -453,7 +457,25 @@ module Llm
     def valid_next_action?(next_action)
       next_action.nil? ||
         (next_action.is_a?(Hash) && next_action["kind"].is_a?(String) && next_action["kind"].present? &&
-          next_action["explanation"].is_a?(String) && next_action["explanation"].present?)
+          next_action["explanation"].is_a?(String) && next_action["explanation"].present? &&
+          valid_proposed_native_target?(next_action["proposed_native_verification_target"]))
+    end
+
+    # Structural identity validation deliberately does not interpret prose or
+    # make an acceptance judgment. A missing merge revision remains unknown.
+    def valid_proposed_native_target?(target)
+      return true if target.nil?
+      return false unless target.is_a?(Hash) && target["repository"].is_a?(String) &&
+        target["pull_request_number"].is_a?(Integer) && target["merge_commit_sha"].is_a?(String)
+
+      authoritative_delivery_targets.include?(target.slice("repository", "pull_request_number", "merge_commit_sha"))
+    end
+
+    def authoritative_delivery_targets
+      @authoritative_delivery_targets ||= JSON.parse(audit_evidence_payload).fetch("merged_prs", []).filter_map do |delivery|
+        target = delivery["authoritative_delivery"]
+        target.slice("repository", "pull_request_number", "merge_commit_sha") if target.is_a?(Hash) && target["status"] == "confirmed"
+      end
     end
 
     def parse_response(request_prompt: prompt, response_validator: method(:response_contract_valid?)) # @spec PARTIAL-CLOSEOUT-031
@@ -643,6 +665,9 @@ module Llm
       fields = []
       fields << violation("next_action.kind", "nonblank string", next_action["kind"]) unless next_action["kind"].is_a?(String) && next_action["kind"].present?
       fields << violation("next_action.explanation", "nonblank string", next_action["explanation"]) unless next_action["explanation"].is_a?(String) && next_action["explanation"].present?
+      if next_action["proposed_native_verification_target"].present? && !valid_proposed_native_target?(next_action["proposed_native_verification_target"])
+        fields << violation("next_action.proposed_native_verification_target", "confirmed audit delivery identity", next_action["proposed_native_verification_target"])
+      end
       fields
     end
 
@@ -659,7 +684,7 @@ module Llm
         Return only a JSON object matching this schema, without markdown or commentary:
         #{RESPONSE_SCHEMA.to_json}
         Return gaps only for unmet acceptance criteria, at most #{MAX_GAPS} gaps. Each gap must be agent work with a focused title/body, an owner_issue_number, or retain_on_source=true when the current source issue itself already owns the remaining task; human work with an exact next_step; or external work with an exact next_step and external_dependency owner/repo/number matching the blocking work. Do not create a child issue to repeat the current source issue's task. A source-retained agent gap keeps the source incomplete and available for continuation after its partial PR; do not set owner_issue_number on that gap. Every human gap must include attribution. Set coverage=established only when the supplied current source issue and exact criterion actually own the human evidence; provide source_issue_number, owner_issue_number, and the exact criterion. If that relationship cannot be established, set coverage=unknown with a concise reason: this records bounded reassessment work and must not create an Inbox human task. Never attach an independent evaluation to an implementation child merely because that child mentions it. Emit workflow=facet_confidence_closeout_evaluation only when the current source intent explicitly requires that exact evaluation AND a supplied, revision-bound policy or evaluation target applies to it. Cite both the source-intent evidence and that policy/evaluation target in references. Full-LID wording, unrelated open work, the producing agent being AI, a merged PR body, and this workflow option do not establish this requirement. Do not create an unknown-attribution facet gap merely because applicability is uncertain: omit the unsupported addition and retain the substantive criterion verdicts. When a human gap cites policy or evidence, include its stable key, revision, label, and optional URL in references. If stale policy requires an operator choice, set policy_selection.required and provide its exact next_step; never silently substitute solo review for team policy.
-        Also return criterion-level assessments for every criterion you can identify: state is satisfied only with cited evidence, unmet for demonstrated missing work, and unknown whenever evidence is absent. Include evidence links only when supplied, current open owner issue numbers, and human or external prerequisites. Classify the closeout as awaiting_final_audit, blocked_implementation, missing_measured_results, or coordination_epic. State the supported next action and why it will not duplicate open work.
+        Also return criterion-level assessments for every criterion you can identify: state is satisfied only with cited evidence, unmet for demonstrated missing work, and unknown whenever evidence is absent. Include evidence links only when supplied, current open owner issue numbers, and human or external prerequisites. Classify the closeout as awaiting_final_audit, blocked_implementation, missing_measured_results, or coordination_epic. State the supported next action and why it will not duplicate open work. If the action proposes native verification, use proposed_native_verification_target only with an exact confirmed authoritative_delivery object from the supplied packet. Never put a SHA, PR head, producer commit, or default-branch revision in prose as an executable target; omit the field when no confirmed identity exists.
         For an unmet or unknown criterion that needs an isolated technical check, set validation_kind to native, tool_sidecar, or performance_measurement. If a human must authorize the representative environment, credentials, scope, or setup before that check, split it into (1) a human gap with its own exact criterion, attribution, next_step, and a stable technical_authorization_id, and (2) a technical criterion with validation_kind and the same technical_authorization_id. Do not put a human prerequisite on the technical criterion, and do not use technical success as evidence of that authorization. An independent human judgment has no technical_authorization_id and remains a separate human gap. Set performance_measurement only when an enabled reviewed recipe below explicitly provides its baseline revision, representative workload provenance, metrics, samples, environment, budget, and artifact contract. Set validation_requirement_id only when one enabled reviewed recipe below directly validates that criterion; leave it unset when none applies. Never select a recipe merely because it is available. For a tool_sidecar criterion, set validation_tool_name to the exact attached tool name when known. An unrelated tool does not satisfy the criterion. Tool sidecars additionally require an attached, allowlisted tool and scoped rollout authorization.
         Enabled reviewed validation recipes: #{validation_recipe_lines}
         Attached tool sidecars: #{agent_run.tool_sidecar_snapshot.map { |tool| tool.slice("name", "image", "version") }.to_json}
