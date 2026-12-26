@@ -43,9 +43,10 @@
   status while a retry remains; after exhaustion, it SHALL mark the collection
   failed and report the terminal failure through the exception-notification path.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
-  `app/jobs/run_collectors_job.rb`.
+  `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
-  `spec/jobs/run_collectors_job_spec.rb`.
+  `spec/jobs/run_collectors_job_spec.rb`,
+  `spec/jobs/run_collector_batch_job_spec.rb`.
 
 - [x] **KNOWLEDGE-018** — When a host-side Git command for a containerized
   knowledge collection exits unsuccessfully, the collector SHALL raise a
