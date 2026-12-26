@@ -2277,7 +2277,6 @@ RSpec.describe "AgentRuns" do
         allow(UserSetting).to receive(:enabled_agent_runners).with(owner, identifiers: true).and_return([])
         allow(owner.settings).to receive(:runner_priority).with(identifiers: true).and_return([])
         allow(Runner).to receive(:for_identifier).and_return(nil)
-        allow(Runner).to receive(:ensure_default_for).with(owner).and_return(nil)
 
         expect {
           post project_agent_runs_path(project), params: { issue_id: issue.id }
@@ -3128,7 +3127,6 @@ RSpec.describe "AgentRuns" do
         allow(UserSetting).to receive(:enabled_agent_runners).with(owner, identifiers: true).and_return([])
         allow(owner.settings).to receive(:runner_priority).with(identifiers: true).and_return([])
         allow(Runner).to receive(:for_identifier).and_return(nil)
-        allow(Runner).to receive(:ensure_default_for).with(owner).and_return(nil)
 
         expect {
           post resume_manual_review_project_agent_runs_path(project), params: { issue_id: parked_issue.id }

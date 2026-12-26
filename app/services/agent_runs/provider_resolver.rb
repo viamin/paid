@@ -75,65 +75,6 @@ module AgentRuns
       provider
     end
 
-    def account_managed_runner(base_provider, owner)
-      return unless base_provider
-      return unless runner_runnable?(base_provider)
-
-      credential = resolve_account_credential(base_provider)
-      return unless credential.present?
-      return if credential.provider_api_key? && !credential.provider_api_key.compatible_with?(base_provider.provider_key)
-
-      # Ensure the configured model exists in the LlmModel table before
-      # validation runs on the new provider record. Direct-outbound validations
-      # reject model IDs whose existing catalog row has a different provider
-      # (see direct_outbound_config_models_must_exist_in_catalog), and
-      # the provider's before_save callback materializes a missing model id
-      # as a manual catalog row (#2669).
-      provider_config = account_managed_provider_config(base_provider, credential)
-      seed_account_managed_model(base_provider, credential)
-
-      owner.providers.kept_only.find_or_create_by!(
-        provider_key: base_provider.provider_key,
-        auth_type: "api_key",
-        provider_api_key: credential.provider_api_key,
-        integration_credential: credential.integration_credential
-      ) do |provider|
-        provider.config = provider_config
-      end.tap do |provider|
-        # Config can drift between calls (for example, tenant Pi model changes).
-        provider.update!(config: provider_config) if provider_config != provider.config
-      end
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
-      owner.providers.kept_only.find_by(
-        provider_key: base_provider.provider_key,
-        auth_type: "api_key",
-        provider_api_key: credential&.provider_api_key,
-        integration_credential: credential&.integration_credential
-      )
-    end
-
-    def account_credential_service_type_for(base_provider)
-      static = ProviderSupport.api_service_type_for(base_provider.provider_key)
-      return static if static.present?
-      return base_provider.pi_required_api_service_type if base_provider.provider_key == "pi"
-
-      nil
-    end
-
-    def account_managed_provider_config(base_provider, credential)
-      return {} unless base_provider.provider_key == "pi"
-
-      config = {
-        "pi" => {
-          "api_provider" => credential.provider_api_key&.api_service_type || account_credential_service_type_for(base_provider)
-        }
-      }
-
-      model = project.account.tenant_setting&.model_preference_for("pi").to_s.presence
-      config["pi"]["model"] = model if model
-      config
-    end
-
     def runner_for_id(provider_id)
       self.class.selected_provider(project: project, provider_id: provider_id)
     end

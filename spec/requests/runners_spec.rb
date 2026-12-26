@@ -4,7 +4,7 @@ require "rails_helper"
 require "set"
 
 RSpec.describe "Runners" do
-  let(:user) { create(:user) }
+  let(:user) { create(:user, :with_default_runner) }
 
   def runners_index_document
     Nokogiri::HTML(response.body)
@@ -2301,13 +2301,18 @@ RSpec.describe "Runners" do
   describe "DELETE /runners/:id" do
     before { sign_in user }
 
-    it "prevents deleting the last run-enabled runner" do
+    # @spec RUNNER-PROVISIONING-005
+    # @spec RUNNER-PROVISIONING-006
+    it "allows deleting the last run-enabled runner and explains the impact" do
       runner = user.runners.find_by!(runner_key: "claude")
 
       delete runner_path(runner)
 
       expect(response).to redirect_to(runners_path)
-      expect(flash[:alert]).to include("Cannot delete the last runner")
+      expect(Runner.kept_only.find_by(id: runner.id)).to be_nil
+
+      follow_redirect!
+      expect(response.body).to include("No runner is enabled for agent runs")
     end
 
     it "soft deletes providers instead of removing the row" do

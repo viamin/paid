@@ -950,6 +950,9 @@ class UserSetting < ApplicationRecord
     token = default_agent_runner.to_s
     normalized = normalized_default_agent_runner
 
+    # The database column is NOT NULL; blank is the persisted empty selection.
+    self.default_agent_runner = token if default_agent_runner.nil?
+
     # A new user may intentionally have no runners. Keep the preference empty
     # until an explicit runner setup chooses one.
     return if token.blank? && allowed.empty?

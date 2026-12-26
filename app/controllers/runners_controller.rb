@@ -509,7 +509,7 @@ class RunnersController < ApplicationController
     }
 
     default_identifier = settings.default_runner_identifier
-    attrs[:default_agent_runner] = run_identifiers.first unless default_identifier && run_identifiers.include?(default_identifier)
+    attrs[:default_agent_runner] = run_identifiers.first || "" unless default_identifier && run_identifiers.include?(default_identifier)
 
     return true if settings.update(attrs)
 
@@ -519,13 +519,6 @@ class RunnersController < ApplicationController
       errors: settings.errors.full_messages
     )
     false
-  end
-
-  # @spec RUNNER-PROVISIONING-006
-  def zero_agent_run_runner_guidance(notice)
-    return notice if enabled_agent_runner_identifiers.present?
-
-    "#{notice} No runner is enabled for agent runs — agent runs won't start until you add or re-enable one below."
   end
 
   def load_index_context

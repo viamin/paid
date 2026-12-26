@@ -9,7 +9,7 @@ RSpec.describe UserSetting do
   end
 
   describe "legacy provider aliases" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
     let(:goal_runner_identifier) { user.runners.kept_only.for_agent_runs.ordered.first.routing_key }
 
     let(:runner_backed_setting) do
@@ -153,7 +153,7 @@ RSpec.describe UserSetting do
   end
 
   describe ".enabled_agent_runners" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it "returns user-configured run-enabled runners filtered to container-executable" do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor])
@@ -190,7 +190,7 @@ RSpec.describe UserSetting do
   end
 
   describe ".fallback_candidate_providers" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     # @spec RUNNER-USAGE-001
     it "requires both agent-run and fallback permission for fallback candidates" do
@@ -225,7 +225,7 @@ RSpec.describe UserSetting do
   end
 
   describe ".rate_limit_fallback_runners" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it "returns canonical runner keys for configured rate-limit fallbacks" do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude])
@@ -260,7 +260,7 @@ RSpec.describe UserSetting do
   end
 
   describe "goal-specific default runners" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     before do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor codex])
@@ -503,7 +503,7 @@ RSpec.describe UserSetting do
   end
 
   describe "default values" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
     let(:setting) { described_class.create!(user: user) }
 
     it "sets default polling and timing values" do
@@ -552,7 +552,7 @@ RSpec.describe UserSetting do
   end
 
   describe "#provider_priority" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     before do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor codex])
@@ -615,7 +615,7 @@ RSpec.describe UserSetting do
   end
 
   describe "#select_automated_provider_identifier" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
     let(:claude) { user.runners.find_by!(runner_key: "claude") }
     let!(:cursor) { user.runners.create!(runner_key: "cursor", enabled_for_agent_runs: true) }
     let!(:codex) { user.runners.create!(runner_key: "codex", enabled_for_agent_runs: true) }
@@ -750,7 +750,7 @@ RSpec.describe UserSetting do
   end
 
   describe "#fallback_priority_for" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     before do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor codex])
@@ -772,7 +772,7 @@ RSpec.describe UserSetting do
   end
 
   describe "#available_providers" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
     let(:setting) { create(:user_setting, user: user, fallback_runners: %w[cursor codex]) }
 
     before do
@@ -835,7 +835,7 @@ RSpec.describe UserSetting do
   end
 
   describe "#validate_fallback_runners" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     before do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor codex])
@@ -1022,7 +1022,7 @@ RSpec.describe UserSetting do
   end
 
   describe "runner token normalization" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
     let(:setting) { build(:user_setting, user: user) }
 
     before do

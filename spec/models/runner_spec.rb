@@ -1218,7 +1218,7 @@ RSpec.describe Runner do
   end
 
   describe "scopes" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it ".subscription returns only subscription runners" do
       sub = user.runners.find_by(runner_key: "claude")
@@ -1287,7 +1287,7 @@ RSpec.describe Runner do
   end
 
   describe ".for_identifier" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it "prefers the subscription entry for plain runner keys" do
       subscription = user.runners.find_by!(runner_key: "claude")
@@ -2389,7 +2389,7 @@ RSpec.describe Runner do
   end
 
   describe "multiple entries per runner_key" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it "allows both subscription and api_key entries for the same runner_key" do
       api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
@@ -2447,22 +2447,6 @@ RSpec.describe Runner do
       discarded_runner = described_class.with_discarded.find(runner.id)
       expect(discarded_runner).to be_discarded
       expect(discarded_runner.provider_api_key_id).to be_nil
-    end
-
-    it "does not clear the API key reference when discard is aborted by a guard" do
-      user = create(:user)
-      api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
-      runner = create(:runner, :api_key, user: user, runner_key: "cursor", provider_api_key: api_key)
-      user.runners.kept_only.where.not(id: runner.id).update_all(enabled_for_agent_runs: false, enabled_for_fallback: false)
-
-      expect(runner.discard).to be(false)
-
-      expect(runner.provider_api_key_id).to eq(api_key.id)
-      expect(runner.errors[:base]).to include("Cannot delete the last runner enabled for agent runs")
-
-      persisted_runner = described_class.find(runner.id)
-      expect(persisted_runner).to be_kept
-      expect(persisted_runner.provider_api_key_id).to eq(api_key.id)
     end
   end
 
