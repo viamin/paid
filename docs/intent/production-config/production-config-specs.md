@@ -49,3 +49,10 @@
   *Code:* `app/services/config/production_validator.rb`,
   `app/services/capacity/infrastructure_limits.rb`
   *Test:* `spec/services/config/production_validator_spec.rb`.
+
+- [x] **PROD-CONFIG-007** — When building the production image from a clean
+  checkout, the build SHALL create the runtime directories before compiling
+  assets and verify that the production bundle can load the Redis client
+  without a running Redis server.
+  *Code:* `Dockerfile`, `Gemfile`, `app/controllers/health_controller.rb`.
+  *Test:* Production Docker build with development gems excluded.
