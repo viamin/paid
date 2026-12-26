@@ -58,8 +58,8 @@ module Runners
     MATERIALIZERS = {
       "claude" => Materializer.new(
         runner_key: "claude",
-        materialization_mode: MATERIALIZE_ENV,
-        rotation_risk: ROTATION_SERVER_REFRESH_ONLY,
+        materialization_mode: MATERIALIZE_NATIVE_FILE,
+        rotation_risk: ROTATION_CONTAINER_MAY_ROTATE,
         remote_safe: true
       ),
       "codex" => Materializer.new(
