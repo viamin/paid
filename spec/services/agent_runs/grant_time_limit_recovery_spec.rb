@@ -3,6 +3,7 @@
 require "rails_helper"
 
 # @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-002 TIME-LIMIT-RECOVERY-003 TIME-LIMIT-RECOVERY-004
+# @spec TIME-LIMIT-RECOVERY-005 TIME-LIMIT-RECOVERY-006
 RSpec.describe AgentRuns::GrantTimeLimitRecovery do
   let(:account) { create(:account) }
   let(:owner) { create(:user, account:) } # first user for a fresh account auto-absorbs the owner role

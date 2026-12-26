@@ -21,6 +21,7 @@ module AgentRuns
   # outcome for the same artifact signal; this service owns only the standing
   # owner authorization path.
   # @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-002 TIME-LIMIT-RECOVERY-003 TIME-LIMIT-RECOVERY-004
+  # @spec TIME-LIMIT-RECOVERY-005 TIME-LIMIT-RECOVERY-006
   class GrantTimeLimitRecovery
     Result = Data.define(:status, :grant, :reason) do
       def granted? = status == :granted
