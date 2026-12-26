@@ -44,17 +44,16 @@ agent CLIs — Claude Code, Codex, OpenCode, Kilocode, Gemini, Copilot, Oh My Pi
 `agent-harness` installation contracts and read at build time by
 `scripts/extract-provider-install-contract.rb`. Paid does not pin them and must
 not: a Paid-side override would silently diverge from the version
-`agent-harness` was tested against. The only lever Paid controls is which
-`agent-harness` release it depends on, so that gem pin is what `bin/update`
-moves. Release adoption verifies the installed public contract required by
+`agent-harness` was tested against. Paid declares the published gem in
+`Gemfile` and records the exact release in `Gemfile.lock`. The regular
+`bin/update --lockfiles` Bundler pass updates it with the other gems.
+Release adoption verifies the installed public contract required by
 Paid before relying on it, including managed-credential recovery metadata and
 exchange capabilities. Codex recovery is invoked only against an explicitly
 selected disposable native store, with its generation and account identity,
 and Paid persists the returned credentials envelope through its existing
-canonical-credential validation path. A verified unreleased upstream correction may temporarily add an
-immutable git ref to that release pin; remove the ref once a containing release
-is available. Where a contract lags real upstream, `bin/update` reports the gap
-so it can be filed against `agent-harness` rather than patched locally.
+canonical-credential validation path. Where a contract lags real upstream,
+`bin/update` reports the gap so it can be filed against `agent-harness`.
 
 **Toolchain pins** — Ruby, Node, Go — are report-only. Moving them is a
 deliberate migration with build, gem, and CI consequences that no automated
@@ -94,7 +93,20 @@ its version with Bundler's checksum entry when present. An absent optional
 checksum entry is valid; it must not fail the strict-shell check before that
 case is handled. A missing required version or a mismatch remains blocking.
 
+CI's ast-grep binary cache follows the same rule (TOOLCHAIN-PIN-055): its key
+hashes `bin/install-ast-grep` and its entry validation replays the version that
+file pins, so the registry's ast-grep rewrite is the only path that can change
+what CI installs or caches. The workflow declares no ast-grep version of its
+own, and a pin update invalidates the cache rather than reusing the superseded
+binary.
+
 ## PostgreSQL Version Coupling
+
+Required CI services pull the pinned PostgreSQL and Qdrant images through Google's
+public Docker Hub cache without changing tenant-host service defaults.
+Registry availability remains a setup prerequisite:
+an unavailable image fails CI before tests and cannot establish a test verdict.
+The shared pin registry retains the registry prefix when updating the PostgreSQL version.
 
 PostgreSQL is the most tightly coupled group. The server image version pinned
 in Compose and in every workflow's service block determines the client package

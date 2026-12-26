@@ -20,11 +20,11 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     } })
   end
 
-  def mapping
+  def mapping(retry_policy: {})
     StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
       criterion_key: "Live evidence", stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
-      environment_class: Rails.env.to_s, freshness_seconds: 60
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy:
     })
   end
 
@@ -50,6 +50,29 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     expect(changed).to be_admitted
     expect(missing.reason).to eq("live_target_unconfirmed")
     expect(AgentRun.where(goal: "closeout_verification").count).to eq(2)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  it "continues the identity generation while resetting mapping-scoped failure allowance after re-approval" do
+    retry_policy = { "max_attempts" => 1, "max_renewals" => 0,
+                     "retryable_outcomes" => [ "unavailable" ] }
+    first_mapping = mapping(retry_policy:)
+    first = described_class.call(project:, target_revision:).runs.sole
+    first.update!(status: "failed", completed_at: Time.current,
+      verification_result: { "closeout_verification" => { "outcome" => "unavailable" } })
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "Live evidence", "state" => "unmet" } ], "gaps" => []
+    } })
+    replacement = mapping(retry_policy:)
+
+    admitted = described_class.call(project:, target_revision:).runs.sole
+
+    expect(first_mapping.reload.status).to eq("superseded")
+    expect(admitted).to have_attributes(closeout_mapping_id: replacement.id,
+      closeout_verification_generation: 1)
+    expect(first.reload.closeout_verification_generation).to eq(0)
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-012

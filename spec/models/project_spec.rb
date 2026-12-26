@@ -1040,6 +1040,13 @@ RSpec.describe Project do
       end
     end
 
+    describe "#github_security_settings_url" do
+      it "returns the repository security analysis settings URL" do # @spec DEPENDABOT-COVERAGE-002
+        project = build(:project, owner: "viamin", repo: "paid")
+        expect(project.github_security_settings_url).to eq("https://github.com/viamin/paid/settings/security_analysis")
+      end
+    end
+
     describe "#confidential?" do
       it "returns true for confidential projects" do
         expect(build(:project, data_classification: "confidential")).to be_confidential

@@ -481,6 +481,35 @@ module Projects
         alert: "A prerequisite validation is already in progress for this issue."
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def validate_local_snapshot
+      authorize @project, :run_agent?
+
+      issue = @project.issues.find_by(id: params[:issue_id])
+      requirement = PreCommitRequirement.resolve(project: @project, user: current_user)
+        .find { |candidate| candidate.id == params[:requirement_id].to_i }
+      unless issue && requirement
+        redirect_to safe_return_target || dashboard_path, alert: "Select an issue and enabled validation recipe."
+        return
+      end
+
+      result = TechnicalPrerequisites::StartLocalSnapshotValidation.call(
+        project: @project, issue:, actor: current_user, requirement:,
+        parent_revision: params[:parent_revision], patch: params[:patch], patch_sha256: params[:patch_sha256],
+        criterion: params[:criterion], prepared_image_id: params[:prepared_image_id]
+      )
+      if result.success?
+        redirect_to project_agent_run_path(@project, result.agent_run), notice: result.message
+      else
+        redirect_to safe_return_target || dashboard_path, alert: result.message
+      end
+    rescue ActiveRecord::RecordInvalid => e
+      redirect_to safe_return_target || dashboard_path, alert: e.message
+    rescue ActiveRecord::RecordNotUnique
+      redirect_to safe_return_target || dashboard_path,
+        alert: "A prerequisite validation is already in progress for this issue."
+    end
+
     # Records the operator's attestation that the recorded closeout evidence
     # completes the issue (evidence-gated; see Issues::ResolveCloseout).
     # @spec PARTIAL-CLOSEOUT-007
@@ -2244,6 +2273,9 @@ module Projects
     end
 
     def managed_subscription_credential_for(runner_key, require_active: true)
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: current_account, runner_key:)
+      return preferred if preferred
+
       scope = current_account.runner_credentials.for_runner(runner_key)
       scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
       scope = scope.active if require_active

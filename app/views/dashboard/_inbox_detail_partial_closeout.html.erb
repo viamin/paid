@@ -238,23 +238,42 @@
       <h3 class="text-sm font-semibold text-gray-900">Acceptance assessment</h3>
       <span class="text-xs text-gray-500"><%= assessment.assessed_at ? "assessed #{time_ago_in_words(Time.iso8601(assessment.assessed_at))} ago" : "no criterion-level assessment recorded" %></span>
     </div>
+    <%# @spec PARTIAL-CLOSEOUT-CONFIG-002 PARTIAL-CLOSEOUT-CONFIG-004 %>
+    <% audit_retry_state = assessment.stale? ? PartialCloseouts::AutoAudit.retry_state(issue) : nil %>
+    <% audit_allowance_exhausted = audit_retry_state && audit_retry_state.attempts >= audit_retry_state.max_attempts %>
     <% if assessment.stale? && assessment.source_revision.present? %>
       <p class="rounded-md bg-amber-50 p-2 text-sm text-amber-900">
-        This assessment is stale because the approved intent or closeout evidence changed. Closed children are not acceptance proof; request a fresh bounded audit.
+        This assessment is stale because the approved intent or closeout evidence changed. Closed children are not acceptance proof; a current bounded assessment is required.
       </p>
     <% elsif assessment.stale? %>
       <p class="rounded-md bg-amber-50 p-2 text-sm text-amber-900">
-        No criterion-level assessment with revision metadata is recorded; treat the recorded gaps as unverified and request a bounded acceptance audit before treating work as complete.
+        No criterion-level assessment with revision metadata is recorded; treat the recorded gaps as unverified until a current bounded acceptance audit is recorded.
       </p>
     <% end %>
-    <% audit_retry_state = assessment.stale? ? PartialCloseouts::AutoAudit.retry_state(issue) : nil %>
-    <% if audit_retry_state && %i[retry_exhausted authentication_or_configuration budget_exhausted non_transient_failure cancelled].include?(audit_retry_state.code) %>
+    <% audit_stopped = audit_retry_state && (
+         (audit_allowance_exhausted && audit_retry_state.code != :not_terminal) ||
+         %i[retry_exhausted authentication_or_configuration budget_exhausted non_transient_failure cancelled].include?(audit_retry_state.code)) %>
+    <% if audit_stopped %>
       <p class="rounded-md bg-amber-50 p-2 text-sm text-amber-900">
         Automatic acceptance-audit retries for this evidence generation stopped after
         <%= audit_retry_state.attempts %> of <%= audit_retry_state.max_attempts %> attempts
-        (<%= audit_retry_state.code.to_s.humanize.downcase %>). Repair the named cause and request a
-        fresh audit; a changed evidence generation earns a new bounded audit.
+        (<%= audit_retry_state.code.to_s.humanize.downcase %>).
+        <% if audit_allowance_exhausted %>
+          Increase the attempt limit above the number already used before requesting a fresh audit.
+          Any underlying failure must also be resolved.
+        <% else %>
+          Repair the named cause and request a fresh audit.
+        <% end %>
+        A changed evidence generation earns a new bounded audit.
       </p>
+      <% if audit_allowance_exhausted %>
+        <% if policy(entry.project).update? %>
+          <%= link_to "Review audit attempt limit", edit_project_path(entry.project, anchor: "acceptance-audit-attempts"),
+                data: { inbox_action: "", turbo_frame: "_top" }, class: "text-sm text-indigo-600 underline" %>
+        <% else %>
+          <p class="text-sm text-gray-600">A project administrator can review the audit attempt limit. Existing attempt history is retained.</p>
+        <% end %>
+      <% end %>
     <% end %>
     <p class="text-sm text-gray-600">
       Classification: <span class="font-medium"><%= assessment.assessment["classification"].to_s.humanize.presence || "unknown" %></span>.
@@ -263,7 +282,7 @@
     </p>
     <% closeout_state = assessment.respond_to?(:closeout_state) ? assessment.closeout_state : "audit_pending" %>
     <% closeout_state_copy = {
-         "audit_pending" => "Audit pending — criteria or revisions are stale; run a fresh acceptance audit.",
+         "audit_pending" => "Audit pending — criteria or revisions are stale; a current acceptance assessment is required.",
          "accepted_awaiting_github_closure" => "Accepted and awaiting GitHub closure — all current criteria are satisfied, but the issue remains actionable until GitHub records closure.",
          "unmet_criteria" => "Unmet criteria — continue focused work or satisfy the named human prerequisite."
        }.fetch(closeout_state) %>
@@ -295,7 +314,7 @@
       <p class="text-sm text-gray-600">No criterion-level evidence is recorded. Treat every unassessed criterion as unknown, not complete.</p>
     <% end %>
     <p class="rounded-md bg-gray-50 p-3 text-sm text-gray-700"><span class="font-medium">Next action:</span> <%= assessment.next_action["explanation"] %></p>
-    <% if assessment.stale? && policy(entry.project).run_agent? %>
+    <% if assessment.stale? && !audit_allowance_exhausted && policy(entry.project).run_agent? %>
       <%= button_to "Run acceptance audit",
             request_acceptance_audit_project_agent_runs_path(entry.project),
             params: { issue_id: issue.id, return_to: inbox_path(**inbox_query_params(project: scoped_project, kind: selected_kind)) },
@@ -398,6 +417,9 @@
             what the run should do with the evidence.
           </p>
           <p class="text-xs text-amber-800">Evidence is submitted for validation; it does not dismiss this blocker, attest acceptance, or retry work.</p>
+          <%# @spec PARTIAL-CLOSEOUT-072 %>
+          <% owner_may_withdraw = entry.project.effective_owner&.id == current_user.id && policy(entry.project).update? %>
+          <% intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue) %>
           <% if policy(entry.project).run_agent? %>
             <% PartialCloseouts::PrerequisiteOccurrences.for(human_prerequisite).each do |prerequisite| %>
               <% identity = prerequisite.fetch("identity") %>
@@ -421,6 +443,24 @@
                   <p>Submitted by user #<%= submission["actor_id"] %> at <%= submission["submitted_at"] %> — <%= submission["outcome"] %></p>
                   <p><%= submission["reason"] %></p>
                 </div>
+              <% end %>
+              <% if owner_may_withdraw %>
+                <%= form_with url: project_closeout_requirement_withdrawals_path(entry.project), class: "space-y-2" do |form| %>
+                  <%= hidden_field_tag :notification_id, human_prerequisite.id, id: "withdrawal_notification_id_#{identity}" %>
+                  <%= hidden_field_tag :prerequisite_identity, identity, id: "withdrawal_prerequisite_identity_#{identity}" %>
+                  <%= hidden_field_tag :expected_intent_revision, intent_revision, id: "withdrawal_intent_revision_#{identity}" %>
+                  <%= hidden_field_tag :inbox_entry_id, entry.id, id: "withdrawal_inbox_entry_id_#{identity}" %>
+                  <%= form.label :reason, "Withdraw this requirement", for: "withdrawal_reason_#{identity}", class: "text-xs font-medium text-amber-900" %>
+                  <%= form.text_area :reason, id: "withdrawal_reason_#{identity}", required: true, rows: 2,
+                        placeholder: "Why this requirement no longer applies",
+                        class: "block w-full rounded border-gray-300 text-sm" %>
+                  <p class="text-xs text-amber-800">
+                    An owner decision that removes this requirement. It does not attest missing evidence, accept
+                    the issue, or close it on GitHub; scheduling admission is rechecked when the last requirement
+                    is withdrawn.
+                  </p>
+                  <%= form.submit "Withdraw requirement", class: "rounded bg-amber-700 px-3 py-2 text-sm font-semibold text-white" %>
+                <% end %>
               <% end %>
             <% end %>
           <% end %>

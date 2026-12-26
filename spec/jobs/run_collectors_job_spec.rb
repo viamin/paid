@@ -172,6 +172,27 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # @spec KNOWLEDGE-018
+      # Regression for #6516: a Docker exec failure during workspace seeding
+      # (chown/mkdir/chmod/database.yml stub) surfaces from the runner as
+      # ProvisionError, so it must be retried by this job's bounded policy
+      # instead of terminally failing the collection on the first attempt.
+      it "retries a workspace-seeding failure without notifying" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(
+            Knowledge::ContainerizedRunner::ProvisionError,
+            "Failed to set workspace ownership: Trusted setup exited with 1 stderr: Operation not permitted"
+          )
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::ProvisionError]" => 0 }
+
+        expect { job.perform_now }.not_to raise_error
+        expect(project.reload.knowledge_status).to eq("collecting")
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
     end
   end
 
@@ -188,6 +209,12 @@ RSpec.describe RunCollectorsJob do
 
     it "returns the project_id from the first argument for incident attribution" do
       expect(described_class.new(project.id, commit_sha).notification_project_id).to eq(project.id)
+    end
+
+    # @spec EXCEPTION-NOTIFY-006
+    it "declares the explicit control-plane route for collector failures" do
+      expect(described_class.new(project.id, commit_sha).exception_notification_context)
+        .to eq(platform_defect_route: "knowledge_collection")
     end
 
     it "uses default max_attempts so the rescue_from hook fires on the first failure" do
@@ -221,6 +248,26 @@ RSpec.describe RunCollectorsJob do
           exception_class: "RuntimeError",
           account: project.account,
           project: project
+        )
+      end
+
+      # @spec EXCEPTION-NOTIFY-006
+      it "retains the external project while routing the terminal incident to the configured platform repository" do
+        platform_project = create(:project, account: project.account)
+        project.account.update!(platform_defect_project: platform_project)
+        allow(ExceptionHandler::IssueFiler).to receive(:call) do |incident:, project:|
+          incident.update!(filing_project: project, action_taken: "issue_filed")
+        end
+
+        expect {
+          described_class.perform_now(project.id, commit_sha)
+        }.to raise_error(RuntimeError)
+        perform_enqueued_jobs(only: HandleExceptionJob)
+
+        expect(ExceptionIncident.last).to have_attributes(project: project, filing_project: platform_project)
+        expect(ExceptionHandler::IssueFiler).to have_received(:call).with(
+          incident: ExceptionIncident.last,
+          project: platform_project
         )
       end
 

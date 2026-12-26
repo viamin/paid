@@ -120,7 +120,7 @@ module Activities
       project.issues.where(parent_issue_id: parent_issue.id, title: title).first
     end
 
-    def validate_sub_tasks!(sub_tasks)
+    def validate_sub_tasks!(sub_tasks) # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-016
       raise Temporalio::Error::ApplicationError.new(
         "sub_tasks must be an Array", type: "InvalidInput", non_retryable: true
       ) unless sub_tasks.is_a?(Array)
@@ -133,6 +133,10 @@ module Activities
         raise Temporalio::Error::ApplicationError.new(
           "sub_tasks[#{index}] must have a non-blank title", type: "InvalidInput", non_retryable: true
         ) if task[:title].to_s.blank?
+
+        body = task[:body].presence || task[:description]
+        Issues::DependencyBlock.call(body.to_s.truncate(50_000), for_append: Array(task[:dependencies]).any?)
+        ProjectConventions::IssueDependencies.task_milestones(task:)
       end
 
       sub_tasks
@@ -160,16 +164,15 @@ module Activities
         resolved ||= ProjectConventions::IssueDependencies.convention_value(project)
         dependency_lines = Array(task[:dependencies]).filter_map do |dependency_index|
           dependency_number = index_to_github_number[dependency_index]
-          ProjectConventions::IssueDependencies.depends_on_line(
-            project:,
-            github_number: dependency_number,
-            resolved:
+          ProjectConventions::IssueDependencies.task_dependency_line(
+            project:, task:, index: dependency_index, github_number: dependency_number, resolved:
           ) if dependency_number
         end
 
         if dependency_lines.any?
-          parts << ProjectConventions::IssueDependencies.heading(project: project, resolved:)
-          parts << dependency_lines.map { |line| "- #{line}" }.join("\n")
+          return ProjectConventions::IssueDependencies.append_lines(
+            project:, lines: dependency_lines, body: parts.join("\n\n"), resolved:
+          )
         end
       end
 

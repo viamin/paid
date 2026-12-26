@@ -199,6 +199,15 @@ session cannot be inspected or stopped,
 the updater stops before setup and reports the socket/session identity with a
 diagnostic snapshot.
 
+Overmind CLI status is not an independent liveness probe: it uses the same
+configured control endpoint as restart and quit. A failed status query leaves
+that endpoint and its ownership uncertain, so launchers retain it and capture
+diagnostics rather than unlinking it. Cleanup is permitted only when a direct
+Unix-socket connection independently reports refusal or disappearance, no
+same-workspace tmux session remains, and the socket directory-entry identity is
+unchanged immediately before removal. This keeps a transient CLI failure or
+newly replaced endpoint from authorizing a duplicate supervisor.
+
 The development web process also exposes PgHero at `/pghero` without
 authentication by default. PgHero is a development-only Rails engine that
 inspects the same PostgreSQL connection configured for Paid through
@@ -567,6 +576,55 @@ siblings, including after retry exhaustion or wrapper failure. An exhausted jobs
 role stays stopped and unready; supervisor diagnostics and the missing readiness
 marker expose the outage while web and Temporal remain available. Explicit later
 Dev startup retains its existing unhealthy-session recovery policy.
+
+## External GoodJob heartbeat watchdog
+
+The in-process health monitor shares the Ruby VM with the worker it watches.
+Live operating incidents on 2026-11-23 and 2026-11-26 observed the jobs
+process alive with idle threads while both the GoodJob process record and the
+jobs readiness heartbeat stayed stale for roughly an hour; no database
+blocking was established and no drain or shutdown ran. Whatever stops the
+Ruby main loop also stops in-process self-recovery, so the stall's root cause
+cannot be diagnosed from inside the worker, and memory pressure, DB pool
+exhaustion, reloading, and deadlock remain unconfirmed hypotheses rather than
+design inputs. The supported boundary is detection external to the worker VM.
+
+`bin/dev-good-job-worker` therefore keeps three observations distinct for its
+child: process existence, readiness-marker existence, and a fresh readiness
+heartbeat. The marker file is rewritten atomically on every worker heartbeat,
+so its modification time is the worker's last self-observed heartbeat. A live
+child with an existing marker that has not been rewritten for longer than the
+bounded window (default 180 seconds, disabled at zero) is
+live-but-nonprogressing: the wrapper records one bounded diagnostic line of
+already-published readiness metadata (timestamps, counts, identity — never
+job payloads or credentials), requests the child's existing graceful drain,
+bounds the wait by the same forced-exit deadline as operator shutdown, and
+replaces the child through the existing bounded restart path. A fresh
+heartbeat, healthy or degraded, never triggers replacement: an idle worker
+and a legitimately long-running job keep heartbeating, and the default window
+exceeds the in-process detection (90 seconds) plus confirmation (30 seconds)
+plus the forced-exit deadline (35 seconds) so an in-process recovery drains
+undisturbed. Operator INT/TERM disarms the watchdog before draining, so a
+health observation cannot shorten a signal-driven drain.
+
+Recovery accounting stays conservative. The graceful TERM lets GoodJob finish
+owned executions; if a stalled child must be forced after the bound,
+PostgreSQL ends its session and releases GoodJob's advisory locks, and
+GoodJob's existing ownership and expiry rules decide when retained work is
+runnable again — the wrapper never clears job locks or rewrites job state,
+never republishes readiness for a child that did not boot, and never renews
+audit allowances. Watchdog recoveries count toward the same
+three-restarts-in-five-minutes budget as ordinary exits, so a persistently
+stalling worker leaves jobs stopped and unready while web and Temporal roles
+keep running.
+
+This is also the supported single-role recovery route. `overmind restart
+jobs` and manual tmux respawn depend on Overmind's ephemeral `/tmp` launch
+scripts; when those scripts are missing the restart exits 127 and removes the
+tmux server and other roles with it (observed 2026-11-26). The wrapper
+watchdog needs no Overmind restart and touches no other role. When the whole
+supervisor session is absent, `SKIP_DEV_CLEANUP=1 bin/dev --detach` on the
+unchanged checkout remains the documented session-level restoration.
 
 ## Stable GoodJob development boot and bounded logs
 

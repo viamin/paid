@@ -6,6 +6,7 @@ queue_as :within_1_hour
   def perform(ab_test_id)
     ab_test = AbTest.find(ab_test_id)
     return unless ab_test.running?
+    return if ab_test.issue_cohort?
 
     result = AbTests::Analyze.call(ab_test: ab_test)
 

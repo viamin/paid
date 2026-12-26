@@ -23,7 +23,6 @@ module PartialCloseouts
     def call
       agent_run.with_lock do
         return Result.new(status: :not_waiting, event: nil, reason: nil) unless agent_run.waiting_recovery?
-
         admission = SourceClosureRecovery.operator_admission(agent_run:, operator: actor)
         return not_admitted_result(admission) unless admission.allowed?
 

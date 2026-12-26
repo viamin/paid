@@ -132,19 +132,11 @@ jobs:
       - name: Install PostgreSQL client
         # @spec TOOLCHAIN-PIN-028
         run: |
-          # ubuntu-24.04 runner images already ship the matching PostgreSQL
-          # client. Prefer it so a transient package-mirror outage cannot stop
-          # the mutation sweep before database setup.
           if command -v psql >/dev/null && psql --version | grep -Eq '^psql \(PostgreSQL\) 16\.'; then
             psql --version
             exit 0
           fi
 
-          # The PGDG signing key download flakes on GitHub runners. Publishing an
-          # unverified key makes every later apt-get update fail with "The repository
-          # ... is not signed" and takes the whole job down, so fetch the key with
-          # retries, verify it, and only then trust the repository. Without a usable
-          # key the same major client is installed from the runner image's own archive.
           keyring=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
           key_download="$(mktemp)"
           sudo install -d /usr/share/postgresql-common/pgdg
@@ -164,15 +156,11 @@ jobs:
           rm -f "$key_download"
           . /etc/os-release
           printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: %s\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" "$keyring" | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
-          # GitHub's Ubuntu runners sometimes ship unrelated Microsoft sources
-          # that transiently 403 and break apt-get update before PGDG installs.
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -print0 | xargs -0 --no-run-if-empty grep -lZ 'packages.microsoft.com' | sudo xargs -0 --no-run-if-empty rm -f
-          # Bound each apt command and retry so a stalled mirror costs minutes
-          # instead of the job dying at its overall timeout.
           apt_with_retry() {
             local attempt
             for attempt in 1 2 3; do
-              if sudo timeout 90s apt-get \
+              if sudo timeout 5m apt-get \
                 -o Acquire::http::Timeout=30 \
                 -o Acquire::https::Timeout=30 \
                 -o Acquire::Retries=3 "$@"; then
@@ -290,19 +278,11 @@ jobs:
       - name: Install PostgreSQL client
         # @spec TOOLCHAIN-PIN-028
         run: |
-          # ubuntu-24.04 runner images already ship the matching PostgreSQL
-          # client. Prefer it so a transient package-mirror outage cannot stop
-          # the mutation sweep before database setup.
           if command -v psql >/dev/null && psql --version | grep -Eq '^psql \(PostgreSQL\) 16\.'; then
             psql --version
             exit 0
           fi
 
-          # The PGDG signing key download flakes on GitHub runners. Publishing an
-          # unverified key makes every later apt-get update fail with "The repository
-          # ... is not signed" and takes the whole job down, so fetch the key with
-          # retries, verify it, and only then trust the repository. Without a usable
-          # key the same major client is installed from the runner image's own archive.
           keyring=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
           key_download="$(mktemp)"
           sudo install -d /usr/share/postgresql-common/pgdg
@@ -322,15 +302,11 @@ jobs:
           rm -f "$key_download"
           . /etc/os-release
           printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: %s\n' "$VERSION_CODENAME" "$(dpkg --print-architecture)" "$keyring" | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
-          # GitHub's Ubuntu runners sometimes ship unrelated Microsoft sources
-          # that transiently 403 and break apt-get update before PGDG installs.
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -print0 | xargs -0 --no-run-if-empty grep -lZ 'packages.microsoft.com' | sudo xargs -0 --no-run-if-empty rm -f
-          # Bound each apt command and retry so a stalled mirror costs minutes
-          # instead of the job dying at its overall timeout.
           apt_with_retry() {
             local attempt
             for attempt in 1 2 3; do
-              if sudo timeout 90s apt-get \
+              if sudo timeout 5m apt-get \
                 -o Acquire::http::Timeout=30 \
                 -o Acquire::https::Timeout=30 \
                 -o Acquire::Retries=3 "$@"; then

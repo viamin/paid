@@ -4135,6 +4135,12 @@ module Activities
     end
 
     def recover_container_for_fallback!(agent_run:, runner:, error_type:, error_message:, fallback_remaining:)
+      # Re-cloning would overwrite the uninspected workspace we just preserved.
+      if agent_run.reload.failed_workspace_retained?
+        logger.warn(message: "agent_execution.fallback_requires_workspace_recovery", agent_run_id: agent_run.id)
+        return false
+      end
+
       if Array(fallback_remaining).blank?
         logger.error(
           message: "agent_execution.container_unavailable_breaking_runner_loop",
@@ -4432,7 +4438,8 @@ module Activities
       - Dependencies must form a valid DAG (no cycles)
       - Include clear acceptance criteria in each sub-issue body
       - Maximum 20 sub-issues
-      - Use only the `dependencies` array for dependency wiring; do not add `Depends on #N` lines inside task bodies
+      - Use the numeric `dependencies` array for dependency wiring; do not put unresolved issue-number declarations inside task bodies.
+      - Add optional `dependency_milestones`, an object keyed by dependency index, to choose `implementation` or `acceptance` for each prerequisite. Use implementation for a consumed merged contract and acceptance for a required accepted design/evaluation outcome; require acceptance of a specifically scoped adoption/qualification issue when an operating capability is needed. Omitted entries conservatively mean acceptance. Paid renders these as list items inside `paid:dependencies:start` / `paid:dependencies:end` HTML-comment bounds. Keep discovery history and related work outside dependency declarations.
     INSTRUCTIONS
 
     # @spec REVIEW-PR-001, REVIEW-PR-004

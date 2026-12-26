@@ -54,6 +54,9 @@ module Activities
           focus: focus,
           prompt_builder: prompt_builder_path
         )
+        if prompt_builder.review_recovery_scope_changed?
+          raise_review_feedback_context_blocked!("The PR head or trusted review feedback changed after recovery was queued")
+        end
         result = prompt_builder.build_result if prompt_builder.prompt_assembly?
         phase_metadata[:prompt_assembly] = build_prompt_assembly_provenance(result) if result
         raise_review_feedback_context_blocked! if prompt_builder.review_feedback_context_blocked?
@@ -73,6 +76,7 @@ module Activities
         review_thread_ids = prompt_builder.unresolved_review_thread_ids
         phase_metadata[:review_thread_versions] = includes_review_threads ? prompt_builder.unresolved_review_thread_versions : {}
 
+        prompt_version = prompt_builder.effective_prompt_version
         agent_run.update!(custom_prompt: prompt, prompt_version: prompt_version)
         record_prompt_builder(agent_run, prompt_builder_path)
 
@@ -177,9 +181,9 @@ module Activities
       }
     end
 
-    def raise_review_feedback_context_blocked!
+    def raise_review_feedback_context_blocked!(message = "Review feedback context is unavailable, incomplete, or missing required trusted comments")
       raise Temporalio::Error::ApplicationError.new(
-        "Review feedback context is unavailable, incomplete, or missing required trusted comments",
+        message,
         type: "ReviewFeedbackContextBlocked",
         non_retryable: true
       )

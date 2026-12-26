@@ -770,6 +770,10 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#build_command" do
+    let(:opencode_command) do
+      %w[env -u OPENAI_HEADER_X_AGENT_RUN_ID -u OPENAI_HEADER_X_PROXY_TOKEN opencode run --format json]
+    end
+
     it "builds a sh -c wrapper for Codex subscription auth" do
       context = described_class::CommandContext.new(
         runner_candidate: "codex",
@@ -801,6 +805,18 @@ RSpec.describe Activities::RunAgentActivity do
       expect(command.sum(&:bytesize)).to be < 4_096
       expect(options).to eq(stdin_data: prompt)
       expect(command[2]).to include("--disable apps")
+    end
+
+    # @spec AGENT-HARNESS-006
+    it "keeps large OpenCode coding input out of every shell argument" do
+      context = described_class::CommandContext.new(runner_candidate: "opencode", runner: "opencode", user: nil)
+      prompt = "Unicode 🌱; literal $(no) \"quoted\"\n" * 6_000
+
+      command = activity.send(:build_command, context, prompt)
+      options = activity.send(:command_stdin_options, context, prompt)
+
+      expect(command.sum(&:bytesize)).to be < 4_096
+      expect(options).to eq(stdin_data: prompt)
     end
 
     it "disables Codex app connectors for review-goal runs" do
@@ -1120,7 +1136,8 @@ RSpec.describe Activities::RunAgentActivity do
         env = activity.send(:command_env_for, opencode_context, "ping")
         preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
+        expect(command).to eq(opencode_command)
+        expect(activity.send(:command_stdin_options, opencode_context, "ping")).to eq(stdin_data: "ping")
         expect(env).to include("OPENROUTER_API_KEY" => "sk-openrouter-secret", "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1")
         expect(preparation.file_writes.first.path).to eq("~/.config/opencode/opencode.json")
         config = JSON.parse(preparation.file_writes.first.content)
@@ -1128,9 +1145,9 @@ RSpec.describe Activities::RunAgentActivity do
         # Unattended runs inside the container sandbox approve every tool, so a
         # write outside the working directory no longer stalls on an approval
         # request the run cannot answer.
-        expect(config["permission"]).to eq("*" => "allow")
-        expect(config.dig("permission", "external_directory")).to be_nil
-        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq(config["permission"])
+        expect(config).not_to have_key("permission")
+        expect(JSON.parse(env.fetch("OPENCODE_PERMISSION"))).to eq("*" => "allow")
+        expect(env.fetch("OPENCODE_DISABLE_PROJECT_CONFIG")).to eq("true")
       end
 
       it "preserves multi-line prompts when wrapping the harness runtime command" do
@@ -1139,7 +1156,8 @@ RSpec.describe Activities::RunAgentActivity do
 
         command = activity.send(:build_command, opencode_context, prompt)
 
-        expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", prompt ])
+        expect(command).to eq(opencode_command)
+        expect(activity.send(:command_stdin_options, opencode_context, prompt)).to eq(stdin_data: prompt)
       end
     end
 
@@ -1247,7 +1265,8 @@ RSpec.describe Activities::RunAgentActivity do
       command = activity.send(:build_command, opencode_context, "ping", agent_run: agent_run)
       preparation = activity.send(:command_preparation_for, opencode_context, "ping")
 
-      expect(command).to eq([ "env", "-u", "OPENAI_HEADER_X_AGENT_RUN_ID", "-u", "OPENAI_HEADER_X_PROXY_TOKEN", "opencode", "run", "--", "ping" ])
+      expect(command).to eq(opencode_command)
+      expect(activity.send(:command_stdin_options, opencode_context, "ping", agent_run: agent_run)).to eq(stdin_data: "ping")
       expect(preparation.file_writes.first.content).to include("\"model\": \"openrouter/moonshotai/kimi-k2-0905\"")
     end
   end
@@ -1995,7 +2014,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(result).to include("Feature Decomposition")
       expect(result).to include("multi-issue-plan-start")
       expect(result).to include("do NOT create any GitHub issue directly")
-      expect(result).to include("do not add `Depends on #N`")
+      expect(result).to include("paid:dependencies:start")
     end
 
     it "returns empty string when scope analysis does not trigger decomposition" do

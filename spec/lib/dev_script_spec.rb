@@ -38,7 +38,7 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
     ENV["DEV_SUPERVISOR_QUIT_GRACE_SECONDS"] = prior["DEV_SUPERVISOR_QUIT_GRACE_SECONDS"]
   end
 
-  it "removes a stale Overmind socket before starting overmind" do
+  it "removes an independently verified stale Overmind socket before starting overmind" do # @spec RAILS-CONTROL-PLANE-055
     Dir.mktmpdir("dev-script-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
       socket_path = create_stale_socket(dir)
@@ -51,9 +51,45 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
       stdout, stderr, status = Open3.capture3(env, script_path, chdir: dir)
 
       expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
-      expect(stdout).to include("Removing stale Overmind socket...")
+      expect(stdout).to include("Removing independently verified stale Overmind socket...")
       expect(File.exist?(socket_path)).to be(false)
       expect(File.exist?(File.join(dir, "overmind-start-ran"))).to be(true)
+    end
+  end
+
+  it "preserves a live socket when the Overmind control command fails" do # @spec RAILS-CONTROL-PLANE-055
+    Dir.mktmpdir("dev-script-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      socket_path = File.join(dir, ".overmind.sock")
+
+      UNIXServer.open(socket_path) do |_server|
+        env = {
+          "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+          "SKIP_DEV_CLEANUP" => "1",
+          "OVERMIND_SOCKET" => ".overmind.sock"
+        }
+        _stdout, stderr, status = Open3.capture3(env, script_path, chdir: dir)
+
+        expect(status.success?).to be(false)
+        expect(stderr).to include("Overmind control is unavailable; preserving its socket")
+        expect(File.socket?(socket_path)).to be(true)
+        expect(File.exist?(File.join(dir, "overmind-start-ran"))).to be(false)
+      end
+    end
+  end
+
+  it "does not unlink a socket replaced during stale-socket verification" do # @spec RAILS-CONTROL-PLANE-055
+    Dir.mktmpdir("dev-script-spec", exec_tmpdir) do |dir|
+      prepare_script_fixture(dir)
+      socket_path = create_stale_socket(dir)
+      install_socket_replacing_stat(dir, socket_path)
+
+      env = { "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}", "OVERMIND_SOCKET" => socket_path }
+      _stdout, _stderr, status = Open3.capture3(env,
+        "bash", "-c", "APP_ROOT=\"$PWD\"; source bin/lib/dev_supervisor.sh; dev_supervisor_remove_verified_stale_overmind_socket \"$OVERMIND_SOCKET\"", chdir: dir)
+
+      expect(status.success?).to be(false)
+      expect(File.socket?(socket_path)).to be(true)
     end
   end
 
@@ -733,6 +769,24 @@ RSpec.describe "bin/dev" do # rubocop:disable RSpec/DescribeClass
     UNIXServer.open(path) { |server| server.close }
     expect(File.socket?(path)).to be(true)
     path
+  end
+
+  def install_socket_replacing_stat(dir, socket_path)
+    counter_path = File.join(dir, "stat-count")
+    write_executable(
+      File.join(dir, "stubbin", "stat"),
+      <<~BASH
+        #!/usr/bin/env bash
+        count=0
+        [ -f "#{counter_path}" ] && count="$(cat "#{counter_path}")"
+        count=$((count + 1))
+        printf '%s' "$count" > "#{counter_path}"
+        if [ "$count" -eq 2 ]; then
+          ruby -rsocket -e 'path = ARGV.fetch(0); File.unlink(path); UNIXServer.open(path) { |server| server.close }' "#{socket_path}"
+        fi
+        /usr/bin/stat "$@"
+      BASH
+    )
   end
 
   # Polls the overmind log for the "bin/dev exiting" marker written by the

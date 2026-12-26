@@ -13,6 +13,12 @@ module Workflows
   class GitHubPollWorkflow < BaseWorkflow
     MAX_ITERATIONS = 100
     JITTER_FRACTION = 0.15
+    LEGACY_PR_SCAN_ACTIVITY_TIMEOUT = 5.minutes.to_i
+    # A page can contain ten PRs, and rejected non-strict TDD PRs are
+    # classified serially within ScanPaidPrsActivity. This retains the
+    # original scan allowance plus one classifier budget per PR.
+    PR_SCAN_ACTIVITY_TIMEOUT = Tdd::ClassifyTestReviewFeedback::TIMEOUT *
+      (Activities::ScanPaidPrsActivity::PR_PAGE_SIZE + 1)
 
     workflow_signal
     def request_sync
@@ -80,10 +86,12 @@ module Workflows
           goal: "analyze_issue"
         }, timeout: 30)
       when "start_planning"
+        container_host = decision[:container_host]
+        container_hosts = decision[:container_hosts]
         if feature_flag_enabled?(:feature_orchestration, project_id:)
-          start_feature_orchestration_workflow(project_id, decision[:issue_id])
+          start_feature_orchestration_workflow(project_id, decision[:issue_id], container_host:, container_hosts:)
         else
-          start_planning_workflow(project_id, decision[:issue_id])
+          start_planning_workflow(project_id, decision[:issue_id], container_host:, container_hosts:)
         end
       when "request_review"
         result = request_review(project_id, decision[:pr_number], decision[:reviewers],
@@ -242,7 +250,7 @@ module Workflows
     end
 
     def scan_paid_pr_page(project_id, **cursor)
-      activity_options = poll_activity_options(timeout: 300)
+      activity_options = poll_activity_options(timeout: pr_scan_activity_timeout)
       scan_result = begin
         run_activity(Activities::ScanPaidPrsActivity,
           { project_id: project_id, **cursor }, **activity_options)
@@ -267,6 +275,12 @@ module Workflows
 
       handle_pr_scan_results(scan_result, project_id)
       scan_result
+    end
+
+    def pr_scan_activity_timeout
+      return LEGACY_PR_SCAN_ACTIVITY_TIMEOUT unless Temporalio::Workflow.patched("github-poll-pr-scan-timeout-v1")
+
+      PR_SCAN_ACTIVITY_TIMEOUT
     end
 
     def auth_error_activity_failure?(error)
@@ -392,7 +406,9 @@ module Workflows
     end
 
     def handle_automation_result(result, project_id)
-      Automation::WorkflowDecisionExecutor.call(workflow: self, project_id:, result:)
+      require_followup_admission = Array(result[:decisions]).any? { |decision| decision[:type] == "record_pr_followup" } &&
+        Temporalio::Workflow.patched("github-poll-followup-admission-v1")
+      Automation::WorkflowDecisionExecutor.call(workflow: self, project_id:, result:, require_followup_admission:)
     end
 
     def queue_create_pr_run(project_id, decision)
@@ -424,14 +440,17 @@ module Workflows
         source_pull_request_number: decision[:source_pull_request_number],
         goal: "review",
         focus: decision[:focus] || "general",
-        tdd_review_purpose: decision[:tdd_review_purpose]
+        tdd_review_purpose: decision[:tdd_review_purpose],
+        ci_validation_context: decision[:ci_validation_context]
       }.compact, timeout: 30)
     end
 
     # Starts the full feature orchestration workflow (plan → parallel execute → aggregate).
     # Used when the feature_orchestration flag is enabled for the project.
-    def start_feature_orchestration_workflow(project_id, issue_id)
-      capacity = run_activity(Activities::CheckRunCapacityActivity, { project_id: project_id }, timeout: 10)
+    # @spec CONTAINER-RUNTIME-073
+    def start_feature_orchestration_workflow(project_id, issue_id, container_host: nil, container_hosts: nil)
+      capacity_input = { project_id: project_id, container_host: container_host, container_hosts: container_hosts }.compact
+      capacity = run_activity(Activities::CheckRunCapacityActivity, capacity_input, timeout: 10)
 
       unless capacity[:has_capacity]
         Temporalio::Workflow.logger.info(
@@ -443,10 +462,12 @@ module Workflows
       end
 
       workflow_id = "orchestrate-#{project_id}-#{issue_id}-#{Temporalio::Workflow.now.to_i}"
+      selected_host = capacity[:selected_host] || container_host
+      child_input = { project_id: project_id, issue_id: issue_id, container_host: selected_host }.compact
 
       Temporalio::Workflow.start_child_workflow(
         Workflows::FeatureOrchestrationWorkflow,
-        { project_id: project_id, issue_id: issue_id },
+        child_input,
         id: workflow_id,
         task_queue: Paid::AGENT_TASK_QUEUE,
         parent_close_policy: Temporalio::Workflow::ParentClosePolicy::ABANDON
@@ -456,9 +477,13 @@ module Workflows
     # Unlike agent workflows, planning workflows cannot be queued via QueueAgentRunActivity
     # because ProcessRunQueueJob always starts AgentExecutionWorkflow. Instead of blocking
     # the poll workflow while waiting for capacity, we perform a single capacity check and
-    # defer planning to a future poll cycle if needed.
-    def start_planning_workflow(project_id, issue_id)
-      capacity = run_activity(Activities::CheckRunCapacityActivity, { project_id: project_id }, timeout: 10)
+    # defer planning to a future poll cycle if needed. Planning is API-only and creates no
+    # container runs — its sub-issues are admitted later through the queue with their own
+    # host selection — so the child input carries no container_host.
+    # @spec CONTAINER-RUNTIME-073
+    def start_planning_workflow(project_id, issue_id, container_host: nil, container_hosts: nil)
+      capacity_input = { project_id: project_id, container_host: container_host, container_hosts: container_hosts }.compact
+      capacity = run_activity(Activities::CheckRunCapacityActivity, capacity_input, timeout: 10)
 
       unless capacity[:has_capacity]
         Temporalio::Workflow.logger.info(
@@ -663,7 +688,11 @@ module Workflows
         source_pull_request_number: pr_number,
         focus: pr_data[:focus] || "general",
         goal: "create_pr" }
-      run_activity(Activities::QueueAgentRunActivity, followup_queue_input, timeout: 30)
+      queue_result = run_activity(Activities::QueueAgentRunActivity, followup_queue_input, timeout: 30)
+      if Temporalio::Workflow.patched("github-poll-followup-admission-v1")
+        return unless Automation::WorkflowDecisionExecutor.admitted_followup?(queue_result)
+      end
+
       run_activity(Activities::RecordPrFollowupActivity, followup_input, timeout: 30)
     end
 

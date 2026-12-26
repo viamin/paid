@@ -298,7 +298,8 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:16.15
+        # @spec TOOLCHAIN-PIN-036
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -459,7 +460,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -474,7 +475,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 
@@ -547,8 +548,12 @@ jobs:
       - name: Prepare workspace cache directories
         run: |
           export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
-          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
-          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
+          {
+            echo "TMPDIR=$TMPDIR"
+            echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/retry-with-process-group bin/install-temporal-build-tools
@@ -596,8 +601,21 @@ jobs:
           # retries failures, and reaps its process-group descendants.
           bin/retry-with-process-group bash -c 'yarn install --frozen-lockfile --prefer-offline --network-concurrency 1 --network-timeout 300000 && bin/yarn-postinstall'
 
+      - name: Restore ast-grep binary cache
+        # A cache-service failure must not stop the shard: the bounded,
+        # checksum-verified release download in the next step remains the
+        # install path (TEST-SUITE-063).
+        # @spec TEST-SUITE-063
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        env:
+          AST_GREP_INSTALLER_HASH: ${{ hashFiles('bin/install-ast-grep') }}
+        with:
+          path: ${{ env.AST_GREP_CACHE_DIR }}
+          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
+
       - name: Install ast-grep
-        # @spec TEST-SUITE-024
+        # @spec TEST-SUITE-024, TEST-SUITE-063
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -653,7 +671,7 @@ jobs:
           apt_with_retry() {
             local attempt
             for attempt in 1 2 3; do
-              if sudo timeout 90s apt-get \
+              if sudo timeout 5m apt-get \
                 -o Acquire::http::Timeout=30 \
                 -o Acquire::https::Timeout=30 \
                 -o Acquire::Retries=3 "$@"; then
@@ -882,7 +900,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -897,7 +915,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 
@@ -969,8 +987,12 @@ jobs:
       - name: Prepare workspace cache directories
         run: |
           export TMPDIR="$RUNNER_TEMP/paid-build-tmp"
-          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
-          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
+          export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"
+          {
+            echo "TMPDIR=$TMPDIR"
+            echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"
 
       - name: Install Temporal native build tools
         run: bin/retry-with-process-group bin/install-temporal-build-tools
@@ -1014,8 +1036,21 @@ jobs:
           # retries failures, and reaps its process-group descendants.
           bin/retry-with-process-group bash -c 'yarn install --frozen-lockfile --prefer-offline --network-concurrency 1 --network-timeout 300000 && bin/yarn-postinstall'
 
+      - name: Restore ast-grep binary cache
+        # A cache-service failure must not stop recovery: the bounded,
+        # checksum-verified release download in the next step remains the
+        # install path (TEST-SUITE-063).
+        # @spec TEST-SUITE-063
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        env:
+          AST_GREP_INSTALLER_HASH: ${{ hashFiles('bin/install-ast-grep') }}
+        with:
+          path: ${{ env.AST_GREP_CACHE_DIR }}
+          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ env.AST_GREP_INSTALLER_HASH }}
+
       - name: Install ast-grep
-        # @spec TEST-SUITE-024
+        # @spec TEST-SUITE-024, TEST-SUITE-063
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -1070,7 +1105,7 @@ jobs:
           apt_with_retry() {
             local attempt
             for attempt in 1 2 3; do
-              if sudo timeout 90s apt-get \
+              if sudo timeout 5m apt-get \
                 -o Acquire::http::Timeout=30 \
                 -o Acquire::https::Timeout=30 \
                 -o Acquire::Retries=3 "$@"; then
@@ -1329,6 +1364,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # Keep verification on the immutable merge commit that the preflight
+          # planned and the shards tested, even if GitHub refreshes the PR ref.
+          ref: ${{ github.sha }}
 
       - name: Set up Ruby
         if: always() && !cancelled()
@@ -1410,7 +1448,13 @@ jobs:
 
       - name: Check combined coverage
         if: success() && steps.execution.outputs.execution_scope == 'full'
-        run: bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+        run: |
+          shopt -s nullglob
+          reports=(tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json)
+          if [ -f tmp/rspec-shards/coverage/.resultset.json ]; then
+            reports+=(tmp/rspec-shards/coverage/.resultset.json)
+          fi
+          bin/rspec-coverage "${reports[@]}"
 
       - name: Report selected coverage
         if: success() && steps.execution.outputs.execution_scope == 'selected'
@@ -1418,7 +1462,11 @@ jobs:
           RSPEC_COVERAGE_INDICES: ${{ steps.execution.outputs.coverage_indices }}
         run: |
           shopt -s nullglob
-          bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json
+          reports=(tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json)
+          if [ -f tmp/rspec-shards/coverage/.resultset.json ]; then
+            reports+=(tmp/rspec-shards/coverage/.resultset.json)
+          fi
+          bin/rspec-coverage "${reports[@]}"
 
       - name: Upload combined coverage
         if: always()
@@ -1447,7 +1495,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1614,7 +1662,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1819,7 +1867,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1959,7 +2007,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.15
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1973,7 +2021,7 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       qdrant:
-        image: qdrant/qdrant:v1.13.2
+        image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
           - 6333:6333
 

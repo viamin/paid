@@ -26,3 +26,10 @@
   SHALL disclose whether the project's `approved_intent_amendments` flow is
   enabled so a zero rate is not presented as an observed measurement when
   amendments cannot be recorded.
+
+- [x] **DELIVERY-TELEMETRY-006** — The PR delivery report SHALL expose
+  project-scoped, revision-attributed scan outcomes and run timestamps for
+  open and merged PRs, distinguishing explicit manual work and missing
+  evidence. The scanner SHALL coalesce identical consecutive observations.
+  *Code:* `app/services/delivery_telemetry/pull_request_report.rb`.
+  *Test:* `spec/services/delivery_telemetry/pull_request_report_spec.rb`.

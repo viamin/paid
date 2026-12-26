@@ -142,6 +142,20 @@ RSpec.describe MutationWorkflowFile, :no_db do
     end
   end
 
+  # @spec TOOLCHAIN-PIN-028
+  it "uses resilient PostgreSQL client setup for each mutation database" do
+    %w[incremental full].each do |job_name|
+      steps = workflow.fetch("jobs").fetch(job_name).fetch("steps")
+      install = steps.find { |step| step["name"] == "Install PostgreSQL client" }.fetch("run")
+
+      expect(install).to include(
+        "command -v psql",
+        "psql --version | grep -Eq '^psql \\(PostgreSQL\\) 16\\.'",
+        "packages.microsoft.com",
+        "apt_with_retry install -y postgresql-client-16"
+      )
+    end
+  end
 
   # The mutation jobs run against the same pinned PostgreSQL the rest of Paid
   # uses. The version comes from the shared pin group rather than a literal, so
@@ -182,7 +196,7 @@ RSpec.describe MutationWorkflowFile, :no_db do
       expect(run).to include("command -v psql")
       expect(run).to include("apt.postgresql.org/pub/repos/apt")
       expect(run).to include("gpg --batch --with-colons --show-keys")
-      expect(run).to include("sudo timeout 90s apt-get")
+      expect(run).to include("sudo timeout 5m apt-get")
       expect(run).to include("postgresql-client-#{pinned_postgres_major}")
     end
   end

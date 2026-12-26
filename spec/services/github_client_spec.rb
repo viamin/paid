@@ -695,6 +695,43 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#recent_repository_label_events" do # @spec TDD-PR-009
+    let(:events_url) { "#{api_base}/repos/owner/repo/issues/events" }
+
+    def stub_repository_event_page(page, events, has_next: false)
+      headers = { "Content-Type" => "application/json" }
+      headers["Link"] = "<#{events_url}?per_page=100&page=#{page + 1}>; rel=\"next\"" if has_next
+      stub_request(:get, events_url).with(query: { per_page: 100, page: })
+        .to_return(status: 200, body: events.to_json, headers:)
+    end
+
+    def approval_event(id, number:, action: "labeled")
+      { id:, issue: { number: }, event: action, label: { name: "paid-tests-approved" },
+        created_at: "2026-12-11T07:45:21Z" }
+    end
+
+    it "indexes each issue separately across both pages" do
+      stub_repository_event_page(1, [ approval_event(2, number: 43) ], has_next: true)
+      stub_repository_event_page(2, [ approval_event(1, number: 42) ])
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved").transform_values(&:id)).to eq(42 => 1, 43 => 2)
+    end
+
+    it "keeps the latest label transition when a prior approval was removed" do
+      stub_repository_event_page(1, [ approval_event(2, number: 42, action: "unlabeled"),
+        approval_event(1, number: 42) ])
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved").fetch(42).event).to eq("unlabeled")
+    end
+
+    it "stops after two pages when there is no matching event" do
+      stub_repository_event_page(1, [], has_next: true)
+      stub_repository_event_page(2, [], has_next: true)
+
+      expect(client.recent_repository_label_events("owner/repo", "paid-tests-approved")).to be_empty
+    end
+  end
+
   describe "#pull_request" do
     let(:repo) { "owner/repo" }
 
@@ -2035,6 +2072,33 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "Dependabot vulnerability-alert configuration" do
+    let(:repo) { "owner/repo" }
+    let(:path) { "#{api_base}/repos/#{repo}/vulnerability-alerts" }
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "checks whether vulnerability alerts are already enabled" do
+      stub_request(:get, path).to_return(status: 204)
+
+      expect(client.dependabot_alerts_enabled?(repo)).to be(true)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    # @spec GITHUB-SYNC-017
+    it "raises on 404 so a fallback wrapper can retry the read before callers conclude alerts are disabled" do
+      stub_request(:get, path).to_return(status: 404, body: { message: "Not Found" }.to_json)
+
+      expect { client.dependabot_alerts_enabled?(repo) }.to raise_error(GithubClient::NotFoundError)
+    end
+
+    # @spec DEPENDABOT-COVERAGE-002
+    it "enables vulnerability alerts through GitHub's repository endpoint" do
+      stub_request(:put, path).to_return(status: 204)
+
+      expect(client.enable_dependabot_alerts(repo)).to be(true)
+    end
+  end
+
   describe "#review_threads" do
     let(:repo) { "owner/repo" }
 
@@ -2739,6 +2803,7 @@ RSpec.describe GithubClient do
         .to_return(
           status: 200,
           body: {
+            status: "ahead",
             merge_base_commit: { sha: "merge-base" },
             files: [
               { filename: "app/models/provider.rb", sha: "b" * 40, status: "modified",
@@ -2797,6 +2862,7 @@ RSpec.describe GithubClient do
     it "returns the merge base with files from the same comparison read" do # @spec REVIEW-VERIFY-007
       expect(client.detailed_compare_evidence(repo, "base123", "head456")).to include(
         merge_base_sha: "merge-base",
+        status: "ahead",
         files: [ hash_including(filename: "app/models/provider.rb") ]
       )
     end

@@ -449,7 +449,9 @@
   SHALL NOT fail the handoff. Activity
   failure SHALL remain unavailable coverage, and cancellation and
   authentication failures SHALL propagate. Recorded unpaged histories SHALL
-  retain their existing command sequence.
+  retain their existing command sequence and 300-second PR-scan activity
+  deadline; new histories SHALL use the 3,300-second deadline required for
+  serial review-feedback classification.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
   `spec/temporal/workflows/git_hub_poll_workflow_spec.rb`,
   `spec/temporal/workflow_replay_fixtures_spec.rb`.
@@ -457,8 +459,10 @@
 
 - [x] **TEMPORAL-ORCHESTRATION-026** — When a running poll workflow has a
   server-observed activity heartbeat within the project's existing staleness
-  window, the health checker SHALL NOT restart it solely because persisted
-  step progress is stale. Absent or stale activity heartbeats SHALL retain
+  window, a pending activity it scheduled within that window, or a current run
+  that started within that window, the health checker SHALL NOT restart it
+  solely because persisted step progress is stale. Without any of these, absent
+  or stale activity heartbeats SHALL retain
   existing stale-workflow recovery without changing activity deadlines or
   retry budgets.
   *Tests:* `spec/jobs/poll_workflow_health_check_job_spec.rb`,
@@ -582,3 +586,16 @@
   `spec/services/containers/provision_spec.rb`.
   *Code:* `Activities::RunAgentActivity#with_periodic_heartbeat`,
   `Containers::Provision#cancel_current_execution`.
+
+- [x] **TEMPORAL-ORCHESTRATION-036** — During one ready-PR scan,
+  `ScanPaidPrsActivity` SHALL reuse each checks, reviews, and unresolved-thread
+  signal already collected for ready-trigger detection, including an explicitly
+  unavailable (`nil`) result. Omitted signal inputs SHALL still be collected by
+  that detector. An unavailable signal SHALL remain unavailable rather than
+  becoming an empty healthy collection: independent actionable signals remain
+  actionable, while an otherwise clear incomplete scan remains unstamped. The
+  reuse is limited to that activity execution; it SHALL not introduce
+  cross-scan caching or alter authentication and rate-limit propagation.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+  *Code:* `Activities::ScanPaidPrsActivity#scan_ready_pr`,
+  `Activities::ScanPaidPrsActivity#detect_ready_triggers`.

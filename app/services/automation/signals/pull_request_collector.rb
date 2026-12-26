@@ -168,8 +168,10 @@ module Automation
         nil
       end
 
-      def dependency_comment_bodies(issue:)
-        fetch_issue_comments(issue:).filter_map(&:body)
+      def dependency_comment_bodies(issue:) # @spec DEPENDENCY-DECLARATIONS-014
+        fetch_issue_comments(issue:)
+          .select { |comment| providers.project.trusted_github_user?(comment.author_login) }
+          .filter_map(&:body)
       end
 
       # A "Depends on #N" ref can point to either a PR or an issue. Treat
@@ -377,9 +379,10 @@ module Automation
           name: "#{prefix}: #{run[:name]}",
           status: run[:status],
           conclusion: run[:conclusion],
+          head_sha: run[:head_sha],
           details_url: run[:html_url],
           workflow_run: true
-        }
+        }.merge(run.slice(:run_attempt))
       end
 
       def pull_request_merged?(pr_data)

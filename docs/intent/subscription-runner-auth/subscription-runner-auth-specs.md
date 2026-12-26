@@ -7,8 +7,14 @@
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-001** — The managed subscription-auth
   registry SHALL expose canonical provider facts for materialization mode,
-  rotation risk, and remote-safety, including the shipped exception that Codex
-  remains not remote-safe while Gemini and Copilot are remote-safe.
+  rotation risk, and remote-safety, including remote-safe managed Codex
+  native-file credentials. Host-forwarded Codex credentials SHALL remain
+  restricted to host-path-capable backends. Remote eligibility SHALL reject
+  expired, revoked or refresh-failed credentials; managed Codex
+  materialization SHALL reject canonical auth state without the selected
+  subscription account or with API-key billing; materialization and
+  generation-checked harvest SHALL preserve the selected canonical identity
+  without copying host credential directories.
   *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
   `spec/services/runners/subscription_auth_materializers_spec.rb`.
   *Code:* `Runners::SubscriptionAuthProviders`,
@@ -16,9 +22,16 @@
 
 - [x] **SUBSCRIPTION-RUNNER-AUTH-002** — When Paid provisions Codex with a
   managed credential, the system SHALL materialize native `auth.json`, SHALL
-  keep the canonical credential state in Paid through harvest/writeback, and
+  keep the canonical credential state and selected subscription account in Paid
+  through harvest/writeback, SHALL reject missing or changed account identity
+  and API-key billing substitution in harvested state, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
+  When a run's selected auth source is the managed credential and its pre-run
+  materialization fails — including a near-expiry credential whose serialized
+  refresh fails — provisioning SHALL reject that run with
+  `credential_refresh_failed` materialization telemetry instead of falling
+  through to host-forwarded or API-key/proxy auth.
   Codex credential leases SHALL cover only login preparation (refresh and native
   materialization), and SHALL be released before preflight or command execution.
   Coding and standalone text sessions sharing a Codex credential SHALL execute
@@ -93,6 +106,10 @@
   attempt before rejecting it. A revoked credential, missing refresh material,
   unsupported exchange, or unsuccessful exchange SHALL not materialize the
   expired token; it SHALL report the managed source as requiring reconnection.
+  A rotating runner key whose provider-owned exchange is unsupported SHALL be
+  classified `:unsupported_refresh` by the pre-run refresh attempt itself, the
+  same way readiness already classifies it, instead of attempting and logging
+  a doomed exchange on every call.
   An active credential that cannot use the serialized refresh path SHALL remain
   eligible until it expires.
   When concurrent credentials exist, a newer expired credential that cannot
@@ -117,7 +134,10 @@
   store, selected subscription identity and fresh expiry before canonical
   persistence, SHALL preserve a newer/revoked canonical record, and SHALL remove
   private native state on success, failure and cancellation. Host auth SHALL NOT
-  be imported; OpenCode and OMP SHALL retain their distinct existing contracts.
+  be imported. OpenCode's refresh exchange SHALL route through this identical
+  `:codex` contract unmodified, because its canonical native auth state is
+  parsed and persisted in the same `CodexCredentials::Secret` `auth.json` shape
+  (#5945); OMP SHALL retain its distinct existing `:claude` exchange contract.
   Implementation and operating release adoption remain tracked separately by
   #5280, #5262 and #5208.
   *Tests:* `spec/services/runners/managed_credential_lifecycle_codex_recovery_spec.rb`,
@@ -298,3 +318,36 @@
   *Tests:* `spec/services/containers/provision_spec.rb`,
   `spec/services/runners/subscription_auth_providers_spec.rb`.
   *Code:* `Containers::Provision`, `Runners::SubscriptionAuthProviders`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-020** — When a Gemini managed credential's
+  access token is expired, Paid SHALL renew it through the provider-owned
+  exchange and SHALL report the credential as refreshable. That capability is
+  blocked on the `agent-harness` release that adds the Google OAuth2
+  refresh-token exchange for the `gemini` provider
+  ([viamin/agent-harness#636](https://github.com/viamin/agent-harness/issues/636));
+  the pinned release advertises
+  `exchange_refresh_token_supported?(:gemini) == false`, and Paid SHALL NOT
+  implement a Google OAuth2 token exchange itself. Until that release ships,
+  the Gemini adapter SHALL report refresh and harvest as unsupported, an expired
+  Gemini managed credential SHALL require reconnection rather than an exchange
+  attempt, and managed Gemini materialization SHALL stay remote-safe and
+  unchanged.
+  *Tests:* `spec/services/runners/subscription_auth_providers_spec.rb`,
+  `spec/services/runners/managed_credential_lifecycle_spec.rb`.
+  *Code:* `Runners::SubscriptionAuthProviders`, `Runners::ManagedCredentialLifecycle`.
+
+- [ ] **SUBSCRIPTION-RUNNER-AUTH-021** — Before Paid scopes a Copilot managed
+  credential renewal flow, the system SHALL retain inspectable external
+  evidence from an authorized Copilot CLI session that identifies whether the
+  actual captured credential is a long-lived token or an expiring,
+  refreshable token under its owning organization's GitHub token-expiration
+  setting. Until that evidence and an agent-harness exchange capability are
+  available, Copilot refresh and harvest SHALL remain unsupported; parser
+  compatibility with previously stored JSON shapes SHALL NOT be treated as
+  evidence of a provider refresh-token contract.
+  *Evidence:* authorized Copilot CLI capture and GitHub provider documentation
+  (#5947).
+  *Tests:* `spec/services/copilot_credentials/secret_spec.rb`,
+  `spec/services/runners/subscription_auth_providers_spec.rb`.
+  *Code:* `CopilotCredentials::Secret`,
+  `Runners::SubscriptionAuthProviders`.

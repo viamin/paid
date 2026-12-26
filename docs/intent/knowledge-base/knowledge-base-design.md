@@ -33,6 +33,9 @@ chain per project commit and skip when a continuation is already pending;
 continuation jobs can enqueue despite that limit and share an execution key with
 legacy full collection. A queued batch stops when its branch has advanced to a
 newer commit, allowing the current commit's chain to use the knowledge worker.
+Collector registration is published as one complete replacement during Rails
+reload preparation, so a concurrently running targeted batch cannot observe a
+partially rebuilt registry.
 The import-time enqueue job and collector execution retry transient worktree
 and PostgreSQL connection failures with bounded backoff; they report the
 failure only when that retry policy is exhausted. Terminal failure marking at
@@ -148,10 +151,15 @@ shallow host-side fetch of the pinned commit. That fetch has its own five-minute
 budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.
+Any failed host-side Git command identifies the complete invocation, exit status,
+and available command output so operators can diagnose the collection failure.
 
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.
-This makes a failed setup diagnosable without logging repository contents or
+Those exec failures are classified as provisioning failures (`ProvisionError`)
+rather than the base container error, so the collector jobs' bounded retry
+policy covers transient setup failures before terminal failure marking. This
+makes a failed setup diagnosable without logging repository contents or
 environment values.
 
 ### Derived vector indexing

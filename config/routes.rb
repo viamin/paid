@@ -278,6 +278,8 @@ Rails.application.routes.draw do
   # Projects management
   resources :projects do
     resources :closeout_evidence, only: :create, controller: "projects/closeout_evidence"
+    # @spec PARTIAL-CLOSEOUT-072
+    resources :closeout_requirement_withdrawals, only: :create, controller: "projects/closeout_requirement_withdrawals"
     resource :apple_verification, only: [ :show, :update ], controller: "projects/apple_verifications" do
       get :compare
       get :artifact
@@ -289,6 +291,7 @@ Rails.application.routes.draw do
     end
     post :toggle_auto_pick, on: :member
     post :refresh_code_scanning_availability, on: :member
+    post :enable_dependabot_alerts, on: :member
     post :toggle_auto_merge, on: :member
     post :toggle_pause, on: :member
     post :update_issue_control_state, on: :member
@@ -344,6 +347,7 @@ Rails.application.routes.draw do
       post :request_acceptance_audit, on: :collection
       post :request_layered_verification_audit, on: :collection
       post :validate_technical_prerequisite, on: :collection
+      post :validate_local_snapshot, on: :collection
       post :resolve_closeout, on: :collection
       post :link_prerequisite, on: :collection
       post :cancel, on: :member
@@ -499,6 +503,8 @@ Rails.application.routes.draw do
       post "inbox/entries/:entry_id/restore", to: "inbox#restore_entry"
       post "feature_intents/:id/cancel", to: "feature_intents#cancel"
       post "feature_intents/:id/reopen", to: "feature_intents#reopen"
+      post "projects/:project_id/outcome_feedback", to: "outcome_feedback#create"
+      post "projects/:project_id/outcome_feedback/:id/withdraw", to: "outcome_feedback#withdraw"
       # RDR-080 surface parity: the shared delegation projection over the
       # mobile API.
       # @spec PROJECT-DELEGATION-005

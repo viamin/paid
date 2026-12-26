@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe PartialCloseouts::SourceClosureRecovery do
   let(:account) { create(:account) }
   let(:operator) { create(:user, :member, account:) }
-  let(:project) { create(:project, account:, created_by: operator, auto_pick_enabled: true) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:, created_by: operator, auto_pick_enabled: true) }
   let(:run) { create(:agent_run, project:, status: "running", branch_name: "paid/4886", result_commit_sha: "a" * 40) }
 
   # @spec PARTIAL-CLOSEOUT-044
@@ -121,7 +121,7 @@ RSpec.describe PartialCloseouts::SourceClosureRecovery do
       authorization: [ -> { run.project.update!(auto_pick_enabled: false) }, "automatic_recovery_authorization_withdrawn" ],
       trust: [ -> { run.project.update!(allowed_github_usernames: [ "another-user" ]) }, "automatic_recovery_source_untrusted" ],
       pause: [ -> { run.project.update!(scheduler_paused_at: Time.current) }, "automatic_recovery_paused" ],
-      budget: [ -> { create(:cost_budget, :hard_stop, project: run.project, current_usage_cents: 100_000) }, "automatic_recovery_budget_exhausted" ]
+      budget: [ -> { create(:cost_budget, :hard_stop, project: run.project, current_usage_cents: 100_000) }, "automatic_recovery_cost_budget_exhausted" ]
     }
 
     cases.each do |kind, (deny, expected_reason)|
@@ -219,5 +219,61 @@ RSpec.describe PartialCloseouts::SourceClosureRecovery do
       expect(recovery["stop_reason"]).to eq(reason)
       expect(recovery).not_to have_key("operator_recovery_attempt")
     end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-073
+  it "binds an authorized moved revision as the publication revision" do
+    described_class.park!(agent_run: run, category: "branch_mismatch", attempts: 3, auto_retry: false,
+      revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: "b" * 40, comparison: "moved" })
+
+    expect(described_class.claim!(agent_run: run, operator:)).to be(true)
+    recovery = run.reload.reconciliation.fetch("source_closure_recovery")
+    expect(recovery).to include("publication_commit_sha" => "b" * 40)
+    expect(recovery.fetch("revision_disposition")).to include(
+      "action" => "continue_observed", "revision" => "b" * 40, "authorized_by_id" => operator.id
+    )
+    expect(recovery).to include("commit_sha" => "a" * 40)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-073
+  it "does not bind a missing observation as the publication revision" do
+    described_class.park!(agent_run: run, category: "branch_mismatch", attempts: 3, auto_retry: false,
+      revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: nil, comparison: "missing" })
+
+    expect(described_class.claim!(agent_run: run, operator:)).to be(true)
+    recovery = run.reload.reconciliation.fetch("source_closure_recovery")
+    expect(recovery).not_to have_key("publication_commit_sha")
+    expect(recovery).not_to have_key("revision_disposition")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-073
+  it "does not bind an unavailable observation as the publication revision" do
+    described_class.park!(agent_run: run, category: "branch_mismatch", attempts: 3, auto_retry: false,
+      revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: nil, comparison: "unavailable" })
+
+    expect(described_class.claim!(agent_run: run, operator:)).to be(true)
+    recovery = run.reload.reconciliation.fetch("source_closure_recovery")
+    expect(recovery).not_to have_key("publication_commit_sha")
+    expect(recovery).not_to have_key("revision_disposition")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-073
+  it "does not bind a moved revision for an automatic claim" do
+    described_class.park!(agent_run: run, category: "branch_mismatch", attempts: 3, auto_retry: false,
+      revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: "b" * 40, comparison: "moved" })
+
+    expect(described_class.claim!(agent_run: run)).to be(true)
+    recovery = run.reload.reconciliation.fetch("source_closure_recovery")
+    expect(recovery).not_to have_key("publication_commit_sha")
+    expect(recovery).not_to have_key("revision_disposition")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-073
+  it "retains an unknown comparison without recording it as drift" do
+    described_class.park!(agent_run: run, category: "branch_mismatch", attempts: 3, auto_retry: false,
+      revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: "b" * 40, comparison: "unknown" })
+
+    recovery = run.reload.reconciliation.fetch("source_closure_recovery")
+    expect(recovery).not_to have_key("revision_observation")
   end
 end

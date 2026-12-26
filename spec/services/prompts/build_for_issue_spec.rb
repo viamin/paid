@@ -163,7 +163,7 @@ RSpec.describe Prompts::BuildForIssue do
       expect(prompt).to include("## Repository Automation Conventions")
       expect(prompt).to include("Commit subjects: Guidance")
       expect(prompt).to include("PR titles: Guidance")
-      expect(prompt).to include("Depends on #123")
+      expect(prompt).to include("<!-- paid:dependencies:start -->", "<!-- paid:dependencies:end -->")
     end
 
     # @spec QUIET-MODE-008

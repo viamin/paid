@@ -59,7 +59,7 @@ OVERMIND_START_POLL_COUNT="${DEV_UPDATE_OVERMIND_START_POLL_COUNT:-15}"
 OVERMIND_POLL_INTERVAL="${DEV_UPDATE_OVERMIND_POLL_INTERVAL:-1}"
 OVERMIND_HEALTHY_CONFIRM_COUNT="${DEV_UPDATE_OVERMIND_HEALTHY_CONFIRM_COUNT:-2}"
 WORKER_ADOPTION_POLL_COUNT="${DEV_UPDATE_WORKER_ADOPTION_POLL_COUNT:-120}"
-WORKER_DRAIN_POLL_COUNT="${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-120}"
+WORKER_DRAIN_POLL_COUNT="${DEV_UPDATE_WORKER_DRAIN_POLL_COUNT:-2700}"
 STARTUP_CLEANUP_KILL_ALL="${DEV_UPDATE_STARTUP_CLEANUP_KILL_ALL:-}"
 STASHED_CHANGES=0
 MIGRATIONS_APPLIED=0
@@ -371,8 +371,13 @@ overmind_healthy() {
 
 remove_stale_overmind_socket() {
   if [ -S "$OVERMIND_SOCKET" ] && ! overmind_running; then
-    log "Removing stale Overmind socket..."
-    rm -f "$OVERMIND_SOCKET"
+    if dev_supervisor_remove_verified_stale_overmind_socket "$OVERMIND_SOCKET"; then
+      log "Removed independently verified stale Overmind socket."
+      return 0
+    fi
+
+    log "Overmind control is unavailable; preserving socket pending operator inspection."
+    return 1
   fi
 }
 
@@ -449,8 +454,11 @@ restart_required_from_pull() {
 stop_overmind_services() {
   if overmind_available && [ -e "$OVERMIND_SOCKET" ]; then
     if ! overmind_running; then
-      log "Detected stale Overmind socket."
-      remove_stale_overmind_socket
+      log "Overmind status is unavailable; verifying whether its socket is stale."
+      if ! remove_stale_overmind_socket; then
+        dev_supervisor_snapshot_state "dev-update-overmind-control-unavailable"
+        fail "Overmind control is unavailable and its socket may still be live. Inspect the supervisor before rerunning bin/dev-update."
+      fi
     else
       log "Stopping Overmind (detached)..."
       # Use setsid to run overmind quit in a new session so that stopping
@@ -485,7 +493,10 @@ stop_overmind_services() {
         sleep "$OVERMIND_POLL_INTERVAL"
       done
 
-      remove_stale_overmind_socket
+      if [ -S "$OVERMIND_SOCKET" ] && ! remove_stale_overmind_socket; then
+        dev_supervisor_snapshot_state "dev-update-overmind-stop-control-unavailable"
+        fail "Overmind stopped responding but its socket may still be live. Inspect the supervisor before rerunning bin/dev-update."
+      fi
       return
     fi
   fi
@@ -644,20 +655,6 @@ worker_reports_revision() {
 # Readiness metadata missing against any other state is not evidence of safety
 # — a worker that failed before mark_ready! (or whose flag was removed) still
 # owns or has reserved work under a running supervisor.
-# @spec TEMPORAL-ORCHESTRATION-019
-overmind_control_socket_has_no_listener() {
-  dev_supervisor_run_clean ruby -rsocket -e '
-    begin
-      UNIXSocket.new(ARGV.fetch(0)).close
-    rescue Errno::ECONNREFUSED, Errno::ENOENT
-      exit 0
-    rescue SystemCallError
-      exit 1
-    end
-    exit 1
-  ' "$OVERMIND_SOCKET"
-}
-
 # Whether a same-workspace orphaned Overmind tmux session that stop_overmind
 # would kill still hosts a Temporal worker. When the control socket is absent,
 # stop_overmind force-kills such sessions (dev_supervisor_stop_workspace_tmux_sessions),
@@ -688,7 +685,7 @@ verified_no_temporal_worker() {
   fi
 
   if ! status_output="$(dev_supervisor_overmind_status_output)"; then
-    if ! overmind_control_socket_has_no_listener || workspace_tmux_hosts_temporal_worker; then
+    if ! dev_supervisor_overmind_socket_has_no_listener "$OVERMIND_SOCKET" || workspace_tmux_hosts_temporal_worker; then
       return 1
     fi
     return 0
@@ -802,7 +799,10 @@ start_dev() {
     fi
   fi
   mkdir -p "$(dirname "$START_DEV_LOG")"
-  remove_stale_overmind_socket
+  if [ -S "$OVERMIND_SOCKET" ] && ! remove_stale_overmind_socket; then
+    dev_supervisor_snapshot_state "dev-update-start-control-unavailable"
+    fail "Overmind control is unavailable and its socket may still be live. Inspect the supervisor before starting replacement services."
+  fi
   dev_supervisor_cleanup_stale_tmux_sockets
 
   if overmind_running; then

@@ -77,6 +77,23 @@ module Containers
       end
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
+    # Raised when a run whose auth selection resolved to a managed subscription
+    # credential cannot materialize it.
+    # The run is rejected rather than falling through to host-forwarded or
+    # API-key/proxy auth, which would silently switch its billing and account
+    # identity after host selection admitted it on the managed credential.
+    class ManagedCredentialRefreshFailedError < ProvisionError
+      def initialize(runner_key, failure_reason: "credential_refresh_failed")
+        message = if failure_reason == "materialization_provenance_conflict"
+          "Managed #{runner_key} credential materialization provenance conflicted before the run"
+        else
+          "Managed #{runner_key} credential refresh failed before the run"
+        end
+        super(message)
+      end
+    end
+
     # Raised when command execution fails
     class ExecutionError < Error
       attr_reader :exit_code, :stdout, :stderr, :diagnostics
@@ -171,7 +188,7 @@ module Containers
 
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
-      memory_bytes: 4 * 1024 * 1024 * 1024, # 4GB RAM default; overridden by UserSetting#container_memory_bytes
+      memory_bytes: 4 * 1024 * 1024 * 1024, # Fallback when no workload, host, or user memory request is configured
       cpu_quota: 200_000,                        # 2 CPUs (100_000 per CPU)
       pids_limit: 500,                           # 500 process limit
       timeout_seconds: 3600,                     # 1 hour default timeout
@@ -402,13 +419,15 @@ module Containers
       Result.success(container_id: container.id, container_host: backend.container_host_for(container))
     rescue Docker::Error::DockerError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise ProvisionError, "Docker error: #{e.message}"
     rescue StandardError => e
       log_system("container.provision.failed", error: e.message)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     rescue SignalException => e
       # Cancellation signal (typically Interrupt from Thread#raise in the
@@ -417,8 +436,9 @@ module Containers
       # workspace volume are not orphaned, then re-raise so the worker
       # thread exits with the original signal.
       log_system("container.provision.interrupted", signal: e.class.name)
+      expected_container_id = container&.id
       cleanup
-      cleanup_workspace_volume
+      cleanup_workspace_volume(expected_container_id:)
       raise
     end
 
@@ -1049,9 +1069,19 @@ module Containers
           event, metadata = watchdog_ctx.log_events.pop
           log_system(event, **metadata)
         end
+        preservation_failed = false
+        if $!.is_a?(TimeoutError) && agent_run&.persisted?
+          begin
+            Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: "timeout")
+          rescue StandardError => retention_error
+            preservation_failed = true
+            Rails.logger.error(message: "container.workspace_retention_failed", agent_run_id: agent_run.id,
+              error_class: retention_error.class.name)
+          end
+        end
         # Persist turn metrics even on error paths so partial progress is recorded.
         safe_flush_streaming_metrics(streaming_event_processor)
-        if cleanup_steps&.any?
+        if cleanup_steps&.any? && !preservation_failed
           if $!
             # An exception is already propagating; attempt cleanup but swallow
             # failures so the original exception is not replaced.
@@ -1119,6 +1149,11 @@ module Containers
     #   named volume.
     # @return [Boolean] whether the container was removed or was already absent
     def cleanup(force: false, preserve_workspace_volume: false)
+      # Reserve before container removal clears the only live workspace owner.
+      if agent_run&.persisted? && agent_run.status.in?(RetainFailedWorkspace::FAILURE_STATUSES)
+        Containers::RetainFailedWorkspace.call(agent_run:, container_id: container&.id, reason: agent_run.status)
+      end
+      preserve_workspace_volume ||= agent_run&.container_retained? == true
       cleanup_heartbeat_dir!
 
       container_id = container&.id
@@ -1189,8 +1224,8 @@ module Containers
       log_system("container.preview_tunnel_port_released", tunnel_port: preview_tunnel.tunnel_port) if preview_tunnel_released
       if container_removed
         @container = nil
-        cleanup_workspace_volume unless preserve_workspace_volume
-        cleanup_claimed_pool_entry
+        cleanup_workspace_volume(expected_container_id: container_id) unless preserve_workspace_volume
+        cleanup_claimed_pool_entry unless preserve_workspace_volume
       end
 
       container_removed
@@ -1696,6 +1731,8 @@ module Containers
     def invalidate_container_after_preparation_cleanup_failure!
       old_container_id = container&.id
 
+      Containers::RetainFailedWorkspace.call(agent_run:, container_id: old_container_id,
+        reason: "preparation_cleanup_failed") if agent_run&.persisted?
       cleanup(force: true)
       return if old_container_id.blank?
 
@@ -1789,16 +1826,17 @@ module Containers
       Containers::ImageResolver.resolve(project, strict: true)
     end
 
-    # In manual mode the memory limit comes straight from
-    # +container_memory_bytes+. In auto mode Paid derives the limit from the
-    # learned AgentRunResourceProfile recommendation for this project's
-    # runner/goal, falling back to the user-configured ceiling when no profile
-    # has enough samples yet. The fallback ladder (specific → runner_goal →
-    # project → account → global → default) lives in
-    # AgentRunResourceProfiles::Resolve; we only clamp the resulting number
-    # to the user-configured auto band.
+    # Explicit workload requests win over host defaults and user settings.
+    # Default-derived snapshots retain learned auto-mode recommendations.
+    # @spec CONTAINER-RUNTIME-027
     def resolve_memory_limit_bytes(settings)
-      return settings.container_memory_bytes if settings.container_memory_limit_manual?
+      default_memory = Capacity::RequestedResources.for_context(
+        user: project.effective_owner, project: project,
+        external_metadata: agent_run&.external_metadata, container_host: backend.identifier
+      ).fetch(:memory_bytes)
+      request = agent_run&.external_metadata&.dig("requested_resources")
+      workload_requested = Capacity::RequestedResources.workload_requested?(request)
+      return default_memory if settings.container_memory_limit_manual? || workload_requested
 
       resolution = AgentRunResourceProfiles::Resolve.call(
         project: project,
@@ -1807,16 +1845,9 @@ module Containers
       )
 
       recommended = resolution[:recommended_memory_limit_bytes].to_i
-      # Treat "no profile found" (Resolve returns the built-in default) the
-      # same as no sample so first-run deployments honor the user's
-      # configured limit instead of silently switching to the global
-      # 4 GB estimate. Return the manual value directly — do NOT clamp it
-      # to the auto band — otherwise flipping to auto mode can quietly
-      # shrink a user's explicit container_memory_bytes (e.g. a 20 GB
-      # manual limit collapsing to the 16 GB default ceiling) before any
-      # profile has been learned. The floor/ceiling band constrains
-      # learned recommendations only.
-      return settings.container_memory_bytes if recommended <= 0 || resolution[:source] == "default"
+      # Missing learned evidence retains the resolved host/user default.
+      # The auto band must not silently shrink that configured request.
+      return default_memory if recommended <= 0 || resolution[:source] == "default"
 
       clamp_auto_memory_limit(recommended, settings)
     end
@@ -1928,15 +1959,29 @@ module Containers
       %(model = "#{toml_string_escape(model_id)}")
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     def seed_codex_credentials!
       return if agent_run&.selected_runner_only? && agent_run.runner&.runner_key != "codex"
 
       # Managed path (RDR-041 / #2962): materialize auth.json from the canonical
-      # encrypted RunnerCredential. No host bind mount is required.
-      if codex_managed_credential_active? && materialize_managed_codex_credentials!
-        seed_codex_managed_config!
-        seed_codex_notify_hook!
-        return
+      # encrypted RunnerCredential. No host bind mount is required. When the
+      # managed credential is selected, a failed materialization rejects the
+      # run: falling through to host-forwarded or API-key/proxy auth would
+      # silently switch its billing and account identity after host selection
+      # admitted the run on the managed credential.
+      if codex_managed_runner_credential
+        if materialize_managed_codex_credentials!
+          seed_codex_managed_config!
+          seed_codex_notify_hook!
+          return
+        end
+
+        if codex_managed_credential_selected?
+          record_codex_managed_rejection!
+          raise ManagedCredentialRefreshFailedError.new(
+            "codex", failure_reason: codex_managed_materialization_failure_reason
+          )
+        end
       end
 
       unless codex_subscription_auth_mount.present?
@@ -1967,6 +2012,24 @@ module Containers
 
       prepared = with_codex_host_auth_lock { seed_host_codex_credentials!(codex_subscription_auth_mount) }
       raise ManagedCredentialBusyError, "codex" unless prepared
+    end
+
+    # Records the materialization-stage rejection for a run whose selected
+    # managed Codex credential could not be materialized, so the failed run is
+    # attributable to the managed credential rather than to the proxy fallback
+    # that never ran. The refresh stage row for a failed exchange is recorded
+    # separately by the refresh lease.
+    def record_codex_managed_rejection!
+      record_auth_attempt!(
+        runner_key: "codex",
+        attempt_stage: RunnerAuthAttempt::STAGE_MATERIALIZATION,
+        auth_source: :managed,
+        materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_NATIVE_FILE,
+        result: RunnerAuthAttempt::RESULT_REFRESH_FAILED,
+        refresh_state: RunnerAuthAttempt::REFRESH_REFRESH_FAILED,
+        failure_reason: codex_managed_materialization_failure_reason,
+        runner_credential: codex_managed_runner_credential
+      )
     end
 
     def seed_host_codex_credentials!(mount)
@@ -3009,12 +3072,19 @@ module Containers
       File.basename(realpath).match?(HEARTBEAT_DIR_PATTERN)
     end
 
-    def cleanup_workspace_volume
+    def cleanup_workspace_volume(expected_container_id:)
       volume_name = @workspace_volume
       volume_name ||= "paid-workspace-#{agent_run.id}" if host_worktree_path.blank? && agent_run.present? && !pooled_container?
       return unless volume_name
 
-      backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      return backend.delete_volume(backend.get_volume(volume_name, host: volume_host)) unless agent_run&.persisted?
+
+      agent_run.with_lock do
+        return if agent_run.container_retained?
+        return if agent_run.container_id.present? && agent_run.container_id != expected_container_id
+
+        backend.delete_volume(backend.get_volume(volume_name, host: volume_host))
+      end
     rescue Docker::Error::NotFoundError
       # Volume already removed
     rescue => e
@@ -3029,6 +3099,7 @@ module Containers
     end
 
     def cleanup_claimed_pool_entry
+      return if agent_run&.container_retained?
       return unless pool_entry&.status == "claimed"
 
       pool_entry.destroy!
@@ -3770,11 +3841,17 @@ module Containers
 
     # True when a managed RunnerCredential with a remote-safe materializer
     # carries this provider's subscription auth, so the run does not need a host
-    # bind mount. Today only Claude has a remote-safe managed materializer.
+    # bind mount. The provider also needs a remote-safe materializer in the
+    # registry (Claude, Gemini, Copilot, Codex).
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-002
     def managed_remote_safe_for?(runner_key)
       return false unless Runners::SubscriptionAuthMaterializers.remote_safe?(runner_key)
 
-      credential = managed_subscription_credential_for(runner_key)
+      credential = if Runners::ManagedCredentialLifecycle.rotating?(runner_key)
+        managed_rotating_runner_credential_for(runner_key)
+      else
+        managed_subscription_credential_for(runner_key)
+      end
       credential&.active? && managed_subscription_materializable_for?(runner_key, credential: credential)
     end
 
@@ -3785,6 +3862,9 @@ module Containers
     def managed_subscription_credential_for(runner_key, require_active: true)
       scope = managed_subscription_credential_scope_for(runner_key)
       return nil unless scope
+
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: project.account, runner_key: runner_key)
+      return preferred if preferred
 
       scope = scope.active if require_active
       scope.order(created_at: :desc, id: :desc).first
@@ -3982,21 +4062,32 @@ module Containers
     # under a per-credential lease so the rotated access token — not a stale one
     # — is what the Codex CLI reads.
     def materialize_managed_codex_credentials!
+      @codex_managed_materialization_failure_reason = nil
       credential = codex_managed_runner_credential
-      return false unless credential
+      return codex_managed_materialization_failed!("managed_credential_missing") unless credential
 
       with_codex_managed_auth_lock { materialize_codex_login!(credential) }
     end
 
     def materialize_codex_login!(credential)
+      if (failure_reason = codex_managed_credential_qualification_failure(credential))
+        return codex_managed_materialization_failed!(failure_reason)
+      end
+
       refreshed = refresh_codex_managed_credential!(provision: true)
-      return false unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
+      unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
+        return codex_managed_materialization_failed!("credential_refresh_failed")
+      end
 
       # Re-resolve materialization after a refresh may have rotated the token.
       reset_codex_managed_caches
       credential.reload
+      if (failure_reason = codex_managed_credential_qualification_failure(credential))
+        return codex_managed_materialization_failed!(failure_reason)
+      end
+
       materialization = codex_subscription_auth_provider.materialize(secret: credential.token.to_s)
-      return false unless materialization&.supported?
+      return codex_managed_materialization_failed!("materialization_unsupported") unless materialization&.supported?
       credential_generation = credential.updated_at
 
       materialization.files.each do |path, content|
@@ -4014,7 +4105,25 @@ module Containers
         result: RunnerAuthAttempt::RESULT_MATERIALIZED,
         metadata: materialization.redacted_metadata.merge("source" => "managed_json")
       )
-      !!record_managed_materialization!("codex", credential, credential_generation)
+      return true if record_managed_materialization!("codex", credential, credential_generation)
+
+      codex_managed_materialization_failed!("materialization_provenance_conflict")
+    end
+
+    # A managed Codex credential represents one selected ChatGPT subscription;
+    # API-key billing and an unspecified subscription identity are never safe to
+    # materialize, including for canonical rows predating rotation validation.
+    def codex_managed_credential_qualification_failure(credential)
+      parsed = CodexCredentials::Secret.parse(credential.token.to_s)
+      return nil unless parsed.codex_auth?
+
+      return "managed_credential_identity_missing" unless parsed.account_id.is_a?(String) && parsed.account_id.present?
+      "managed_credential_billing_mismatch" if parsed.api_key_billed?
+    end
+
+    def codex_managed_materialization_failed!(reason)
+      @codex_managed_materialization_failure_reason = reason
+      false
     end
 
     def materialize_managed_opencode_credentials!
@@ -4180,6 +4289,17 @@ module Containers
 
     def codex_managed_credential_active?
       codex_managed_runner_credential.present? && codex_managed_materializable?
+    end
+
+    # A managed Codex failure is terminal only for a run that selected Codex.
+    # Runs without a persisted runner retain the legacy behavior because they
+    # have not selected a concrete runner at provisioning time.
+    def codex_managed_credential_selected?
+      agent_run&.runner&.runner_key == "codex"
+    end
+
+    def codex_managed_materialization_failure_reason
+      @codex_managed_materialization_failure_reason || "credential_refresh_failed"
     end
 
     def opencode_managed_credential_active?
@@ -4809,7 +4929,7 @@ module Containers
     def exchange_opencode_refresh_token!(credential)
       unless opencode_refresh_exchange_supported?
         log_system("container.opencode_auth_refresh.unsupported",
-          note: "agent-harness opencode refresh not yet available; skipping server-side exchange")
+          note: "agent-harness codex managed_oauth_recovery exchange unavailable; skipping server-side exchange")
         return false
       end
 

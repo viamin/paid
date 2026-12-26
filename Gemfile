@@ -30,7 +30,7 @@ gem "devise"
 
 # Authorization [https://github.com/varvet/pundit]
 gem "pundit"
-gem "avo", "4.4.5"
+gem "avo", "4.5.11"
 
 # Temporal SDK releases with safe native slot-permit cleanup require JSON 2.x.
 gem "json", "~> 2.0"
@@ -92,14 +92,8 @@ gem "aws-sdk-s3", require: false
 # metadata (viamin/agent-harness#559) and the OpenRouter privacy routing
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
 # correction (viamin/agent-harness#563).
-# Temporary CLI text corrections; remove after viamin/agent-harness#585
-# and viamin/agent-harness#590 release. Includes merged Claude limit
-# classification (#595), MiniMax/GLM diagnostics (#597/#601), and Codex
-# stdin transport (#600) without CLI pin changes.
-# OpenCode unattended external-sandbox permissions: viamin/agent-harness#629.
-gem "agent-harness", "0.46.3", git: "https://github.com/viamin/agent-harness.git",
-  ref: "8896c23a291d6e99f2d33e50c40c611fbb6894d9"
-
+# Bundler locks the published release and its CLI contracts in Gemfile.lock.
+gem "agent-harness"
 
 # Runtime model registry for canonical model metadata, pricing, and capabilities.
 # Lower bound keeps the GHSA-42r3-x6vx-x49x / CVE-2026-67991 ReDoS fix
@@ -214,8 +208,8 @@ gem "good_job", "~> 4.24"
 # Pagination [https://github.com/ddnexus/pagy]
 gem "pagy", "~> 43.8"
 
-# PDF text extraction for knowledge imports
-gem "pdf-reader"
+# PDF text extraction for knowledge imports.
+gem "hexapdf", "~> 1.13"
 
 # Search and filtering [https://github.com/activerecord-hackery/ransack]
 gem "ransack"

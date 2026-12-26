@@ -76,7 +76,9 @@ Each shard uses the existing RSpec runner, records a unique coverage command
 name, and uploads raw coverage and JSON example timings even on failure. Disable
 per-shard HTML formatting and partial-suite coverage thresholds only in shard
 mode. A stable final `test` job requires every shard to succeed, verifies all
-expected distinct coverage reports exist, then collates them with the original
+expected distinct coverage reports exist in either the flat single-artifact
+download layout or the per-artifact directories used for multiple downloads,
+then collates them with the original
 Rails filters and enforces the existing 80% minimum. Missing reports, failing
 shards, or insufficient combined coverage fail the final check. Separate query
 performance specs run once. System tests run in a separate workflow.
@@ -148,6 +150,23 @@ installer attempt's nonzero status; it never represents a passing test or
 profiling run. The installer remains a prepared-image manifest input, so
 changing its bytes follows ordinary manifest invalidation rather than reusing
 an incompatible prepared image.
+
+Both shard paths restore the installed ast-grep binary from the GitHub Actions
+cache before invoking the installer (TEST-SUITE-063). The cache key combines
+the runner's operating system and architecture with a hash of
+`bin/install-ast-grep`, which is the file `bin/update` rewrites for every pin
+change, so a normal pin update changes the key instead of reusing a stale
+entry. The cache holds one executable per version, OS, and architecture; a
+restore is a hit only when the installer can execute that entry and it reports
+the pinned version. A hit installs the binary with the same `sg` symlink and
+performs no network transfer. A miss, wrong-version entry, or non-executable
+entry falls through to the unchanged bounded, checksum-verified release
+download, and only a successful download writes the cache entry, so a failed
+installer never becomes a cached result. An entry that cannot be installed is a
+miss as well: the installer reports the failure and falls through to the
+bounded download instead of claiming a restore. A cache-service or cache-write
+failure fails the restore step alone and leaves the bounded fresh install in
+force.
 
 ## Platform-dropped shard recovery
 
@@ -419,32 +438,149 @@ identities leave missed-failure evidence unknown.
 
 ### Conservative input policy
 
-Use full fallback for schema/migrations, dependencies and lockfiles,
-configuration, CI/build/collector scripts, shared test support/factories,
-JavaScript/assets/templates, passive data/document inputs outside the audited
-intent-Markdown class, and any unmapped,
-invalid or unsupported path. Ruby line traces do not establish dependencies for
+Use full fallback for schema/migrations, Ruby dependencies and lockfiles,
+configuration other than the routing inputs, CI/build/collector scripts, the
+workflows that define or produce RSpec verification, factories and other test
+files outside `spec/support/`, JavaScript and stylesheet sources, passive
+data/document inputs outside the audited non-code inputs, and any unmapped,
+invalid or unsupported path. Application ERB templates and Ruby test support
+are mapped inputs, and routing inputs select a fixed consumer set; each is
+described below. Ruby line traces do not establish dependencies for
 native code, subprocesses, external data or file-content inspection. Preserve
 an explicitly reviewed always-run inventory for structural/source-inspection
-specs; an incomplete inventory remains a rollout blocker. Constant assignments
-can change a test without executing the defining file during that example.
-Inspect bounded, committed Ruby sources at both revisions with Prism; changes to
-files containing explicit constant assignments use full fallback, including
-removed assignments. Changes to class/module declaration identity, nesting or
-superclass, method identities or class-body calls also retain full scope: inherited behavior can change without
-executing the subclass file. Compare declaration shapes at both revisions while
-keeping method-only edits eligible. Invalid syntax or sources over 1 MiB also
-fall back. This
-per-file rule may retain full scope for an unrelated method edit in the same
-file; the raw proposal remains visible for measurement. The policy retains
-script/CLI tests plus known cross-file guards for MCP tenant access, LLM routing,
-Temporal patches, source contracts and dashboard dispatch. A real five-shard
-fixture demonstrates a source-only regression missed by raw coverage prediction
-and detected by the effective always-run selection. This closes known gaps without
-claiming the repository-wide inventory audit is complete. Mapped Ruby source
-changes can produce a shadow proposal, while the full run checks its omissions.
-Policy fallbacks retain both the raw proposal and the effective full plan so
-reports do not misstate potential selection as an authorized reduction.
+specs; an incomplete inventory remains a rollout blocker.
+
+Constant assignments can change a test without executing the defining file
+during that example: a constant's value is computed when the file loads, so an
+example that only reads it never traces the defining file. Inspect bounded,
+committed Ruby sources at both revisions with Prism and compare each changed
+file's constant-assignment inventory: the lexical class/module namespace, the
+assignment target and the parsed content of the value expression, including
+heredoc bodies that lie outside the expression's source span. The file's
+`frozen_string_literal` and `shareable_constant_value` magic comments belong to
+the inventory, with their position among the file's constant assignments,
+because they change the constant values that follow them without changing any
+assignment. Any added, removed, moved, renamed or re-valued assignment, or a
+changed magic comment in a file with constant assignments, retains full scope,
+as does a file added or deleted while it contains constant assignments.
+Unchanged assignments keep the file eligible only when every value expression
+is statically evaluable, so its unchanged content yields an unchanged value.
+Statically evaluable values are literals other than source-location keywords
+such as `__LINE__`, and their interpolations from other static values; array,
+hash and range literals of static values; lexically direct or absolute
+references to constants assigned in the same file, whose every segment is a
+constant name; numeric arithmetic and
+ActiveSupport duration or byte-size methods on static operands; argument-free
+`freeze`, `dup` and pure string conversions (`strip`, `squish`, `chomp`,
+`downcase`, `upcase`, `to_s`, `to_sym`) plus `split` and `join` with static
+arguments, where the receiver of each of these methods is a static literal or a
+lexically direct or absolute same-file value constant named in upper case,
+never a class or module whose same-named singleton method may be project code;
+and the core or library factories
+`Data.define`, `Struct.new`, `Set.new`, `Regexp.new`, `Regexp.union`,
+`Regexp.escape` and `Arel.sql` with static arguments. `Data.define` and
+`Struct.new` may carry a parameterless block containing only method
+definitions; those methods execute, and are traced, when an example calls them.
+Calls to project methods, any other block, conditional, compound or
+multiple-target constant writes, and every other expression are not statically
+evaluable and retain full scope. Same-file references are safe because every
+referenced assignment is part of the inspected inventory. A cross-file
+reference retains full scope: an unchanged file may compute the referenced
+constant through project code whose body changes in the inspected file without
+changing either assignment. A constant the same file mutates after assigning
+is also not statically evaluable: a call, indexed, attribute or compound write
+anywhere in the file whose receiver reaches a constant assigned there marks
+that assignment non-static. The receiver reaches the constant when it names
+the constant directly, or builds on stored-part reads of it (`WORDS[0]`,
+`WORDS[0].upcase!`); a copy or derived value (`dup`, `deep_dup`, `merge`,
+`match`, `keys`) severs the chain, so a mutation of a copy's container stays
+eligible. A receiver also reaches the constant through a local variable,
+block parameter, `for` index, defaulted method parameter or method parameter
+supplied by a same-scope load-time call: an assignment
+aliases the constant itself, a stored part selected through the closed
+part-read calls, or a container literal holding it, while iteration
+parameters receive whatever the receiver yields — and a shallow copy shares
+elements, so that residual path stays accepted. A symbol-to-proc argument
+runs its name on every yielded element, so a non-read-only name counts as a
+mutation of the receiver's constant. Each reference resolves
+through the lexical scope chain, innermost first, and a reference that
+reaches the constant only as a call argument does not mark it unless that
+argument flows into a parameter of a same-scope load-time call. A call is
+exempt only when its name is one of the closed read-only method forms —
+method names that cannot modify a receiver of any value class the static
+grammar can produce, with the pure method forms above, comparisons, negation
+and the Kernel object queries (`nil?`, `is_a?`) included — because an
+unknown name, a custom class method on a factory constant and every write
+form may mutate; `Hash#merge` reads stay full scope since `Set#merge`
+mutates. The assignment's expression alone no longer determines the object
+the file produces — the mutation may sit inside a method a load-time call
+invokes, where neither the inventory nor the binding signature records its
+body — so any change to a file that mutates its own constant retains full
+scope.
+
+Changes to class/module declaration identity, nesting or superclass, method
+identities, class-body calls or class-body compound writes also retain full
+scope: inherited behavior can change without executing the subclass file.
+Calls and compound writes outside any method body at the top level of a file —
+requires, load hooks, `RSpec.configure`, shared example and matcher
+registrations — also run only at load time, so a changed top-level call or
+compound write retains full scope for every changed Ruby input except spec
+files, which always run themselves when changed. A compound write is the `+=`,
+`||=` and `&&=` forms; a plain assignment is a call in the parsed tree and is
+already covered. Compare declaration shapes at both revisions while keeping
+method-only edits eligible. Invalid syntax or sources over 1 MiB also fall
+back. A method-only edit in a file whose constants are unchanged and
+statically evaluable remains eligible for prediction; a fallback retains the
+raw proposal for measurement. The policy retains script/CLI tests plus known
+cross-file guards for MCP tenant access, LLM routing, Temporal patches, source
+contracts and dashboard dispatch. A real five-shard fixture demonstrates a
+source-only regression missed by raw coverage prediction and detected by the
+effective always-run selection. This closes known gaps without claiming the
+repository-wide inventory audit is complete. Mapped Ruby source changes can
+produce a shadow proposal, while the full run checks its omissions. Policy
+fallbacks retain both the raw proposal and the effective full plan so reports
+do not misstate potential selection as an authorized reduction.
+
+### Mapped templates and test support
+
+Rails compiles each ERB template into a method whose instruction sequence names
+the template file, so project-call collection records a template in the
+dependencies of every example that renders it, exactly as it records a Ruby
+method. A changed ERB template under `app/` is therefore an ordinary mapped
+input: prediction selects the specs that rendered it at the baseline, and a
+new, renamed or never-rendered template has no recorded dependency and falls
+back as an unknown input. Templates rendered by model callbacks, such as Turbo
+broadcast partials, appear in nearly every example's dependencies and select
+nearly the whole suite; that breadth is recorded execution, not a policy
+choice.
+
+Ruby files under `spec/support/` are recorded the same way: helper methods,
+hooks and shared-example bodies execute as traced calls and blocks within
+examples. They are eligible on the same terms as application and library Ruby,
+including the constant, declaration and top-level-call comparisons above, so a
+helper-method edit selects the examples that called it while a changed hook
+registration, shared-example registration or `RSpec.configure` setting retains
+full scope. Factories, fixtures and other test files remain conservative:
+factory definitions are evaluated through a DSL whose attribute blocks are not
+attributable to the factory file's changed definition.
+
+### Routing inputs
+
+`config/routes.rb` and drawn route files under `config/routes/` run once while
+the application boots, so no example records them. A changed routing input is
+declared to the predictor as a known input, excluded from the Ruby constant and
+declaration analysis, and selects a fixed consumer set in addition to the
+prediction and the always-run policy: every spec under `spec/requests/`,
+`spec/routing/`, `spec/controllers/`, `spec/mailers/`, `spec/views/` and
+`spec/helpers/`, plus every spec whose baseline dependencies include a
+committed Ruby file under `app/`, `lib/` or `config/` that references
+`url_helpers` or `Rails.application.routes` at the candidate. Request and
+controller specs exercise route recognition, ordering, constraints and mounted
+engines and render the views and partials whose path helpers a route change
+can break; the url-helper consumers cover routes used by services, jobs and
+models to build links. A renamed path helper used only by a template that no
+web spec renders is outside this set, and the full run on the default branch
+is its backstop.
 
 ### Evidence and promotion
 
@@ -555,6 +691,11 @@ job.
 | Evidence loss | Visible full fallback | Reuse incomplete maps; skip the report | Missing evidence cannot authorize a narrower verification scope. |
 | Native snapshot cost | Preload Rails frameworks before coverage during collection | Full gem snapshots; a separate tracing strategy | Retains native shared-hook handling and application counters. Dependency changes invalidate the recipe; full-shard cost still needs acceptance. |
 | Call-collection experiment | Opt-in targeted project entry events; no adoption before acceptance | Native global snapshots; targeted project line events | Entry events may reduce counter-copy and callback work while preserving coarse file dependencies. Full shard, coverage and regression evidence must justify adoption. |
+| Constant-bearing Ruby changes | Full scope only when a file's constant inventory changes or a value is not statically evaluable | Full scope for any file containing a constant; full scope only when constant source text changes | Most Paid source files declare constants, so the presence rule forced full scope for nearly every method edit. Comparing source text alone would miss values computed by edited project methods, such as a timeout read from a model method. A closed static-value grammar keeps unchanged source equivalent to an unchanged value. |
+| ERB templates and test support | Mapped inputs through project-call collection | Conservative fallback for every template and support change | Collection already records compiled templates and support helpers per example, so prediction can select their consumers; unmapped or new files still fall back as unknown inputs. |
+| Routing inputs | Fixed consumer set: web spec directories plus specs depending on url-helper users | Full fallback; boot both revisions and compare route tables | Routes are drawn at boot and never traced. The fixed set covers route recognition and link building at roughly a third of the suite; a route-table comparison would be narrower but adds two application boots and route-diff logic to every routing change. |
+| Development container, non-verification workflows and JavaScript manifests | Audited known inputs with always-run readers | Full fallback | They do not change how the RSpec shards execute: shards run outside the development container, the excluded workflows define or produce RSpec verification, and every shard installs and builds JavaScript and stylesheets regardless of selection. |
+| Documentation Markdown | Audited known input across `docs/`, with every spec reader always-run and a reader-inventory guard | Intent Markdown only; per-document consumer mapping in the policy | Documentation-only changes otherwise rerun the whole suite although only a few specs read Paid's Markdown. Always-run readers reuse the existing audit mechanism; a consumer map would add policy schema and planner logic for a small reader set. The guard turns an unreviewed new reader into a failing check rather than a silent miss. |
 
 ### Open rollout decisions
 
@@ -790,21 +931,61 @@ opt-out to mask a local fixture problem. Existing complete DATABASE_URL routing,
 transactional fixtures, callbacks, RLS roles and the aggregate coverage gate
 remain authoritative.
 
-### Audited intent-document inputs
+### Audited non-code inputs
 
-Markdown under `docs/intent/` accompanies LID-linked changes. The reviewed
-source-input audit identifies its local readers and retains their structural
-contracts in the always-run set. Empty regular UTF-8 Markdown uses the same
-audited-input path; structural contracts still validate its contents.
-The local Markdown reader in the operations
-contract catalog is covered by its existing always-run spec; config, script,
-library and Paid structural contracts also remain always-run. API schemas,
-corpus manifests and operator guides outside this namespace retain full scope.
-Declare these paths to the predictor as known
-inputs, preserving any recorded document-to-spec dependencies. This declaration
-does not remove a document from the committed delta or omit a mapped consumer.
-Other document roots, data formats, executables, symlinks and unknown inputs
-remain conservative. Source-reader changes require renewing this audit.
+Markdown under `docs/` — LID intent, RDRs, guides, runbooks and reference
+documents — is prose that Paid's application code does not read at runtime;
+application code only names some of these paths in messages and links. The
+reviewed source-input audit identifies every spec that reads or globs Paid's
+own documentation Markdown and retains it in the always-run set: the operations
+contract catalog (intent Markdown), the production configuration validator
+(`docs/PRODUCTION_CONFIG.md`), the agent-image build script contract (remote
+Docker guide), the Apple worker setup-guide request spec
+(`docs/rdrs/apple-worker-*.md`), and the config, script, library and Paid
+structural contracts. Empty regular UTF-8 Markdown uses the same audited-input
+path; structural contracts still validate its contents.
+
+Declare these paths to the predictor as known inputs, preserving any recorded
+document-to-spec dependencies. This declaration does not remove a document from
+the committed delta or omit a mapped consumer. Non-Markdown data under `docs/`
+(API schemas, pacts, corpus manifests, ledgers), Markdown outside `docs/`,
+executables, symlinks and unknown inputs remain conservative.
+
+An always-run reader-inventory guard keeps the audit current. It scans committed
+Ruby, Rake and ERB sources under `app/`, `lib/`, `config/` and `spec/` for
+filesystem reads, globs and repository-root paths (joins, globs, `/` paths and
+interpolated roots) naming Markdown or wildcard paths under `docs/`, and fails
+when a reading file is a spec outside the always-run set or is runtime
+application, library or configuration code. A new reader therefore requires a
+reviewed always-run entry, or a design change for runtime readers, before it
+merges. Script and CLI readers are exercised by their always-run contracts.
+Paths built dynamically without a `docs` literal are outside the guard's
+detection and rely on review.
+
+The same audited-input path covers committed regular files (mode `100644` or
+`100755`, at most 1 MiB) in three further classes that do not change how RSpec
+shards execute:
+
+- Development-container files under `.devcontainer/`. CI runs the shards on
+  hosted runners, not in the development container.
+- Workflow files under `.github/workflows/` other than the policy's required
+  verification workflows, the baseline-publication workflow
+  (`test-impact-baseline.yml`) and any workflow a required workflow calls
+  through a local `uses:` reference. Those excluded workflows define, produce
+  or publish RSpec verification and evidence and remain conservative, as do
+  composite actions and the test-impact policy.
+- The JavaScript package manifest and lockfile (`package.json`, `yarn.lock`).
+  Every RSpec shard installs dependencies and builds JavaScript and stylesheets
+  before running examples, whatever its selection, so a broken dependency fails
+  every shard; specs that execute Node are always-run library contracts.
+
+Their spec readers — configuration contracts for workflows, the development
+container and toolchain pins — are always-run. The reader-inventory guard
+covers these paths with the same rules, treating any read of them, not only
+Markdown, as a read. It also covers reads of template source under
+`app/views/` and `app/components/`: a spec that inspects template text rather
+than rendering it records no dependency on the template, so it must be
+always-run now that templates are mapped inputs.
 
 ### Configurable selected-PR shards
 
@@ -840,3 +1021,20 @@ The CI summary and `rspec-shard-metrics.json` in the existing
 `rspec-impact-shadow-report` artifact retain the rollout measurements. A workflow
 or collection-recipe change can temporarily select full fallback until a compatible
 healthy main baseline is published; those runs belong to the full-scope group.
+
+## Watchdog recovery probe synchronization
+
+Container-watchdog specs synchronize on observed watchdog progress instead of
+fixed sleeps. The poll-error recovery probe waits for a bounded queue signal
+pushed by the observed subsequent heartbeat poll, and a negative control
+disables recovery after the first handled error so the follow-up poll never
+completes; that control proves the bounded wait fails on its timeout rather
+than passing on elapsed time, while the fixture still stops the watchdog it
+owns. Specs waiting for a stop poll the shared stop flag under
+`Timeout.timeout`. Remaining fixed sleeps are scenario durations — command
+runtime and agent heartbeat cadence — produced by the monitored command's own
+exec thread and outlasting the product deadline under assertion, because a
+negative assertion (no timeout fired) can only be proven by time beyond the
+deadline. Heartbeat activity attributed to the monitored command is produced
+by that command's exec thread rather than a racing side thread. The watchdog
+poll interval and execution limits are product behavior and stay unchanged.
