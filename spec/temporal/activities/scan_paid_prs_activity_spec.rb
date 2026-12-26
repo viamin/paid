@@ -53,6 +53,25 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     })
   end
 
+  def paid_agent_clean_review(commit_id:)
+    {
+      id: 6010515715,
+      user_login: "paid-code-reviewer[bot]",
+      state: "COMMENTED",
+      body: "#{Github::ReviewMarker.body_prefix}No repair is needed. #{Github::ReviewMarker::CLEAN_REVIEW_MARKER}",
+      submitted_at: Time.current,
+      commit_id:
+    }
+  end
+
+  def paid_agent_review_thread
+    {
+      id: "thread_1",
+      is_resolved: false,
+      comments: [ { body: "Old finding", author: "paid-code-reviewer[bot]" } ]
+    }
+  end
+
   # Label history showing paid-escalated applied by automation and then removed
   # by +removed_by+ — the signal that distinguishes an owner dismissal from a
   # label that never landed on GitHub.
@@ -3002,6 +3021,27 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
         trigger_types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
         expect(trigger_types).not_to include("standalone_review_feedback")
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not block on the reviewer's older threads when the clean verdict is on the current head" do
+        stub_github_for_pr(
+          reviews: [ paid_agent_clean_review(commit_id: "abc123") ],
+          review_threads: [ paid_agent_review_thread ]
+        )
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to eq([])
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps the reviewer's threads blocking when the clean verdict is from an older head" do
+        stub_github_for_pr(
+          reviews: [ paid_agent_clean_review(commit_id: "old-head") ],
+          review_threads: [ paid_agent_review_thread ]
+        )
+
+        trigger_types = automation_scan_results(activity.execute(project_id: project.id)).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to include("review_bot_review_pending", "review_bot_threads")
       end
     end
 
