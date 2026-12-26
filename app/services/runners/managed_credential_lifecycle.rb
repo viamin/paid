@@ -15,6 +15,13 @@ module Runners
   class ManagedCredentialLifecycle
     ROTATING_RUNNER_KEYS = %w[codex opencode omp claude].freeze
     CLAUDE_PERMANENT_REFRESH_CODES = %w[invalid_refresh_token refresh_token_reused refresh_token_revoked refresh_token_expired].freeze
+    # OpenCode's canonical native auth state is parsed and persisted in the
+    # identical Codex auth.json shape (see parsed_secret and
+    # persist_opencode_rotation!), so its refresh exchange routes through the
+    # same :codex managed_oauth_recovery contract RefreshCodexCredential uses
+    # for Codex itself (#5945). OMP remaps to :claude the same way.
+    CODEX_EXCHANGE_RUNNER_KEYS = %w[codex opencode].freeze
+    EXCHANGE_KEY_OVERRIDES = { "omp" => :claude, "opencode" => :codex }.freeze
     REFRESH_WINDOW_SECONDS = 600
     DEFAULT_LOCK_TIMEOUT_SECONDS = 30
     CLAUDE_LEASE_TTL_SECONDS = 90
@@ -166,7 +173,7 @@ module Runners
       end
 
       def refresh_supported?(runner_key)
-        exchange_key = runner_key.to_s == "omp" ? :claude : runner_key.to_s.to_sym
+        exchange_key = EXCHANGE_KEY_OVERRIDES.fetch(runner_key.to_s, runner_key.to_s.to_sym)
         AgentHarness::Authentication.respond_to?(:exchange_refresh_token) &&
           AgentHarness::Authentication.respond_to?(:exchange_refresh_token_supported?) &&
           AgentHarness::Authentication.exchange_refresh_token_supported?(exchange_key)
@@ -228,6 +235,7 @@ module Runners
         return :no_credential unless credential
         return :not_rotating unless rotating?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
+        return :unsupported_refresh unless refresh_supported?(runner_key)
 
         if runner_key.to_s == "claude"
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout.to_f if timeout
@@ -279,21 +287,19 @@ module Runners
         if runner_key.to_s == "claude"
           return with_managed_auth_lease(runner_key:, credential:) { RefreshClaudeCredential.call(credential:) }
         end
-        if runner_key.to_s == "codex"
+        if CODEX_EXCHANGE_RUNNER_KEYS.include?(runner_key.to_s)
           return RefreshCodexCredential.call(credential: credential) do |native|
             apply_codex_refresh_result!(credential, native)
           end
         end
 
         payload = case runner_key.to_s
-        when "opencode"
-          AgentHarness::Authentication.exchange_refresh_token(runner_key.to_sym).to_h
         when "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
         end
-        apply_refresh_result!(credential, runner_key: runner_key, payload: payload)
+        apply_omp_refresh_result!(credential, payload)
         true
       rescue RefreshCodexCredential::Error => e
         raise InvalidRefreshResponse.new(e.message, reason: e.reason)
@@ -472,7 +478,8 @@ module Runners
         parsed = parsed_secret(credential, runner_key: runner_key)
         return false unless parsed&.refreshable?
 
-        runner_key.to_s != "codex" || (parsed.account_id.is_a?(String) && parsed.account_id.present?)
+        !CODEX_EXCHANGE_RUNNER_KEYS.include?(runner_key.to_s) ||
+          (parsed.account_id.is_a?(String) && parsed.account_id.present?)
       end
 
       def exchange_omp_refresh_token(credential)
@@ -498,23 +505,15 @@ module Runners
         previous.nil? ? ENV.delete(key) : ENV[key] = previous
       end
 
-      def apply_refresh_result!(credential, runner_key:, payload:)
-        case runner_key.to_s
-        when "codex" then apply_codex_refresh_result!(credential, payload)
-        when "opencode" then apply_opencode_refresh_result!(credential, payload)
-        when "omp" then apply_omp_refresh_result!(credential, payload)
-        else
-          raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
-        end
-      end
-
       # A successful refresh must yield usable native auth (an access token)
       # that still selects the same subscription account with subscription
       # billing. Reject blank/non-native, refresh-token-only, substituted-
       # account, or API-key-billed payloads before touching the canonical
       # credential — otherwise an unexpected upstream exchange overwrites the
       # selected subscription identity the provisioner already validated
-      # (#2962 review, #6420 review).
+      # (#2962 review, #6420 review). OpenCode's canonical state is stored in
+      # this same codex_auth_json shape, so it shares this persistence path
+      # (#5945).
       def apply_codex_refresh_result!(credential, payload)
         token = payload.is_a?(Hash) ? payload.dig(:token) || JSON.generate(payload) : payload.to_s
         parsed = CodexCredentials::Secret.parse(token.to_s)
@@ -535,28 +534,6 @@ module Runners
 
         credential.assign_attributes(
           token: token.to_s,
-          expires_at: parsed.expires_at || credential.expires_at,
-          revoked_at: nil,
-          metadata: metadata_with_stable_origin(credential).merge(
-            "source" => "server_refresh",
-            "storage_format" => "codex_auth_json",
-            "access_token_expires_at" => (parsed.expires_at || credential.expires_at)&.iso8601
-          ).compact
-        )
-        credential.save!
-      end
-
-      def apply_opencode_refresh_result!(credential, payload)
-        token = payload.is_a?(Hash) ? payload.dig(:token) || JSON.generate(payload) : payload.to_s
-        parsed = OpencodeCredentials::Secret.parse(token.to_s)
-        canonical_auth = parsed.codex_auth_json
-        unless parsed.opencode_auth? && parsed.access_token.present? && canonical_auth.present?
-          raise InvalidRefreshResponse.new("OpenCode refresh response is not a usable auth.json",
-            reason: parsed.opencode_auth? ? "missing_access_token" : "not_opencode_auth")
-        end
-
-        credential.assign_attributes(
-          token: canonical_auth,
           expires_at: parsed.expires_at || credential.expires_at,
           revoked_at: nil,
           metadata: metadata_with_stable_origin(credential).merge(

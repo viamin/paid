@@ -5082,7 +5082,7 @@ module Containers
     def exchange_opencode_refresh_token!(credential)
       unless opencode_refresh_exchange_supported?
         log_system("container.opencode_auth_refresh.unsupported",
-          note: "agent-harness opencode refresh not yet available; skipping server-side exchange")
+          note: "agent-harness codex managed_oauth_recovery exchange unavailable; skipping server-side exchange")
         return false
       end
 
