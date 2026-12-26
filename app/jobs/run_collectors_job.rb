@@ -24,6 +24,12 @@ queue_as :within_5_minutes
     job.notify_terminal_failure(error)
     raise error
   end
+  # @spec KNOWLEDGE-016
+  retry_on Knowledge::ContainerizedRunner::CloneTimeoutError, wait: :polynomially_longer, attempts: 5 do |job, error|
+    job.mark_terminal_collection_failure
+    job.notify_terminal_failure(error)
+    raise error
+  end
   # @spec KNOWLEDGE-015
   retry_on ActiveRecord::ConnectionNotEstablished, wait: :polynomially_longer, attempts: 5 do |job, error|
     job.mark_terminal_collection_failure
@@ -104,6 +110,8 @@ queue_as :within_5_minutes
   rescue Knowledge::ArtifactStore::LockUnavailable
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue Knowledge::ContainerizedRunner::ProvisionError
+    raise # Keep the project collecting while retry_on schedules a new attempt.
+  rescue Knowledge::ContainerizedRunner::CloneTimeoutError
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue ActiveRecord::ConnectionNotEstablished
     raise # Keep the project collecting while retry_on schedules a new attempt.
