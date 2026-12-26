@@ -399,6 +399,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    # @spec KNOWLEDGE-017
+    it "keeps a host-side ENOENT from the seed stream terminal instead of retryable" do
+      allow(Open3).to receive(:popen3)
+        .with("tar", "-cf", "-", "-C", "/tmp/paid-collector-test", ".")
+        .and_raise(Errno::ENOENT, "tar")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error do |error|
+        # ProvisionError subclasses ContainerError, so pin the exact class to
+        # prove the host-side fault stays outside the job's ProvisionError
+        # retry policy.
+        expect(error.class).to eq(Knowledge::ContainerizedRunner::ContainerError)
+        expect(error.message).to eq("Failed to seed workspace: No such file or directory - tar")
+      end
+    end
+
     it "raises ContainerError when tar fails" do
       failed_status = instance_double(Process::Status, success?: false, exitstatus: 1)
       failed_wait_thr = instance_double(Thread, value: failed_status)
