@@ -408,7 +408,9 @@
   After a successful compare-and-set clears persisted environment references,
   the in-memory record SHALL acknowledge only those persisted field changes so
   subsequent authentication-provenance locking succeeds. Unrelated unsaved
-  changes and a concurrently replaced environment SHALL remain intact.
+  changes and a concurrently replaced environment SHALL remain intact,
+  including the retained authentication snapshot after that replacement's own
+  cleanup clears its persisted reference and after the stale instance reloads.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and
