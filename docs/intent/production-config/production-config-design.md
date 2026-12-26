@@ -58,6 +58,8 @@ It runs from an `after_initialize` hook in
   boots Rails in the production environment without runtime secrets.
   The build creates the runtime directories before this step because a clean
   Docker context can omit empty directories and Avo opens its log on boot.
+  The production-image CI workflow builds the root `Dockerfile` from a clean
+  checkout, including its Redis client load assertion.
   `Config::ProductionValidator.build_command?` detects `assets:*` tasks (via
   Rake top-level tasks plus ARGV) and skips them, so the image build is not
   falsely blocked. Runtime processes and deploy-time `db:*` tasks carry secrets
