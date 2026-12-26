@@ -21,6 +21,7 @@ module Activities
     activity_name "ScanPaidPrs"
 
     PR_PAGE_SIZE = 10
+    UNFETCHED_READY_SIGNAL = Object.new.freeze
 
     MIN_COMMENT_LENGTH = 20
     CI_ACTION_DISPATCH_GRACE_PERIOD = 2.minutes
@@ -1892,6 +1893,7 @@ module Activities
 
     # --- Ready phase scanning ---
 
+    # @spec TEMPORAL-ORCHESTRATION-036
     def scan_ready_pr(project, client, issue, pr_data:)
       return :skipped if pr_data.nil?
 
@@ -2307,13 +2309,14 @@ module Activities
     # actionable labels, merge conflicts, etc.) are still returned. Only
     # when no triggers are found despite missing signal sources do we
     # return nil to prevent a false "all clear".
-    def detect_ready_triggers(project, client, issue, pr_data: nil, checks: nil, reviews: nil,
-      unresolved_threads: nil)
+    # @spec TEMPORAL-ORCHESTRATION-036
+    def detect_ready_triggers(project, client, issue, pr_data: UNFETCHED_READY_SIGNAL, checks: UNFETCHED_READY_SIGNAL,
+      reviews: UNFETCHED_READY_SIGNAL, unresolved_threads: UNFETCHED_READY_SIGNAL)
       last_run = last_completed_run(project, issue)
-      pr_data ||= fetch_pr_data(client, project, issue)
-      checks ||= fetch_check_runs(client, project, pr_data)
-      reviews ||= fetch_reviews(client, project, issue)
-      unresolved_threads ||= fetch_unresolved_threads(client, project, issue)
+      pr_data = fetch_pr_data(client, project, issue) if pr_data.equal?(UNFETCHED_READY_SIGNAL)
+      checks = fetch_check_runs(client, project, pr_data) if checks.equal?(UNFETCHED_READY_SIGNAL)
+      reviews = fetch_reviews(client, project, issue) if reviews.equal?(UNFETCHED_READY_SIGNAL)
+      unresolved_threads = fetch_unresolved_threads(client, project, issue) if unresolved_threads.equal?(UNFETCHED_READY_SIGNAL)
 
       partial_failure = pr_data.nil? || checks.nil? || reviews.nil? || unresolved_threads.nil?
 
@@ -4260,9 +4263,9 @@ module Activities
     #
     # Missing checks conservatively block an enabled ci_action review gate.
     def no_outstanding_review_feedback?(project, client, issue, reviews, checks: nil, pr_data: nil,
-      unresolved_threads: nil)
+      unresolved_threads: UNFETCHED_READY_SIGNAL)
       last_run = last_completed_run(project, issue)
-      unresolved_threads ||= fetch_unresolved_threads(client, project, issue)
+      unresolved_threads = fetch_unresolved_threads(client, project, issue) if unresolved_threads.equal?(UNFETCHED_READY_SIGNAL)
 
       return false if human_review_thread_triggers(project, unresolved_threads).any?
       return false if check_review_bot_status(reviews, unresolved_threads,

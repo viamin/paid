@@ -187,6 +187,107 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
   end
 
+  # @spec TEMPORAL-ORCHESTRATION-036
+  describe "ready-PR signal reuse" do
+    let!(:pull_request) do
+      create(:issue, :pull_request,
+        project: project,
+        github_number: 42,
+        labels: [ "paid-generated", "paid-automation" ],
+        pr_review_phase: "ready",
+        last_pr_scan_at: nil)
+    end
+
+    before do
+      stub_github_for_pr(checks: [], reviews: [], review_threads: [])
+    end
+
+    {
+      checks: [ :fetch_check_runs, :check_runs_for_ref ],
+      reviews: [ :fetch_reviews, :pull_request_reviews ],
+      threads: [ :fetch_unresolved_threads, :review_threads ]
+    }.each do |signal, (fetch, request)|
+      it "does not repeat an unavailable #{signal} request during trigger detection" do
+        allow(github_client).to receive(request)
+          .and_raise(GithubClient::Error, "GitHub API unavailable")
+        expect(activity).to receive(fetch).once.and_call_original
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to eq([])
+        expect(pull_request.reload.last_pr_scan_at).to be_nil
+      end
+    end
+
+    it "reuses successful empty signal collections" do
+      expect(activity).to receive(:fetch_check_runs).once.and_call_original
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+      expect(activity).to receive(:fetch_unresolved_threads).once.and_call_original
+
+      activity.execute(project_id: project.id)
+
+      expect(github_client).to have_received(:check_runs_for_ref).once
+      expect(github_client).to have_received(:pull_request_reviews).once
+      expect(github_client).to have_received(:review_threads).once
+    end
+
+    it "reuses populated signal collections while preserving actionable triggers" do
+      stub_github_for_pr(
+        checks: [ { name: "ci", conclusion: "failure" } ],
+        reviews: [ { id: 1, user_login: "reviewer", state: "CHANGES_REQUESTED", submitted_at: Time.current } ],
+        review_threads: []
+      )
+
+      expect(activity).to receive(:fetch_check_runs).once.and_call_original
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+      expect(activity).to receive(:fetch_unresolved_threads).once.and_call_original
+
+      result = activity.execute(project_id: project.id)
+
+      expect(github_client).to have_received(:check_runs_for_ref).once
+      expect(github_client).to have_received(:pull_request_reviews).once
+      expect(github_client).to have_received(:review_threads).once
+      expect(automation_scan_results(result).first[:triggers].map { |trigger| trigger[:type] })
+        .to include("ci_failure")
+    end
+
+    it "keeps independent CI failures actionable when review evidence is unavailable" do
+      stub_github_for_pr(
+        checks: [ { name: "ci", conclusion: "failure" } ],
+        reviews: [],
+        review_threads: []
+      )
+      allow(github_client).to receive(:pull_request_reviews)
+        .and_raise(GithubClient::Error, "GitHub API unavailable")
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers].map { |trigger| trigger[:type] })
+        .to include("ci_failure")
+    end
+
+    it "collects genuinely omitted detector inputs" do
+      pr_data = OpenStruct.new(
+        base: OpenStruct.new(ref: "main", sha: "base-sha"),
+        head: OpenStruct.new(sha: "abc123", repo: OpenStruct.new(fork: false)),
+        mergeable: true,
+        draft: false,
+        number: 42
+      )
+
+      expect(activity).to receive(:fetch_check_runs).once.and_call_original
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+      expect(activity).to receive(:fetch_unresolved_threads).once.and_call_original
+
+      activity.send(:detect_ready_triggers, project, github_client, pull_request, pr_data: pr_data)
+
+      expect(github_client).to have_received(:check_runs_for_ref).once
+      expect(github_client).to have_received(:pull_request_reviews).once
+      expect(github_client).to have_received(:review_threads).once
+    end
+  end
+
   # @spec AUTO-MERGE-008
   describe "#auto_merge_active?" do
     let(:merge_off_project) { create(:project, auto_merge_mode: "off") }
