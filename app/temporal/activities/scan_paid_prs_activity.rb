@@ -3548,7 +3548,8 @@ module Activities
 
       case status
       when :clean
-        clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: allowed)
+        clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: allowed,
+          clean_review: latest, current_head_sha: live_pr_states.dig(issue&.id, :head_sha))
       when :no_review
         # Only emit a pending trigger when a requestable review bot is
         # configured. When login is nil — reviews globally disabled, or
@@ -4757,10 +4758,14 @@ module Activities
       Activities::CompleteExistingPrRunActivity.agent_update_comment?(body)
     end
 
-    def clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: nil)
+    # @spec FOCUSED-RUN-014
+    def clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: nil, clean_review: nil, current_head_sha: nil)
       return [] if unresolved_threads.nil?
 
-      bot_thread_triggers = review_bot_thread_triggers(unresolved_threads, allowed_bot_logins:)
+      remaining_threads = unresolved_threads.reject do |thread|
+        superseded_paid_agent_thread?(thread, clean_review:, current_head_sha:)
+      end
+      bot_thread_triggers = review_bot_thread_triggers(remaining_threads, allowed_bot_logins:)
       return [] if bot_thread_triggers.empty?
 
       [
@@ -4768,6 +4773,16 @@ module Activities
         { type: "review_bot_comments", details: "A review bot still has unresolved comments" },
         *bot_thread_triggers
       ]
+    end
+
+    def superseded_paid_agent_thread?(thread, clean_review:, current_head_sha:)
+      return false unless paid_agent_clean_review?(clean_review)
+      return false unless clean_review[:commit_id] == current_head_sha
+
+      comments = Array(thread[:comments])
+      comments.any? && comments.all? do |comment|
+        RunnerSupport.runner_bot_username_for?("paid_agent", comment[:author])
+      end
     end
 
     def log_signal_error(signal, project, issue, error)
