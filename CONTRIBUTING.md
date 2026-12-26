@@ -137,6 +137,13 @@ bin/lint
 bin/ci
 ```
 
+If a code change only takes effect after restarting Rails, run `bin/autoload-check`.
+It reports constants loaded during boot before the first `to_prepare` callback.
+Check those references in initializers for code that should run on each reload.
+
+Run `bin/worktree-db` to see the development, Action Cable and test database
+names for the current checkout and its worktree suffix.
+
 Examples:
 
 ```bash
