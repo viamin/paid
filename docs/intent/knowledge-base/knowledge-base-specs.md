@@ -50,9 +50,9 @@
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
-  knowledge collector container, or while executing a Docker exec command to
-  seed or configure that container's workspace (ownership, permissions, or
-  the database.yml stub), the collector SHALL classify the failure as a
+  knowledge collector container, or while seeding or configuring that
+  container's workspace (ownership, permissions, or the database.yml stub),
+  the collector SHALL classify the failure as a
   provisioning failure and retry it through the bounded collector-job retry
   policy, retaining the project's `collecting` status while a retry remains.
   After that policy is exhausted, it SHALL mark the collection failed and
@@ -66,9 +66,14 @@
 - [x] **KNOWLEDGE-018** — When isolated collector workspace setup fails, the
   runner SHALL report both the failed setup action and the underlying Docker
   error message, so operators can distinguish container infrastructure failures
-  from repository filesystem failures.
-  *Code:* `app/services/knowledge/containerized_runner.rb`.
-  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+  from repository filesystem failures. A Docker exec failure during workspace
+  setup SHALL be classified as a provisioning failure rather than the base
+  container error, so the bounded collector-job retry policy retries transient
+  setup failures before terminal failure marking.
+  *Code:* `app/services/knowledge/containerized_runner.rb`,
+  `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
+  `spec/jobs/run_collectors_job_spec.rb`.
 
 - [x] **KNOWLEDGE-015** — When import-time knowledge collection or collector
   execution encounters a transient PostgreSQL connection failure, it SHALL

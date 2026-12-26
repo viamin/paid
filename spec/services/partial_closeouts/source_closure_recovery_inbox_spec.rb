@@ -24,6 +24,20 @@ RSpec.describe PartialCloseouts::SourceClosureRecoveryInbox do
       "failure_category" => "branch_mismatch")
   end
 
+  # @spec PARTIAL-CLOSEOUT-073
+  it "exposes the bounded publication revision observation" do
+    set_recovery("failure_category" => "branch_mismatch", "revision_observation" => {
+      "expected_head_sha" => "a" * 40, "observed_head_sha" => "b" * 40, "comparison" => "moved"
+    })
+
+    described_class.reconcile!(agent_run: run.reload)
+
+    notification = Notification.find_by!(source: described_class::SOURCE, subject: run)
+    expect(notification.metadata).to include("revision_observation" => {
+      "expected_head_sha" => "a" * 40, "observed_head_sha" => "b" * 40, "comparison" => "moved"
+    })
+  end
+
   # @spec PARTIAL-CLOSEOUT-072 OPERATOR-INBOX-031
   it "reconciles an existing blocker when recovery is scheduled, claimed, or completed" do
     set_recovery("failure_category" => "branch_mismatch")

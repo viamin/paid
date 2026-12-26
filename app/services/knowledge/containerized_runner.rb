@@ -316,12 +316,11 @@ module Knowledge
     end
 
     # Runs a workspace setup command as root and raises ProvisionError on
-    # non-zero exit, so a transient Docker exec fault retries through the
-    # same bounded collector-job policy as container provisioning (@spec
-    # KNOWLEDGE-017) instead of terminally failing the collection.
+    # non-zero exit, classifying the failure as provisioning so the collector
+    # jobs' bounded retry policy applies to transient Docker exec failures.
     # Centralizes the exec+check pattern so the order and error shape of
     # seed_workspace! is easy to read at a glance.
-    # @spec KNOWLEDGE-017 KNOWLEDGE-018
+    # @spec KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e

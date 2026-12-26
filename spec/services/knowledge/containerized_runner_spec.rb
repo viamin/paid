@@ -275,7 +275,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-018
     it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
@@ -289,7 +289,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-018
     it "raises ProvisionError when chown of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
@@ -303,7 +303,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-018
     it "raises ProvisionError when chmod of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
@@ -317,10 +317,11 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # Regression for #6520: a Docker exec fault setting workspace ownership
-    # terminally failed collection instead of retrying, because it raised
-    # the broader ContainerError rather than ProvisionError.
-    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-018
+    # Regression for #6516: the workspace-ownership chown failure was wrapped as
+    # the base ContainerError, which collector jobs treat as terminal instead of
+    # retrying. Classifying it as ProvisionError routes it into the bounded
+    # collector-job retry policy alongside container create/start failures.
     it "raises ProvisionError when chown fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
@@ -334,7 +335,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-018
     it "raises ProvisionError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true))
