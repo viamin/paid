@@ -39,7 +39,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.datetime "observation_ends_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ab_test_id", "issue_id"], name: "index_ab_test_cohorts_on_ab_test_id_and_issue_id", unique: true
-    t.index ["ab_test_id"], name: "index_ab_test_cohorts_on_ab_test_id"
     t.index ["ab_test_variant_id"], name: "index_ab_test_cohorts_on_ab_test_variant_id"
     t.index ["id", "ab_test_id", "ab_test_variant_id"], name: "idx_ab_cohorts_assignment_identity", unique: true
     t.index ["issue_id"], name: "index_ab_test_cohorts_on_issue_id"
@@ -87,7 +86,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["prompt_id"], name: "index_ab_tests_one_running_per_prompt", unique: true, where: "((status)::text = 'running'::text)"
     t.index ["status"], name: "index_ab_tests_on_status"
     t.index ["winner_variant_id"], name: "index_ab_tests_on_winner_variant_id"
-    t.check_constraint "assignment_unit::text = ANY (ARRAY['agent_run'::character varying::text, 'issue'::character varying::text])", name: "ab_tests_assignment_unit"
+    t.check_constraint "assignment_unit::text = ANY (ARRAY['agent_run'::character varying, 'issue'::character varying]::text[])", name: "ab_tests_assignment_unit"
     t.check_constraint "observation_window_days >= 1 AND observation_window_days <= 90", name: "ab_tests_observation_window"
   end
 
@@ -1788,20 +1787,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["account_id", "idempotency_key"], name: "idx_execution_reservations_idempotency", unique: true
     t.index ["agent_run_id", "generation"], name: "idx_execution_reservations_agent_generation", unique: true, where: "(agent_run_id IS NOT NULL)"
     t.index ["container_host", "capacity_class"], name: "idx_execution_reservations_waiting_claim", unique: true, where: "((state)::text = 'waiting'::text)"
-    t.index ["container_host", "priority", "requested_at"], name: "idx_execution_reservations_pending_order", where: "((state)::text = ANY (ARRAY[('requested'::character varying)::text, ('waiting'::character varying)::text]))"
+    t.index ["container_host", "priority", "requested_at"], name: "idx_execution_reservations_pending_order", where: "((state)::text = ANY ((ARRAY['requested'::character varying, 'waiting'::character varying])::text[]))"
     t.index ["project_id"], name: "index_execution_reservations_on_project_id"
     t.index ["public_id"], name: "index_execution_reservations_on_public_id", unique: true
     t.index ["review_dependency_build_id", "generation"], name: "idx_execution_reservations_image_generation", unique: true, where: "(review_dependency_build_id IS NOT NULL)"
     t.index ["state", "request_expires_at"], name: "idx_execution_reservations_expiry"
     t.index ["user_id"], name: "index_execution_reservations_on_user_id"
-    t.check_constraint "(state::text <> ALL (ARRAY['released'::character varying::text, 'expired'::character varying::text, 'cancelled'::character varying::text])) OR completed_at IS NOT NULL", name: "execution_reservations_terminal_time"
-    t.check_constraint "capacity_class::text = ANY (ARRAY['control_plane'::character varying::text, 'interactive'::character varying::text, 'background'::character varying::text])", name: "execution_reservations_capacity_class"
+    t.check_constraint "(state::text <> ALL (ARRAY['released'::character varying, 'expired'::character varying, 'cancelled'::character varying]::text[])) OR completed_at IS NOT NULL", name: "execution_reservations_terminal_time"
+    t.check_constraint "capacity_class::text = ANY (ARRAY['control_plane'::character varying, 'interactive'::character varying, 'background'::character varying]::text[])", name: "execution_reservations_capacity_class"
     t.check_constraint "cpu_quota > 0 AND memory_bytes > 0 AND disk_bytes > 0 AND concurrency_units > 0 AND pids_limit > 0 AND execution_timeout_seconds > 0 AND profile_version > 0 AND generation > 0", name: "execution_reservations_positive_profile"
     t.check_constraint "kind::text <> 'review_dependency_image'::text OR request_expires_at <= (requested_at + 'PT1H'::interval)", name: "execution_reservations_image_queue_bound"
     t.check_constraint "kind::text = 'agent_run'::text AND agent_run_id IS NOT NULL AND review_dependency_build_id IS NULL OR kind::text = 'review_dependency_image'::text AND review_dependency_build_id IS NOT NULL AND agent_run_id IS NULL", name: "execution_reservations_typed_owner"
     t.check_constraint "request_expires_at > requested_at", name: "execution_reservations_finite_request"
     t.check_constraint "state::text <> 'running'::text OR started_at IS NOT NULL AND execution_deadline_at IS NOT NULL AND execution_deadline_at > started_at", name: "execution_reservations_running_deadline"
-    t.check_constraint "state::text = ANY (ARRAY['requested'::character varying::text, 'waiting'::character varying::text, 'admitted'::character varying::text, 'running'::character varying::text, 'cleanup_pending'::character varying::text, 'released'::character varying::text, 'expired'::character varying::text, 'cancelled'::character varying::text])", name: "execution_reservations_state"
+    t.check_constraint "state::text = ANY (ARRAY['requested'::character varying, 'waiting'::character varying, 'admitted'::character varying, 'running'::character varying, 'cleanup_pending'::character varying, 'released'::character varying, 'expired'::character varying, 'cancelled'::character varying]::text[])", name: "execution_reservations_state"
   end
 
   create_table "execution_resource_cleanups", comment: "Durable retry queue for cleanup of runner-managed external execution resources.", force: :cascade do |t|
@@ -3490,7 +3489,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["actor_id"], name: "index_outcome_feedback_histories_on_actor_id"
     t.index ["outcome_feedback_id", "occurred_at"], name: "idx_on_outcome_feedback_id_occurred_at_22471f19a2"
     t.index ["project_id"], name: "index_outcome_feedback_histories_on_project_id"
-    t.check_constraint "event::text = ANY (ARRAY['submitted'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_history_event"
+    t.check_constraint "event::text = ANY (ARRAY['submitted'::character varying, 'withdrawn'::character varying]::text[])", name: "outcome_feedback_history_event"
   end
 
   create_table "outcome_feedbacks", comment: "Revision-bound human feedback. It is distinct from recorder-owned quality metrics.", force: :cascade do |t|
@@ -3523,9 +3522,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["project_id"], name: "index_outcome_feedbacks_on_project_id"
     t.index ["public_id"], name: "index_outcome_feedbacks_on_public_id", unique: true
     t.check_constraint "generation > 0", name: "outcome_feedback_generation"
-    t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_state"
-    t.check_constraint "target_kind::text = ANY (ARRAY['project'::character varying::text, 'feature'::character varying::text, 'criterion'::character varying::text])", name: "outcome_feedback_target_kind"
-    t.check_constraint "vote::text = ANY (ARRAY['positive'::character varying::text, 'negative'::character varying::text])", name: "outcome_feedback_vote"
+    t.check_constraint "state::text = ANY (ARRAY['active'::character varying, 'withdrawn'::character varying]::text[])", name: "outcome_feedback_state"
+    t.check_constraint "target_kind::text = ANY (ARRAY['project'::character varying, 'feature'::character varying, 'criterion'::character varying]::text[])", name: "outcome_feedback_target_kind"
+    t.check_constraint "vote::text = ANY (ARRAY['positive'::character varying, 'negative'::character varying]::text[])", name: "outcome_feedback_vote"
   end
 
   create_table "page_load_measurements", comment: "Page load timings captured while screenshotting a pull request's changed routes. One row per route per capture; the durable source of truth behind the per-project page-load ledger export.", force: :cascade do |t|
@@ -7284,10 +7283,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
       CREATE TRIGGER logidze_on_orchestration_strategies BEFORE INSERT OR UPDATE ON public.orchestration_strategies FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :outcome_feedback_histories_immutable, sql_definition: <<-SQL
-      CREATE TRIGGER outcome_feedback_histories_immutable BEFORE DELETE OR UPDATE ON public.outcome_feedback_histories FOR EACH ROW EXECUTE FUNCTION prevent_outcome_feedback_history_mutation()
-  SQL
-
   create_trigger :enforce_partial_closeout_projection_issue_project, sql_definition: <<-SQL
       CREATE TRIGGER enforce_partial_closeout_projection_issue_project BEFORE INSERT OR UPDATE OF project_id, issue_id ON public.partial_closeout_projection_entries FOR EACH ROW EXECUTE FUNCTION enforce_partial_closeout_projection_issue_project()
   SQL
@@ -7304,12 +7299,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
       CREATE TRIGGER logidze_on_pre_commit_requirements BEFORE INSERT OR UPDATE ON public.pre_commit_requirements FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
-  SQL
-
   create_trigger :prevent_project_delegation_intent_settlement_update, sql_definition: <<-SQL
       CREATE TRIGGER prevent_project_delegation_intent_settlement_update BEFORE UPDATE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
+  SQL
+
+  create_trigger :prevent_project_delegation_intent_settlement_delete, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_project_delegation_intent_settlement_delete BEFORE DELETE ON public.project_delegation_intent_settlements FOR EACH ROW EXECUTE FUNCTION prevent_project_delegation_intent_settlement_mutation()
   SQL
 
   create_trigger :logidze_on_project_memberships, sql_definition: <<-SQL
@@ -7356,12 +7351,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
       CREATE TRIGGER logidze_on_style_guides BEFORE INSERT OR UPDATE ON public.style_guides FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
-  SQL
-
   create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
+  SQL
+
+  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
   create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
@@ -7386,6 +7381,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
 
   create_trigger :logidze_on_users, sql_definition: <<-SQL
       CREATE TRIGGER logidze_on_users BEFORE INSERT OR UPDATE ON public.users FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at', '{encrypted_password,reset_password_token,reset_password_sent_at,remember_created_at}')
+  SQL
+
+  create_trigger :outcome_feedback_histories_immutable, sql_definition: <<-SQL
+      CREATE TRIGGER outcome_feedback_histories_immutable BEFORE DELETE OR UPDATE ON public.outcome_feedback_histories FOR EACH ROW EXECUTE FUNCTION prevent_outcome_feedback_history_mutation()
   SQL
 
   # PostgreSQL row-level security policies.
