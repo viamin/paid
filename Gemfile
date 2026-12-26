@@ -91,7 +91,10 @@ gem "aws-sdk-s3", require: false
 # viamin/agent-harness#548). 0.46.1 adds managed Codex refresh exchange
 # metadata (viamin/agent-harness#559) and the OpenRouter privacy routing
 # correction (#560). 0.46.3 contains the bare-caller-watchdog commit/deadline
-# correction (viamin/agent-harness#563).
+# correction (viamin/agent-harness#563). 0.47.1 is the first release shipping
+# the merged harness failure fixes and OpenCode unattended sandbox permissions
+# (viamin/agent-harness#590, #629) together with the OpenCode normalized
+# usage telemetry of #634 (fixes #6450).
 # Bundler locks the published release and its CLI contracts in Gemfile.lock.
 gem "agent-harness"
 
