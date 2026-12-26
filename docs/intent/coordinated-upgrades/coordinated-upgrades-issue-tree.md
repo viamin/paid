@@ -30,6 +30,15 @@ written finalization record before implementation becomes eligible.
 | [#6295](https://github.com/viamin/paid/issues/6295) | Adopt Paid itself through the shared upgrade lifecycle | #6284, #6293, #6294, #5374, #5293, #5326, #5306 | UPGRADE-007,020–024,028,032 |
 | [#6296](https://github.com/viamin/paid/issues/6296) | Verify end-to-end autonomous security upgrades and coverage | #6284, #6291, #6292, #6293, #6294, #6295 | UPGRADE-001–039 |
 
+## Qualification receipts
+
+- [#6286](https://github.com/viamin/paid/issues/6286) — [upgrade authority and
+  shared-consumer fencing qualification](upgrade-authority-qualification-6286.md):
+  the disposable authority/fence model, the retained interleaving and
+  authorization receipts for UPGRADE-002–007, 023–025 and 039, and the six
+  product gaps it names. The scoped-delegation assumption stays unproven until
+  those gaps close, and the qualification activated no runtime policy.
+
 ## Release and closeout
 
 - The owner-decision gate is complete and qualification is authorized. Research
