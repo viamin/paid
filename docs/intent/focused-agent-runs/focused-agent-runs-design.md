@@ -72,6 +72,12 @@ to the coding agent. It must verify the shared cause before editing and
 report separate review and CI evidence. A location match alone proves
 neither causation nor resolution.
 
+The shared-cause rule applies even when a custom template omits priorities.
+Only a complete, unambiguous diagnostic in the redacted check output can
+qualify. Assessment must match the captured trusted thread version and the
+run's resulting head, or the admitted head for a no-change run. Paired CI
+repairs use the same bounded review recovery as review repairs.
+
 The pilot covers automatic CI and review repairs with one trusted thread
 and one failing check. Conflicts, recovery runs, unrelated review findings,
 missing evidence and stale revisions keep their usual scope. CI output

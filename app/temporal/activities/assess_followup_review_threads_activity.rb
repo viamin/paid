@@ -39,6 +39,11 @@ module Activities
       base_sha = refs[:base].to_s
       threads = unresolved_captured_threads(client, project, agent_run, captured_ids)
       return unavailable("no_actionable_evidence", agent_run, head_sha, threads) if head_sha.blank? || base_sha.blank? || threads.empty?
+      unless ReviewThreads::FollowupAssessment.paired_scope_current?(agent_run, head_sha:, threads:)
+        # Keep the rejection scoped to the run so a concurrent push can trigger fresh work.
+        run_head = agent_run.result_commit_sha.presence || agent_run.expected_remote_head_sha
+        return unavailable("paired_scope_changed", agent_run, run_head, [])
+      end
 
       # Bind the evidence to the immutable commit range so a concurrent push
       # between reading the head and fetching the diff cannot assess a

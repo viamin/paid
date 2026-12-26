@@ -144,10 +144,7 @@ module Prompts
     def planning_pr_revision?
       return false unless include_section?(:code_review) && review_threads_present?
 
-      @planning_pr_revision ||= AgentRun.planning_run_for_pr(
-        project_id: project.id,
-        pr_number: pr_number
-      ).present?
+      planning_pr?
     end
 
     def unresolved_review_thread_ids
@@ -322,7 +319,7 @@ module Prompts
           &normalizer
         )
       end
-      rendered = [ content.to_s.rstrip, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
+      rendered = [ content.to_s.rstrip, paired_repair_instruction, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
         safety_rules_body ].compact.reject(&:empty?).join("\n\n")
 
       PromptAssembly::Section.new(
@@ -557,7 +554,7 @@ module Prompts
 
         #{ci_failure_guidance_section}
 
-        Fix the issue causing these CI failures. Do not skip or disable checks.
+        #{"Fix the issue causing these CI failures. " unless paired_pr_repair}Do not skip or disable checks.
       SECTION
 
       PromptAssembly::Section.new(
@@ -734,6 +731,10 @@ module Prompts
         "- **#{provenance}**: #{truncate_comment_body(review[:body])}"
       end.join("\n")
 
+      guidance = unless paired_pr_repair
+        "Address each thread: fix the code if the reviewer is correct, or explain " \
+          "your reasoning in a code comment if you disagree. Do not ignore review feedback."
+      end
       content = <<~SECTION
         # Code Review Comments
 
@@ -741,8 +742,7 @@ module Prompts
 
         #{"The following standalone review findings are actionable:\n\n#{review_text}" if review_text.present?}
 
-        Address each thread: fix the code if the reviewer is correct, or explain
-        your reasoning in a code comment if you disagree. Do not ignore review feedback.
+        #{guidance}
       SECTION
 
       PromptAssembly::Section.new(
@@ -890,7 +890,7 @@ module Prompts
     end
 
     def already_addressed_instruction
-      return "" unless includes_review_threads?
+      return "" unless includes_review_threads? && !paired_pr_repair
 
       "\n\nIf you verify that every unresolved review thread listed above is already " \
         "addressed on the current branch and no code changes are needed, do not " \
@@ -1056,12 +1056,17 @@ module Prompts
       "1. #{focused_priority_item}"
     end
 
+    def paired_repair_instruction
+      return unless paired_pr_repair
+
+      primary = focus == "ci_fix" ? "CI failure" : "review finding"
+      "Before editing, check whether the inline review finding and CI diagnostic have a shared cause. " \
+        "If so, make one focused repair and provide separate evidence for the review finding and the CI check. " \
+        "Otherwise, address only the primary task (#{primary}) and report the other as outstanding."
+    end
+
     def focused_priority_item
-      if paired_pr_repair
-        return "Check whether the inline review finding and CI diagnostic have a shared cause. " \
-          "If so, make one focused repair and provide separate evidence for the review finding and the CI check. " \
-          "If they are independent, address only the primary task (#{focus}) and report the other as outstanding."
-      end
+      return "Investigate the CI diagnostic and the inline review finding at the same location" if paired_pr_repair
 
       if focus == "review_feedback" && agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
         return "Recheck the unresolved review findings against the current checkout, including relevant tests. " \
@@ -1179,11 +1184,20 @@ module Prompts
     def paired_review_thread(head)
       return unless unresolved_threads.one? && unresolved_threads.first[:comments].one?
       return unless trusted_review_threads.one? && trusted_top_level_reviews.empty?
-      return if @top_level_reviews_unavailable || AgentRun.planning_run_for_pr(project_id: project.id, pr_number:).present?
+      return if @top_level_reviews_unavailable || planning_pr?
 
       thread = trusted_review_threads.first
       comment = thread[:comments].first
+      return if thread[:comment_count] && thread[:comment_count] != 1
+      return if thread[:original_comment_id] && thread[:original_comment_id] != comment[:id]
+
       thread if thread[:id].present? && comment[:commit_id] == head && comment[:body].present?
+    end
+
+    def planning_pr?
+      return @planning_pr if defined?(@planning_pr)
+
+      @planning_pr = AgentRun.planning_run_for_pr(project_id: project.id, pr_number:).present?
     end
 
     def paired_ci_check(head)
@@ -1199,7 +1213,7 @@ module Prompts
     def paired_ci_section
       PromptAssembly::Section.new(
         key: :ci_failures, source: :ci_failures, trust_level: :quarantined, required: true,
-        content: "# CI diagnostic at the reviewed location\n\n#{ci_failure_output_section(@paired_diagnostic)}",
+        content: "# CI check #{paired_pr_repair[:check_id]} at the reviewed location\n\n#{ci_failure_output_section(@paired_diagnostic)}",
         inclusion_reason: "CI diagnostic at the trusted review location"
       )
     end
@@ -1246,7 +1260,7 @@ module Prompts
     # admits the configured bot-login set without broadening comment trust.
     # @spec FOCUSED-RUN-009
     def trusted_review_threads
-      threads = unresolved_threads.filter_map do |thread|
+      @trusted_review_threads ||= unresolved_threads.filter_map do |thread|
         kept_comments = thread[:comments].select do |comment|
           trusted_review_thread_author?(comment[:author])
         end
@@ -1254,8 +1268,6 @@ module Prompts
 
         thread.merge(comments: kept_comments)
       end
-
-      threads
     end
 
     # Per-comment TrustedInputs for comments authored by non-allowlisted

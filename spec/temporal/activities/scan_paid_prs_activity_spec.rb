@@ -3579,6 +3579,18 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           head_sha: "abc123", thread_versions: ReviewThreads::FollowupAssessment.versions_for([ review_thread ], project: project))
       end
 
+      # @spec FOCUSED-RUN-019
+      it "bounds recovery for a no-change paired CI repair" do
+        no_change_run.update!(focus: "ci_fix")
+        AgentRunPhase.record!(agent_run: no_change_run, phase_key: "prepare_pr_prompt", phase_group: "prompt",
+          started_at: Time.current, finished_at: Time.current, metadata: { paired_pr_repair: { thread_id: "thread_1" } })
+        result = activity.execute(project_id: project.id)
+        decisions = result[:automation_results].flat_map { |scan| scan[:decisions] }
+        expect(decisions).to include(hash_including(type: "queue_create_pr_run", focus_evidence: hash_including(
+          review_feedback_recovery: hash_including(source_run_id: no_change_run.id)
+        )))
+      end
+
       # @spec FOCUSED-RUN-014
       it "offers one focused recovery for inconclusive feedback" do
         result = activity.execute(project_id: project.id)

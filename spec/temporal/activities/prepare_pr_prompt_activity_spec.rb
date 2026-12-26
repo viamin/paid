@@ -289,6 +289,33 @@ RSpec.describe Activities::PreparePrPromptActivity do
         end
       end
 
+      it "enforces the paired scope even when a custom template omits priorities" do
+        prompt.create_version!(template: "Repair this pull request", variables: [])
+        agent_run.update!(focus: "ci_fix")
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("shared cause", "separate evidence", "only the primary task")
+        expect(agent_run.custom_prompt).not_to include("Address each thread")
+      end
+
+      it "rejects a diagnostic supplied only in a check name" do
+        check[:name] = "lint\n#{path}:37:1 error MD018"
+        allow(github_client).to receive(:check_run_log).and_return("Unexpected failure")
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "keeps a check with an additional error separate" do
+        allow(github_client).to receive(:check_run_log).and_return("#{path}:37:1 error MD018\nother.md:10:1 error MD001")
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "keeps a truncated diagnostic separate" do
+        allow(github_client).to receive(:check_run_log).and_return("#{path}:37:1 error MD018 " + "x" * 20_000)
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
       it "keeps a rebased checkout separate from the original diagnostic" do
         agent_run.agent_run_phases.find_by!(phase_key: "rebase_branch").update!(metadata: { branch_changed: true })
         activity.execute(agent_run_id: agent_run.id)

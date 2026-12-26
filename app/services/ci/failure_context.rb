@@ -49,13 +49,15 @@ module Ci
       return unless path.is_a?(String) && path.present? && !path.match?(/[\r\n:]/)
       return unless line.is_a?(Integer) && line.positive?
 
+      return if @single_check_output.blank? || @single_check_output.end_with?("... [truncated]")
+
       prefix = "#{path}:#{line}:"
-      matches = output.lines.filter_map do |entry|
+      matches = @single_check_output.lines.filter_map do |entry|
         text = entry.sub(/\A\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, "").strip
-        text if text.start_with?(prefix) && text.delete_prefix(prefix).match?(/\A(?:\d+:?)?\s*error\b/i)
+        text if text.match?(/\A[^:]+:\d+:(?:\d+:?)?\s+error\b/i)
       end
       matches.uniq!
-      matches.first if matches.one?
+      matches.first if matches.one? && matches.first.start_with?(prefix)
     end
 
     private
@@ -72,11 +74,13 @@ module Ci
     def extracted_output
       remaining = max_chars
       sections = []
+      @single_check_output = nil
 
       checks.each do |check|
         extracted = extract_check_output(check, remaining)
         next if extracted.blank?
 
+        @single_check_output = extracted if checks.one?
         section = "## #{check[:name]}\n\n#{extracted.strip}"
         sections << section
         remaining = max_chars - sections.join("\n\n").length
