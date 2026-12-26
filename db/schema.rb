@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_203957) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -4246,7 +4246,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.datetime "updated_at", null: false
     t.index ["issue_id"], name: "index_pull_request_implementation_links_on_issue_id"
     t.index ["pull_request_id", "issue_id"], name: "index_pr_implementation_links_on_pr_and_issue", unique: true
-    t.index ["pull_request_id"], name: "index_pull_request_implementation_links_on_pull_request_id"
   end
 
   create_table "quality_gate_events", comment: "Records each threshold breach and recovery observed by the quality gate system.", force: :cascade do |t|
