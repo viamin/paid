@@ -17,6 +17,8 @@ module Lid
       :duplicate_spec_declarations,
       :collision_details,
       :duplicate_details,
+      :collision_revision_line,
+      :collision_notes,
       :report_excerpt
     ) do
       def to_h
@@ -33,6 +35,8 @@ module Lid
           "duplicate_spec_declarations" => duplicate_spec_declarations,
           "collision_details" => collision_details,
           "duplicate_details" => duplicate_details,
+          "collision_revision_line" => collision_revision_line,
+          "collision_notes" => collision_notes,
           "report_excerpt" => report_excerpt
         }
       end
@@ -77,6 +81,8 @@ module Lid
         duplicate_spec_declarations: counts[:duplicate_spec_declarations],
         collision_details: detail_lines("Collisions ("),
         duplicate_details: detail_lines("Duplicate declarations ("),
+        collision_revision_line: collision_revision_line,
+        collision_notes: collision_notes,
         report_excerpt: @output.lines.first(120).join.strip
       )
     end
@@ -85,6 +91,23 @@ module Lid
 
     def capture_count(pattern)
       @output[pattern, 1].to_i
+    end
+
+    # The "Target: … | Base: … | Head: …" revision line the checker prints
+    # ahead of the collision/duplicate findings (bin/coherence-check.mjs).
+    # Captured independently of report_excerpt's line cap, since the
+    # collision section prints last and can fall past that truncation.
+    def collision_revision_line
+      @output[/^\s*Target: .+\| Base: .+\| Head: .+$/]&.strip
+    end
+
+    # Advisory "Note: …." lines the checker prints when it skips or
+    # degrades part of the collision/duplicate analysis (e.g. the target
+    # tip already merged into HEAD, or merge simulation was unavailable).
+    # Without these, "0 spec ID collisions" cannot be told apart from a
+    # skipped check that never ran.
+    def collision_notes
+      @output.scan(/^\s*Note: (.+)\.$/).flatten
     end
 
     # Collects the indented evidence lines printed beneath a findings header,

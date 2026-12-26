@@ -198,6 +198,36 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
     end
   end
 
+  describe "an exact declaration copied a second time in the same file" do
+    let(:seg_base) do
+      [
+        "# EARS Specs",
+        "",
+        "- [x] **SEG-040** — Stable claim with exact text."
+      ]
+    end
+    let(:seg_feature_with_duplicate) do
+      seg_base + [
+        "",
+        "- [x] **SEG-040** — Stable claim with exact text."
+      ]
+    end
+
+    it "flags the duplicate even though its text byte-matches the base's existing declaration" do
+      build_repo("seg", base: seg_base, feature: seg_feature_with_duplicate) do |dir, base_sha|
+        stdout, _stderr, status = run_script(dir, {
+          "LID_TARGET_BRANCH" => "main",
+          "LID_BASE_SHA" => base_sha
+        })
+
+        expect(status.success?).to be(true)
+        expect(stdout).not_to include("Collisions (")
+        expect(stdout).to include("Duplicate declarations (1)")
+        expect(stdout).to include("SEG-040: #{spec_file_path("seg")}:")
+      end
+    end
+  end
+
   describe "legitimate shared and amended claims" do
     let(:seg_base) do
       [
@@ -430,6 +460,23 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
 
         expect(status.success?).to be(true)
         expect(stdout).to include("Collision check skipped:")
+        expect(stdout).not_to include("Collisions (")
+      end
+    end
+
+    it "skips the section with an advisory note when the target is marked unreachable" do
+      build_repo("seg",
+        base: seg_base,
+        feature: seg_base + [ "", "- [x] **SEG-022** — Head claim." ],
+        target: seg_base + [ "", "- [x] **SEG-022** — Target claim with different text." ]) do |dir, base_sha|
+        stdout, _stderr, status = run_script(dir, {
+          "LID_TARGET_BRANCH" => "main",
+          "LID_BASE_SHA" => base_sha,
+          "LID_TARGET_UNREACHABLE" => "merge target is the upstream repository (acme/widgets), not reachable from the container's origin remote (the fork)"
+        })
+
+        expect(status.success?).to be(true)
+        expect(stdout).to include("Collision check skipped: merge target is the upstream repository (acme/widgets)")
         expect(stdout).not_to include("Collisions (")
       end
     end

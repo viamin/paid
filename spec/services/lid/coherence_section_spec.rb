@@ -50,6 +50,20 @@ RSpec.describe Lid::CoherenceSection do
       expect(section).to include("Advisory note.")
     end
 
+    it "renders the revision line and advisory notes alongside the detail evidence" do
+      agent_run = build(:agent_run, external_metadata: {
+        "lid_coherence" => coherence_metadata.merge(
+          "collision_revision_line" => "Target: main (a1b2c3d) | Base: e4f5a6b | Head: c7d8e9f",
+          "collision_notes" => [ "target tip already merged into HEAD; independent-allocation detection skipped" ]
+        )
+      })
+
+      section = described_class.render(agent_run, closing_note: "Advisory note.")
+
+      expect(section).to include("Target: main (a1b2c3d) | Base: e4f5a6b | Head: c7d8e9f")
+      expect(section).to include("Note: target tip already merged into HEAD; independent-allocation detection skipped.")
+    end
+
     it "bounds the rendered detail evidence" do
       agent_run = build(:agent_run, external_metadata: {
         "lid_coherence" => {

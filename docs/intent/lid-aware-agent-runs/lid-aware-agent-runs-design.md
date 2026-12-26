@@ -94,7 +94,13 @@ in the same soft-block channel as the existing sections:
   (best-effort; local ref on failure), and resolves the base from
   `LID_BASE_SHA`, falling back to `git merge-base <target> HEAD`. When
   neither resolves, the section is skipped with an advisory note — no
-  findings, no failure.
+  findings, no failure. For an upstream-mode project the real merge target
+  is the upstream repository's default branch, which the container's
+  `origin` remote (always the fork — `Containers::GitOperations#clone_repo`)
+  can never reach; `Lid::CoherenceCheck` recognizes that case
+  (`project.upstream_pr_target?`) and exports `LID_TARGET_UNREACHABLE`
+  instead of a branch name, so the script skips with an advisory note
+  rather than silently comparing against the fork's own tree.
 - **Collision rule (structural).** A collision is an ID whose declaration is
   new on both sides since the base — present in the working tree (the
   proposed head, uncommitted work included) and newly declared on the target
@@ -111,16 +117,24 @@ in the same soft-block channel as the existing sections:
   simulates the textual integration with `git merge-tree --write-tree`
   (building a snapshot commit from the working tree through a temporary
   index, so uncommitted agent work is included and the real index is never
-  touched) and reports IDs declared at more than one site in the merged tree
-  where at least one site is new since the base. This is what catches the
+  touched) and reports an ID whenever some (file, declaration-text) site
+  occurs more often in the merged tree than it did at the base — including
+  an exact copy of an existing declaration, which a presence-only check
+  against the base would miss. This is what catches the
   auto-merge-without-conflict case. When `merge-tree` is unavailable, the
   check falls back to scanning the working tree and notes the limitation.
 - **Evidence.** Findings cite the colliding ID, the head and target
   declaration sites (file:line plus the declaration text), the head's
   `@spec` Code/Test annotation sites (so the incoming claim and its
   annotations are renumbered together), and the base/head/target revisions.
-  The parser persists these as `collision_details` alongside the existing
-  counts, and the PR soft-block section renders them.
+  The parser persists the evidence as `collision_details`/`duplicate_details`,
+  the `Target: … | Base: … | Head: …` revision line as
+  `collision_revision_line`, and any advisory `Note:` lines (e.g. detection
+  skipped because the target tip is already merged into HEAD) as
+  `collision_notes`, alongside the existing counts; the PR soft-block
+  section renders all of them together so evidence is never shown without
+  the revisions it was compared against, and a skipped sub-check is never
+  mistaken for a verified-clean result.
 - **Advisory posture unchanged.** Collision counts join the existing
   coherence counts in the same failed/soft-block report; they do not create a
   new merge blocker, and unrelated advisory findings stay advisory exactly as

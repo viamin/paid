@@ -92,9 +92,13 @@
   in the proposed head (including uncommitted working-tree changes) since the
   base against the set of IDs newly declared on the target tip since the same
   base, and SHALL report each intersection as an independently allocated
-  collision. When either the target ref or the base cannot be resolved, the
-  collision section SHALL be skipped with an advisory note rather than
-  reported as a finding or a failure.
+  collision. When either the target ref or the base cannot be resolved, or
+  when the effective merge target is not reachable from the container's
+  `origin` remote (an upstream-mode project, whose PR base is the upstream
+  repository's default branch rather than the fork's own, and whose
+  container only ever clones the fork), the collision section SHALL be
+  skipped with an advisory note rather than reported as a finding or a
+  failure, or compared against the wrong tree.
   *Code:* `bin/coherence-check.mjs`,
   `app/services/lid/coherence_check.rb` (env wiring).
   *Test:* `spec/lib/coherence_check_script_spec.rb`,
@@ -116,20 +120,24 @@
 - [x] **LID-RUNS-017** — When the textual integration of the proposed head
   with the target tip (computed via `git merge-tree`, with uncommitted
   working-tree state captured through a temporary index so the real index and
-  working tree are not modified) would leave an ID declared at more than one
-  site in the merged tree, and at least one of those sites is new since the
-  base, the check SHALL report a duplicate declaration finding naming the ID,
-  the merged-tree sites, and the base/head/target revisions. When merge
-  simulation is unavailable, the check SHALL fall back to scanning the
-  working tree and SHALL note the fallback.
+  working tree are not modified) would leave some (file, declaration-text)
+  site occurring more often in the merged tree than at the base — including
+  an exact copy of an existing declaration — the check SHALL report a
+  duplicate declaration finding naming the ID, the merged-tree sites, and
+  the base/head/target revisions. When merge simulation is unavailable, the
+  check SHALL fall back to scanning the working tree and SHALL note the
+  fallback.
   *Code:* `bin/coherence-check.mjs`.
   *Test:* `spec/lib/coherence_check_script_spec.rb`.
 
 - [x] **LID-RUNS-018** — Collision and duplicate-declaration findings SHALL
   surface through the existing coherence soft-block contract — persisted on
-  the agent run, summarized in the report status, and rendered with their
-  detail evidence in the PR body — and SHALL NOT introduce a new merge
-  blocker, nor change the advisory status of unrelated coherence findings.
+  the agent run (including the compared base/head/target revision line and
+  any advisory notes from a skipped or degraded sub-check, so a zero count
+  is never mistaken for a verified absence), summarized in the report
+  status, and rendered with their detail evidence in the PR body — and
+  SHALL NOT introduce a new merge blocker, nor change the advisory status of
+  unrelated coherence findings.
   *Code:* `app/services/lid/coherence_report.rb`,
   `app/services/lid/coherence_section.rb`.
   *Test:* `spec/services/lid/coherence_report_spec.rb`,

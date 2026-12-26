@@ -25,13 +25,20 @@ module Lid
 
     # Actionable file/ID/base/head evidence lines (spec-ID collisions and
     # duplicate declarations), bounded so a large report cannot flood the
-    # PR body.
+    # PR body. The revision line ties that evidence to the compared
+    # base/head/target SHAs, and any advisory notes (e.g. a skipped or
+    # degraded sub-check) travel with it so a "0 collisions" count is never
+    # mistaken for a verified absence.
     def self.detail_lines(coherence)
       details = Array(coherence["collision_details"]) + Array(coherence["duplicate_details"])
-      return [] if details.empty?
+      notes = Array(coherence["collision_notes"]).map { |note| "Note: #{note}." }
+      revision_line = coherence["collision_revision_line"]
 
-      lines = details.first(MAX_DETAIL_LINES)
-      remainder = details.size - lines.size
+      evidence = [ *Array(revision_line), *details, *notes ]
+      return [] if evidence.empty?
+
+      lines = evidence.first(MAX_DETAIL_LINES)
+      remainder = evidence.size - lines.size
       lines << "… and #{remainder} more findings in the full report." if remainder.positive?
       [ "", *lines ]
     end

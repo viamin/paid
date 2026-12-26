@@ -29,10 +29,13 @@
  *
  * Paid-only extension: check 5 reads git history. It resolves the target
  * branch from LID_TARGET_BRANCH (set by Lid::CoherenceCheck from the
- * project's default branch) or auto-detects origin/HEAD, and the
+ * project's effective merge target) or auto-detects origin/HEAD, and the
  * integration base from LID_BASE_SHA or `git merge-base`. Outside a git
- * repository, or when neither resolves, the section is skipped with an
- * advisory note. Re-apply this after re-syncing from upstream.
+ * repository, when neither resolves, or when LID_TARGET_UNREACHABLE is set
+ * (the effective merge target is not reachable from the container's origin
+ * remote — e.g. an upstream-mode project, where origin is the fork), the
+ * section is skipped with an advisory note. Re-apply this after
+ * re-syncing from upstream.
  */
 
 import { readFileSync, readdirSync, existsSync, lstatSync, mkdtempSync, rmSync } from 'fs';
@@ -99,6 +102,29 @@ function collectSpecIdsFromCode() {
   return codeRefs;
 }
 
+// Declaration forms recognised in `*-specs.md` files: checklist, heading,
+// bold, and markdown-table-cell styles. Shared by collectSpecIdsFromSpecs
+// (spec-definition discovery) and parseDeclarationSites (collision/duplicate
+// detection) so a form recognised by one scan is never missed by the other.
+const DECLARATION_PATTERNS = [
+  /^-\s+\[([ xD])\]\s+\*\*([A-Z][\w-]+)\*\*/, // Checklist: - [x] **SPEC-ID**: description
+  /^###\s+([A-Z][\w-]+)\b/, // Heading: ### SPEC-ID
+  /^(?:-\s+)?\*\*([A-Z][\w-]+)\*\*:/, // Bold: **SPEC-ID**: description (optional leading "- ")
+  /^\|\s*\*\*([A-Z][\w-]+)\*\*\s*\|/ // Table cell: | **SPEC-ID** | description | ...
+];
+
+// Matches a single line against DECLARATION_PATTERNS, first pattern wins.
+// Returns null when no form matches. `marker` is the checklist marker
+// (' ', 'x', 'D') for the checklist form, null for the other three.
+function matchDeclaration(line) {
+  for (const pattern of DECLARATION_PATTERNS) {
+    const match = line.match(pattern);
+    if (!match) continue;
+    return { id: match[match.length - 1], marker: match.length > 2 ? match[1] : null };
+  }
+  return null;
+}
+
 // Node-as-folder: spec files live beside their design doc as `*-specs.md`
 // anywhere in the docs/intent/ tree. Walk it recursively.
 function collectSpecIdsFromSpecs() {
@@ -113,31 +139,14 @@ function collectSpecIdsFromSpecs() {
     if (!content) continue;
 
     for (const line of content.split('\n')) {
-      // Checklist style: - [x] **SPEC-ID**: description
-      const checklist = line.match(/^-\s+\[([ xD])\]\s+\*\*([A-Z][\w-]+)\*\*/);
-      if (checklist) {
-        const [, marker, id] = checklist;
-        const status = marker === 'x' ? 'implemented' : marker === 'D' ? 'deferred' : 'gap';
-        specDefs.set(id, { file, status });
-        continue;
-      }
-      // Heading style: ### SPEC-ID
-      const heading = line.match(/^###\s+([A-Z][\w-]+)\b/);
-      if (heading) {
-        specDefs.set(heading[1], { file, status: 'defined' });
-        continue;
-      }
-      // Bold style: **SPEC-ID**: description, with optional leading "- " dash-bullet (no checkbox)
-      const bold = line.match(/^(?:-\s+)?\*\*([A-Z][\w-]+)\*\*:/);
-      if (bold) {
-        specDefs.set(bold[1], { file, status: 'defined' });
-        continue;
-      }
-      // Table-cell style: | **SPEC-ID** | description | ... | (markdown table row)
-      const tableCell = line.match(/^\|\s*\*\*([A-Z][\w-]+)\*\*\s*\|/);
-      if (tableCell) {
-        specDefs.set(tableCell[1], { file, status: 'defined' });
-      }
+      const declaration = matchDeclaration(line);
+      if (!declaration) continue;
+
+      const status = declaration.marker === 'x' ? 'implemented'
+        : declaration.marker === 'D' ? 'deferred'
+        : declaration.marker === ' ' ? 'gap'
+        : 'defined';
+      specDefs.set(declaration.id, { file, status });
     }
   }
 
@@ -337,14 +346,6 @@ function checkDriftSignals() {
 
 const GIT_TIMEOUT_MS = 20_000;
 
-// Declaration forms, first match per line, mirroring collectSpecIdsFromSpecs.
-const DECLARATION_PATTERNS = [
-  /^-\s+\[([ xD])\]\s+\*\*([A-Z][\w-]+)\*\*/,
-  /^###\s+([A-Z][\w-]+)\b/,
-  /^(?:-\s+)?\*\*([A-Z][\w-]+)\*\*:/,
-  /^\|\s*\*\*([A-Z][\w-]+)\*\*\s*\|/
-];
-
 function git(args, extraEnv = {}) {
   return spawnSync('git', args, {
     cwd: ROOT,
@@ -363,13 +364,8 @@ function parseDeclarationSites(content) {
   const sites = [];
   const lines = content.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    for (const pattern of DECLARATION_PATTERNS) {
-      const match = lines[i].match(pattern);
-      if (match) {
-        sites.push({ id: match[match.length - 1], line: i + 1, text: lines[i].trim() });
-        break;
-      }
-    }
+    const declaration = matchDeclaration(lines[i]);
+    if (declaration) sites.push({ id: declaration.id, line: i + 1, text: lines[i].trim() });
   }
   return sites;
 }
@@ -422,6 +418,15 @@ function refreshTargetTip(candidate) {
 }
 
 function resolveTargetRef() {
+  // Set by Lid::CoherenceCheck when the effective merge target (an
+  // upstream-mode PR's base) lives in a repository the container's `origin`
+  // remote cannot reach — `origin` always points at the fork. Resolving
+  // LID_TARGET_BRANCH in that case would silently compare against the
+  // fork's own tree instead, so skip with an explicit advisory note rather
+  // than attempting ref resolution at all.
+  const unreachable = (process.env.LID_TARGET_UNREACHABLE || '').trim();
+  if (unreachable) return { skipped: unreachable };
+
   const requested = (process.env.LID_TARGET_BRANCH || '').trim();
   const candidates = [];
   const seen = new Set();
@@ -510,16 +515,35 @@ function siteKey(site) {
   return `${site.file}\u0000${site.text}`;
 }
 
+function countSiteKeys(sites) {
+  const counts = new Map();
+  for (const site of sites) {
+    const key = siteKey(site);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
+// A duplicate is any ID whose merged-tree site count for some (file, text)
+// key exceeds the base's count for that same key — including an identical
+// declaration copied a second time, which a presence-only check (does the
+// base contain this key at all) would miss.
 function duplicateDeclarations(sites, baseSites) {
-  const baseKeys = new Set();
+  const baseKeyCounts = new Map();
   for (const list of baseSites.values()) {
-    for (const site of list) baseKeys.add(siteKey(site));
+    for (const [key, count] of countSiteKeys(list)) {
+      baseKeyCounts.set(key, (baseKeyCounts.get(key) || 0) + count);
+    }
   }
 
   const duplicates = [];
   for (const [id, list] of sites) {
     if (list.length < 2) continue;
-    if (list.some(site => !baseKeys.has(siteKey(site)))) duplicates.push({ id, sites: list });
+    const mergedKeyCounts = countSiteKeys(list);
+    const hasNewOccurrence = [...mergedKeyCounts].some(
+      ([key, count]) => count > (baseKeyCounts.get(key) || 0)
+    );
+    if (hasNewOccurrence) duplicates.push({ id, sites: list });
   }
   return duplicates;
 }

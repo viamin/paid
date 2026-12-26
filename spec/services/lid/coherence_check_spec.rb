@@ -6,7 +6,7 @@ require "rails_helper"
 RSpec.describe Lid::CoherenceCheck do
   subject(:service) { described_class.call(agent_run: agent_run, container_service: container_service, logger: logger) }
 
-  let(:project) { instance_double(Project, default_branch: "main") }
+  let(:project) { instance_double(Project, default_branch: "main", upstream_pr_target?: false) }
   let(:agent_run) do
     instance_double(
       AgentRun,
@@ -59,6 +59,26 @@ RSpec.describe Lid::CoherenceCheck do
           "LID_TARGET_BRANCH" => "main",
           "LID_BASE_SHA" => "e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3"
         }
+      )
+    )
+  end
+
+  it "marks the merge target unreachable for an upstream-mode project" do
+    allow(project).to receive_messages(upstream_pr_target?: true, upstream_full_name: "acme/widgets")
+    allow(container_service).to receive(:execute)
+      .and_return(Containers::Provision::Result.success(stdout: "", stderr: "", exit_code: 0))
+    allow(Lid::CoherenceReport).to receive(:parse).with("").and_return(
+      instance_double(Lid::CoherenceReport::Result, to_h: { "status" => "passed", "summary_line" => "ok" })
+    )
+
+    service
+
+    expect(container_service).to have_received(:execute).with(
+      kind_of(Array),
+      hash_including(
+        env: hash_including(
+          "LID_TARGET_UNREACHABLE" => a_string_matching(/acme\/widgets/)
+        )
       )
     )
   end

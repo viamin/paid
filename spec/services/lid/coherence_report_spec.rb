@@ -36,6 +36,20 @@ RSpec.describe Lid::CoherenceReport do
             SUBSCRIPTION-RUNNER-AUTH-008: docs/intent/subscription-runner-auth/subscription-runner-auth-specs.md:5, docs/intent/subscription-runner-auth/subscription-runner-auth-specs.md:6 (integration tree 0f1e2d, textual auto-merge)
       REPORT
     end
+    let(:already_merged_output) do
+      <<~REPORT
+        LID Coherence Report
+
+        ════════════════════════════════════════════════════════
+          Spec ID Allocation Collisions
+        ════════════════════════════════════════════════════════
+          Target: main (a1b2c3d) | Base: e4f5a6b | Head: c7d8e9f
+          No collisions detected.
+          Duplicate declarations (1) — IDs declared more than once in the integration tree:
+            CONTAINER-RUNTIME-054: docs/intent/container-runtime/container-runtime-specs.md:5, docs/intent/container-runtime/container-runtime-specs.md:6 (integration tree 0f1e2d, textual auto-merge)
+          Note: target tip already merged into HEAD; independent-allocation detection skipped.
+      REPORT
+    end
     let(:clean_output) do
       <<~REPORT
         LID Coherence Report
@@ -79,8 +93,26 @@ RSpec.describe Lid::CoherenceReport do
       expect(result.collision_details).to include(/head: docs\/intent\/subscription-runner-auth\//)
       expect(result.collision_details).to include(/@spec in head: app\/services/)
       expect(result.duplicate_details).to include(/SUBSCRIPTION-RUNNER-AUTH-008: docs\/intent\//)
+      expect(result.collision_revision_line).to eq("Target: main (a1b2c3d) | Base: e4f5a6b | Head: c7d8e9f")
+    end
+
+    it "mirrors collision fields through to_h" do
+      result = described_class.parse(collision_output)
+
       expect(result.to_h["collision_details"]).to eq(result.collision_details)
       expect(result.to_h["duplicate_details"]).to eq(result.duplicate_details)
+      expect(result.to_h["collision_revision_line"]).to eq(result.collision_revision_line)
+    end
+
+    it "captures the revision line and advisory notes when independent-allocation detection is skipped" do
+      result = described_class.parse(already_merged_output)
+
+      expect(result.status).to eq("failed")
+      expect(result.collision_revision_line).to eq("Target: main (a1b2c3d) | Base: e4f5a6b | Head: c7d8e9f")
+      expect(result.collision_notes).to eq(
+        [ "target tip already merged into HEAD; independent-allocation detection skipped" ]
+      )
+      expect(result.to_h["collision_notes"]).to eq(result.collision_notes)
     end
 
     it "marks clean reports as passed" do
