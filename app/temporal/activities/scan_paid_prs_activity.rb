@@ -324,7 +324,7 @@ module Activities
     def collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle:)
       # @spec AUTO-MERGE-015
       observed = live_pr_states[issue.id]
-      if observed && lifecycle && !lifecycle.values_at(:operational_failure_breaker,
+      if observed && observed[:pr_data]&.mergeable != false && lifecycle && !lifecycle.values_at(:operational_failure_breaker,
           :failure_streak_limit_reached, :pr_auto_continue_token_limit_reached, :active_run_exists).any?
         recovery = ConflictRepairs::AutomaticScopeRecovery.call(project: issue.project, issue:,
           head_sha: observed[:head_sha], base_sha: observed[:base_sha])

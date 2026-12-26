@@ -7,7 +7,7 @@ module ConflictRepairs
   # It performs no coding and never rewrites the producer's history.
   # @spec AUTO-MERGE-011 AUTO-MERGE-017
   class ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 3
+    SCOPE_RECOVERY_PROTOCOL = 4
     TIMEOUT = 90
     PUBLICATION_RESERVE_SECONDS = 5
     CLEANUP_RESERVE_SECONDS = 8
@@ -124,11 +124,13 @@ module ConflictRepairs
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
       return unavailable("Current provider refs are unavailable", agent_run.result_commit_sha) unless current
 
-      unless current[:head] == refs[:head] && current[:base] == refs[:base]
-        return Result.new(:accepted, record("unavailable", "Provider base or head changed during scope reassessment", nil, nil, current[:head], current[:base]), nil)
-      end
+      return changed_range_result(refs, current, decision) unless current == refs
 
       Result.new(:accepted, record(decision.status, decision.explanation, decision.base_imported_paths, decision.repair_authored_paths, current[:head], refs[:base]), decision.failure_category)
+    end
+
+    def changed_range_result(_refs, current, _decision)
+      unavailable("Provider base or head changed during scope reassessment", current[:head], current[:base])
     end
 
     def unavailable(message, provider_head, base_sha = nil)

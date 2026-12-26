@@ -27,9 +27,9 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     allow(CostBudgets::Check).to receive(:call).and_return(allowed: true)
   end
 
-  def schedule
+  def schedule(base_sha: "base-sha")
     run
-    described_class.call(project:, issue:, head_sha: "result-sha", base_sha: "base-sha")
+    described_class.call(project:, issue:, head_sha: "result-sha", base_sha:)
   end
 
   it "admits one durable job and charges one follow-up across repeated scans", :scope_consumer_readiness do
@@ -67,6 +67,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     [ [ "capability is missing", nil ],
       [ "the protocol is older", { "protocol" => 0, "timeout_artifacts" => true, "replacement_ranges" => true } ],
+      [ "the consumer lacks newer-base recovery", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("protocol" => 3) ],
       [ "timeout artifacts are unsupported", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("timeout_artifacts" => false) ],
       [ "replacement ranges are unsupported", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("replacement_ranges" => false) ],
       [ "bounded attempts are unsupported", ConflictRepairs::ScopeRecoveryConsumers::CAPABILITY.merge("bounded_attempts" => false) ]
@@ -178,6 +179,31 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
     expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
   end
 
+  # @spec AUTO-MERGE-015
+  it "does not reassess a rejected repair when the base advances" do
+    run.external_metadata["conflict_repair_scope_assessment"]["status"] = "rejected"
+    run.save!
+    expect {
+      described_class.call(project:, issue:, head_sha: "result-sha", base_sha: "new-base")
+    }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+  end
+
+  # @spec AUTO-MERGE-015
+  it "does not admit a repair with a contradictory pre-run SHA" do
+    run.external_metadata["conflict_repair_scope_assessment"]["base_sha"] = "another-producer"
+    run.save!
+    expect { schedule(base_sha: "new-base") }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+    expect(issue.reload.pr_followup_count).to eq(0)
+  end
+
+  # @spec AUTO-MERGE-015
+  it "recovers a failed ref read when the exact artifact and a fresh base are available" do
+    run.external_metadata.fetch("conflict_repair_scope_assessment").merge!("base_sha" => "pre-sha", "integration_base_sha" => nil)
+    run.save!
+    expect { schedule(base_sha: "new-base") }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+    expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include("base_sha" => "new-base")
+  end
+
   it "does not admit a paused project" do
     project.update!(paused: true)
     expect { schedule }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
@@ -281,6 +307,26 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       GoodJob::Job.find(request.fetch("job_id")).tap do |job|
         job.update!(performed_at: Time.current, finished_at: Time.current, error:, executions_count: 1)
       end
+    end
+
+    # @spec AUTO-MERGE-015
+    it "reconciles a finished delivery left running without repeating its attempt" do
+      delivery = failed_delivery(error: nil)
+      run.reload.external_metadata.fetch("automatic_scope_recovery").merge!("status" => "running", "attempts_consumed" => 1)
+      run.save!
+
+      expect { schedule }.not_to change(GoodJob::Job, :count)
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "failed", "job_id" => delivery.active_job_id, "attempts_consumed" => 1)
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    # @spec AUTO-MERGE-015
+    it "leaves a running request alone while its delivery is unfinished" do
+      schedule
+      run.reload.external_metadata.fetch("automatic_scope_recovery")["status"] = "running"
+      run.save!
+      expect { schedule }.not_to change { run.reload.external_metadata }
     end
 
     it "keeps the existing reservation while replacement consumers are incompatible", :scope_consumer_readiness do
@@ -428,7 +474,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       allow(GithubClient).to receive(:new).and_return(client)
       allow(client).to receive_messages(pull_request_ref_oids: refs, compare_summary: { files: [] })
       allow(ConflictRepairs::AssessScope).to receive(:call).and_return(decision)
-      schedule
+      schedule(base_sha: refs[:base])
     end
 
     def execute
@@ -436,6 +482,29 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       job = ReassessAutomaticConflictScopeJob.new(run.id)
       job.job_id = request.fetch("job_id")
       job.perform_now
+    end
+
+    context "when the base advances after the failed push" do
+      let(:refs) { { head: "result-sha", base: "new-base" } }
+
+      # @spec AUTO-MERGE-015
+      it "assesses the unchanged repair once and authorizes only the newly assessed range" do
+        original = run.external_metadata.fetch("conflict_repair_scope_assessment").deep_dup
+        schedule(base_sha: refs[:base])
+        expect(issue.reload.pr_followup_count).to eq(1)
+
+        execute
+
+        expect(client).to have_received(:compare_summary).with(project.full_name, "pre-sha", "new-base")
+        expect(ConflictRepairScopeEvidence.find_by!(agent_run: run)).to have_attributes(
+          status: "approved", integration_base_sha: "new-base", provider_head_sha: "result-sha")
+        expect(run.reload.external_metadata.fetch("conflict_repair_scope_assessment")).to eq(original)
+        expect(run.status).to eq("failed")
+        expect(PullRequests::ConflictRepairScopeGate.call(project:, issue:, head_sha: "result-sha",
+          integration_base_sha: "new-base")).to be_allowed
+        expect(PullRequests::ConflictRepairScopeGate.call(project:, issue:, head_sha: "result-sha",
+          integration_base_sha: "later-base")).not_to be_allowed
+      end
     end
 
     it "caps an attempt at the end of the execution window" do # @spec AUTO-MERGE-015
@@ -535,11 +604,39 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("refused")
     end
 
-    it "refuses a moved integration base without semantic work" do
+    # @spec AUTO-MERGE-015
+    it "rebinds a moved base through the reserved retry budget before semantic work" do
       refs[:base] = "moved-base"
       expect(ConflictRepairs::AssessScope).not_to receive(:call)
-      execute
+      original = run.reload.external_metadata.fetch("automatic_scope_recovery")
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
       expect(ConflictRepairScopeEvidence.where(agent_run: run)).to be_empty
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "attempts_consumed" => 1, "base_sha" => "moved-base",
+        "deadline_at" => original.fetch("deadline_at"),
+        "attempts" => [ a_hash_including("base_sha" => "base-sha") ])
+      expect(issue.reload.pr_followup_count).to eq(1)
+    end
+
+    # @spec AUTO-MERGE-015
+    it "rechecks the moved base after a stale verdict without granting merge credit" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(refs, refs.merge(base: "moved-base"))
+      expect { execute }.to have_enqueued_job(ReassessAutomaticConflictScopeJob).once
+      expect(ConflictRepairScopeEvidence.where(agent_run: run).sole).to have_attributes(status: "unavailable")
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "queued", "base_sha" => "moved-base")
+      execute
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
+        "status" => "approved", "attempts_consumed" => 2)
+      expect(ConflictRepairScopeEvidence.where(agent_run: run, status: "approved").sole.integration_base_sha).to eq("moved-base")
+    end
+
+    # @spec AUTO-MERGE-015
+    it "does not retry a rejection when the base moves during verification" do
+      allow(client).to receive(:pull_request_ref_oids).and_return(refs, refs.merge(base: "moved-base"))
+      allow(ConflictRepairs::AssessScope).to receive(:call).and_return(decision.with(status: "rejected"))
+      expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")["status"]).to eq("unavailable")
     end
 
     it "refuses revocation during semantic work before publication" do

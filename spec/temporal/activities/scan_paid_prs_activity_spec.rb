@@ -7329,6 +7329,18 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         stub_owner_approval_ready_signals(review_freshness: :fresh)
       end
 
+      # @spec AUTO-MERGE-015
+      it "routes a fresh conflict to repair before considering reassessment of the old artifact" do
+        project.update!(auto_fix_merge_conflicts: true)
+        record_conflict_repair(status: "unavailable")
+        stub_github_for_pr(mergeable: false, head_sha: "abc123", base_sha: "advanced-base")
+        expect(ConflictRepairs::AutomaticScopeRecovery).not_to receive(:call)
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).first[:focus]).to eq("merge_conflict")
+      end
+
       # @spec AUTO-MERGE-010
       it "does not emit the owner-approved merge trigger for unavailable, rejected, or malformed current-head evidence" do
         [
