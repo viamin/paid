@@ -43,12 +43,12 @@ module ConflictRepairs
       Existing PR task:
       %{task}
 
-      Complete result-path inventory (%{result_count} paths; no other path
-      changed between the pre-run commit and the result head). Markers:
-      [verified-base-import] means Git blob SHAs prove the result content is
-      byte-identical to the base-branch import, so the path carries no
-      repair-authored content; [base-import-modified] means the base branch
-      changed the path and the result content differs; [authored-candidate]
+      Complete classification inventory (%{candidate_count} unverified paths;
+      %{result_count} paths changed between the pre-run commit and the result
+      head). Paths omitted from this inventory are mechanically verified base
+      imports: their result tree blob (including absence for a deletion) exactly
+      matches the integration-base tree. Markers: [base-import-modified] means
+      the base branch changed the path and the result differs; [authored-candidate]
       means the base-import range did not change the path.
 
       %{result_inventory}
@@ -71,11 +71,12 @@ module ConflictRepairs
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, base_comparison:, result_comparison:, integration_base_tree: nil, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
+    def initialize(agent_run:, repair_comparison:, pre_run_tree:, integration_base_tree:, result_tree:, timeout: TIMEOUT, deadline: nil, cleanup_deadline: nil)
       @agent_run = agent_run
-      @base_comparison = base_comparison
-      @result_comparison = result_comparison
+      @repair_comparison = repair_comparison
+      @pre_run_tree = pre_run_tree
       @integration_base_tree = integration_base_tree
+      @result_tree = result_tree
       @timeout = timeout
       @deadline = deadline
       @cleanup_deadline = cleanup_deadline
@@ -102,11 +103,11 @@ module ConflictRepairs
 
     private
 
-    attr_reader :agent_run, :base_comparison, :result_comparison
+    attr_reader :agent_run, :repair_comparison
 
     def evidence
-      @evidence ||= ScopeEvidence.new(base_comparison: base_comparison, result_comparison: result_comparison,
-        integration_base_tree: @integration_base_tree)
+      @evidence ||= ScopeEvidence.new(repair_comparison:, pre_run_tree: @pre_run_tree,
+        integration_base_tree: @integration_base_tree, result_tree: @result_tree)
     end
 
     def prompt
@@ -151,9 +152,7 @@ module ConflictRepairs
     end
 
     def comparisons_may_be_truncated?
-      [ base_comparison ].any? do |comparison|
-        Array(comparison[:files] || comparison["files"]).size >= MAX_COMPARE_FILES
-      end
+      Array(repair_comparison[:files] || repair_comparison["files"]).size >= MAX_COMPARE_FILES
     end
 
     def harness_failure_category(error)

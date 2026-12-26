@@ -97,7 +97,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
       allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { elapsed }
       allow(client).to receive(:compare_summary) { elapsed += 5; { files: [] } }
       expect(ConflictRepairs::AssessScope).to receive(:call).with(
-        agent_run: run, base_comparison: { files: [] }, result_comparison: { files: [] }, integration_base_tree: {},
+        agent_run: run, repair_comparison: { files: [] }, pre_run_tree: {}, integration_base_tree: {}, result_tree: {},
         timeout: 72.0, deadline: 77.0, cleanup_deadline: 85.0).and_return(
           ConflictRepairs::AssessScope::Result.new(status: "approved", explanation: "bounded repair",
             base_imported_paths: [], repair_authored_paths: []))

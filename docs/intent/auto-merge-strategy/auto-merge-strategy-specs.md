@@ -314,37 +314,34 @@
   `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
 - [x] **AUTO-MERGE-013** — When a merge-conflict repair is scope-assessed, the
-  assessment input SHALL derive its complete immutable result-path inventory
-  from complete pre-run, integration-base, and result Git trees, while using
-  the integration-base-to-result comparison only for repair-side diff text.
-  Every path changed from the pre-run tree to the result tree SHALL be listed;
-  unchanged pre-run PR paths SHALL not become candidates, and a path whose
-  result blob SHA equals the integration-base tree's blob SHA SHALL be supplied as
-  a mechanically verified base import requiring no diff text, so a normal
-  large-base-import/small-repair case stays within the established bounded
-  context. Every unverified path SHALL receive bounded diff evidence as a
-  complete or truthfully excerpt-marked patch or an explicit no-patch note
-  (binary or API-omitted) for each applicable comparison side. Overlapping
-  paths SHALL reserve at least 200 characters per available textual side,
-  or that side's complete shorter patch, within the existing total budget. When the complete inventory or per-path evidence
-  cannot be held within the established bounds, or path metadata contains
-  control characters, Paid SHALL fail closed before the harness call with an
-  explicit input-coverage reason rather than omit paths the response must
-  classify. Mechanically verified imports SHALL remain in the input inventory
+  assessment input SHALL derive its complete immutable path accounting from
+  complete pre-run, integration-base, and result Git trees, while using the
+  integration-base-to-result comparison only for repair-side diff text. Every
+  path changed from the pre-run tree to the result tree SHALL be accounted for;
+  unchanged pre-run PR paths SHALL not become candidates. A path whose result
+  blob SHA (or absence) equals the integration-base tree SHALL be a
+  mechanically verified base import requiring no diff text or model
+  classification. Every unverified path SHALL receive bounded repair-side diff
+  evidence as a complete or truthfully excerpt-marked patch or an explicit
+  no-patch note (binary or API-omitted). When the complete classification
+  inventory or per-path evidence cannot be held within the established bounds,
+  or prompt-visible path metadata contains control characters, Paid SHALL fail
+  closed before the harness call rather than omit paths the response must
+  classify. Mechanically verified imports SHALL remain in the final assessment
   without requiring the model to repeat them in its response; Paid SHALL
   assemble those paths into the final result while requiring semantic approval
   or rejection and model classification of every unverified path. Response path
   arrays SHALL contain only nonempty strings; malformed fields or members SHALL
   NOT be repaired by filling in verified imports or coercing values to paths.
   Output validation SHALL remain strict: every actual result path
-  must be accounted for, a path outside the base-import range SHALL NOT be
+  must be accounted for, a path outside the tree-derived base-import range SHALL NOT be
   accepted as a base import, a mechanically verified base import SHALL NOT be
   accepted as repair-authored, and malformed or path-incomplete results SHALL
   classify as unavailable. The existing >= 300-file truncation guard SHALL
   apply to the integration-base-to-result repair comparison; a truncated Git
-  tree or oversized repair-side comparison SHALL fail closed, while main-branch
-  churn in the former pre-run comparisons SHALL not make a small repair
-  unavailable. No approved result SHALL be manufactured or a substantive
+  tree or oversized repair-side comparison SHALL fail closed, while mechanically
+  verified main-branch churn SHALL not consume the classification inventory
+  budget or make a small repair unavailable. No approved result SHALL be manufactured or a substantive
   rejection retried toward approval.
   *Code:* `app/services/conflict_repairs/assess_scope.rb`,
   `app/services/conflict_repairs/scope_evidence.rb`,

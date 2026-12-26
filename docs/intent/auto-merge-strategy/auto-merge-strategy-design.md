@@ -295,40 +295,29 @@ without persisting prompts or raw provider output.
 
 The assessment input itself is complete-or-explicit, never silently partial
 (#5312). Complete Git trees for the pre-run, integration base, and result
-provide the immutable result-path inventory: every path changed from the
-pre-run tree to the result tree is listed, while unchanged pre-run PR paths do
-not become candidates. The evidence formatter may no longer drop paths
-invisibly when joined patch text exceeds the prompt bound. Git blob SHAs from
-the trees mechanically separate the two sides of the evidence: a result path
-whose blob SHA equals the integration-base tree's blob SHA is a verified base import (byte-identical
-content, no repair-authored delta) and needs no diff text in the prompt, which
-is what keeps the normal large-base-import/small-repair case inside the
-existing bounded context, time, and spend. Every unverified path receives
-bounded diff evidence from both applicable comparisons: a complete or truthfully
-marked excerpt for each textual side, or an explicit no-patch note for binary
-and API-omitted diffs. An overlapping path reserves at least 200 characters
-per available side (or its complete shorter patch) before allocating spare
-space. The result range cannot consume the base-import comparison budget. When the complete
-inventory or the per-path evidence cannot be held within the established
-bounds, or when path metadata contains control characters that could forge
-inventory lines, the assessment fails closed before the harness call with an
-explicit input-coverage reason rather than sending hidden or truncated
-evidence. Mechanically verified imports remain in the complete input inventory
-but need not be repeated in the model's output. Paid assembles those proven
-paths into the final result; the model must still return approval or rejection
-and classify every unverified path. Empty model arrays cannot approve a request
-without a successful semantic response or account for an unverified path.
-Response path arrays contain only nonempty strings; invalid fields or members
-are refused before filling in imports, without coercion or silent removal.
-Output validation stays strict and mechanical: every actual result
-path must be accounted for, a path outside the base-import range cannot be
-claimed as a base import, a blob-verified import cannot be classified as
-repair-authored, and malformed or path-incomplete results classify as
-unavailable. Semantic scope judgments — whether an authored edit belongs to
-the PR task — remain with `agent_harness`; Ruby only verifies structure and
-blob identity. The integration-base-to-result comparison supplies repair-side
-patches and retains the pre-existing file-count truncation guard (>= 300
-files); incomplete trees and oversized repair-side comparisons fail closed.
+identify every path changed by the repair run. A path whose result blob (or
+absence) equals the integration-base tree is a mechanically verified base
+import and needs neither prompt space nor model classification. This includes
+base-side deletions and renames, so main churn cannot be attributed to the
+repair. The remaining complete classification inventory contains only
+unverified paths, making ordinary large-base-import/small-repair cases
+independent of main-churn volume. Each unverified path is marked as inside or
+outside the base-import range (the pre-run-to-integration-base tree diff), and
+receives bounded repair-side evidence from the integration-base-to-result
+comparison: a complete or truthfully excerpt-marked textual patch, or an
+explicit no-patch note for binary and API-omitted diffs. When that complete
+classification inventory or its per-path evidence cannot fit the established
+bounds, or prompt-visible path metadata contains control characters, the
+assessment fails closed before the harness call. Paid assembles mechanically
+verified imports into the final result; the model must return approval or
+rejection and classify every unverified path. Output validation remains strict:
+every changed result path must be accounted for, a model base-import claim must
+be inside the tree-derived base-import range, verified imports cannot be
+repair-authored, and malformed or path-incomplete results are unavailable.
+Semantic scope judgments remain with `agent_harness`; Ruby verifies only
+structure and tree identity. The repair-side comparison retains its >=300-file
+truncation guard; incomplete trees and oversized repair-side comparisons fail
+closed.
 
 Bot-authored dependency PRs take the narrower trusted path. Dependabot-like PRs
 may skip owner-approval and review-feedback gates, but they still require the
