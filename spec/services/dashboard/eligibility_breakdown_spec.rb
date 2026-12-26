@@ -570,17 +570,13 @@ RSpec.describe Dashboard::EligibilityBreakdown do
     end
 
     # @spec QUEUE-HANDOFF-005
-    it "keeps eligible IDs in one PostgreSQL array parameter" do
+    it "materializes eligible IDs in a database table instead of bind parameters" do
       create(:issue, project: project, github_state: "open", paid_state: "new")
 
       queries = capture_queries { described_class.call(user: user) }
-      large_eligible_ids = (1..65_536).to_a
-      large_scope_count = Issue.where(
-        "issues.id != ALL(?::bigint[])", PG::TextEncoder::Array.new.encode(large_eligible_ids)
-      ).count
 
-      expect(queries).to include(match(/issues\.id != ALL\(\$\d+::bigint\[\]\)/))
-      expect(large_scope_count).to be >= 0
+      expect(queries).to include(match(/\ACREATE TEMPORARY TABLE "dashboard_eligible_/))
+      expect(queries).not_to include("!= ALL(")
     end
 
     # The runner candidate set AUTO-PICK-QUEUE-011 resolves tier feasibility
