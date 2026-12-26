@@ -18,8 +18,10 @@ queue_as :within_5_minutes
     job.notify_terminal_failure(error)
     raise error
   end
-  # @spec KNOWLEDGE-017
-  retry_on Knowledge::ContainerizedRunner::ProvisionError, wait: :polynomially_longer, attempts: 5 do |job, error|
+  # @spec KNOWLEDGE-016 KNOWLEDGE-017
+  retry_on Knowledge::ContainerizedRunner::CloneError,
+    Knowledge::ContainerizedRunner::ProvisionError,
+    wait: :polynomially_longer, attempts: 5 do |job, error|
     job.mark_terminal_collection_failure
     job.notify_terminal_failure(error)
     raise error
@@ -103,7 +105,7 @@ queue_as :within_5_minutes
     raise # Re-raise so discard_on can handle it above the StandardError rescue
   rescue Knowledge::ArtifactStore::LockUnavailable
     raise # Keep the project collecting while retry_on schedules a new attempt.
-  rescue Knowledge::ContainerizedRunner::ProvisionError
+  rescue Knowledge::ContainerizedRunner::CloneError, Knowledge::ContainerizedRunner::ProvisionError
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue ActiveRecord::ConnectionNotEstablished
     raise # Keep the project collecting while retry_on schedules a new attempt.

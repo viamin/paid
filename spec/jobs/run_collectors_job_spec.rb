@@ -172,6 +172,20 @@ RSpec.describe RunCollectorsJob do
         expect(project.reload.knowledge_status).to eq("collecting")
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
+
+      # @spec KNOWLEDGE-016
+      it "retries a host-side clone timeout without notifying" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(Knowledge::ContainerizedRunner::CloneError, "execution expired")
+        allow(ExceptionHandler::IssueFiler).to receive(:call)
+
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::CloneError]" => 0 }
+
+        expect { job.perform_now }.not_to raise_error
+        expect(project.reload.knowledge_status).to eq("collecting")
+        expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
+      end
     end
   end
 

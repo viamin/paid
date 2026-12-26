@@ -151,6 +151,10 @@ shallow host-side fetch of the pinned commit. That fetch has its own five-minute
 budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.
+`RunCollectorsJob` treats that failure as transient infrastructure work: its
+bounded retry policy retains the project's `collecting` status while retries
+remain, then marks the collection failed and reports the terminal failure after
+the retry budget is exhausted.
 Any failed host-side Git command identifies the complete invocation, exit status,
 and available command output so operators can diagnose the collection failure.
 
