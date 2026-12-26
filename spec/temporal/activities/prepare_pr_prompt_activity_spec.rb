@@ -252,6 +252,92 @@ RSpec.describe Activities::PreparePrPromptActivity do
       expect(comparison).to have_key("matched")
     end
 
+    # @spec FOCUSED-RUN-019
+    context "with a CI failure and a review finding on the same line" do
+      let(:head) { "a" * 40 }
+      let(:path) { "docs/intent/recovery.md" }
+      let(:comment) { { author: "reviewer", body: "Add the missing space", path:, line: 37, commit_id: head } }
+      let(:check) { { id: 17, name: "lint", head_sha: head, status: "completed", conclusion: "failure" } }
+
+      before do
+        project.update!(allowed_github_usernames: [ "reviewer" ])
+        FeatureFlags.enable!(:paired_pr_repairs, project:)
+        agent_run.update!(trigger_type: "automatic", focus: "review_feedback", expected_remote_head_sha: head)
+        AgentRunPhase.record!(agent_run:, phase_key: "rebase_branch", phase_group: "setup",
+          started_at: Time.current, finished_at: Time.current, metadata: { branch_changed: false })
+        pr_data.head.sha = head
+        allow(github_client).to receive_messages(
+          review_threads: [ { id: "thread", is_resolved: false, comments: [ comment ] } ],
+          check_runs_for_ref: [ check ],
+          check_run_log: "2026-12-26T00:02:46.5931519Z #{path}:37:1 error MD018/no-missing-space-atx"
+        )
+      end
+
+      %w[review_feedback ci_fix].each do |focus|
+        it "pairs the evidence for #{focus} without changing the primary focus" do
+          agent_run.update!(focus:)
+          result = activity.execute(agent_run_id: agent_run.id)
+          expect(result).to include(includes_review_threads: true, review_thread_ids: [ "thread" ])
+          expect(agent_run.reload.focus).to eq(focus)
+          expect(agent_run.custom_prompt).to include("Add the missing space", "MD018", "shared cause", "separate evidence")
+          expect(agent_run.custom_prompt).not_to include("- failing CI checks", "- unresolved code review comments")
+          phase = agent_run.agent_run_phases.find_by!(phase_key: "prepare_pr_prompt")
+          expect(phase.metadata.fetch("paired_pr_repair")).to include("head_sha" => head, "check_id" => 17, "thread_id" => "thread")
+          expect(phase.metadata.fetch("review_thread_versions")).to have_key("thread")
+          ReviewThreads::FollowupAssessment.prepare_pending!(agent_run)
+          expect(agent_run.reload.external_metadata.dig("review_thread_assessment", "status")).to eq("pending")
+        end
+      end
+
+      it "keeps a rebased checkout separate from the original diagnostic" do
+        agent_run.agent_run_phases.find_by!(phase_key: "rebase_branch").update!(metadata: { branch_changed: true })
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "keeps an unrelated failure separate" do
+        allow(github_client).to receive(:check_run_log).and_return("#{path}:370:1 error MD018")
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+        expect(agent_run.custom_prompt).not_to include("MD018")
+      end
+
+      it "does not import untrusted feedback into CI repair" do
+        agent_run.update!(focus: "ci_fix")
+        comment[:author] = "unknown"
+        result = activity.execute(agent_run_id: agent_run.id)
+        expect(result[:includes_review_threads]).to be(false)
+        expect(agent_run.reload.custom_prompt).not_to include("Add the missing space")
+      end
+
+      it "keeps a stale review separate after a push" do
+        comment[:commit_id] = "b" * 40
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "keeps the original scope when the pilot is disabled" do
+        FeatureFlags.disable!(:paired_pr_repairs, project:)
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "keeps separate CI failures out of a review repair" do
+        allow(github_client).to receive(:check_runs_for_ref).and_return([ check, check.merge(id: 18, name: "test") ])
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "quarantines the diagnostic in the assembled prompt" do
+        FeatureFlags.enable!(:prompt_assembly, project:)
+        activity.execute(agent_run_id: agent_run.id)
+        phase = agent_run.agent_run_phases.find_by!(phase_key: "prepare_pr_prompt")
+        sections = phase.metadata.dig("prompt_assembly", "sections")
+        expect(sections).to include(hash_including("key" => "ci_failures", "trust_level" => "quarantined"))
+        expect(agent_run.reload.custom_prompt).to include("MD018", "Add the missing space")
+      end
+    end
+
     it "passes explicit focus through to the prompt builder" do
       project.update!(allowed_github_usernames: [ "viamin", "reviewer" ])
       allow(github_client).to receive(:check_runs_for_ref)

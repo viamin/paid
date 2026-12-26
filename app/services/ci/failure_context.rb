@@ -43,6 +43,21 @@ module Ci
       checks.any?
     end
 
+    # @spec FOCUSED-RUN-019
+    # Match only a diagnostic in the bounded, redacted output already fetched for this prompt.
+    def diagnostic_at(path:, line:)
+      return unless path.is_a?(String) && path.present? && !path.match?(/[\r\n:]/)
+      return unless line.is_a?(Integer) && line.positive?
+
+      prefix = "#{path}:#{line}:"
+      matches = output.lines.filter_map do |entry|
+        text = entry.sub(/\A\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, "").strip
+        text if text.start_with?(prefix) && text.delete_prefix(prefix).match?(/\A(?:\d+:?)?\s*error\b/i)
+      end
+      matches.uniq!
+      matches.first if matches.one?
+    end
+
     private
 
     attr_reader :repo, :github_client, :max_chars, :ref

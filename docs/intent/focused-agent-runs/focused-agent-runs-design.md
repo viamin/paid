@@ -61,6 +61,24 @@ resolved focus flows through the workflow into the created agent run.
   classes, with an explicit instruction to ignore the fix-forward directive
   for them so the agent neither regresses nor silently fixes them.
 
+## Linked CI and review repairs
+
+The project opt-in `paired_pr_repairs` allows one repair to address a
+trusted inline finding and a failing CI diagnostic at the same file and
+line. The scanner keeps the primary focus. Prompt preparation checks the
+admitted head, the current PR head, the original review commit and the
+completed check's head. One unambiguous match makes both inputs available
+to the coding agent. It must verify the shared cause before editing and
+report separate review and CI evidence. A location match alone proves
+neither causation nor resolution.
+
+The pilot covers automatic CI and review repairs with one trusted thread
+and one failing check. Conflicts, recovery runs, unrelated review findings,
+missing evidence and stale revisions keep their usual scope. CI output
+remains quarantined. The preparation phase records the paired inputs for
+comparison with subsequent CI results and thread assessments. Each gate
+retains its own evidence and remaining work is eligible for ordinary scans.
+
 ## Review-thread closure evidence
 
 The review-feedback prompt captures trusted unresolved thread identities so a

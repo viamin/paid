@@ -171,10 +171,12 @@ module ReviewThreads
       result
     end
 
+    # @spec FOCUSED-RUN-019
     def prepare_pending!(run)
-      return unless run.existing_pr? && run.goal == "create_pr" && %w[review_feedback general label_action].include?(run.focus)
+      return unless run.existing_pr? && run.goal == "create_pr" && run.focus.in?(%w[review_feedback general label_action ci_fix])
 
       phase = run.agent_run_phases.where(phase_key: "prepare_pr_prompt", status: "completed").order(:id).last
+      return if run.focus == "ci_fix" && !phase&.metadata&.key?("paired_pr_repair")
       versions = phase&.metadata&.fetch("review_thread_versions", {}) || {}
       return if versions.empty?
 

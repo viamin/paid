@@ -125,6 +125,13 @@ module Prompts
       include_section?(:code_review) && review_threads_present?
     end
 
+    # @spec FOCUSED-RUN-019
+    def paired_pr_repair
+      return @paired_pr_repair if defined?(@paired_pr_repair)
+
+      @paired_pr_repair = find_paired_pr_repair
+    end
+
     def includes_code_review_feedback?
       include_section?(:code_review) && review_feedback_present?
     end
@@ -534,6 +541,8 @@ module Prompts
     end
 
     def ci_failures_section
+      return paired_ci_section if focus == "review_feedback" && paired_pr_repair
+
       names = ci_failure_context.checks.map { |c| "- #{c[:name]} (#{c[:conclusion]})" }.join("\n")
       output = ci_failure_context.output
 
@@ -957,6 +966,7 @@ module Prompts
 
     def include_section?(section) # @spec FOCUSED-RUN-003
       return true if general_or_label_action_focus?
+      return true if section.in?(%i[ci_failures code_review]) && paired_pr_repair
 
       scoped_section_for_focus == section
     end
@@ -1047,6 +1057,12 @@ module Prompts
     end
 
     def focused_priority_item
+      if paired_pr_repair
+        return "Check whether the inline review finding and CI diagnostic have a shared cause. " \
+          "If so, make one focused repair and provide separate evidence for the review finding and the CI check. " \
+          "If they are independent, address only the primary task (#{focus}) and report the other as outstanding."
+      end
+
       if focus == "review_feedback" && agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
         return "Recheck the unresolved review findings against the current checkout, including relevant tests. " \
           "Make and validate focused fixes for supported findings. Cite file and test evidence for findings already addressed. " \
@@ -1132,6 +1148,60 @@ module Prompts
       rescue GithubClient::Error
         []
       end
+    end
+
+    # @spec FOCUSED-RUN-019
+    def find_paired_pr_repair
+      return unless focus.in?(%w[ci_fix review_feedback]) && agent_run&.automatic? && agent_run.create_pr_goal?
+      return unless agent_run.focus == focus && rebase_succeeded && agent_run.expected_remote_head_sha.present?
+      return unless agent_run.project_id == project.id && agent_run.source_pull_request_number == pr_number
+      return if agent_run.tdd_phase.present?
+      return if agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+      return unless FeatureFlags.enabled?(:paired_pr_repairs, project:)
+
+      head = pr_data.head.sha
+      return unless head == agent_run.expected_remote_head_sha
+      rebase = agent_run.agent_run_phases.where(phase_key: "rebase_branch").order(:id).last
+      return unless rebase&.status == "completed" && rebase.metadata["branch_changed"] == false
+      thread = paired_review_thread(head)
+      return unless thread
+
+      check = paired_ci_check(head)
+      return unless check
+
+      comment = thread[:comments].first
+      @paired_diagnostic = ci_failure_context.diagnostic_at(path: comment[:path], line: comment[:line])
+      return unless @paired_diagnostic
+
+      { head_sha: head, check_id: check[:id], thread_id: thread[:id], path: comment[:path], line: comment[:line] }
+    end
+
+    def paired_review_thread(head)
+      return unless unresolved_threads.one? && unresolved_threads.first[:comments].one?
+      return unless trusted_review_threads.one? && trusted_top_level_reviews.empty?
+      return if @top_level_reviews_unavailable || AgentRun.planning_run_for_pr(project_id: project.id, pr_number:).present?
+
+      thread = trusted_review_threads.first
+      comment = thread[:comments].first
+      thread if thread[:id].present? && comment[:commit_id] == head && comment[:body].present?
+    end
+
+    def paired_ci_check(head)
+      return unless failing_checks.one?
+
+      check = failing_checks.first
+      return unless check[:head_sha] == head && check[:id].present?
+      return unless check[:status] == "completed" && check[:conclusion] == "failure"
+
+      check
+    end
+
+    def paired_ci_section
+      PromptAssembly::Section.new(
+        key: :ci_failures, source: :ci_failures, trust_level: :quarantined, required: true,
+        content: "# CI diagnostic at the reviewed location\n\n#{ci_failure_output_section(@paired_diagnostic)}",
+        inclusion_reason: "CI diagnostic at the trusted review location"
+      )
     end
 
     def ci_failure_context
