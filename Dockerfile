@@ -84,7 +84,6 @@ COPY bin/install-temporal-build-tools bin/install-temporal-build-tools
 RUN bin/install-temporal-build-tools
 
 # Install application gems
-COPY vendor/* ./vendor/
 COPY Gemfile Gemfile.lock ./
 
 RUN bundle install && \
