@@ -460,7 +460,7 @@ module ApplicationHelper
       enhance_issue_context(run)
     elsif run.analyze_issue_goal?
       analyze_issue_context(run)
-    elsif run.technical_prerequisite_validation_goal?
+    elsif run.technical_prerequisite_validation_goal? || run.goal == AgentRun::CLOSEOUT_VERIFICATION_GOAL
       enhance_issue_context(run)
     else
       { type: :placeholder }
@@ -532,6 +532,7 @@ module ApplicationHelper
 
   RANSACK_PERMITTED_KEYS = [
     :status_eq,
+    :temporal_workflow_id_null,
     :agent_type_eq,
     :trigger_type_eq,
     :goal_eq,
