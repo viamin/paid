@@ -1938,4 +1938,3 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/partial_closeouts/audit_evidence_spec.rb`,
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
   *Issue:* #6100.
-
