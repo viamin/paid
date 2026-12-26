@@ -341,8 +341,8 @@
   apply to the integration-base-to-result repair comparison; a truncated Git
   tree or oversized repair-side comparison SHALL fail closed, while mechanically
   verified main-branch churn SHALL not consume the classification inventory
-  budget or make a small repair unavailable. No approved result SHALL be manufactured or a substantive
-  rejection retried toward approval.
+  budget or make a small repair unavailable. No approved result SHALL be
+  manufactured or a substantive rejection retried toward approval.
   *Code:* `app/services/conflict_repairs/assess_scope.rb`,
   `app/services/conflict_repairs/scope_evidence.rb`,
   `app/services/github_client.rb` (`#compare_files_payload`).
