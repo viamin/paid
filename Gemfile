@@ -39,6 +39,12 @@ gem "json", "~> 2.0"
 # 1.21.2 forwards parser options as keywords, as required by json 3.x.
 gem "multi_json", ">= 1.21.2"
 
+# RDoc is pulled in by irb, but releases before 8.2.0 ship servers that other
+# sites can read (GHSA-f2h7-gh53-jh39) and that traverse paths on Windows
+# (GHSA-r7hm-9qmr-qfh4). Pin the fixed line so a transitive resolution
+# cannot reintroduce a vulnerable release.
+gem "rdoc", ">= 8.2.0", require: false
+
 # Soft-delete for low-volume reference records
 gem "discard"
 
@@ -173,7 +179,11 @@ group :test do
   # Pact permits rack-proxy 0.x, but its pre-1.0 releases have a response
   # smuggling vulnerability. Keep provider verification on the fixed release.
   gem "rack-proxy", ">= 1.0.3", require: false
-  gem "simplecov", require: false
+  # 1.3.2 and earlier have a stored XSS in the HTML report (GHSA-22cm-mw22-5p4v),
+  # a workflow command injection through `--annotate github` output
+  # (GHSA-4cj5-hmwx-r888), and a path traversal that lets resultset filenames
+  # escape SimpleCov.root (GHSA-v34c-wjr3-v6v9). All are fixed in 1.3.3.
+  gem "simplecov", ">= 1.3.3", require: false
   gem "capybara"
   gem "ferrum", path: "vendor/ferrum"
   gem "cuprite"

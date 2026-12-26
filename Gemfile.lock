@@ -911,6 +911,7 @@ DEPENDENCIES
   rails (~> 8.1.4)
   rails_performance
   ransack
+  rdoc (>= 8.2.0)
   rspec-github (~> 3.0)
   rspec-rails
   rubocop-rails-omakase
@@ -918,7 +919,7 @@ DEPENDENCIES
   ruby-maat
   ruby_llm (>= 2.0.0.rc1, < 2.3)
   shoulda-matchers
-  simplecov
+  simplecov (>= 1.3.3)
   solid_cable (= 4.1.0)
   solid_cache
   stimulus-rails
