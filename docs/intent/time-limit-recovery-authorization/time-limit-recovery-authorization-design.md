@@ -33,10 +33,10 @@ does not check for recoverable work at all, risking exactly the duplicate the
 guardrail exists to prevent.
 
 On 2026-12-25 an operator manually inspected workspaces, branches, commits,
-pull requests, ownership, and budgets for eight stopped issues (#6286,
-#5324, #5333, #6177, #6259, #6302, #6309, #6003) and authorized one fresh
-attempt for each. This segment turns that ad hoc, per-issue console judgment
-into a bounded, auditable, owner-triggered capability.
+pull requests, ownership, and budgets for eight stopped issues
+(#6286, #5324, #5333, #6177, #6259, #6302, #6309, #6003) and authorized one
+fresh attempt for each. This segment turns that ad hoc, per-issue console
+judgment into a bounded, auditable, owner-triggered capability.
 
 ## Shape
 
