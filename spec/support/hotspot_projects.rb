@@ -91,6 +91,11 @@ RSpec.shared_context "with stable agent run request project" do
   let_it_be(:project, refind: true) do
     TenantContext.with_system_access { create(:project, account: account, github_token: github_token, created_by: user) }
   end
+  let_it_be(:default_runner, refind: true) do
+    TenantContext.with_system_access do
+      create(:runner, user: project.effective_owner, runner_key: Runner.default_runner_key)
+    end
+  end
 
   before do
     user.account = account
