@@ -208,14 +208,8 @@ gem "good_job", "~> 4.24"
 # Pagination [https://github.com/ddnexus/pagy]
 gem "pagy", "~> 43.8"
 
-# PDF text extraction for knowledge imports. 2.17.0 and earlier allow a
-# crafted PDF to exhaust parser CPU via nested form XObjects
-# (GHSA-c435-jmvx-qpw9). The fix landed in yob/pdf-reader#680 but has not
-# shipped in a release yet; pin to that commit and drop the git source once
-# a release contains it.
-gem "pdf-reader", ">= 2.17.0",
-  git: "https://github.com/yob/pdf-reader.git",
-  ref: "314e22f419df1538766b165995925eb99666d43a"
+# PDF text extraction for knowledge imports.
+gem "hexapdf", "~> 1.13"
 
 # Search and filtering [https://github.com/activerecord-hackery/ransack]
 gem "ransack"

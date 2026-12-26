@@ -2,11 +2,4 @@
 # CVEs that are not relevant to the application can be enumerated on the ignore list below.
 
 ignore:
-  # pdf-reader: GHSA-c435-jmvx-qpw9 / CVE-2026-159134 (nested form XObject
-  # CPU exhaustion). No release newer than 2.17.0 contains the fix, so the
-  # Gemfile pins pdf-reader to the patched commit (yob/pdf-reader#680) via
-  # a git source. bundler-audit matches gems by their declared version
-  # string, which the patched commit still reports as 2.17.0, so this
-  # ignore suppresses a false positive against code that is already fixed.
-  # Remove this entry and the git pin once a release ships the fix.
-  - CVE-2026-159134
+  - CVE-THAT-DOES-NOT-APPLY
