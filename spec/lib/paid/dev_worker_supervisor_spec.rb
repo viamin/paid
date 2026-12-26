@@ -138,6 +138,14 @@ RSpec.describe Paid::DevWorkerSupervisor do
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "treats an overlong generated socket pathname as absent instead of raising" do
+    long_source = File.join(root, "tmp/dev-worker-generations/current", "s" * 120, "source")
+    FileUtils.mkdir_p(long_source)
+    expect(File.join(File.dirname(long_source), "overmind.sock").bytesize).to be > 108
+    expect { supervisor.verify_cold_start({ "poll" => marker }, {}, long_source) }.not_to raise_error
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
   it "requires exactly one healthy web descendant in the primary source" do
     process(100, 1, %w[sh])
     process(101, 100, %w[puma])

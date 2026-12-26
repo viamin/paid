@@ -14,6 +14,8 @@ module Paid
     SIGNING_VARIABLES = %w[SECRET_KEY_BASE SECRET_KEY_BASE_DUMMY RAILS_MASTER_KEY].freeze
     SERVICES = %w[overmind tmux bin/jobs bin/temporal_worker bin/dev- puma bin/rails].freeze
     WORKERS = %w[worker_poll worker_agent].freeze
+    # sizeof(sockaddr_un.sun_path) - 1 on Linux; Socket.sockaddr_un raises ArgumentError past this.
+    MAX_SOCKET_PATH_BYTES = 108
     ASSET_PROBE = <<~RUBY
       assets = Rails.application.assets
       builds = %w[application.css application.js].to_h do |name|
@@ -169,6 +171,8 @@ module Paid
     end
 
     def socket_absent?(path, timeout)
+      return true if path.bytesize > MAX_SOCKET_PATH_BYTES
+
       socket = Socket.new(Socket::AF_UNIX, Socket::SOCK_STREAM, 0)
       begin
         address = Socket.sockaddr_un(path)
