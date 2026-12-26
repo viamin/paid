@@ -911,6 +911,7 @@ DEPENDENCIES
   rails (~> 8.1.4)
   rails_performance
   ransack
+  redis (~> 6.0)
   rspec-github (~> 3.0)
   rspec-rails
   rubocop-rails-omakase

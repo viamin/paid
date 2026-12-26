@@ -47,12 +47,17 @@ It runs from an `after_initialize` hook in
   Kamal deploy. Hard-failing on it would break existing deployments. Legacy
   worktree bind-mount execution does need it, so the warning still surfaces a
   real misconfiguration for that mode.
+- **Redis client availability.** The production bundle includes the Redis
+  client because `HealthController` loads it at boot. The image build checks
+  that the client loads without connecting to a server.
 - **Redis is a warning, not a hard failure.** In production the cache is
   DB-backed (`solid_cache_store`) and `rails_performance` is development-only;
   Redis is consumed only by optional coordination features. An unset value falls
   back to a localhost default elsewhere, so unset and localhost both warn.
 - **Build commands are skipped.** The Docker image's `assets:precompile` step
   boots Rails in the production environment without runtime secrets.
+  The build creates the runtime directories before this step because a clean
+  Docker context can omit empty directories and Avo opens its log on boot.
   `Config::ProductionValidator.build_command?` detects `assets:*` tasks (via
   Rake top-level tasks plus ARGV) and skips them, so the image build is not
   falsely blocked. Runtime processes and deploy-time `db:*` tasks carry secrets
