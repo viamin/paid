@@ -134,7 +134,7 @@
     </div>
   </div>
 
-  <%# @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-005 %>
+  <%# @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-005 TIME-LIMIT-RECOVERY-007 %>
   <% if @agent_run.issue && @agent_run.guardrail_violation_type == "time_limit" && @agent_run.finished? %>
     <% time_limit_recovery_grants = @agent_run.issue.time_limit_recovery_grants.order(created_at: :desc).load %>
     <% time_limit_recovery_remaining = time_limit_recovery_grants.any?(&:granted?) ? 0 : 1 %>
