@@ -50,6 +50,21 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
     )
   end
 
+  def moved_revision_result(expected:, observed:)
+    { revision_mismatch: true, expected_head_sha: expected, observed_head_sha: observed,
+      revision_comparison: "moved" }
+  end
+
+  def expect_revision_parked(expected:, observed:)
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::ParkSourceClosureRecoveryActivity,
+      hash_including(revision_observation: hash_including(
+        expected_head_sha: expected, observed_head_sha: observed, comparison: "moved"
+      )),
+      timeout: 30, task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
+    )
+  end
+
   # @spec PARTIAL-CLOSEOUT-044
   it "preserves the original assessment command when replaying an older history" do
     allow(Temporalio::Workflow).to receive(:patched).with("source-closure-recovery-cli-budget-v1").and_return(false)
@@ -93,7 +108,8 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
     allow(workflow).to receive(:run_activity) do |activity, _input, **_options|
       case activity.name
       when "Activities::CreatePullRequestActivity"
-        { revision_mismatch: true }
+        { revision_mismatch: true, expected_head_sha: "a" * 40, observed_head_sha: "b" * 40,
+          revision_comparison: "moved" }
       else
         {}
       end
@@ -103,10 +119,34 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
     expect(workflow.execute(input)).to include(waiting: true)
     expect(workflow).to have_received(:run_activity).with(
       Activities::ParkSourceClosureRecoveryActivity,
-      { agent_run_id: 42, category: "branch_mismatch", attempts: 3, auto_retry: false },
+      { agent_run_id: 42, category: "branch_mismatch", attempts: 3, auto_retry: false,
+        revision_observation: { expected_head_sha: "a" * 40, observed_head_sha: "b" * 40,
+          comparison: "moved" } },
       timeout: 30, task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
     )
     expect(workflow).not_to have_received(:run_activity).with(Activities::ReconcilePartialCloseoutActivity, any_args)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "parks again when the authorized revision moves during reassessment" do
+    input[:commit_sha] = "b" * 40
+    allow(workflow).to receive(:run_activity) do |activity, _input, **_options|
+      case activity.name
+      when "Activities::CreatePullRequestActivity"
+        moved_revision_result(expected: "b" * 40, observed: "c" * 40)
+      else
+        {}
+      end
+    end
+    allow(workflow).to receive(:run_cleanup_activity)
+
+    expect(workflow.execute(input)).to include(waiting: true)
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::CreatePullRequestActivity,
+      { agent_run_id: 42, expected_head_sha: "b" * 40 },
+      timeout: 120
+    )
+    expect_revision_parked(expected: "b" * 40, observed: "c" * 40)
   end
 
   # @spec PARTIAL-CLOSEOUT-045
@@ -122,6 +162,44 @@ RSpec.describe Workflows::SourceClosureRecoveryWorkflow do
       Activities::ParkSourceClosureRecoveryActivity,
       { agent_run_id: 42, category: "branch_mismatch", attempts: 3 }, timeout: 30,
       task_queue: Paid::POLL_TASK_QUEUE, schedule_to_close_timeout: 120
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "reassesses the authorized publication revision before the expected-head guard" do
+    input[:publication_commit_sha] = "b" * 40
+    allow(workflow).to receive(:run_activity) do |activity, _input, **_options|
+      case activity.name
+      when "Activities::CreatePullRequestActivity"
+        { pull_request_url: "https://github.com/o/r/pull/9", pull_request_number: 9 }
+      when "Activities::ReconcilePartialCloseoutActivity"
+        { gaps_remain: false }
+      else
+        {}
+      end
+    end
+    allow(workflow).to receive(:run_cleanup_activity)
+
+    expect(workflow.execute(input)).to include(recovered: true)
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::AssessSourceClosureActivity,
+      hash_including(agent_run_id: 42, source_revision: "b" * 40),
+      timeout: 540, schedule_to_close_timeout: 1800,
+      retry_policy: described_class::ASSESSMENT_RETRY_POLICY
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "replays an assessment command without the selected revision before the reassessment patch" do
+    allow(Temporalio::Workflow).to receive(:patched)
+      .with("source-closure-recovery-revision-reassessment-v1").and_return(false)
+    allow(workflow).to receive(:run_activity).and_return({})
+
+    expect(workflow.send(:assess_source_closure_or_park, 42, true, source_revision: "b" * 40)).to be true
+    expect(workflow).to have_received(:run_activity).with(
+      Activities::AssessSourceClosureActivity, { agent_run_id: 42, extended_cli_budget: true },
+      timeout: 540, schedule_to_close_timeout: 1800,
+      retry_policy: described_class::ASSESSMENT_RETRY_POLICY
     )
   end
 

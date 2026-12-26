@@ -3,10 +3,3 @@
 
 ignore:
   - CVE-THAT-DOES-NOT-APPLY
-  # pdf-reader exponential CPU use via nested form XObjects
-  # (GHSA-c435-jmvx-qpw9). No patched release exists yet: the fix (pdf-reader
-  # commit 314e22f) merged upstream on 2026-12-22 but is not in any tagged
-  # release, and 2.17.0 remains latest. Mitigated locally with a per-page
-  # extraction timeout in Knowledge::PdfImports::Parser. Revisit when
-  # pdf-reader ships a release containing that fix.
-  - CVE-2026-159134

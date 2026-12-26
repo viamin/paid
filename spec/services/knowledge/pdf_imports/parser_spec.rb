@@ -12,10 +12,12 @@ RSpec.describe Knowledge::PdfImports::Parser do
   end
 
   it "extracts normalized page text and title metadata" do
-    page = instance_double(PDF::Reader::Page, text: "  CSS\n\nLayouts\t\tand spacing  ")
-    reader = instance_double(PDF::Reader, pages: [ page ], page_count: 1, info: { Title: "Modern CSS" })
+    page = instance_double(HexaPDF::Type::Page, extract_text: "  CSS\n\nLayouts\t\tand spacing  ")
+    pages = [ page ]
+    metadata = double(title: "Modern CSS")
+    document = instance_double(HexaPDF::Document, pages: pages, metadata: metadata)
 
-    allow(PDF::Reader).to receive(:new).and_return(reader)
+    allow(HexaPDF::Document).to receive(:new).and_return(document)
 
     document = described_class.call(file: file)
 
@@ -26,42 +28,28 @@ RSpec.describe Knowledge::PdfImports::Parser do
   end
 
   it "raises when the PDF has no extractable text" do
-    page = instance_double(PDF::Reader::Page, text: "   ")
-    reader = instance_double(PDF::Reader, pages: [ page ], page_count: 1, info: {})
+    page = instance_double(HexaPDF::Type::Page, extract_text: "   ")
+    pages = [ page ]
+    document = instance_double(HexaPDF::Document, pages: pages)
 
-    allow(PDF::Reader).to receive(:new).and_return(reader)
+    allow(HexaPDF::Document).to receive(:new).and_return(document)
 
     expect {
       described_class.call(file: file)
     }.to raise_error(Knowledge::PdfImports::ImportError, "The PDF did not contain extractable text.")
   end
 
-  it "wraps pdf-reader argument errors as import errors" do
-    error = ArgumentError.new("bad object")
-    allow(error).to receive(:backtrace_locations).and_return([ instance_double(Thread::Backtrace::Location, path: "/gems/pdf-reader-2.15.1/lib/pdf/reader.rb") ])
-    allow(PDF::Reader).to receive(:new).and_raise(error)
+  it "wraps HexaPDF errors as import errors" do
+    allow(HexaPDF::Document).to receive(:new).and_raise(HexaPDF::MalformedPDFError, "bad object")
 
     expect {
       described_class.call(file: file)
-    }.to raise_error(Knowledge::PdfImports::ImportError, "Could not read PDF: bad object")
+    }.to raise_error(Knowledge::PdfImports::ImportError, /Could not read PDF: PDF malformed/)
   end
 
-  it "wraps a page text extraction timeout as an import error" do
-    page = instance_double(PDF::Reader::Page)
-    allow(page).to receive(:text).and_raise(Timeout::Error)
-    reader = instance_double(PDF::Reader, pages: [ page ], page_count: 1, info: {})
-
-    allow(PDF::Reader).to receive(:new).and_return(reader)
-
-    expect {
-      described_class.call(file: file)
-    }.to raise_error(Knowledge::PdfImports::ImportError, "Could not read PDF: text extraction exceeded the time limit.")
-  end
-
-  it "re-raises non pdf-reader argument errors" do
+  it "re-raises non-HexaPDF errors" do
     error = ArgumentError.new("wrong number of arguments")
-    allow(error).to receive(:backtrace_locations).and_return([ instance_double(Thread::Backtrace::Location, path: "/workspace/app/services/knowledge/pdf_imports/parser.rb") ])
-    allow(PDF::Reader).to receive(:new).and_raise(error)
+    allow(HexaPDF::Document).to receive(:new).and_raise(error)
 
     expect {
       described_class.call(file: file)

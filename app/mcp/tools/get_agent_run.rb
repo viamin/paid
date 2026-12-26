@@ -55,7 +55,7 @@ module Tools
 
     private
 
-    # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-066 PARTIAL-CLOSEOUT-072
+    # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-066 PARTIAL-CLOSEOUT-072 PARTIAL-CLOSEOUT-073
     def source_closure_fields(run)
       recovery = run.reconciliation.to_h["source_closure_recovery"]
       return {} unless recovery.is_a?(Hash)
@@ -65,7 +65,8 @@ module Tools
       { source_closure_recovery: recovery.slice(
         "failed_step", "branch_name", "commit_sha", "attempts", "failure_category",
         "next_retry_at", "claimed_at", "recovery_attempt", "automatic_recovery_attempt",
-        "operator_recovery_attempt", "assessment_request_count", "last_assessment_request_at", "stop_reason"
+        "operator_recovery_attempt", "assessment_request_count", "last_assessment_request_at", "stop_reason",
+        "revision_observation"
       ).merge(
         "state" => status.state,
         "automatic_retry" => status.automatic_retry,

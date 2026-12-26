@@ -199,6 +199,15 @@ session cannot be inspected or stopped,
 the updater stops before setup and reports the socket/session identity with a
 diagnostic snapshot.
 
+Overmind CLI status is not an independent liveness probe: it uses the same
+configured control endpoint as restart and quit. A failed status query leaves
+that endpoint and its ownership uncertain, so launchers retain it and capture
+diagnostics rather than unlinking it. Cleanup is permitted only when a direct
+Unix-socket connection independently reports refusal or disappearance, no
+same-workspace tmux session remains, and the socket directory-entry identity is
+unchanged immediately before removal. This keeps a transient CLI failure or
+newly replaced endpoint from authorizing a duplicate supervisor.
+
 The development web process also exposes PgHero at `/pghero` without
 authentication by default. PgHero is a development-only Rails engine that
 inspects the same PostgreSQL connection configured for Paid through

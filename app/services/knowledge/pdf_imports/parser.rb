@@ -1,16 +1,10 @@
 # frozen_string_literal: true
 
-require "pdf/reader"
-require "timeout"
+require "hexapdf"
 
 module Knowledge
   module PdfImports
     class Parser
-      # Bounds PDF::Reader::Page#text against untrusted PDFs that nest form
-      # XObjects to force exponential re-rendering work (GHSA-c435-jmvx-qpw9,
-      # unpatched as of pdf-reader 2.17.0).
-      PAGE_TEXT_TIMEOUT_SECONDS = 10
-
       ParsedDocument = Struct.new(:title, :page_count, :pages, :source_name, keyword_init: true)
 
       def initialize(file:)
@@ -23,30 +17,23 @@ module Knowledge
 
       def call
         io = source_io
-        reader = PDF::Reader.new(io)
-        pages = reader.pages.map.with_index(1) do |page, page_number|
-          text = normalize_text(extract_text(page))
+        document = HexaPDF::Document.new(io: io)
+        pages = document.pages.each_with_index.filter_map do |page, page_index|
+          text = normalize_text(page.extract_text)
           next if text.blank?
 
-          { number: page_number, text: text }
-        end.compact
+          { number: page_index + 1, text: text }
+        end
 
         raise ImportError, "The PDF did not contain extractable text." if pages.empty?
 
         ParsedDocument.new(
-          title: normalized_title(reader),
-          page_count: reader.page_count,
+          title: normalized_title(document),
+          page_count: document.pages.count,
           pages: pages,
           source_name: source_name
         )
-      rescue PDF::Reader::MalformedPDFError, PDF::Reader::EncryptedPDFError,
-        PDF::Reader::UnsupportedFeatureError => e
-        raise ImportError, "Could not read PDF: #{e.message}"
-      rescue Timeout::Error
-        raise ImportError, "Could not read PDF: text extraction exceeded the time limit."
-      rescue ArgumentError => e
-        raise unless pdf_reader_error?(e)
-
+      rescue HexaPDF::Error => e
         raise ImportError, "Could not read PDF: #{e.message}"
       ensure
         io&.rewind if io.respond_to?(:rewind)
@@ -55,10 +42,6 @@ module Knowledge
       private
 
       attr_reader :file
-
-      def extract_text(page)
-        Timeout.timeout(PAGE_TEXT_TIMEOUT_SECONDS) { page.text }
-      end
 
       def source_io
         io = file.respond_to?(:tempfile) ? file.tempfile : file
@@ -70,8 +53,8 @@ module Knowledge
         file.respond_to?(:original_filename) ? file.original_filename.to_s : "document.pdf"
       end
 
-      def normalized_title(reader)
-        raw_title = reader.info&.[](:Title) || reader.info&.[]("Title")
+      def normalized_title(document)
+        raw_title = document.metadata.title
         raw_title.to_s.strip.presence || File.basename(source_name, ".*").tr("_-", " ").squish.titleize
       end
 
@@ -83,10 +66,6 @@ module Knowledge
           .gsub(/[ \t]+/, " ")
           .gsub(/\n{3,}/, "\n\n")
           .strip
-      end
-
-      def pdf_reader_error?(error)
-        error.backtrace_locations&.first&.path&.include?("/pdf/reader")
       end
     end
   end

@@ -80,6 +80,10 @@ workflows:
     agent-execution-maintenance-tool-evidence-v1:
       introduced_on: "2026-11-19"
   Workflows::SourceClosureRecoveryWorkflow:
+    source-closure-recovery-revision-reassessment-v1:
+      introduced_on: "2026-12-25"
+    source-closure-recovery-revision-observation-v1:
+      introduced_on: "2026-12-25"
     source-closure-recovery-cli-budget-v1:
       introduced_on: "2026-11-29"
     source-closure-recovery-control-routing-v1:
