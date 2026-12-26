@@ -697,6 +697,34 @@ paths:
               schema: {type: object, additionalProperties: true}
         default:
           $ref: '#/components/responses/Error'
+  /projects/{project_id}/staged_closeout_adoption/mappings/{id}/policy_amendment:
+    parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema: {type: integer}
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer}
+    post:
+      operationId: amendStagedCloseoutRetryPolicy
+      security:
+        - bearerAuth: []
+      x-required-pat-scopes: [inbox]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [retry_policy], properties: {retry_policy: {type: object}}}
+      responses:
+        '200':
+          description: Reviewed policy amendment and its unchanged mapping.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        default:
+          $ref: '#/components/responses/Error'
   /projects/{project_id}/design_artifact_findings:
     parameters:
       - name: project_id

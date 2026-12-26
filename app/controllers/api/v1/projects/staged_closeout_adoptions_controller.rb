@@ -50,6 +50,17 @@ module Api
           invalid_request(error)
         end
 
+        # @spec STAGED-CLOSEOUT-ADOPTION-021
+        def amend_policy
+          authorize @project, :update?
+          mapping = @project.staged_closeout_mappings.find(params[:id])
+          record = StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project: @project, actor: current_user,
+            retry_policy: params.require(:retry_policy).to_unsafe_h)
+          render json: { mapping: mapping.slice(*mapping_fields), policy_amendment: record.slice(:id, :retry_policy, :reviewed_at) }
+        rescue StagedCloseoutAdoption::Error, ActiveRecord::RecordInvalid => error
+          invalid_request(error)
+        end
+
         private
 
         def set_project

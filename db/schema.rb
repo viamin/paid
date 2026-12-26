@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_115616) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -4734,6 +4734,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
     t.index ["staged_closeout_enrollment_id"], name: "index_staged_closeout_mappings_on_enrollment"
   end
 
+  create_table "staged_closeout_policy_amendments", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.datetime "created_at", null: false
+    t.bigint "project_id", null: false
+    t.jsonb "retry_policy", null: false
+    t.datetime "reviewed_at", null: false
+    t.bigint "reviewed_by_id", null: false
+    t.bigint "staged_closeout_mapping_id", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_staged_closeout_policy_amendments_on_account_id"
+    t.index ["project_id"], name: "index_staged_closeout_policy_amendments_on_project_id"
+    t.index ["reviewed_by_id"], name: "index_staged_closeout_policy_amendments_on_reviewed_by_id"
+    t.index ["staged_closeout_mapping_id", "id"], name: "index_closeout_policy_amendments_latest"
+    t.index ["staged_closeout_mapping_id"], name: "index_closeout_policy_amendments_on_mapping"
+  end
+
   create_table "strategies", comment: "Scoped orchestration strategies selected for workflow decisions.", force: :cascade do |t|
     t.bigint "account_id", comment: "Owning account for account-scoped and project-scoped strategies."
     t.datetime "created_at", null: false
@@ -5928,6 +5944,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   add_foreign_key "staged_closeout_mappings", "staged_closeout_enrollments"
   add_foreign_key "staged_closeout_mappings", "users", column: "invalidated_by_id"
   add_foreign_key "staged_closeout_mappings", "users", column: "reviewed_by_id"
+  add_foreign_key "staged_closeout_policy_amendments", "accounts"
+  add_foreign_key "staged_closeout_policy_amendments", "projects"
+  add_foreign_key "staged_closeout_policy_amendments", "staged_closeout_mappings"
+  add_foreign_key "staged_closeout_policy_amendments", "users", column: "reviewed_by_id"
   add_foreign_key "strategies", "accounts", on_delete: :cascade
   add_foreign_key "strategies", "projects", on_delete: :cascade
   add_foreign_key "strategies", "strategy_versions", column: "current_version_id", on_delete: :nullify
@@ -8323,6 +8343,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   execute <<~SQL
     ALTER TABLE "public"."staged_closeout_mappings" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."staged_closeout_mappings" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."staged_closeout_policy_amendments" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."staged_closeout_policy_amendments" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -11000,6 +11025,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_031927) do
   WHERE ((users.id = staged_closeout_mappings.reviewed_by_id) AND (users.account_id = paid_current_account_id())))) AND ((invalidated_by_id IS NULL) OR (EXISTS ( SELECT 1
    FROM users
   WHERE ((users.id = staged_closeout_mappings.invalidated_by_id) AND (users.account_id = paid_current_account_id()))))))));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."staged_closeout_policy_amendments"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = staged_closeout_policy_amendments.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM staged_closeout_mappings
+  WHERE ((staged_closeout_mappings.id = staged_closeout_policy_amendments.staged_closeout_mapping_id) AND (staged_closeout_mappings.project_id = staged_closeout_policy_amendments.project_id) AND (staged_closeout_mappings.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = staged_closeout_policy_amendments.reviewed_by_id) AND (users.account_id = paid_current_account_id())))))))
+      WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = staged_closeout_policy_amendments.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM staged_closeout_mappings
+  WHERE ((staged_closeout_mappings.id = staged_closeout_policy_amendments.staged_closeout_mapping_id) AND (staged_closeout_mappings.project_id = staged_closeout_policy_amendments.project_id) AND (staged_closeout_mappings.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = staged_closeout_policy_amendments.reviewed_by_id) AND (users.account_id = paid_current_account_id())))))));
   SQL
 
   execute <<~SQL

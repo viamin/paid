@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# @spec STAGED-CLOSEOUT-ADOPTION-001 STAGED-CLOSEOUT-ADOPTION-002
+# @spec STAGED-CLOSEOUT-ADOPTION-001 STAGED-CLOSEOUT-ADOPTION-002 STAGED-CLOSEOUT-ADOPTION-021
 RSpec.describe "Staged closeout adoption settings" do
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account:) }
@@ -33,7 +33,7 @@ RSpec.describe "Staged closeout adoption settings" do
 
     get project_staged_closeout_adoption_path(project), params: { issue_id: issue.id }
     expect(response).to have_http_status(:ok)
-    expect(response.body).to include("The report renders", "Approve reviewed check", recipe.name, "Reviewed by", "Reviewed at", "Review history")
+    expect(response.body).to include("The report renders", "Approve reviewed check", recipe.name, "Reviewed by", "Reviewed at", "Review history", "Proposed allowance: one initial failed-check attempt plus one retry, and one renewal after successful evidence expires")
 
     post mappings_project_staged_closeout_adoption_path(project), params: {
       issue_id: issue.id,

@@ -39,6 +39,8 @@ RSpec.describe "Staged closeout adoption API" do
     }, headers:, as: :json
     expect(response).to have_http_status(:created)
     expect(response.parsed_body.fetch("mapping")).to include("reviewed_by_id" => owner.id)
+    expect(response.parsed_body.dig("mapping", "retry_policy"))
+      .to eq(CloseoutVerifications::RetryPolicy.default_policy)
     mapping_id = response.parsed_body.dig("mapping", "id")
 
     get "/api/v1/projects/#{project.id}/staged_closeout_adoption", headers: headers
@@ -102,6 +104,37 @@ RSpec.describe "Staged closeout adoption API" do
 
     expect(response).to have_http_status(:bad_request)
     expect(response.body).to include("retry policy must use bounded reviewed allowances")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "amends a one-shot allowance without replacing its mapping or retry history" do
+    issue, recipe = mapping_dependencies
+    StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
+    mapping = StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: "API parity", stage: "pre_merge", phase: "coding", target_shape: "source_pr_head",
+      execution_path: "technical_prerequisite", target_key: recipe.id, freshness_seconds: 60, retry_policy: {}
+    })
+    run = create(:agent_run, :completed, project:, issue:, synthetic: true, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+      closeout_mapping_id: mapping.id, closeout_verification_generation: 0,
+      verification_result: { "closeout_verification" => { "outcome" => "setup_failed",
+        "technical_evidence" => { "cleanup" => { "completed" => true } } } })
+    run.update_columns(completed_at: 61.seconds.ago)
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "API parity", "state" => "unmet" } ], "gaps" => []
+    } })
+
+    post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment", params: {
+      retry_policy: CloseoutVerifications::RetryPolicy.default_policy
+    }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+    expect(mapping.reload.retry_policy).to eq({})
+    expect(mapping.policy_amendments.sole.retry_policy).to eq(CloseoutVerifications::RetryPolicy.default_policy)
+    run.reload
+    state = CloseoutVerifications::RetryPolicy.for(mapping:, run:, history: [ run ], current_result: false)
+    expect(state).to have_attributes(generation: 1, failure_attempts: 1)
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-020
