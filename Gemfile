@@ -30,9 +30,10 @@ gem "devise"
 
 # Authorization [https://github.com/varvet/pundit]
 gem "pundit"
-gem "avo", "4.5.11"
+# 4.5.11 fixes GHSA-5fr9-w856-2r7h.
+gem "avo", "~> 4.5", ">= 4.5.11"
 
-# Temporal SDK releases with safe native slot-permit cleanup require JSON 2.x.
+# Temporal requires JSON < 3. Retain JSON 2.x until the worker SDK supports 3.x.
 gem "json", "~> 2.0"
 
 # Docker API's transitive MultiJson dependency is selected by Sawyer/Octokit.
@@ -48,13 +49,18 @@ gem "csv"
 # GitHub API client [https://github.com/octokit/octokit.rb]
 gem "octokit"
 
+# Read bounded hosted CI artifacts without extracting repository files.
+# 3.9.0 fixes entry size validation (GHSA-fmhr-2h97-2qjq).
+gem "rubyzip", "~> 3.9", require: false
+
 gem "faraday-retry"
 gem "faraday-http-cache"
 
 # Temporal workflow orchestration [https://temporal.io]
 # Defer loading — 139 MB gem with native Rust extensions only needed for
 # Temporal client/worker code, not the web process boot path.
-# Remove the source pin after a release contains sdk-ruby#699.
+# Switch to a released native gem once it releases the Ruby GVL around
+# record_activity_heartbeat and retains safe custom-slot permit cleanup.
 gem "temporalio", "~> 1.12.0", group: :temporal, require: false,
   git: "https://github.com/viamin/sdk-ruby.git",
   branch: "paid/heartbeat-gvl-source-build",
@@ -175,8 +181,7 @@ group :test do
   gem "rack-proxy", ">= 1.0.3", require: false
   gem "simplecov", require: false
   gem "capybara"
-  gem "ferrum", path: "vendor/ferrum"
-  gem "cuprite"
+  gem "cuprite", "~> 1.0"
   gem "fixture_kit"
   # Mutation testing uses the MIT-licensed viamin/mutant fork by default.
   gem "mutant", github: "viamin/mutant", branch: "main", require: false
