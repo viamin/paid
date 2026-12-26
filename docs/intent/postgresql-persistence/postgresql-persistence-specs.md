@@ -338,6 +338,21 @@
   *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
   *Code:* `RemoveRedundantIndexForPgHero5590`.
 
+- [x] **POSTGRESQL-PERSISTENCE-OUTCOME-FEEDBACK-PROJECT-INDEX-001** — When
+  removing the redundant `outcome_feedbacks` project index, the migration SHALL
+  require the original nonunique full default-btree prefix on `project_id` and a
+  valid full nonunique btree coverer on `(project_id, submitted_at)` before
+  concurrent removal. It SHALL reject changed target or coverer definitions
+  without mutation, restore or verify the original prefix on rollback, reject an
+  incompatible or invalid existing rollback target, preserve rows and other
+  indexes, and permit reapplication. Isolated-schema tests SHALL preserve the
+  public catalog and verify that representative `project_id` lookup and
+  `project_id`-ordered-by-`submitted_at` plans use the retained composite index
+  after removal.
+  *Issue:* #6414.
+  *Tests:* `spec/migrations/remove_redundant_outcome_feedbacks_project_id_index_spec.rb`.
+  *Code:* `RemoveRedundantOutcomeFeedbacksProjectIdIndex`.
+
 - [x] **POSTGRESQL-PERSISTENCE-OUTCOME-FEEDBACK-HISTORY-INDEX-001** — When
   removing the redundant `outcome_feedback_histories` outcome-feedback index,
   the migration SHALL require the original nonunique full default-btree prefix

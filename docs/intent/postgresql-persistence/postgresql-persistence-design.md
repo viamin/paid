@@ -277,6 +277,15 @@ the redundant nonunique project-id index is removed. The migration refuses to
 remove a changed or invalid index definition and uses concurrent operations in
 both directions.
 
+Outcome feedback keeps a valid nonunique btree on
+`(project_id, submitted_at)`, whose leading `project_id` key supplies the
+project-scoped feedback lookup the redundant single-column project index
+provided. The migration removes only the redundant prefix, requires the retained
+composite coverer to be a valid full nonunique btree before it touches the
+catalog, and restores the original prefix on rollback. Representative plans
+confirm that project-scoped lookups and project-scoped submissions ordered by
+`submitted_at` both use the retained composite index afterwards.
+
 ### Retained constraint validation
 
 Seven catalog repairs validate existing references on dispatch circuit breakers,
