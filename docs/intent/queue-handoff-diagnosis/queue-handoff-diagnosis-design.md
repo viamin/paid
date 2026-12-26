@@ -37,6 +37,18 @@ read-only: no LLM call, repository
 execution, remote mutation, hold clearing, or policy bypass occurs while a
 dashboard frame renders.
 
+## Eligibility input reuse
+
+The dashboard asks the canonical Auto-Pick candidate source for each visible
+project's eligible IDs once per uncached render. It materializes that set in a
+connection-local database table for the render, then derives the eligible
+count, excluded relation, and held-work provenance from it. This removes
+repeated expansion of the same policy-qualified relation without an unbounded
+Ruby ID list or PostgreSQL bind list, while leaving the candidate source,
+tenant RLS, visibility rules, and dashboard-list cache-version freshness
+contract authoritative. The IDs are not retained beyond the render and never
+become admission authority.
+
 ## Recovery ownership
 
 Reactive eligibility hooks and `AutoPickEligibilitySweepJob` remain the

@@ -47,6 +47,8 @@ module Dashboard
           held_issues: held_issues.fetch(project.id, [])
         )
       end
+    ensure
+      drop_eligible_tables
     end
 
     # Preload everything the per-project gate and breakdown touch so a dashboard
@@ -69,19 +71,45 @@ module Dashboard
         .select { |p| Issues::AutoPickProjectGate.call(p) || deliberately_paused?(p) }
     end
 
-    # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003
+    # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003 QUEUE-HANDOFF-005
     def breakdown_inputs(project, tier_feasibility)
       open = Issue.where(project: project, github_state: "open", is_pull_request: false)
       eligible_scope = Automation::Strategies::AutoPick::DefaultCandidateSource
         .eligible_scope(project, tier_feasibility: tier_feasibility)
-      excluded = open.where.not(id: eligible_scope.select(:id))
+      eligible = materialize_eligible_scope(eligible_scope)
+      excluded = open.where.not(id: eligible)
       row = excluded.pick(
         Arel.sql("COUNT(*)"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'in_progress')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state = 'completed')"),
         Arel.sql("COUNT(*) FILTER (WHERE paid_state IN ('new','planning','failed','analyzed'))")
       ) || [ 0, 0, 0, 0 ]
-      { eligible_count: eligible_scope.count, excluded:, row: }
+      { eligible_count: eligible.count, excluded:, row: }
+    end
+
+    # PostgreSQL temporary tables keep a render's canonical eligible set on the
+    # connection. This preserves one policy evaluation per project without
+    # putting an unbounded list of IDs in Ruby or PostgreSQL bind parameters.
+    def materialize_eligible_scope(scope)
+      table_name = "dashboard_eligible_#{SecureRandom.hex(12)}"
+      quoted_table_name = connection.quote_table_name(table_name)
+      connection.execute("CREATE TEMPORARY TABLE #{quoted_table_name} AS #{scope.select(:id).to_sql}")
+      eligible_table_names << table_name
+      Issue.unscoped.from("#{quoted_table_name} AS eligible_issues").select("eligible_issues.id")
+    end
+
+    def drop_eligible_tables
+      eligible_table_names.each do |table_name|
+        connection.execute("DROP TABLE IF EXISTS #{connection.quote_table_name(table_name)}")
+      end
+    end
+
+    def eligible_table_names
+      @eligible_table_names ||= []
+    end
+
+    def connection
+      @connection ||= Issue.connection
     end
 
     # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003
