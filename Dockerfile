@@ -60,7 +60,7 @@ ARG NODE_VERSION=24.18.0
 ARG YARN_VERSION=1.22.22
 ENV PATH=/usr/local/node/bin:$PATH
 # Pin node-build to a specific release for supply chain security
-ARG NODE_BUILD_VERSION=v5.4.24
+ARG NODE_BUILD_VERSION=v5.4.64
 RUN curl -sL https://github.com/nodenv/node-build/archive/refs/tags/${NODE_BUILD_VERSION}.tar.gz | tar xz -C /tmp/ && \
     /tmp/node-build-${NODE_BUILD_VERSION#v}/bin/node-build "${NODE_VERSION}" /usr/local/node && \
     npm install -g yarn@$YARN_VERSION && \
@@ -105,8 +105,10 @@ COPY . .
 # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
 RUN bundle exec bootsnap precompile -j 1 app/ lib/
 
-# Precompiling assets for production without requiring secret RAILS_MASTER_KEY
-RUN SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile
+# @spec PROD-CONFIG-007
+# Empty directories can be absent from the build context. Avo opens its log at boot.
+RUN mkdir -p log tmp/pids tmp/cache storage && \
+    SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile
 
 
 RUN rm -rf node_modules
@@ -123,6 +125,9 @@ USER 1000:1000
 # Copy built artifacts: gems, application
 COPY --chown=rails:rails --from=build "${BUNDLE_PATH}" "${BUNDLE_PATH}"
 COPY --chown=rails:rails --from=build /rails /rails
+
+# @spec PROD-CONFIG-007
+RUN bundle exec ruby -rredis -e 'Redis.new'
 
 # Entrypoint prepares the database.
 ENTRYPOINT ["/rails/bin/docker-entrypoint"]
