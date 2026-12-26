@@ -152,6 +152,10 @@ RSpec.describe SchemaColumnOrder do
       CREATE FUNCTION schema_trigger_order_probe_function() RETURNS trigger
       LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
     SQL
+    # Create zeta first: the unfixed fx query orders same-table triggers by
+    # table OID only, so catalog order decides their relative position and the
+    # reversed creation order is what makes the ordering assertion fail
+    # without the ORDER BY fix.
     %w[zeta alpha].each do |name|
       connection.execute <<~SQL
         CREATE TRIGGER schema_trigger_order_#{name}
