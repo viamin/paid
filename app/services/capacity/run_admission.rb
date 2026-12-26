@@ -300,6 +300,8 @@ module Capacity
         requested_memory_bytes: requested[:memory_bytes],
         requested_disk_bytes: requested[:disk_bytes],
         requested_resources: requested.dup,
+        pending_non_agent_reservations: pending_non_agent_reservations,
+        pending_non_agent_memory_bytes: pending_non_agent_memory_bytes,
         current_global_requested_cpu_quota: current_global_requested_cpu_quota,
         current_global_requested_memory_bytes: current_global_requested_memory_bytes,
         current_global_requested_disk_bytes: current_global_requested_disk_bytes,
@@ -682,6 +684,16 @@ module Capacity
 
     def execution_promises
       @execution_promises ||= (admission_snapshot&.execution_promises || ExecutionPromises.capture(now: now)).excluding(@execution_reservation)
+    end
+
+    # @spec CONTAINER-RUNTIME-090
+    def pending_non_agent_reservations
+      @pending_non_agent_reservations ||= execution_promises.diagnostics(now: now, container_host: selected_host_scope)
+        .reject { |entry| entry[:kind] == "agent_run" }
+    end
+
+    def pending_non_agent_memory_bytes
+      pending_non_agent_reservations.sum { |entry| entry[:memory_bytes] }
     end
 
     def validate_candidate_reservation!
