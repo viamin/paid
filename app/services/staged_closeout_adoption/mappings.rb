@@ -101,7 +101,7 @@ module StagedCloseoutAdoption
       source_state = Issue.where(id: issue.id, project_id: project.id).pick(:github_state, :paused)
       return Result.new(mapping, "source_issue_closed") unless source_state&.first == "open"
       return Result.new(mapping, "source_issue_paused") if source_state.last
-      return Result.new(mapping, "retry_policy_invalid") unless CloseoutVerifications::RetryPolicy.valid?(mapping.retry_policy)
+      return Result.new(mapping, "retry_policy_invalid") unless CloseoutVerifications::RetryPolicy.valid?(mapping.effective_retry_policy)
       observed_stage = observed_target || ("merged_revision" if observed_merge)
       observed_stage = nil unless %w[merged_revision live_environment].include?(observed_stage) && mapping.stage == observed_stage
       return Result.new(mapping, "criterion_not_current") unless admission_criteria(observed_target: observed_stage).include?(mapping.criterion_key)
@@ -132,10 +132,10 @@ module StagedCloseoutAdoption
 
     def validate_approval!
       validate_required_attributes!
-      unless CloseoutVerifications::RetryPolicy.limit(attributes.fetch("retry_policy", {}))
+      unless CloseoutVerifications::RetryPolicy.limit(retry_policy)
         raise Error, "retry policy must permit between one and three total attempts"
       end
-      unless CloseoutVerifications::RetryPolicy.valid?(attributes.fetch("retry_policy", {}))
+      unless CloseoutVerifications::RetryPolicy.valid?(retry_policy)
         raise Error, "retry policy must use bounded reviewed allowances"
       end
       validate_criterion!
@@ -207,6 +207,15 @@ module StagedCloseoutAdoption
       attributes.fetch("criterion_key")
     end
 
+    # An omitted policy is a reviewed proposal, while an explicit empty policy
+    # retains the stricter legacy one-shot choice.
+    # @spec STAGED-CLOSEOUT-ADOPTION-021
+    def retry_policy
+      return attributes.fetch("retry_policy") if attributes.key?("retry_policy")
+
+      CloseoutVerifications::RetryPolicy.default_policy
+    end
+
     def criterion_digest(key = criterion_key)
       StagedCloseoutMapping.digest_for(issue:, criterion_key: key)
     end
@@ -266,7 +275,7 @@ module StagedCloseoutAdoption
         target_shape: attributes.fetch("target_shape"), execution_path: attributes.fetch("execution_path"),
         target_key: target[:key], target_version: target[:version], target_digest: target[:digest],
         environment_class: attributes["environment_class"], freshness_seconds: attributes.fetch("freshness_seconds"),
-        retry_policy: attributes.fetch("retry_policy", {}), revision:, reviewed_at: Time.current
+        retry_policy:, revision:, reviewed_at: Time.current
       }
     end
 

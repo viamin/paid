@@ -7,6 +7,13 @@ module CloseoutVerifications
     MAX_ATTEMPTS = 3
     BACKOFF = 1.minute
     RETRYABLE_OUTCOMES = %w[setup_failed unavailable timeout measurement_failed measurement_unknown].freeze
+    DEFAULT_POLICY = {
+      "max_attempts" => 2,
+      "max_renewals" => 1,
+      "renewal_backoff_seconds" => BACKOFF.to_i,
+      "retryable_outcomes" => RETRYABLE_OUTCOMES,
+      "evidence_validity" => "time_bound"
+    }.freeze
     State = Data.define(:generation, :reason, :attempts, :max_attempts, :eligible_after,
       :renewals, :max_renewals, :failure_attempts)
 
@@ -19,6 +26,9 @@ module CloseoutVerifications
     rescue ArgumentError, TypeError
       nil
     end
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-021
+    def self.default_policy = DEFAULT_POLICY.deep_dup
 
     def self.valid?(raw)
       maximum = limit(raw)
@@ -38,8 +48,8 @@ module CloseoutVerifications
     end
 
     def self.for(mapping:, run:, current_result: nil, history: nil, repair_ready: false)
-      maximum = limit(mapping.retry_policy)
-      return State.new(nil, "retry_policy_invalid", 0, nil, nil, 0, nil, 0) unless maximum && valid?(mapping.retry_policy)
+      maximum = limit(policy_for(mapping))
+      return State.new(nil, "retry_policy_invalid", 0, nil, nil, 0, nil, 0) unless maximum && valid?(policy_for(mapping))
       return State.new(0, nil, 0, maximum, nil, 0, renewal_limit(mapping), 0) unless run
 
       return legacy_state(mapping:, run:, current_result:, maximum:) unless separate_budgets?(mapping)
@@ -100,7 +110,11 @@ module CloseoutVerifications
       state(history.map(&:closeout_verification_generation).max + 1, nil, attempts, maximum, renewals, mapping, failures, eligible_after)
     end
 
-    def self.separate_budgets?(mapping) = modern_policy?(mapping.retry_policy)
+    def self.separate_budgets?(mapping) = modern_policy?(policy_for(mapping))
+    def self.evidence_integrity?(mapping)
+      original = mapping.retry_policy
+      version_bound?(mapping) || (modern_policy?(original) && policy(original) != DEFAULT_POLICY)
+    end
     def self.modern_policy?(raw)
       return false unless raw.is_a?(Hash)
 
@@ -108,9 +122,9 @@ module CloseoutVerifications
     end
     def self.policy(raw) = raw.stringify_keys.compact_blank
     def self.validity(raw) = policy(raw).fetch("evidence_validity", "time_bound")
-    def self.version_bound?(mapping) = validity(mapping.retry_policy) == "version_bound"
-    def self.renewal_limit(mapping) = policy(mapping.retry_policy).fetch("max_renewals", 0).to_i
-    def self.renewal_backoff(mapping) = policy(mapping.retry_policy).fetch("renewal_backoff_seconds", BACKOFF.to_i).to_i.seconds
+    def self.version_bound?(mapping) = validity(policy_for(mapping)) == "version_bound"
+    def self.renewal_limit(mapping) = policy(policy_for(mapping)).fetch("max_renewals", 0).to_i
+    def self.renewal_backoff(mapping) = policy(policy_for(mapping)).fetch("renewal_backoff_seconds", BACKOFF.to_i).to_i.seconds
     def self.terminal?(run) = run.status.in?(%w[completed failed timeout])
     def self.successful?(run) = run.verification_result.dig("closeout_verification", "outcome").in?(%w[passed observed])
     def self.current?(run, current_result)
@@ -143,7 +157,7 @@ module CloseoutVerifications
         outcome = "measurement_failed" if outcome == "failed" && receipt["measurement_status"] == "failed"
         outcome = "measurement_unknown" if outcome == "unknown" && receipt["measurement_status"] == "unknown"
       end
-      reviewed = policy(mapping.retry_policy).fetch("retryable_outcomes", [])
+      reviewed = policy(policy_for(mapping)).fetch("retryable_outcomes", [])
       return "failure_diagnosis_required" unless reviewed.include?(outcome)
       return "failure_repair_required" if receipt.dig("technical_evidence", "setup_action").present? && !repair_ready
 
@@ -158,6 +172,10 @@ module CloseoutVerifications
 
     def self.state(generation, reason, attempts, maximum, renewals, mapping, failures, eligible_after = nil)
       State.new(generation, reason, attempts, maximum, eligible_after, renewals, renewal_limit(mapping), failures)
+    end
+
+    def self.policy_for(mapping)
+      mapping.respond_to?(:effective_retry_policy) ? mapping.effective_retry_policy : mapping.retry_policy
     end
   end
 end

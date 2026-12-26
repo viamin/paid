@@ -14,6 +14,7 @@ class StagedCloseoutMapping < ApplicationRecord
   belongs_to :staged_closeout_enrollment
   belongs_to :reviewed_by, class_name: "User"
   belongs_to :invalidated_by, class_name: "User", optional: true
+  has_many :policy_amendments, class_name: "StagedCloseoutPolicyAmendment", dependent: :restrict_with_error
 
   validates :criterion_key, :criterion_digest, :target_shape, :target_key, :target_version, :target_digest, presence: true
   validates :stage, inclusion: { in: STAGES }
@@ -38,7 +39,25 @@ class StagedCloseoutMapping < ApplicationRecord
   def current? = approved? && invalidated_at.nil?
   def approved? = status == "approved"
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  def effective_retry_policy
+    @effective_retry_policy ||= latest_policy_amendment&.retry_policy || retry_policy
+  end
+
+  def apply_effective_retry_policy!(policy) = @effective_retry_policy = policy
+
+  def reset_effective_retry_policy!
+    remove_instance_variable(:@effective_retry_policy) if defined?(@effective_retry_policy)
+    policy_amendments.reset
+  end
+
   private
+
+  def latest_policy_amendment
+    return policy_amendments.max_by(&:id) if policy_amendments.loaded?
+
+    policy_amendments.order(id: :desc).first
+  end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-007
   def reviewed_inputs_are_immutable

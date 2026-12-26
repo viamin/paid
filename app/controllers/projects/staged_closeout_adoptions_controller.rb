@@ -49,6 +49,18 @@ module Projects
       respond_error(error)
     end
 
+    # @spec STAGED-CLOSEOUT-ADOPTION-021
+    def amend_policy
+      authorize @project, :update?
+      mapping = @project.staged_closeout_mappings.find(params[:id])
+      result = StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project: @project, actor: current_user,
+        retry_policy: params.require(:retry_policy).to_unsafe_h)
+      respond_success({ mapping: mapping.slice(*mapping_fields), preview: result.preview.to_h },
+        notice: "Reviewed allowance saved.")
+    rescue StagedCloseoutAdoption::Error, ActiveRecord::RecordInvalid => error
+      respond_error(error)
+    end
+
     private
 
     def set_project

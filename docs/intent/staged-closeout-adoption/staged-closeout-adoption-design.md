@@ -71,9 +71,16 @@ not renew an expired live observation or restore any spent allowance.
 Live observations remain time-bound. A policy may also
 separately bound successful-observation renewals and failed-check attempts;
 failed renewals consume only the failed-check allowance. Existing mappings
-retain their original combined attempt allowance until explicitly replaced.
-New failure recovery is explicitly reviewed separately from successful
-renewal. Its bounded retryable-outcome list defaults to empty and admits only
+retain their original combined attempt allowance until an authorized reviewer
+records a policy-only amendment. The amendment retains the mapping revision,
+all receipts, spent generations and failure counts; it revalidates the mapping's
+criterion and target and previews remaining allowance before it is applied. A
+policy-only amendment does not invalidate otherwise usable evidence.
+New repeatable-check review proposes two failed-check attempts (the initial
+attempt and one retry), one successful-evidence renewal, and the reviewed
+typed transient categories. An explicit stricter choice remains unchanged.
+Failure recovery is reviewed separately from successful renewal. Its bounded
+retryable-outcome list admits only
 typed setup, unavailable-environment, timeout or read-only-measurement failures.
 A nonzero native command result requires diagnosis rather than semantic
 classification from its text or exit code. A recorded setup action requires

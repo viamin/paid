@@ -95,7 +95,7 @@ RSpec.describe CloseoutVerifications::Admit do
 
   # @spec STAGED-CLOSEOUT-ADOPTION-010
   it "converges concurrent admission and does not renew a terminal result without a reviewed retry allowance" do
-    approve_mapping
+    approve_mapping(retry_policy: {})
     first = described_class.call(source_pr:, merge_commit_sha: merge_sha)
     replay = described_class.call(source_pr:, merge_commit_sha: merge_sha)
     run = AgentRun.find_by!(goal: "closeout_verification")
