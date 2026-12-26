@@ -310,7 +310,8 @@ module Knowledge
     rescue ContainerError
       raise
     rescue Docker::Error::DockerError, Errno::ENOENT => e
-      raise ContainerError, "Failed to seed workspace: #{e.message}"
+      error_class = e.is_a?(Errno::ENOENT) ? ContainerError : ProvisionError
+      raise error_class, "Failed to seed workspace: #{e.message}"
     end
 
     # Runs a workspace setup command as root and raises ProvisionError on
