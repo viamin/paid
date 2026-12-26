@@ -16,44 +16,36 @@ module Activities
       project = issue.project
       client = project.client
       phase_before = issue.pr_review_phase
+      reason_key = resolve_escalation_reason(input)
 
-      unless escalation_still_applies?(project, issue, input:)
+      unless escalation_still_applies?(project, issue, reason_key:, current_head_sha: input[:current_head_sha])
         record_noop_decision(project, issue, reason: input[:reason], phase_before:)
         return { updated: false }
       end
 
       return { updated: false } unless ensure_standard_labels(project, issue)
 
+      labels_before = issue.labels
+      # The escalation is applied before the remote label writes: a decision
+      # that no longer holds must not reach the pull request at all, not even
+      # as a label.
+      applied = apply_escalation(issue, reason_key:, phase_before:)
+      unless applied[:applied]
+        record_noop_decision(project, issue, reason: input[:reason], phase_before:)
+        return { updated: false }
+      end
+
+      # The budget the escalation was applied against, not the one the
+      # decision was made against: the reason shown to the owner must describe
+      # the pull request's current spend.
+      reason = applied[:budget]&.dig(:reason) || input[:reason]
       # Escalation invalidates the prior "ready" claim. Strip the label
       # before applying paid-escalated so human triage queues and any
       # "merge when green" automation never see a window where both
       # labels coexist on the same PR.
-      remove_ready_label(client, project, issue)
+      remove_ready_label(client, project, issue, labels_before)
       add_phase_label(client, project, issue.github_number, PAID_ESCALATED_LABEL)
-      reason_key = resolve_escalation_reason(input)
-      # The escalated phase is the whole hold — no pause flag. A system-set
-      # scan exclusion would hide the PR from the scan that detects its
-      # recovery. Queued runs are left alone: the hold governs what work is
-      # decided next, not what is already in flight.
-      #
-      # `pr_escalation_started_at` bounds the paid-escalated label-event replay
-      # to this escalation cycle: without it, an `unlabeled` event from a
-      # previous cycle that the owner already dismissed can read as a fresh
-      # owner removal on a subsequent re-escalation whose own label write
-      # failed. Stamped even on same-phase re-escalations so the marker always
-      # names the current cycle.
-      # @spec PR-ESCALATION-002 @spec PR-ESCALATION-004 @spec PR-ESCALATION-019
-      # @spec PR-ESCALATION-033
-      # @spec PR-ESCALATION-025
-      issue.update!(
-        pr_review_phase: "escalated",
-        pr_escalation_reason: reason_key,
-        pr_escalation_started_at: Time.current,
-        pr_escalation_head_sha: issue.last_scanned_head_sha,
-        awaiting_approval_since: nil,
-        labels: escalated_labels(issue)
-      )
-      post_escalation_comment(client, project, issue, input[:reason], reason_key:, phase_before:)
+      post_escalation_comment(client, project, issue, reason, reason_key:, phase_before:)
       logger.info(
         message: "pr_review.marked_escalated",
         issue_id: issue.id,
@@ -68,7 +60,7 @@ module Activities
         status: "applied",
         signals: {
           trigger: "escalate_to_owner",
-          reason: input[:reason],
+          reason: reason,
           phase_before: phase_before
         },
         result: {
@@ -82,16 +74,79 @@ module Activities
 
     private
 
+    # Applies the escalated phase under the pull request's row lock, and only
+    # when the state the decision was made against still holds: the pull
+    # request must still be in the phase the decision was made for, and a
+    # token-limit escalation must still reach the current effective limit.
+    # A delayed decision therefore cannot restore a hold the owner just
+    # cleared, and an owner action that lands between validation and
+    # application cannot be overwritten. The lock covers database work only;
+    # the remote label writes and the comment happen after it is released.
+    # @spec PR-ESCALATION-034
+    def apply_escalation(issue, reason_key:, phase_before:)
+      issue.with_lock do
+        return { applied: false } unless issue.pr_review_phase == phase_before
+
+        budget = token_limit_budget(issue, reason_key)
+        return { applied: false } if budget && !token_limit_holds?(issue, budget)
+
+        # The escalated phase is the whole hold — no pause flag. A system-set
+        # scan exclusion would hide the PR from the scan that detects its
+        # recovery. Queued runs are left alone: the hold governs what work is
+        # decided next, not what is already in flight.
+        #
+        # `pr_escalation_started_at` bounds the paid-escalated label-event replay
+        # to this escalation cycle: without it, an `unlabeled` event from a
+        # previous cycle that the owner already dismissed can read as a fresh
+        # owner removal on a subsequent re-escalation whose own label write
+        # failed. Stamped even on same-phase re-escalations so the marker always
+        # names the current cycle.
+        # @spec PR-ESCALATION-002 @spec PR-ESCALATION-004 @spec PR-ESCALATION-019
+        # @spec PR-ESCALATION-033
+        # @spec PR-ESCALATION-025
+        issue.update!(
+          pr_review_phase: "escalated",
+          pr_escalation_reason: reason_key,
+          pr_escalation_started_at: Time.current,
+          pr_escalation_head_sha: issue.last_scanned_head_sha,
+          awaiting_approval_since: nil,
+          labels: escalated_labels(issue)
+        )
+        { applied: true, budget: budget }
+      end
+    end
+
+    # The pull request's current token budget, or nil for every escalation
+    # reason other than the token cap.
+    # @spec PR-ESCALATION-034
+    def token_limit_budget(issue, reason_key)
+      return unless reason_key == Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT
+
+      PullRequests::TokenBudget.call(project: issue.project, pr_number: issue.github_number, issue: issue)
+    end
+
+    # A token-cap escalation holds only while the recorded usage still
+    # reaches the effective limit — which includes any allowance the owner
+    # granted — and while the project's limits are not suspended.
+    # @spec PR-ESCALATION-028 @spec PR-ESCALATION-034
+    def token_limit_holds?(issue, budget)
+      return false if issue.project.pr_escalation_limits_suspended?
+
+      PullRequests::TokenBudget.breached?(budget)
+    end
+
     # @spec PR-ESCALATION-028
-    def escalation_still_applies?(project, issue, input:)
-      case resolve_escalation_reason(input)
+    def escalation_still_applies?(project, issue, reason_key:, current_head_sha:)
+      case reason_key
       when Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT
+        # Only the suspension is settled here; the token budget is measured
+        # against current usage when the escalation is applied.
         !project.pr_escalation_limits_suspended?
       when Issue::PR_ESCALATION_REASON_FAILURE_STREAK
         failure_streak_still_holds?(
           project,
           issue,
-          current_head_sha: input[:current_head_sha]
+          current_head_sha: current_head_sha
         )
       when Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES
         progress_state = PullRequests::ProgressState.call(project:, issue:)
@@ -230,9 +285,12 @@ module Activities
       blocking_errors.empty?
     end
 
-    def remove_ready_label(client, project, issue)
+    # The labels the pull request carried before the escalation was applied:
+    # the local label array has already dropped paid-ready by the time the
+    # remote write happens.
+    def remove_ready_label(client, project, issue, labels)
       label = MarkPrReadyActivity::PAID_READY_LABEL
-      return unless issue.has_label?(label)
+      return unless labels.include?(label)
 
       client.remove_label_from_issue(project.full_name, issue.github_number, label)
     rescue GithubClient::Error => e

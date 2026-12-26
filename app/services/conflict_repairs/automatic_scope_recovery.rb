@@ -55,8 +55,8 @@ module ConflictRepairs
       return false unless CostBudgets::Check.call(project, agent_run: run)[:allowed]
       return true if project.pr_escalation_limits_suspended?
 
-      limit = issue.pr_auto_continue_token_limit_effective_limit(project.max_pr_auto_continue_tokens)
-      AgentRun.pr_auto_continue_tokens_used(project:, issue:, pr_number: issue.github_number) < limit
+      budget = PullRequests::TokenBudget.call(project: project, pr_number: issue.github_number, issue: issue)
+      !PullRequests::TokenBudget.breached?(budget)
     rescue ActiveRecord::RecordNotFound
       false
     end
