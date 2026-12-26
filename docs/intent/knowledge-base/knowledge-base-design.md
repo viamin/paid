@@ -156,7 +156,10 @@ and available command output so operators can diagnose the collection failure.
 
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.
-This makes a failed setup diagnosable without logging repository contents or
+Those exec failures are classified as provisioning failures (`ProvisionError`)
+rather than the base container error, so the collector jobs' bounded retry
+policy covers transient setup failures before terminal failure marking. This
+makes a failed setup diagnosable without logging repository contents or
 environment values.
 
 ### Derived vector indexing
