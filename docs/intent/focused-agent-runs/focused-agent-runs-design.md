@@ -316,6 +316,11 @@ bounded outcome, reason, observed head and exact thread versions on the run;
 provider messages and response bodies are excluded. Pending, inconclusive,
 invalid and unavailable assessments leave review threads open.
 
+A clean bot review with an open thread supplies only thread feedback.
+The scanner checks the captured thread versions before escalating at a draft
+or ready follow-up limit. A parked assessment consumes no additional round.
+An independent finding or an eligible recovery still faces the configured limit.
+
 The scanner offers one focused checkout-based recovery after an inconclusive
 assessment with no supported resolution. Normal queue admission records the
 recovery against the PR head and exact trusted thread versions. Prompt
@@ -343,6 +348,12 @@ them. A stale verdict, unavailable head identity, or a thread authored by
 another reviewer remains blocking.
 
 ### Bounded assessment recovery
+
+When the primary runner cannot verify feedback, the assessment can use the
+owner's fallback order only when at least one fallback is usable under the
+request's availability, privacy-policy, and credential gates. With an eligible
+alternative, each runner gets at most half the shared budget. Selected-only
+runs and runs with no eligible fallback retain the full single-runner budget.
 
 One assessment activity may make at most two text requests sharing the existing
 120-second request budget including cleanup. Each request receives only the
