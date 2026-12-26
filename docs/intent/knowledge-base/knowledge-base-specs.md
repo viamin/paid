@@ -38,9 +38,14 @@
 - [x] **KNOWLEDGE-016** — When the containerized knowledge collector fetches a
   pinned repository commit on the host, it SHALL allow the shallow fetch up to
   five minutes before failing as a `CloneError`, and SHALL remove the temporary
-  host checkout on failure.
-  *Code:* `app/services/knowledge/containerized_runner.rb`.
-  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+  host checkout on failure. It SHALL retry that clone failure through the
+  collector job's bounded retry policy, retaining the project's `collecting`
+  status while a retry remains; after exhaustion, it SHALL mark the collection
+  failed and report the terminal failure through the exception-notification path.
+  *Code:* `app/services/knowledge/containerized_runner.rb`,
+  `app/jobs/run_collectors_job.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
+  `spec/jobs/run_collectors_job_spec.rb`.
 
 - [x] **KNOWLEDGE-018** — When a host-side Git command for a containerized
   knowledge collection exits unsuccessfully, the collector SHALL raise a
