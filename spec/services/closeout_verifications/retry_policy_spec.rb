@@ -25,6 +25,23 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
       } })
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "uses the reviewed default allowance for a new repeatable check" do
+    mapping = reviewed_mapping(described_class.default_policy)
+    first = failed_run(0, 61.seconds.ago)
+    first.verification_result.fetch("closeout_verification")["outcome"] = "setup_failed"
+    second = failed_run(1, 61.seconds.ago)
+    second.verification_result.fetch("closeout_verification")["outcome"] = "setup_failed"
+
+    first_state = described_class.for(mapping:, run: first, history: [ first ], current_result: false)
+    second_state = described_class.for(mapping:, run: second, history: [ first, second ], current_result: false)
+
+    expect(first_state.generation).to eq(1)
+    expect(first_state.failure_attempts).to eq(1)
+    expect(second_state.reason).to eq("failure_retry_exhausted")
+    expect(second_state.failure_attempts).to eq(2)
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "charges a timed-out verification to the failed-check allowance" do
     mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 1 })
