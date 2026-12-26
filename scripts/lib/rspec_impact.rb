@@ -10,6 +10,7 @@ require_relative "rspec_shards"
 
 module Paid
   module RspecImpact
+    CORE_IMPLEMENTATION_SHA256 = Digest::SHA256.file(__FILE__).hexdigest.freeze
     LIMIT = 64 * 1024 * 1024
     POLICY_PATH = ".github/test-impact-policy.json"
     PUBLISHER = ".github/workflows/test-impact-baseline.yml"

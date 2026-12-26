@@ -82,6 +82,18 @@ RSpec.describe "Staged closeout adoption settings" do
     )
   end
 
+  def hosted_mapping_dependencies
+    issue = create(:issue, project:)
+    source_pr = create(:issue, :pull_request, project:, parent_issue: issue, github_state: "closed", pr_review_phase: "merged",
+      merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
+      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+      "criteria" => [ { "criterion" => "Hosted tests", "state" => "unmet" } ], "gaps" => []
+    } })
+    [ issue, source_pr ]
+  end
+
   it "shows an inspectable default-off reason and lets an owner explicitly enroll" do
     get project_staged_closeout_adoption_path(project), as: :json
 
@@ -141,5 +153,28 @@ RSpec.describe "Staged closeout adoption settings" do
     target_recipe.update!(command: "bin/changed-check")
     get project_staged_closeout_adoption_path(target_project), as: :json
     expect(response.parsed_body).to include("automatic_run_reason" => "target_changed_or_unavailable")
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-010
+  it "offers and saves a reviewed hosted workflow through the HTML operator form" do
+    StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
+    issue, source_pr = hosted_mapping_dependencies
+    target = { key: ".github/workflows/custom-ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64 }
+    allow(CloseoutVerifications::HostedCiContract).to receive(:resolve)
+      .with(client: anything, repository: project.full_name, workflow_path: target.fetch(:key),
+        source_sha: source_pr.last_scanned_head_sha).and_return(target)
+
+    get project_staged_closeout_adoption_path(project), params: { issue_id: issue.id }
+
+    expect(response.body).to include("Hosted CI", "Workflow file", "mapping[hosted_workflow_path]")
+    post mappings_project_staged_closeout_adoption_path(project), params: {
+      issue_id: issue.id, mapping: { criterion_key: "Hosted tests", target_reference: "hosted_ci:",
+        hosted_workflow_path: target.fetch(:key), review_stage: "merged_revision:release_deployment",
+        freshness_seconds: 3600, retry_policy: { max_attempts: 1 } }
+    }
+
+    expect(response).to redirect_to(project_staged_closeout_adoption_path(project))
+    expect(project.staged_closeout_mappings.sole).to have_attributes(execution_path: "hosted_ci",
+      target_key: target.fetch(:key), target_digest: target.fetch(:digest), environment_class: "github_actions", reviewed_by: owner)
   end
 end

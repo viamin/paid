@@ -48,6 +48,9 @@ gem "csv"
 # GitHub API client [https://github.com/octokit/octokit.rb]
 gem "octokit"
 
+# Read bounded hosted CI artifacts without extracting repository files.
+gem "rubyzip", "~> 3.9", require: false
+
 gem "faraday-retry"
 gem "faraday-http-cache"
 

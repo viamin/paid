@@ -65,6 +65,104 @@ RSpec.describe Paid::RspecImpact, :no_db do
       expected_scope: "selected", digest:, process_success: true, **options)
   end
 
+  def verify_hosted(records, results, **options)
+    described_class.verify_execution_evidence(partitions: Paid::RspecShards.partition(root: root, count: 5),
+      context: context, receipts: records, reports: results, expected_scope: "full",
+      digest: nil, process_success: true, **options)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "verifies provider-backed partitions without consulting a local checkout" do
+    records, results = evidence("full")
+    expect(verify_hosted(records, results)).to include("example_count" => 5, "full_rspec_execution_complete" => true)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "uses scoped example IDs for ownership when shared definitions live in support" do
+    records, results = evidence("full")
+    report = JSON.parse(results.fetch(0))
+    report.fetch("examples").first["file_path"] = "./spec/support/shared_examples.rb"
+    results[0] = JSON.generate(report)
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect(verify_hosted(records, results)).to include("example_count" => 5)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "rejects a validly hashed report containing another shard's example" do
+    records, results = evidence("full")
+    report = JSON.parse(results.fetch(0))
+    report.fetch("examples").first["id"] = "./#{records.fetch(1).fetch('spec_files').first}[1:99]"
+    results[0] = JSON.generate(report)
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect { verify_hosted(records, results) }.to raise_error(described_class::Unavailable, /coverage/)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "rejects setup-only reports even when receipts claim all files executed" do
+    records, results = evidence("full")
+    results[0] = JSON.generate(reporter([]))
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect { verify_hosted(records, results) }.to raise_error(described_class::Unavailable, /coverage/)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-003
+  it "rejects a provider receipt from a different attempt" do
+    records, results = evidence("full")
+    records[0]["context"] = context.merge("attempt" => "2")
+
+    expect { verify_hosted(records, results) }.to raise_error(described_class::Unavailable, /receipt/)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "checks an explicitly supplied full-plan digest against every receipt" do
+    records, results = evidence("full")
+    records[0]["plan_sha256"] = "f" * 64
+
+    expect { verify_hosted(records, results, digest: digest) }
+      .to raise_error(described_class::Unavailable, /plan_digest/)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-005 HOSTED-CI-EVIDENCE-006
+  it "reports approved zero-example files explicitly without counting them as passes" do
+    records, results = evidence("full")
+    path = records.first.fetch("spec_files").first
+    results[0] = JSON.generate(reporter([]))
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect(verify_hosted(records, results, zero_example_files: [ path ]))
+      .to include("example_count" => 4, "passed_example_count" => 4, "zero_example_spec_files" => [ path ])
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-006
+  it "observes failed report identities without granting successful execution authority" do
+    records, results = evidence("full")
+    report = JSON.parse(results.fetch(0))
+    report.fetch("examples").first["status"] = "failed"
+    report.fetch("summary")["failure_count"] = 1
+    results[0] = JSON.generate(report)
+    records[0]["report_sha256"] = Digest::SHA256.hexdigest(results.fetch(0))
+
+    expect(described_class.observe_execution_evidence(partitions: Paid::RspecShards.partition(root: root, count: 5),
+      context: context, receipts: records, reports: results, expected_scope: "full", digest: digest))
+      .to include("failed_example_count" => 1, "failed_example_ids" => [ "./spec/a_spec.rb[1:1]" ],
+        "full_rspec_execution_complete" => false, "execution_authority_verified" => false)
+  end
+
+  # @spec HOSTED-CI-EVIDENCE-006
+  it "keeps pending identities explicit rather than reporting only a count" do
+    report = JSON.parse(reports.fetch(0))
+    report.fetch("examples").first["status"] = "pending"
+    report.fetch("summary")["pending_count"] = 1
+    bytes = JSON.generate(report)
+    records = [ receipts.first.merge("report_sha256" => Digest::SHA256.hexdigest(bytes)), *receipts.drop(1) ]
+
+    expect(verify(receipts: records, reports: { 0 => bytes }))
+      .to include("pending_example_ids" => [ "./spec/a_spec.rb[1:1]" ], "pending_example_ids_truncated" => false)
+  end
+
   # @spec TEST-SUITE-058
   it "verifies every selected file with one, two or five planned receipts" do
     [ 1, 2, 5 ].each do |count|
