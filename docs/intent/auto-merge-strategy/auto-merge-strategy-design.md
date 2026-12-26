@@ -188,6 +188,15 @@ within the PR's existing task and approved intent; a needed change outside that
 scope is reported for human direction. Before accepting the repair, Paid uses
 the agent harness to assess the bounded diff evidence and fails closed when the
 assessment is unavailable, malformed, or identifies out-of-scope author work.
+The push can reach GitHub before its PR metadata reflects the new head. When
+the first uncached read reports a different head, completion makes up to two
+more reads within the same deadline. Only the matching read supplies the base
+for the comparison. The assessor shares the configured runner order with
+review verification. If a fallback is eligible, it reserves half the remaining
+request time for alternatives. A selected-only run keeps its single runner.
+Only a valid scope decision ends verification. Invalid output can use an
+eligible alternative, subject to the same deadline. Each activity invocation
+owns its refs, deadline and phase diagnostics, even on a shared worker.
 The stop is bound to the assessed integration base and HEAD: scan-time eligibility records it as an
 auto-merge blocker and the merge activity rechecks it against a freshly fetched
 HEAD before provider merge I/O. An assessment for another HEAD cannot block a
@@ -207,9 +216,14 @@ immutable reassessment rejection is reused without another semantic request.
 Repeated unavailable
 or stale observations are idempotently retained; a recovered provider may add a
 later approved result without mutating that history. For a failed automatic
-producer, or a proven post-push timeout as above, whose current range has
-unavailable scope evidence, ordinary PR
-scanning may admit one artifact-only reassessment per producer. Admission requires
+producer or a proven post-push timeout, ordinary PR scanning may admit one
+artifact-only reassessment per producer with unavailable evidence. If the base
+advanced while the pushed head stayed fixed, the original unavailable result
+can justify a fresh assessment of the current range. If a failed ref read
+left the base unknown, the recorded pre-run and pushed head must both match
+the producer before a fresh base can be used. This cannot authorize a
+merge. The job compares and rechecks the newly admitted base and head, and
+retains the original failure. Admission requires
 current automatic conflict repair and continuation authority, an authorized actor,
 trusted unpaused work, and remaining cost, token and follow-up budgets. It reserves
 one existing PR follow-up allowance and atomically records its job and exact range.
@@ -228,10 +242,18 @@ failure category separately from its explanation through reassessment; its
 existing four-key activity payload remains unchanged. Incomplete comparison evidence,
 authentication or configuration failures, and valid decisions are terminal and
 actionable rather than retryable.
+
+When a scan detects a new conflict, the new repair takes priority over checking
+the old artifact. If the base advances between admission and execution or during
+assessment, the worker cannot use the stale comparison. A fresh provider read
+that still identifies the same pushed head allows a successor for the new base
+within the reserved budget. Each attempt records its base. A changed head or
+substantive rejection stops automatic reassessment.
+
 Queued deliveries admitted before the retry-budget upgrade retain their original
 single execution allowance. Derive any missing deadline from the original
 admission time; never restart the window or discard consumed attempt history.
-Expanded retry admission requires protocol-2 consumer advertisements proving
+Expanded retry admission requires compatible consumer advertisements proving
 loaded bounded-attempt accounting and typed assessor failure propagation, in
 addition to timeout and replacement support. The same heartbeat requires loaded
 markers from the job, automatic reassessment, range handler and scope assessor.
@@ -248,8 +270,11 @@ started may receive one replacement delivery through the existing transactional
 enqueue path. Recovery retains the failed job record, charged allowance and
 failed delivery range, rechecks current authority and budgets, and binds execution to the current base of the
 unchanged producer head. The replacement job identity fences replay of the old
-delivery. A started or terminal assessment cannot use this path. Approved
-or substantive rejected evidence is never retried through this route. The producer
+delivery. A started or terminal assessment cannot use this path. If GoodJob
+finished the recorded delivery but its request still says running, the scan
+records the matching durable outcome or a failed delivery when none exists.
+This reconciliation consumes no further allowance and does not rerun the job.
+Approved or substantive rejected evidence is never retried through this route. The producer
 and its original assessment remain immutable; an exhausted or unavailable recovery
 remains a technical stop with its recorded outcome. This is a separate authorized
 follow-up, not an extension of the completion activity's deadline.
@@ -436,8 +461,10 @@ This does not renew the producer, allow coding, or change retry allowances.
 The standalone job's existing timeout wraps tenant/query-monitor setup as well
 as its perform body. Its absolute deadline reaches the assessor and text route;
 model resolution reduces the provider allocation, and late responses are not
-accepted. Scope consumer protocol 3 requires the inherited job wrapper and all
-assessor components, plus text deadline protocol 1. Missing or mixed loaded
+accepted. Scope consumer protocol 4 requires the inherited job wrapper, all
+assessor components, and text deadline protocol 1. It distinguishes workers
+that can reassess an unchanged repair on a newer base from older workers that
+would refuse the job after admission. Missing or mixed loaded
 capabilities prevent new automatic admission without charging an allowance.
 
 ## Transient CI retry attempts

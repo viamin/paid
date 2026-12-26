@@ -106,7 +106,8 @@ RSpec.describe Automation::Strategies::AutoMerge, :no_db do
 
       expect(analysis).not_to be_eligible
       expect(blocker_payloads(analysis, :failed)).to include(
-        include(signal: "conflict_repair_scope_ok", reason_code: "conflict_repair_scope_unresolved")
+        include(signal: "conflict_repair_scope_ok", reason_code: "conflict_repair_scope_unresolved",
+          next_action: a_string_including("Reassess conflict-repair scope"))
       )
     end
 

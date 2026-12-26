@@ -11,7 +11,7 @@ module ConflictRepairs
   # demands classification of evidence it did not supply (#5312).
   # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
   class AssessScope
-    SCOPE_RECOVERY_PROTOCOL = 3
+    SCOPE_RECOVERY_PROTOCOL = 4
     TIMEOUT = 45
     MINIMUM_REQUEST_SECONDS = 1
     MAX_COMPARE_FILES = 300
@@ -87,7 +87,14 @@ module ConflictRepairs
       coverage_failure = evidence.coverage_failure
       return unavailable(coverage_failure, failure_category: "deterministic_incomplete") if coverage_failure
 
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       options = { prompt: prompt, agent_run: @agent_run, timeout: @timeout }
+      options.merge!(Llm::AssessmentFallback.call(@agent_run, timeout: @timeout))
+      if options.key?(:fallback_runner_identifiers)
+        # Preparing eligible routes also consumes the original request budget.
+        options[:deadline] = started + @timeout
+        options[:response_validator] = ->(response) { result_from(response.output).present? }
+      end
       options[:deadline] = @deadline if @deadline
       options[:cleanup_deadline] = @cleanup_deadline if @cleanup_deadline
       response = Llm::Request.call(**options)

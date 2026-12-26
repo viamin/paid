@@ -28,6 +28,68 @@ RSpec.describe ConflictRepairs::AssessScope do
     )
   end
 
+  context "with an eligible verification fallback" do
+    let(:owner) { agent_run.project.effective_owner }
+    let(:primary) { owner.runners.find_by!(runner_key: "claude") }
+    let(:fallback) do
+      create(:runner, user: owner, runner_key: "codex",
+        tier_models: { "mid" => { "model_id" => "runner-mid", "provider_id" => 17 } })
+    end
+
+    before do
+      owner.settings.update!(fallback_enabled: true, fallback_runners: [ fallback.routing_key ])
+      agent_run.update!(runner: primary)
+      create(:runner_credential, runner: fallback, account: agent_run.project.account)
+    end
+
+    # @spec AUTO-MERGE-011
+    it "reserves part of the remaining request budget for an eligible alternative" do
+      allow(Llm::Request).to receive(:call).and_return(instance_double(AgentHarness::Response, success?: false))
+      described_class.call(agent_run:, base_comparison:, result_comparison:, timeout: 24)
+
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        timeout: 24, per_runner_timeout: 12, fallback_runner_identifiers: [ fallback.routing_key ]))
+    end
+
+    # @spec AUTO-MERGE-011
+    it "uses the fallback verdict when the primary times out" do
+      output = { approved: true, explanation: "In scope", base_imported_paths: [],
+        repair_authored_paths: [ "app/models/provider.rb" ] }.to_json
+      allow(AgentHarness.conductor).to receive(:execute_direct).with(anything, hash_including(provider: :claude))
+        .and_raise(AgentHarness::TimeoutError, "primary timeout")
+      allow(AgentHarness.conductor).to receive(:execute_direct).with(anything, hash_including(provider: :codex))
+        .and_return(response(output))
+
+      result = described_class.call(agent_run:, base_comparison:, result_comparison:, timeout: 24)
+
+      expect(result).to have_attributes(status: "approved", repair_authored_paths: [ "app/models/provider.rb" ])
+    end
+
+    # @spec AUTO-MERGE-011
+    it "uses a second verifier for malformed output but respects a valid rejection" do
+      allow(AgentHarness.conductor).to receive(:execute_direct).with(anything, hash_including(provider: :claude))
+        .and_return(response("not a scope verdict"))
+      output = { approved: false, explanation: "Out of scope", base_imported_paths: [],
+        repair_authored_paths: [ "app/models/provider.rb" ] }.to_json
+      allow(AgentHarness.conductor).to receive(:execute_direct).with(anything, hash_including(provider: :codex))
+        .and_return(response(output))
+
+      result = described_class.call(agent_run:, base_comparison:, result_comparison:, timeout: 24)
+
+      expect(result).to have_attributes(status: "rejected", explanation: "Out of scope")
+      expect(AgentHarness.conductor).to have_received(:execute_direct).twice
+    end
+
+    # @spec AUTO-MERGE-011
+    it "keeps the full budget for a selected-only repair" do
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+      allow(Llm::Request).to receive(:call).and_return(instance_double(AgentHarness::Response, success?: false))
+      described_class.call(agent_run:, base_comparison:, result_comparison:, timeout: 24)
+
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run:, timeout: 24)
+    end
+  end
+
   it "preserves an out-of-scope assessment as rejected" do
     allow_assessment(approved: false, base_imported_paths: [ "docs/base.md" ], repair_authored_paths: [ "app/models/provider.rb" ])
 
