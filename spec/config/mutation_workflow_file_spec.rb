@@ -170,12 +170,11 @@ RSpec.describe MutationWorkflowFile, :no_db do
     end
   end
 
-  # A registry-source change has to reach the mutation workflow too: the
-  # mutation suite is a required check, and its PostgreSQL service has to
+  # The mutation suite is a required check, so its PostgreSQL service has to
   # survive the same registry outage the required CI workflows hit. The pinned
-  # image is therefore pulled through the public cache that correction uses.
+  # image is therefore pulled through the same public cache route.
   #
-  # @spec MUTATION-CI-005
+  # @spec TOOLCHAIN-PIN-036
   it "pulls the pinned server through the public cache the required workflows use" do
     %w[incremental full].each do |job_name|
       image = workflow.fetch("jobs").fetch(job_name).fetch("services").fetch("postgres").fetch("image")

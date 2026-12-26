@@ -150,13 +150,15 @@
   *Tests:* `spec/config/system_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`.
 
-- [x] **TOOLCHAIN-PIN-036** — When required CI and system-test jobs start
-  PostgreSQL or Qdrant services, they SHALL pull the pinned images through
-  Google's public Docker Hub cache. An unavailable image SHALL remain a failed
-  setup prerequisite and SHALL NOT establish a passing test result.
+- [x] **TOOLCHAIN-PIN-036** — When required CI, system-test, and mutation jobs
+  start PostgreSQL or Qdrant services, they SHALL pull the pinned images
+  through Google's public Docker Hub cache. An unavailable image SHALL remain
+  a failed setup prerequisite and SHALL NOT establish a passing test result.
   *Tests:* `spec/config/ci_workflow_file_spec.rb`,
-  `spec/config/system_workflow_file_spec.rb`.
-  *Code:* `.github/workflows/ci.yml`, `.github/workflows/system_tests.yml`.
+  `spec/config/system_workflow_file_spec.rb`,
+  `spec/config/mutation_workflow_file_spec.rb`.
+  *Code:* `.github/workflows/ci.yml`, `.github/workflows/system_tests.yml`,
+  `.github/workflows/mutation.yml`.
 
 ## Contract-Owned Agent CLI Versions
 

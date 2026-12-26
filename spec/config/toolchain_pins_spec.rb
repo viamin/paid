@@ -121,20 +121,8 @@ RSpec.describe ToolchainPins, :no_db do
     it "reports a group as inconsistent when its files disagree" do
       root = Pathname(Dir.mktmpdir)
       group = described_class.group("postgresql")
-      group.version_entries.each_with_index do |entry, index|
-        path = root.join(entry.path)
-        FileUtils.mkdir_p(path.dirname)
-        version = "16.#{index.zero? ? 14 : 15}"
-        contents = case entry.path
-        when "db/seeds/service_containers.rb"
-          "    image: \"postgres:#{version}\",\n"
-        when "app/services/screenshots/seed_data/paid.rb"
-          "    POSTGRES_IMAGE = \"postgres:#{version}\"\n"
-        else
-          "    image: postgres:#{version}\n"
-        end
-        path.write(contents)
-      end
+      write_version_files(group, root)
+      write_version_file(group.version_entries.first, root, "16.14")
 
       expect(group.consistent?(root)).to be(false)
       expect(group.current_versions(root).values.flatten.uniq).to contain_exactly("16.14", "16.15")
@@ -396,17 +384,19 @@ RSpec.describe ToolchainPins, :no_db do
 
   # One file per group entry, each declaring the pinned version in the idiom
   # that file uses.
-  def write_version_files(group, root)
-    group.version_entries.each do |entry|
-      path = root.join(entry.path)
-      FileUtils.mkdir_p(path.dirname)
-      path.write(
-        case entry.path
-        when "db/seeds/service_containers.rb" then "    image: \"postgres:16.15\",\n"
-        when "app/services/screenshots/seed_data/paid.rb" then "    POSTGRES_IMAGE = \"postgres:16.15\"\n"
-        else "    image: postgres:16.15\n"
-        end
-      )
-    end
+  def write_version_files(group, root, version: "16.15")
+    group.version_entries.each { |entry| write_version_file(entry, root, version) }
+  end
+
+  def write_version_file(entry, root, version)
+    path = root.join(entry.path)
+    FileUtils.mkdir_p(path.dirname)
+    path.write(
+      case entry.path
+      when "db/seeds/service_containers.rb" then "    image: \"postgres:#{version}\",\n"
+      when "app/services/screenshots/seed_data/paid.rb" then "    POSTGRES_IMAGE = \"postgres:#{version}\"\n"
+      else "    image: postgres:#{version}\n"
+      end
+    )
   end
 end

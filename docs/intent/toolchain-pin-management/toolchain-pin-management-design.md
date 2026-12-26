@@ -102,8 +102,9 @@ binary.
 
 ## PostgreSQL Version Coupling
 
-Required CI services pull the pinned PostgreSQL and Qdrant images through Google's
-public Docker Hub cache without changing tenant-host service defaults.
+Required CI, system-test, and mutation services pull the pinned PostgreSQL and
+Qdrant images through Google's public Docker Hub cache without changing
+tenant-host service defaults.
 Registry availability remains a setup prerequisite:
 an unavailable image fails CI before tests and cannot establish a test verdict.
 The shared pin registry retains the registry prefix when updating the PostgreSQL version.
