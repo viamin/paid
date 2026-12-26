@@ -552,14 +552,22 @@ module Knowledge
     end
 
     def cleanup!
-      cleanup_container!
+      container_removed = cleanup_container!
       cleanup_workspace_volume!
       cleanup_host_repo!
-      collector_run.release_container_lease!(token: @container_lease_token) if @container_lease_token
+      # Only release the lease once the container is confirmed gone. A
+      # surviving container still carries this exact token in its labels, so
+      # retaining the lease lets a later janitor sweep match the owner and
+      # remove the abandoned container after expiry. Clearing the token here
+      # would orphan the container permanently (its label could never match).
+      release_container_lease! if container_removed
     end
 
+    # Returns true when the container is confirmed removed (including when it
+    # was never provisioned or is already gone), false when deletion failed
+    # transiently and the container may still be running.
     def cleanup_container!
-      return unless @container
+      return true unless @container
 
       log("containerized_runner.cleanup.start", container_id: @container.id)
       begin
@@ -569,11 +577,32 @@ module Knowledge
       end
       begin
         Containers.backend.delete_container(@container, force: true)
-      rescue Docker::Error::DockerError
-        # Container may already be removed
+      rescue Docker::Error::NotFoundError
+        # Container already removed — deletion is confirmed.
+      rescue Docker::Error::DockerError => e
+        log_container_cleanup_retained(e)
+        return false
       end
       @container = nil
       log("containerized_runner.cleanup.success")
+      true
+    end
+
+    def release_container_lease!
+      return unless @container_lease_token
+
+      collector_run.release_container_lease!(token: @container_lease_token)
+    end
+
+    def log_container_cleanup_retained(error)
+      Rails.logger.warn(
+        message: "knowledge.containerized_runner.cleanup_container.retained",
+        project_id: project.id,
+        commit_sha: commit_sha,
+        container_id: @container&.id,
+        error_class: error.class.name,
+        error_message: error.message
+      )
     end
 
     def cleanup_workspace_volume!

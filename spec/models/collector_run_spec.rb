@@ -39,10 +39,11 @@ RSpec.describe CollectorRun do
   end
 
   describe "status transitions" do
-    it "marks a run running and clears stale fields" do
+    it "marks a run running, sets started_at, and clears stale fields" do
       run = create(:collector_run, :failed)
       run.mark_running!
       expect(run).to have_attributes(status: "running", completed_at: nil, duration_ms: nil, artifacts_count: nil, error_message: nil)
+      expect(run.started_at).to be_present
     end
 
     it "marks a run completed with duration and count" do
@@ -60,10 +61,17 @@ RSpec.describe CollectorRun do
       expect(run.completed_at).to be_present
     end
 
-    it "marks a run skipped" do
+    it "marks a run skipped, sets completed_at, and defaults artifacts_count to zero" do
       run = create(:collector_run, :running)
-      run.mark_skipped!(reason: "maat binary not found", artifacts_count: 3)
-      expect(run).to have_attributes(status: "skipped", error_message: "maat binary not found", artifacts_count: 3)
+      run.mark_skipped!(reason: "maat binary not found")
+      expect(run).to have_attributes(status: "skipped", error_message: "maat binary not found", artifacts_count: 0)
+      expect(run.completed_at).to be_present
+    end
+
+    it "marks a run skipped and preserves a provided artifact count" do
+      run = create(:collector_run, :running)
+      run.mark_skipped!(reason: "routes require database access during Rails boot", artifacts_count: 3)
+      expect(run).to have_attributes(status: "skipped", artifacts_count: 3)
     end
   end
 
