@@ -6010,15 +6010,19 @@ RSpec.describe AgentRun do
       project = create(:project)
       agent_run = create(:agent_run, :completed, project: project, agent_type: "claude_code", goal: "create_pr")
       account_key = described_class.filter_options_cache_key_for(account_id: project.account_id)
+      queue_key = described_class.filter_options_cache_key_for(account_id: project.account_id, show_checks: true)
       project_key = described_class.filter_options_cache_key_for(account_id: project.account_id, project_id: project.id)
       scope = described_class.where(project_id: project.id)
 
       scope.distinct_filter_options(cache_key: account_key)
+      scope.including_queued_checks.distinct_filter_options(cache_key: queue_key)
       scope.distinct_filter_options(cache_key: project_key)
+      expect(Rails.cache.read(queue_key)).to be_present
 
       agent_run.update!(goal: "create_issue")
 
       expect(Rails.cache.read(account_key)).to be_nil
+      expect(Rails.cache.read(queue_key)).to be_nil
       expect(Rails.cache.read(project_key)).to be_nil
     end
 

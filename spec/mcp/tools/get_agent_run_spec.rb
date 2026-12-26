@@ -59,6 +59,20 @@ RSpec.describe Tools::GetAgentRun do
       )
     end
 
+    # @spec PARTIAL-CLOSEOUT-073
+    it "exposes the bounded publication revision observation" do
+      run = create(:agent_run, :running, project: create(:project, account: account), status: "waiting_recovery",
+        reconciliation: { "source_closure_recovery" => {
+          "failure_category" => "branch_mismatch", "revision_observation" => {
+            "expected_head_sha" => "a" * 40, "observed_head_sha" => "b" * 40, "comparison" => "moved"
+          }
+        } })
+
+      expect(tool.call(agent_run_id: run.id).dig(:source_closure_recovery, "revision_observation")).to eq(
+        "expected_head_sha" => "a" * 40, "observed_head_sha" => "b" * 40, "comparison" => "moved"
+      )
+    end
+
     # @spec CONTAINER-RUNTIME-081
     it "exposes the recorded automatic review admission outcome" do
       state = { "version" => 1, "status" => "unavailable", "reason" => "compatible_image_unavailable" }

@@ -53,6 +53,25 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     })
   end
 
+  def paid_agent_clean_review(commit_id:)
+    {
+      id: 6010515715,
+      user_login: "paid-code-reviewer[bot]",
+      state: "COMMENTED",
+      body: "#{Github::ReviewMarker.body_prefix}No repair is needed. #{Github::ReviewMarker::CLEAN_REVIEW_MARKER}",
+      submitted_at: Time.current,
+      commit_id:
+    }
+  end
+
+  def paid_agent_review_thread
+    {
+      id: "thread_1",
+      is_resolved: false,
+      comments: [ { body: "Old finding", author: "paid-code-reviewer[bot]" } ]
+    }
+  end
+
   # Label history showing paid-escalated applied by automation and then removed
   # by +removed_by+ — the signal that distinguishes an owner dismissal from a
   # label that never landed on GitHub.
@@ -184,6 +203,107 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         .with(strategy_type: :auto_merge, project: project)
       expect(selected_strategy).to have_received(:analyze)
         .with(signals, owner_reviewer_login: project.owner_reviewer_login)
+    end
+  end
+
+  # @spec TEMPORAL-ORCHESTRATION-036
+  describe "ready-PR signal reuse" do
+    let!(:pull_request) do
+      create(:issue, :pull_request,
+        project: project,
+        github_number: 42,
+        labels: [ "paid-generated", "paid-automation" ],
+        pr_review_phase: "ready",
+        last_pr_scan_at: nil)
+    end
+
+    before do
+      stub_github_for_pr(checks: [], reviews: [], review_threads: [])
+    end
+
+    {
+      checks: [ :fetch_check_runs, :check_runs_for_ref ],
+      reviews: [ :fetch_reviews, :pull_request_reviews ],
+      threads: [ :fetch_unresolved_threads, :review_threads ]
+    }.each do |signal, (fetch, request)|
+      it "does not repeat an unavailable #{signal} request during trigger detection" do
+        allow(github_client).to receive(request)
+          .and_raise(GithubClient::Error, "GitHub API unavailable")
+        expect(activity).to receive(fetch).once.and_call_original
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to eq([])
+        expect(pull_request.reload.last_pr_scan_at).to be_nil
+      end
+    end
+
+    it "reuses successful empty signal collections" do
+      expect(activity).to receive(:fetch_check_runs).once.and_call_original
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+      expect(activity).to receive(:fetch_unresolved_threads).once.and_call_original
+
+      activity.execute(project_id: project.id)
+
+      expect(github_client).to have_received(:check_runs_for_ref).once
+      expect(github_client).to have_received(:pull_request_reviews).once
+      expect(github_client).to have_received(:review_threads).once
+    end
+
+    it "reuses populated signal collections while preserving actionable triggers" do
+      stub_github_for_pr(
+        checks: [ { name: "ci", conclusion: "failure" } ],
+        reviews: [ { id: 1, user_login: "reviewer", state: "CHANGES_REQUESTED", submitted_at: Time.current } ],
+        review_threads: []
+      )
+
+      expect(activity).to receive(:fetch_check_runs).once.and_call_original
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+      expect(activity).to receive(:fetch_unresolved_threads).once.and_call_original
+
+      result = activity.execute(project_id: project.id)
+
+      expect(github_client).to have_received(:check_runs_for_ref).once
+      expect(github_client).to have_received(:pull_request_reviews).once
+      expect(github_client).to have_received(:review_threads).once
+      expect(automation_scan_results(result).first[:triggers].map { |trigger| trigger[:type] })
+        .to include("ci_failure")
+    end
+
+    it "keeps independent CI failures actionable when review evidence is unavailable" do
+      stub_github_for_pr(
+        checks: [ { name: "ci", conclusion: "failure" } ],
+        reviews: [],
+        review_threads: []
+      )
+      allow(github_client).to receive(:pull_request_reviews)
+        .and_raise(GithubClient::Error, "GitHub API unavailable")
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+
+      result = activity.execute(project_id: project.id)
+
+      expect(automation_scan_results(result).first[:triggers].map { |trigger| trigger[:type] })
+        .to include("ci_failure")
+    end
+
+    it "collects genuinely omitted detector inputs" do
+      pr_data = OpenStruct.new(
+        base: OpenStruct.new(ref: "main", sha: "base-sha"),
+        head: OpenStruct.new(sha: "abc123", repo: OpenStruct.new(fork: false)),
+        mergeable: true,
+        draft: false,
+        number: 42
+      )
+
+      expect(activity).to receive(:fetch_check_runs).once.and_call_original
+      expect(activity).to receive(:fetch_reviews).once.and_call_original
+      expect(activity).to receive(:fetch_unresolved_threads).once.and_call_original
+
+      activity.send(:detect_ready_triggers, project, github_client, pull_request, pr_data: pr_data)
+
+      expect(github_client).to have_received(:check_runs_for_ref).once
+      expect(github_client).to have_received(:pull_request_reviews).once
+      expect(github_client).to have_received(:review_threads).once
     end
   end
 
@@ -2902,6 +3022,27 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         trigger_types = automation_scan_results(result).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
         expect(trigger_types).not_to include("standalone_review_feedback")
       end
+
+      # @spec FOCUSED-RUN-014
+      it "does not block on the reviewer's older threads when the clean verdict is on the current head" do
+        stub_github_for_pr(
+          reviews: [ paid_agent_clean_review(commit_id: "abc123") ],
+          review_threads: [ paid_agent_review_thread ]
+        )
+
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to eq([])
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "keeps the reviewer's threads blocking when the clean verdict is from an older head" do
+        stub_github_for_pr(
+          reviews: [ paid_agent_clean_review(commit_id: "old-head") ],
+          review_threads: [ paid_agent_review_thread ]
+        )
+
+        trigger_types = automation_scan_results(activity.execute(project_id: project.id)).flat_map { |entry| entry[:triggers].map { |trigger| trigger[:type] } }
+        expect(trigger_types).to include("review_bot_review_pending", "review_bot_threads")
+      end
     end
 
     context "when a configured review bot submits a clean summary with no inline threads" do
@@ -3425,9 +3566,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           completed_at: 10.minutes.ago)
       end
 
+      let(:draft) { true }
+
       before do
         enable_copilot_review!
-        stub_github_for_pr(draft: true, review_threads: [ review_thread ],
+        stub_github_for_pr(draft: draft, review_threads: [ review_thread ],
           reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
         allow(github_client).to receive(:pull_request_review_comments)
           .with(project.full_name, 42)
@@ -3470,6 +3613,63 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         result = activity.execute(project_id: project.id)
 
         expect(automation_scan_results(result)).to include(hash_including(pr_number: 42))
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not requeue an unavailable assessment when a clean review leaves the same bot thread open" do
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ])
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY =>
+          state.merge("status" => "unavailable", "reason" => "configuration_error") })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+      end
+
+      # @spec FOCUSED-RUN-014
+      it "does not escalate a draft at the round limit for an already consumed recovery" do
+        project.update!(max_draft_review_rounds: 10)
+        review_pr.update!(pr_review_phase: "restarted", draft_review_count: 10)
+        stub_github_for_pr(draft: true, review_threads: [ review_thread ])
+        create(:agent_run, project:, issue: review_pr, source_pull_request_number: 42,
+          goal: "create_pr", focus: "review_feedback", status: "failed", completed_at: 5.minutes.ago,
+          external_metadata: { ReviewThreads::FollowupAssessment::RECOVERY_KEY =>
+            ReviewThreads::FollowupAssessment.recovery_evidence(no_change_run) })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result)).to be_empty
+        expect(review_pr.reload.draft_review_count).to eq(10)
+      end
+
+      context "when the ready follow-up limit is reached" do
+        let(:draft) { false }
+
+        before do
+          project.update!(max_pr_followup_runs: 8)
+          review_pr.update!(pr_review_phase: "ready", pr_followup_count: 8)
+          state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+          no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY =>
+            state.merge("status" => "unavailable", "reason" => "verification_timeout") })
+        end
+
+        # @spec FOCUSED-RUN-014
+        it "does not escalate when only an unavailable assessment remains" do
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result)).to be_empty
+          expect(review_pr.reload.pr_followup_count).to eq(8)
+        end
+
+        # @spec FOCUSED-RUN-014
+        it "still enforces the limit for a new finding" do
+          review_thread[:comments].first[:body] = "Different required repair"
+
+          result = activity.execute(project_id: project.id)
+
+          expect(automation_scan_results(result).first[:triggers]).to include(hash_including(type: "escalate_to_owner"))
+        end
       end
 
       # @spec FOCUSED-RUN-014

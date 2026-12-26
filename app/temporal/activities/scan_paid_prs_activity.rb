@@ -21,6 +21,7 @@ module Activities
     activity_name "ScanPaidPrs"
 
     PR_PAGE_SIZE = 10
+    UNFETCHED_READY_SIGNAL = Object.new.freeze
 
     MIN_COMMENT_LENGTH = 20
     CI_ACTION_DISPATCH_GRACE_PERIOD = 2.minutes
@@ -833,6 +834,7 @@ module Activities
       head_sha = pr_head_sha(pr_data)
       return result unless state.is_a?(Hash) && (state["head_sha"] == head_sha || state["status"] == "inconclusive")
 
+      # The scanner's projected threads omit comment identities used by the digest.
       threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
       return result unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha: head_sha, threads: threads, project: project)
 
@@ -912,19 +914,6 @@ module Activities
       tdd_result = scan_tdd_draft_pr(project, client, issue, pr_data: pr_data)
       return tdd_result unless tdd_result == :not_applicable
 
-      # Hard cap: when the draft round counter is at the project limit and
-      # there are no actionable human review threads to address, escalate
-      # instead of queuing another follow-up that would just increment the
-      # counter again. Unresolved review threads take priority because the
-      # follow-up can still address them; escalation only fires when nothing
-      # else is actionable.
-      if draft_review_limit_reached?(project, issue)
-        early_unresolved_threads = fetch_unresolved_threads(client, project, issue)
-        if human_review_thread_triggers(project, early_unresolved_threads).empty?
-          return escalate_trigger(issue)
-        end
-      end
-
       skip_comment_signals = project.max_draft_review_rounds.zero?
       unresolved_threads = nil
       human_triggers = []
@@ -959,6 +948,14 @@ module Activities
         unresolved_threads ||= fetch_unresolved_threads(client, project, issue)
         review_bot_triggers += check_non_enabled_bot_reviews(reviews, unresolved_threads,
           project: project, last_run: last_run, client: client, issue: issue)
+      end
+
+      # A parked assessment needs no additional round. Human feedback still
+      # takes priority over the draft limit.
+      if draft_review_limit_reached?(project, issue) && human_triggers.empty?
+        return :skipped if parked_review_feedback?(project, client, issue, pr_data, review_bot_triggers)
+
+        return escalate_trigger(issue)
       end
 
       # review_bot_review_pending gates draft advancement (the PR must have a
@@ -1892,6 +1889,7 @@ module Activities
 
     # --- Ready phase scanning ---
 
+    # @spec TEMPORAL-ORCHESTRATION-036
     def scan_ready_pr(project, client, issue, pr_data:)
       return :skipped if pr_data.nil?
 
@@ -1960,7 +1958,11 @@ module Activities
 
       # Hard gate: stop queuing create_pr follow-ups once the total run limit
       # is hit and escalate instead (#3271).
-      return followup_limit_escalate(issue, project) if total_followup_limit_reached?(project, issue)
+      if total_followup_limit_reached?(project, issue)
+        return :skipped if parked_review_feedback?(project, client, issue, pr_data, triggers)
+
+        return followup_limit_escalate(issue, project)
+      end
 
       log_triggers(project, issue, triggers)
 
@@ -2010,6 +2012,11 @@ module Activities
       ci_failure_triggers(checks || []) +
         check_merge_conflicts(project, issue, pr_data) +
         check_actionable_labels(project, issue)
+    end
+
+    # @spec FOCUSED-RUN-014
+    def parked_review_feedback?(project, client, issue, pr_data, triggers)
+      defer_unchanged_review_feedback(project, client, issue, pr_data, { triggers: triggers }) == :skipped
     end
 
     # Hard gate based on the *total* number of create_pr follow-ups queued
@@ -2307,13 +2314,14 @@ module Activities
     # actionable labels, merge conflicts, etc.) are still returned. Only
     # when no triggers are found despite missing signal sources do we
     # return nil to prevent a false "all clear".
-    def detect_ready_triggers(project, client, issue, pr_data: nil, checks: nil, reviews: nil,
-      unresolved_threads: nil)
+    # @spec TEMPORAL-ORCHESTRATION-036
+    def detect_ready_triggers(project, client, issue, pr_data: UNFETCHED_READY_SIGNAL, checks: UNFETCHED_READY_SIGNAL,
+      reviews: UNFETCHED_READY_SIGNAL, unresolved_threads: UNFETCHED_READY_SIGNAL)
       last_run = last_completed_run(project, issue)
-      pr_data ||= fetch_pr_data(client, project, issue)
-      checks ||= fetch_check_runs(client, project, pr_data)
-      reviews ||= fetch_reviews(client, project, issue)
-      unresolved_threads ||= fetch_unresolved_threads(client, project, issue)
+      pr_data = fetch_pr_data(client, project, issue) if pr_data.equal?(UNFETCHED_READY_SIGNAL)
+      checks = fetch_check_runs(client, project, pr_data) if checks.equal?(UNFETCHED_READY_SIGNAL)
+      reviews = fetch_reviews(client, project, issue) if reviews.equal?(UNFETCHED_READY_SIGNAL)
+      unresolved_threads = fetch_unresolved_threads(client, project, issue) if unresolved_threads.equal?(UNFETCHED_READY_SIGNAL)
 
       partial_failure = pr_data.nil? || checks.nil? || reviews.nil? || unresolved_threads.nil?
 
@@ -3545,7 +3553,8 @@ module Activities
 
       case status
       when :clean
-        clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: allowed)
+        clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: allowed,
+          clean_review: latest, current_head_sha: live_pr_states.dig(issue&.id, :head_sha))
       when :no_review
         # Only emit a pending trigger when a requestable review bot is
         # configured. When login is nil — reviews globally disabled, or
@@ -4260,9 +4269,9 @@ module Activities
     #
     # Missing checks conservatively block an enabled ci_action review gate.
     def no_outstanding_review_feedback?(project, client, issue, reviews, checks: nil, pr_data: nil,
-      unresolved_threads: nil)
+      unresolved_threads: UNFETCHED_READY_SIGNAL)
       last_run = last_completed_run(project, issue)
-      unresolved_threads ||= fetch_unresolved_threads(client, project, issue)
+      unresolved_threads = fetch_unresolved_threads(client, project, issue) if unresolved_threads.equal?(UNFETCHED_READY_SIGNAL)
 
       return false if human_review_thread_triggers(project, unresolved_threads).any?
       return false if check_review_bot_status(reviews, unresolved_threads,
@@ -4754,17 +4763,30 @@ module Activities
       Activities::CompleteExistingPrRunActivity.agent_update_comment?(body)
     end
 
-    def clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: nil)
+    # @spec FOCUSED-RUN-014
+    def clean_review_thread_triggers(unresolved_threads, allowed_bot_logins: nil, clean_review: nil, current_head_sha: nil)
       return [] if unresolved_threads.nil?
 
-      bot_thread_triggers = review_bot_thread_triggers(unresolved_threads, allowed_bot_logins:)
+      remaining_threads = unresolved_threads.reject do |thread|
+        superseded_paid_agent_thread?(thread, clean_review:, current_head_sha:)
+      end
+      bot_thread_triggers = review_bot_thread_triggers(remaining_threads, allowed_bot_logins:)
       return [] if bot_thread_triggers.empty?
 
       [
         { type: "review_bot_review_pending", details: "A review bot still has unresolved feedback" },
-        { type: "review_bot_comments", details: "A review bot still has unresolved comments" },
         *bot_thread_triggers
       ]
+    end
+
+    def superseded_paid_agent_thread?(thread, clean_review:, current_head_sha:)
+      return false unless paid_agent_clean_review?(clean_review)
+      return false unless clean_review[:commit_id] == current_head_sha
+
+      comments = Array(thread[:comments])
+      comments.any? && comments.all? do |comment|
+        RunnerSupport.runner_bot_username_for?("paid_agent", comment[:author])
+      end
     end
 
     def log_signal_error(signal, project, issue, error)

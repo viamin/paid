@@ -46,6 +46,18 @@ RSpec.describe Dashboard::LiveBroadcaster do
       )
     end
 
+    # @spec DASHBOARD-LIVE-STATS-004
+    it "refreshes the cached queue count as a check starts" do
+      check = create(:agent_run, :synthetic, project: project, goal: "closeout_verification")
+      described_class.call(account: account, agent_run: check)
+      check.update!(status: "running", started_at: Time.current)
+      described_class.call(account: account, agent_run: check)
+
+      stats = broadcast_updates.filter_map { |_, options| options.dig(:locals, :stats) }
+      expect(stats.pluck(:queued_runs)).to eq([ 1, 0 ])
+      expect(stats.pluck(:active_runs)).to eq([ 0, 0 ])
+    end
+
     it "refreshes the queue preview when a run enters or leaves queued" do
       create(:agent_run, :queued, project: project, created_at: 1.minute.ago)
 

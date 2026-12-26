@@ -154,15 +154,27 @@ without consuming the full collection ceiling, while still failing as a
 Any failed host-side Git command identifies the complete invocation, exit status,
 and available command output so operators can diagnose the collection failure.
 
+A host-side Git command that exceeds its budget is terminated rather than left
+running, because a thread-level timeout alone strands a live `git` process
+inside the temporary checkout the runner then removes (#6518). The timeout
+raises a distinct `CloneTimeoutError` naming the invocation and the budget, and
+is classified like the other transient collection failures (lock contention,
+provisioning, database connectivity): `RunCollectorsJob` retries it with its
+bounded backoff policy while the project keeps its `collecting` status, then
+marks the collection failed, reports the terminal exception, and re-raises it
+once that policy is exhausted. A one-off network stall during the fetch
+therefore recovers on retry instead of immediately failing the project.
+
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.
 This makes a failed setup diagnosable without logging repository contents or
 environment values. A Docker failure during that setup — a container that
 stopped running before the setup finished, or a daemon error raised while
 streaming the checkout in — is a transient infrastructure fault rather than a
-repository fault, so it is classified as a provisioning failure and recovered by
-the bounded collector-job retry policy, which re-runs the collection against a
-fresh container. A setup command that keeps failing consumes those bounded
+repository fault, so it is classified as a provisioning failure (`ProvisionError`)
+rather than the base container error, and recovered by the bounded
+collector-job retry policy, which re-runs the collection against a fresh
+container. A setup command that keeps failing consumes those bounded
 attempts and still ends in the same terminal failure and notification path, so
 the retry policy trades a slower terminal failure for recovery from transient
 container faults.

@@ -463,7 +463,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     # @spec PARTIAL-CLOSEOUT-066
     it "does not fabricate a closure inventory from a raw initial verdict" do
       snapshot = PartialCloseouts::Assessment.snapshot(agent_run,
-        "gaps" => [], "criteria" => native_criteria.map { |key| { "criterion" => key, "state" => "satisfied" } })
+        { "gaps" => [], "criteria" => native_criteria.map { |key| { "criterion" => key, "state" => "satisfied" } } })
 
       expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(false)
     end

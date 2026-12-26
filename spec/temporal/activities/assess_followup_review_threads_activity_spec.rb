@@ -24,6 +24,66 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     allow(Llm::Request).to receive(:call).and_return(response)
   end
 
+  context "with a configured assessment fallback" do
+    let(:owner) { project.effective_owner }
+    let(:primary) { owner.runners.find_by!(runner_key: "claude") }
+    let(:fallback) { create(:runner, user: owner, runner_key: "codex") }
+
+    before do
+      owner.settings.update!(fallback_enabled: true, fallback_runners: [ fallback.routing_key ])
+      agent_run.update!(runner: primary)
+      create(:runner_credential, runner: fallback, account: project.account)
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "reserves time for an eligible fallback within the assessment deadline" do
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        fallback_runner_identifiers: [ fallback.routing_key ], per_runner_timeout: 60
+      ))
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget when the configured fallback lacks a managed credential" do
+      allow(Runners::ManagedCredentialLifecycle).to receive(:credential_for)
+        .with(account: fallback.user.account, runner_key: fallback.runner_key).and_return(nil)
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect_full_assessment_budget
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget when the configured API fallback lacks its credential" do
+      allow(Runner).to receive(:for_identifier).and_call_original
+      allow(Runner).to receive(:for_identifier).with(anything, fallback.routing_key).and_return(fallback)
+      allow(fallback).to receive_messages(api_key?: true, effective_api_secret: nil)
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect_full_assessment_budget
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget when project privacy policy excludes the configured fallback" do
+      agent_run.update!(external_metadata: { "zdr_required" => true })
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect_full_assessment_budget
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget for a selected-only run" do
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: anything)
+    end
+  end
+
   # @spec FOCUSED-RUN-015
   it "recovers verification after a failed response without changing the coding outcome" do
     agent_run.update!(status: "no_output", error_message: "no_changes")
@@ -236,6 +296,13 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       release.pop
       success
     end
+  end
+
+  def expect_full_assessment_budget
+    expect(Llm::Request).to have_received(:call).with(hash_including(
+      agent_run: agent_run, timeout: be_within(1).of(120)
+    ))
+    expect(Llm::Request).not_to have_received(:call).with(hash_including(:fallback_runner_identifiers))
   end
 
   # @spec FOCUSED-RUN-013
