@@ -9,6 +9,7 @@ class CollectorRun < ApplicationRecord
   belongs_to :project_version
 
   has_many :knowledge_artifacts, dependent: :destroy
+  has_many :collector_container_leases, dependent: :destroy
 
   validates :collector_type, presence: true, length: { maximum: 100 }
   validates :status, presence: true, inclusion: { in: STATUSES }
@@ -70,6 +71,7 @@ class CollectorRun < ApplicationRecord
         raise ContainerLeaseUnavailable, "collector container lease is still active"
       end
 
+      preserve_expired_container_lease!
       token = SecureRandom.uuid
       update!(container_lease_token: token, container_lease_host: host,
         container_lease_expires_at: now + CONTAINER_LEASE_DURATION)
@@ -95,5 +97,31 @@ class CollectorRun < ApplicationRecord
       update!(container_lease_token: nil, container_lease_host: nil, container_lease_expires_at: nil)
       true
     end
+  end
+
+  def container_lease_for(token:, host:)
+    return self if container_lease_token == token && container_lease_host == host && container_lease_expires_at.present?
+
+    collector_container_leases.find_by(token:, host:)
+  end
+
+  def remove_container_lease!(token:)
+    if container_lease_token == token
+      update!(container_lease_token: nil, container_lease_host: nil, container_lease_expires_at: nil)
+    else
+      collector_container_leases.find_by(token:)&.destroy!
+    end
+  end
+
+  private
+
+  def preserve_expired_container_lease!
+    return unless container_lease_token.present? && container_lease_host.present? && container_lease_expires_at.present?
+
+    collector_container_leases.create!(
+      token: container_lease_token,
+      host: container_lease_host,
+      expires_at: container_lease_expires_at
+    )
   end
 end

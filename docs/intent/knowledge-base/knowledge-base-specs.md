@@ -53,7 +53,9 @@
   it SHALL carry an exact, backend-bound, bounded lease to its persisted
   collector lifecycle record. The orphan cleanup path SHALL remove a running
   collector only while holding that owner record's lock and only after its
-  matching lease expires. A valid lease SHALL preserve a running command;
+  matching lease expires. When a retry replaces an expired lease before cleanup,
+  the prior lease identity SHALL remain persisted until its labeled container is
+  removed. A valid lease SHALL preserve a running command;
   missing, mismatched, or legacy ownership SHALL be retained and logged for an
   operator rather than inferred from age, output, or Docker state. Collector
   workspace volumes remain subject to their existing lifecycle retention path.

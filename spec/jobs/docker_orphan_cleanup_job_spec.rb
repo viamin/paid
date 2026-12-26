@@ -1006,6 +1006,29 @@ RSpec.describe DockerOrphanCleanupJob do
       end
 
       # @spec KNOWLEDGE-019
+      it "removes an abandoned container after a retry replaces its expired lease" do
+        run = create(:collector_run)
+        old_token = run.acquire_container_lease!(host: backend.identifier, now: 11.minutes.ago)
+        replacement_token = run.acquire_container_lease!(host: backend.identifier)
+        container = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.project_id" => run.project_version.project_id.to_s,
+          "paid.collector_run_id" => run.id.to_s,
+          "paid.collector_lease_token" => old_token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+
+        stub_collector_containers(container)
+
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(container).to have_received(:stop).with("timeout" => 10)
+        expect(container).to have_received(:delete).with(force: true, v: true)
+        expect(run.reload.container_lease_token).to eq(replacement_token)
+        expect(run.collector_container_leases).to be_empty
+      end
+
+      # @spec KNOWLEDGE-019
       it "preserves a running collector with a valid lease and logs unknown legacy ownership" do
         valid_run = create(:collector_run)
         token = valid_run.acquire_container_lease!(host: backend.identifier)

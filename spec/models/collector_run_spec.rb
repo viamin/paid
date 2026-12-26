@@ -89,6 +89,7 @@ RSpec.describe CollectorRun do
 
       expect(replacement).not_to eq(token)
       expect(run.reload.container_lease_expires_at).to eq(Time.zone.parse("2026-12-25 12:21:00 UTC"))
+      expect(run.collector_container_leases).to contain_exactly(have_attributes(token: token, host: "local"))
     end
   end
 end

@@ -143,9 +143,7 @@ queue_as :within_5_minutes
     removed = 0
     containers.each do |container|
       project_id = container.info.dig("Labels", "paid.project_id")
-      if collector_container_abandoned?(container, backend: backend)
-        removed += 1 if stop_and_remove_container(container, "collector", project_id, backend: backend)
-      end
+      removed += 1 if cleanup_abandoned_collector_container(container, project_id:, backend: backend)
     end
     removed
   end
@@ -410,29 +408,39 @@ queue_as :within_5_minutes
   end
 
   # @spec KNOWLEDGE-019
-  def collector_container_abandoned?(container, backend:)
+  def cleanup_abandoned_collector_container(container, project_id:, backend:)
     collector_run = collector_run_for(container)
     return unknown_collector_ownership!(container, backend:) unless collector_run
 
     collector_run.with_lock do
-      return unknown_collector_ownership!(container, backend:) unless collector_container_lease_matches?(container, backend:, collector_run:)
+      lease = collector_container_lease_for(container, backend:, collector_run:)
+      return unknown_collector_ownership!(container, backend:) unless lease
+      return false if collector_running?(container) && collector_lease_expires_at(lease) > Time.current
 
-      !collector_running?(container) || collector_run.container_lease_expires_at <= Time.current
+      removed = stop_and_remove_container(container, "collector", project_id, backend:)
+      collector_run.remove_container_lease!(token: collector_lease_token(lease)) if removed
+      removed
     end
   end
 
   def collector_container_lease_valid?(container, backend:, collector_run: collector_run_for(container))
-    collector_container_lease_matches?(container, backend:, collector_run:) &&
-      collector_run.container_lease_expires_at > Time.current
+    lease = collector_container_lease_for(container, backend:, collector_run:)
+    lease && collector_lease_expires_at(lease) > Time.current
   end
 
-  def collector_container_lease_matches?(container, backend:, collector_run:)
+  def collector_container_lease_for(container, backend:, collector_run:)
     labels = container.info.fetch("Labels", {})
-    collector_run && labels["paid.collector_lease_token"].present? &&
-      collector_run.container_lease_token == labels["paid.collector_lease_token"] &&
-      collector_run.container_lease_host == backend.identifier &&
-      labels["paid.collector_host"] == backend.identifier &&
-      collector_run.container_lease_expires_at.present?
+    return unless collector_run && labels["paid.collector_lease_token"].present? && labels["paid.collector_host"] == backend.identifier
+
+    collector_run.container_lease_for(token: labels["paid.collector_lease_token"], host: backend.identifier)
+  end
+
+  def collector_lease_expires_at(lease)
+    lease.respond_to?(:container_lease_expires_at) ? lease.container_lease_expires_at : lease.expires_at
+  end
+
+  def collector_lease_token(lease)
+    lease.respond_to?(:container_lease_token) ? lease.container_lease_token : lease.token
   end
 
   def collector_run_for(container)

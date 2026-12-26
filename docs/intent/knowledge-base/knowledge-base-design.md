@@ -158,8 +158,10 @@ Each collector container is owned by a bounded lease on its persisted collector
 run. Docker labels carry the collector-run id, opaque lease token, and backend
 identifier; the orphan janitor verifies all three under the collector-run lock.
 The runner renews the lease before container work and releases it through normal
-cleanup. A running container is recoverable only when its matching lease has
-expired. Missing, legacy, or mismatched ownership is retained with an actionable
+cleanup. Replacing an expired lease preserves its prior identity until the
+container bearing that identity has been removed, so a retry cannot make an
+abandoned predecessor unverifiable. A running container is recoverable only
+when its matching lease has expired. Missing, legacy, or mismatched ownership is retained with an actionable
 structured warning, never inferred abandoned from its age, tail process, or
 Docker state. Workspace-volume retention remains governed by the existing
 collector-volume lifecycle and is not broadened by the container sweep.
