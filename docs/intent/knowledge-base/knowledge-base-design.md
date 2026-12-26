@@ -154,6 +154,16 @@ without consuming the full collection ceiling, while still failing as a
 Any failed host-side Git command identifies the complete invocation, exit status,
 and available command output so operators can diagnose the collection failure.
 
+Each collector container is owned by a bounded lease on its persisted collector
+run. Docker labels carry the collector-run id, opaque lease token, and backend
+identifier; the orphan janitor verifies all three under the collector-run lock.
+The runner renews the lease before container work and releases it through normal
+cleanup. A running container is recoverable only when its matching lease has
+expired. Missing, legacy, or mismatched ownership is retained with an actionable
+structured warning, never inferred abandoned from its age, tail process, or
+Docker state. Workspace-volume retention remains governed by the existing
+collector-volume lifecycle and is not broadened by the container sweep.
+
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.
 Those exec failures are classified as provisioning failures (`ProvisionError`)

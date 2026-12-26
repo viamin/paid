@@ -49,6 +49,20 @@
   *Code:* `app/services/knowledge/containerized_runner.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
+- [x] **KNOWLEDGE-019** — When a containerized knowledge collector is created,
+  it SHALL carry an exact, backend-bound, bounded lease to its persisted
+  collector lifecycle record. The orphan cleanup path SHALL remove a running
+  collector only while holding that owner record's lock and only after its
+  matching lease expires. A valid lease SHALL preserve a running command;
+  missing, mismatched, or legacy ownership SHALL be retained and logged for an
+  operator rather than inferred from age, output, or Docker state. Collector
+  workspace volumes remain subject to their existing lifecycle retention path.
+  *Code:* `app/models/collector_run.rb`,
+  `app/services/knowledge/containerized_runner.rb`,
+  `app/jobs/docker_orphan_cleanup_job.rb`.
+  *Test:* `spec/models/collector_run_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`.
+
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
   knowledge collector container, the collector SHALL classify the failure as a
   provisioning failure and retry it through the bounded collector-job retry

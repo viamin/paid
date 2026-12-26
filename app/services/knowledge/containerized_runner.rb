@@ -105,6 +105,7 @@ module Knowledge
 
     def run
       clone_repo_on_host!
+      acquire_container_lease!
       provision_container!
       seed_workspace!
       disconnect_network! if @network_connected
@@ -168,6 +169,8 @@ module Knowledge
     # @raise [TimeoutError] when command exceeds timeout
     def execute(command, timeout: nil, env: {})
       raise ContainerError, "Container not provisioned" unless @container
+
+      renew_container_lease!
 
       timeout ||= options[:timeout_seconds]
       cmd_array = command.is_a?(Array) ? command : [ "sh", "-c", command ]
@@ -251,6 +254,39 @@ module Knowledge
     rescue Docker::Error::DockerError => e
       cleanup!
       raise ProvisionError, "Failed to provision collector container: #{e.message}"
+    end
+
+    # The collector run is the durable lifecycle identity already used for
+    # collection retry and serialization. A container carries its exact lease,
+    # rather than relying on its age or Docker's running state.
+    # @spec KNOWLEDGE-019
+    def acquire_container_lease!
+      collector_run.acquire_container_lease!(host: Containers.backend.identifier).tap do |token|
+        @container_lease_token = token
+      end
+    end
+
+    def renew_container_lease!
+      return if collector_run.renew_container_lease!(token: @container_lease_token)
+
+      raise ContainerError, "Collector container lease was lost"
+    end
+
+    def collector_run
+      @collector_run ||= begin
+        project_version = ProjectVersion.create_or_find_by!(project: project, commit_sha: commit_sha) do |version|
+          version.branch = branch
+          version.committed_at = committed_at
+        end
+        CollectorRun.create_or_find_by!(project_version: project_version, collector_type: container_lifecycle_type)
+      end
+    end
+
+    def container_lifecycle_type
+      requested_types = Array(options[:collector_types]).map(&:to_s).uniq
+      return requested_types.first if requested_types.one?
+
+      "container_lifecycle"
     end
 
     # Creates a Docker named volume for the workspace. Named volumes are
@@ -365,7 +401,10 @@ module Knowledge
         "WorkingDir" => options[:workspace_mount],
         "Labels" => {
           "paid.resource" => "collector_container",
-          "paid.project_id" => project.id.to_s
+          "paid.project_id" => project.id.to_s,
+          "paid.collector_run_id" => collector_run.id.to_s,
+          "paid.collector_lease_token" => @container_lease_token,
+          "paid.collector_host" => Containers.backend.identifier
         },
         "Tty" => false,
         "OpenStdin" => false,
@@ -513,13 +552,22 @@ module Knowledge
     end
 
     def cleanup!
-      cleanup_container!
+      container_removed = cleanup_container!
       cleanup_workspace_volume!
       cleanup_host_repo!
+      # Only release the lease once the container is confirmed gone. A
+      # surviving container still carries this exact token in its labels, so
+      # retaining the lease lets a later janitor sweep match the owner and
+      # remove the abandoned container after expiry. Clearing the token here
+      # would orphan the container permanently (its label could never match).
+      release_container_lease! if container_removed
     end
 
+    # Returns true when the container is confirmed removed (including when it
+    # was never provisioned or is already gone), false when deletion failed
+    # transiently and the container may still be running.
     def cleanup_container!
-      return unless @container
+      return true unless @container
 
       log("containerized_runner.cleanup.start", container_id: @container.id)
       begin
@@ -529,11 +577,32 @@ module Knowledge
       end
       begin
         Containers.backend.delete_container(@container, force: true)
-      rescue Docker::Error::DockerError
-        # Container may already be removed
+      rescue Docker::Error::NotFoundError
+        # Container already removed — deletion is confirmed.
+      rescue Docker::Error::DockerError => e
+        log_container_cleanup_retained(e)
+        return false
       end
       @container = nil
       log("containerized_runner.cleanup.success")
+      true
+    end
+
+    def release_container_lease!
+      return unless @container_lease_token
+
+      collector_run.release_container_lease!(token: @container_lease_token)
+    end
+
+    def log_container_cleanup_retained(error)
+      Rails.logger.warn(
+        message: "knowledge.containerized_runner.cleanup_container.retained",
+        project_id: project.id,
+        commit_sha: commit_sha,
+        container_id: @container&.id,
+        error_class: error.class.name,
+        error_message: error.message
+      )
     end
 
     def cleanup_workspace_volume!

@@ -27,7 +27,22 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     instance_double(Docker::Network, connect: true, disconnect: true)
   end
 
+  # The runner binds each container to a persisted CollectorRun lease. These
+  # :no_db unit specs drive a project-shaped struct, so the lifecycle owner is
+  # injected at its ActiveRecord boundary rather than persisted.
+  let(:collector_run) do
+    instance_double(
+      CollectorRun,
+      id: 7,
+      acquire_container_lease!: "lease-token-abc",
+      renew_container_lease!: true,
+      release_container_lease!: true
+    )
+  end
+
   before do
+    allow(ProjectVersion).to receive(:create_or_find_by!).and_return(instance_double(ProjectVersion))
+    allow(CollectorRun).to receive(:create_or_find_by!).and_return(collector_run)
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
     allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
@@ -453,6 +468,45 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect(mock_container).to have_received(:delete)
       expect(mock_volume).to have_received(:remove).with(force: true)
       expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+    end
+
+    # @spec KNOWLEDGE-019
+    it "releases the collector lease once the container is confirmed removed" do
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: if cleanup released the lease while delete_container was still
+    # failing, the surviving container's label token could never match the
+    # (now-cleared) owner, so the janitor would log it as unknown forever
+    # instead of removing it after expiry. Retain the lease on delete failure.
+    it "retains the collector lease when container deletion fails so a later sweep can recover it" do
+      allow(mock_container).to receive(:delete).and_raise(
+        Docker::Error::ServerError.new("daemon unavailable")
+      )
+      allow(Rails.logger).to receive(:warn)
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.not_to raise_error
+
+      expect(collector_run).not_to have_received(:release_container_lease!)
+      expect(Rails.logger).to have_received(:warn).with(
+        hash_including(message: "knowledge.containerized_runner.cleanup_container.retained")
+      )
+    end
+
+    # @spec KNOWLEDGE-019
+    it "releases the collector lease when the container is already gone" do
+      allow(mock_container).to receive(:delete).and_raise(
+        Docker::Error::NotFoundError.new("no such container")
+      )
+
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
     end
 
     it "logs a warning when volume cleanup fails with a non-NotFound error" do
