@@ -107,7 +107,7 @@ module Knowledge
       clone_repo_on_host!
       provision_container!
       seed_workspace!
-      disconnect_network! if @network_connected
+      disconnect_network_after_seeding! if @network_connected
 
       Knowledge::CollectorRunner.call(
         project: project,
@@ -318,6 +318,18 @@ module Knowledge
       raise
     rescue Docker::Error::DockerError, Errno::ENOENT => e
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
+    end
+
+    # A container that stopped running between seed_workspace! completing and
+    # this network teardown is the same transient infrastructure fault
+    # seed_workspace! classifies as a provisioning failure, so it also reaches
+    # the collector job's bounded retry policy rather than failing the
+    # collection terminally.
+    # @spec KNOWLEDGE-017
+    def disconnect_network_after_seeding!
+      disconnect_network!
+    rescue ContainerError => e
+      raise ProvisionError, e.message
     end
 
     # Runs a workspace setup command as root and raises a provisioning failure

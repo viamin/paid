@@ -200,8 +200,6 @@ RSpec.describe RunCollectorsJob do
           allow(Docker::Container).to receive(:create).and_return(collector_container)
           allow(Docker::Container).to receive(:get).with("collector123", {}, anything).and_return(collector_container)
           allow(Docker::Volume).to receive_messages(create: collector_volume, get: collector_volume)
-          allow(Docker::Network).to receive(:get).with("bridge")
-            .and_return(instance_double(Docker::Network, connect: true, disconnect: true))
           allow(Dir).to receive(:mktmpdir).with("paid-collector-").and_return("/tmp/paid-collector-job-test")
           allow(Open3).to receive(:capture3).with("git", any_args)
             .and_return([ "", "", instance_double(Process::Status, success?: true) ])

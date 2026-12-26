@@ -372,7 +372,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         "Failed to write database.yml stub: Trusted setup exited with 1 stderr: write error"
       )
     end
@@ -528,6 +528,25 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_bridge_network).to have_received(:disconnect).with("collector123")
+    end
+
+    # Regression: the container can stop running (host memory pressure, daemon
+    # restart) after seed_workspace! completes but before this disconnect
+    # runs. That is the same transient infrastructure fault seed_workspace!
+    # already classifies as a provisioning failure, so it must also reach the
+    # collector job's bounded retry policy rather than failing the
+    # collection terminally.
+    # @spec KNOWLEDGE-017
+    it "raises ProvisionError when the container stops running before network disconnect" do
+      allow(mock_bridge_network).to receive(:disconnect)
+        .and_raise(Docker::Error::NotFoundError.new("No such container: collector123"))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /No such container/
+      )
     end
 
     it "uses a named volume instead of a host bind mount" do
