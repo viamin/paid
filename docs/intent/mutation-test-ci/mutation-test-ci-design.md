@@ -11,6 +11,11 @@ when mutation testing is unrelated. Drafts allocate neither the scope runner nor
 mutation services. The incremental job allocates PostgreSQL and installs Ruby
 dependencies only when scope reports relevant changes.
 
+Both mutation jobs take their PostgreSQL server image from the shared toolchain
+pin group, so a pinned server version moves the mutation services together with
+every other workflow, and the client they install matches that server's major
+version.
+
 All application and spec Ruby files, shared test fixtures/support, configuration,
 libraries, database inputs, dependency/toolchain pins, mutation configuration,
 RSpec/Rails launchers and the workflow are relevant. Other documentation and
