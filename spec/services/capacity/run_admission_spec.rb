@@ -111,19 +111,14 @@ RSpec.describe Capacity::RunAdmission do
     end
 
     # @spec CONTAINER-RUNTIME-090
-    it "holds declared acceptance work headroom against an otherwise admissible agent" do
-      acceptance_run = create(:agent_run, project: project, goal: "analyze_issue", status: "queued")
-      acceptance_reservation = ExecutionReservation.create!(
-        account: account, project: project, user: user, agent_run: acceptance_run,
-        kind: "agent_run", capacity_class: "background", profile_name: "acceptance_audit",
-        profile_version: 1, generation: 1, priority: 0, container_host: "local",
-        source_identity: "acceptance-audit:#{acceptance_run.id}",
-        idempotency_key: "acceptance-audit:#{acceptance_run.id}:1",
-        cpu_quota: 100_000, memory_bytes: 3.gigabytes, disk_bytes: 1.gigabyte,
-        concurrency_units: 1, pids_limit: 128, execution_timeout_seconds: 2.hours.to_i,
-        requested_at: Time.current, request_expires_at: 15.minutes.from_now
-      )
-      acceptance_reservation.update!(state: "waiting")
+    # The review-dependency image reservation is the only wired pending
+    # non-agent producer today; acceptance/maintenance producers still need
+    # their request-to-reservation lifecycle (#5520). This asserts the
+    # delivered behavior: a waiting non-agent reservation holds its declared
+    # host-scoped memory against an otherwise admissible agent, and the same
+    # reservation is surfaced in the safe pending non-agent diagnostics.
+    it "holds a pending non-agent reservation's host headroom against an otherwise admissible agent" do
+      reservation.update!(state: "waiting", defer_reason: "capacity_wait")
       user.settings.update!(max_parallel_agents_per_project: 10)
 
       decision = described_class.call(user: user, project: project,
@@ -132,6 +127,11 @@ RSpec.describe Capacity::RunAdmission do
 
       expect(decision).to include(allowed: false, reason: "insufficient_docker_capacity")
       expect(decision[:available_memory_bytes]).to eq(1.gigabyte)
+      expect(decision[:pending_non_agent_memory_bytes]).to eq(3.gigabytes)
+      expect(decision[:pending_non_agent_reservations]).to include(
+        include(kind: "review_dependency_image", profile_name: "review_dependency_image",
+          defer_reason: "capacity_wait")
+      )
     end
 
     # @spec EXECUTION-ADMISSION-003 EXECUTION-ADMISSION-009

@@ -481,13 +481,22 @@ admission pass.
 
 Control-plane safety overhead and pending execution headroom are separate
 quantities. A snapshot subtracts observed control-plane and service usage and
-its bounded spike margin once. A scheduler-selected, authorized acceptance or
-maintenance execution may additionally hold a finite, host-scoped reservation
-for its reviewed simultaneous peak. The reservation identifies its typed owner,
-backend host, profile version, age, expiry and bounded defer reason. It is not a
+its bounded spike margin once. A scheduler-selected, authorized non-agent
+execution may additionally hold a finite, host-scoped reservation for its
+reviewed simultaneous peak. The reservation identifies its typed owner, backend
+host, profile version, age, expiry and bounded defer reason. It is not a
 per-host permanent six-GiB setting: its memory comes from the declared profile
 and it expires or is reconciled through the shared execution-reservation
 lifecycle.
+
+Today the review-dependency image build is the only wired pending non-agent
+reservation producer, so it is the only non-agent owner admission charges and
+diagnoses. Acceptance and maintenance executions are the intended next
+producers: admission already charges and surfaces any non-`agent_run`
+reservation host-scoped, but their request-to-reservation lifecycle (create,
+renew, reconcile, release under the required concurrency/expiry/cleanup
+isolation) still needs wiring before a pending acceptance or maintenance
+request reserves headroom (#5520).
 
 Agent admission and pending non-agent work read the same host-scoped snapshot
 and reservation set under the scheduler admission lock. Existing observed agent
