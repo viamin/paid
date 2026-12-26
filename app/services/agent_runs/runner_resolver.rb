@@ -125,18 +125,12 @@ module AgentRuns
         # and Models::Select would short-circuit to a no-selection.
         base_runner = compat_runner
       end
-      fallback_runner = compat_runner ||
-        Runner.first_enabled_for_owner(owner) ||
-        Runner.ensure_default_for(owner)
+      fallback_runner = compat_runner || Runner.first_enabled_for_owner(owner)
 
-      # Walk the preference chain in priority order but skip any candidate
-      # that failed preflight this dequeue pass, so the run lands on a
-      # healthy alternative rather than being re-pinned to a bad runner.
+      # Resolution is read-only: an account credential is not consent to
+      # create an API-key runner. The owner creates runners explicitly.
       first_allowed(
-        account_managed_runner(base_runner, owner),
         base_runner,
-        account_managed_runner(configured_runner, owner),
-        account_managed_runner(fallback_runner, owner),
         fallback_runner
       ) || first_enabled_for_owner(owner)
     end
@@ -224,7 +218,7 @@ module AgentRuns
     end
 
     def selected_runner_from_settings(settings, owner)
-      return ensure_default_for(owner) unless settings
+      return first_enabled_for_owner(owner) unless settings
 
       identifier = settings.select_automated_runner_identifier(goal: goal) ||
         settings.default_runner_identifier_for_goal(goal)
@@ -243,90 +237,6 @@ module AgentRuns
       return unless runner_runnable?(runner)
 
       runner
-    end
-
-    def account_managed_runner(base_runner, owner)
-      return unless base_runner
-      return unless runner_runnable?(base_runner)
-
-      credential = resolve_account_credential(base_runner)
-      return unless credential.present?
-      return if credential.provider_api_key? && !credential.provider_api_key.compatible_with?(base_runner.runner_key)
-
-      # Ensure the configured model exists in the LlmModel table before
-      # validation runs on the new runner record. Direct-outbound validations
-      # reject model IDs whose existing catalog row has a different provider
-      # (see direct_outbound_config_models_must_exist_in_catalog), and
-      # the runner's before_save callback materializes a missing model id as
-      # a manual catalog row (#2669).
-      seed_account_managed_model(base_runner, credential)
-
-      owner.runners.kept_only.find_or_create_by!(
-        runner_key: base_runner.runner_key,
-        auth_type: "api_key",
-        provider_api_key: credential.provider_api_key,
-        integration_credential: credential.integration_credential
-      ) do |runner|
-        runner.config = account_managed_runner_config(base_runner, credential)
-      end.tap do |runner|
-        config = account_managed_runner_config(base_runner, credential)
-        runner.update!(config: config) if config != runner.config
-      end
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
-      owner.runners.kept_only.find_by(
-        runner_key: base_runner.runner_key,
-        auth_type: "api_key",
-        provider_api_key: credential&.provider_api_key,
-        integration_credential: credential&.integration_credential
-      )
-    end
-
-    def resolve_account_credential(base_runner)
-      LlmCredentials::AccountResolver.call(
-        account: project.account,
-        runner_key: base_runner.runner_key,
-        api_service_type: account_credential_service_type_for(base_runner),
-        tenant_setting: project.account.tenant_setting
-      )
-    end
-
-    def account_credential_service_type_for(base_runner)
-      return base_runner.pi_required_api_service_type if base_runner.runner_key == "pi"
-
-      static = support_module.api_service_type_for(base_runner.runner_key)
-      return static if static.present?
-
-      nil
-    end
-
-    def seed_account_managed_model(base_runner, credential)
-      return unless base_runner.runner_key == "pi"
-
-      config = account_managed_runner_config(base_runner, credential)
-      model_id = config.dig("pi", "model")
-      api_provider = config.dig("pi", "api_provider")
-      return if model_id.blank? || api_provider.blank?
-
-      LlmModel.upsert_manual_catalog_entry(model_id: model_id, provider: api_provider)
-    end
-
-    def account_managed_runner_config(base_runner, credential)
-      api_service_type = credential.provider_api_key&.api_service_type || account_credential_service_type_for(base_runner)
-
-      case base_runner.runner_key
-      when "pi"
-        config = {
-          "pi" => {
-            "api_provider" => api_service_type
-          }
-        }
-
-        model = project.account.tenant_setting&.model_preference_for("pi").to_s.presence
-        config["pi"]["model"] = model if model
-        config
-      else
-        {}
-      end
     end
 
     def runner_for_id(runner_id)
@@ -395,15 +305,6 @@ module AgentRuns
       scope = owner.runners.kept_only.for_agent_runs.where(runner_key: container_executable_runner_keys).ordered
       scope = scope.where.not(id: exclude_runner_ids) if exclude_runner_ids.any?
       scope.find { |runner| runner.effective_privacy_policy(project:, required_zdr:).eligible }
-    end
-
-    def ensure_default_for(owner)
-      key = container_executable_runner_keys.first
-      return unless owner && key
-
-      owner.runners.kept_only.find_or_create_by!(runner_key: key, auth_type: "subscription")
-    rescue ActiveRecord::RecordNotUnique
-      owner.runners.kept_only.find_by!(runner_key: key, auth_type: "subscription")
     end
 
     def runner_for_identifier(user, identifier)

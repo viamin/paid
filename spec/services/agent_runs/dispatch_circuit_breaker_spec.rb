@@ -20,17 +20,16 @@ RSpec.describe AgentRuns::DispatchCircuitBreaker do
   end
 
   def create_active_runner(account, runner_key:, auth_type: "subscription", user: nil)
-    # User#ensure_default_runner auto-creates a default subscription runner
-    # for every new user (in CI, "claude"). The model enforces uniqueness
-    # on (user_id, auth_type, runner_key) for kept subscription runners, so
-    # adding a second "claude" subscription to the same user is impossible.
-    # For the default runner_key, just reuse the auto-created runner —
-    # it's already enabled for agent runs and is what production accounts
-    # start with. For any other runner_key, install a fresh subscription
-    # runner on the user so it appears in the account's active runner set.
+    # Paid no longer auto-provisions a default runner, so install an explicit
+    # subscription runner for the requested key. The model enforces uniqueness
+    # on (user_id, runner_key) for kept subscription runners, so reuse an
+    # already-created matching runner on the same user rather than creating a
+    # duplicate.
     settings_runner_key = agent_type_to_runner_key.fetch(runner_key, runner_key)
     owner = user || create(:user, account: account)
-    return owner.runners.kept_only.find_by!(runner_key: settings_runner_key) if settings_runner_key == Runner.default_runner_key
+    existing = owner.runners.kept_only.find_by(runner_key: settings_runner_key, auth_type: auth_type)
+    return existing if existing
+
     create(:runner, user: owner, runner_key: settings_runner_key, auth_type: auth_type,
       enabled_for_agent_runs: true)
   end

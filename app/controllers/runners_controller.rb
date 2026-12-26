@@ -493,12 +493,14 @@ class RunnersController < ApplicationController
     end
   end
 
+  # Reconciles saved runner-selection settings against the runners that are
+  # actually still enabled for agent runs. +run_identifiers+ may legitimately
+  # be empty — a user is allowed to disable or remove their last agent-run
+  # runner — so an empty result clears the stale defaults rather than
+  # auto-provisioning a replacement runner.
   def reconcile_settings!
     settings = current_user.settings
-
-    run_identifiers = ensure_run_enabled_runner_identifiers!
-    return false if run_identifiers.blank?
-
+    run_identifiers = enabled_agent_runner_identifiers
     fallback_identifiers = fallback_candidate_runner_identifiers
 
     attrs = {
@@ -507,7 +509,7 @@ class RunnersController < ApplicationController
     }
 
     default_identifier = settings.default_runner_identifier
-    attrs[:default_agent_runner] = run_identifiers.first unless default_identifier && run_identifiers.include?(default_identifier)
+    attrs[:default_agent_runner] = run_identifiers.first || "" unless default_identifier && run_identifiers.include?(default_identifier)
 
     return true if settings.update(attrs)
 
@@ -517,27 +519,6 @@ class RunnersController < ApplicationController
       errors: settings.errors.full_messages
     )
     false
-  end
-
-  def ensure_run_enabled_runner_identifiers!
-    run_identifiers = enabled_agent_runner_identifiers
-    return run_identifiers if run_identifiers.present?
-
-    default_key = resource_default_key
-    return [] unless default_key
-
-    default = resource_records.kept_only.find_or_initialize_by(runner_key: default_key, auth_type: "subscription")
-    default.enabled_for_agent_runs = true
-    default.enabled_for_fallback = true if default.new_record?
-
-    return enabled_agent_runner_identifiers if default.save
-
-    Rails.logger.error(
-      message: "runners.ensure_run_enabled_runner_failed",
-      user_id: current_user.id,
-      errors: default.errors.full_messages
-    )
-    []
   end
 
   def load_index_context

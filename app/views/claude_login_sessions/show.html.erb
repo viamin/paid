@@ -18,6 +18,9 @@
         <div role="alert" class="mt-6 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           This login session expired. Start a new login to continue.
         </div>
+      <% elsif @claude_login_session.completed? %>
+        <%= render "runner_login_sessions/setup_offer", session: @claude_login_session,
+              credential: @connected_runner_credential, compatible_runner: @compatible_subscription_runner %>
       <% elsif @claude_login_session.awaiting_code? %>
         <div data-controller="clipboard" class="mt-6 rounded-md border border-gray-200 bg-gray-50 p-4">
           <h2 class="text-sm font-semibold text-gray-900">1. Sign in to Claude</h2>

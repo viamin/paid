@@ -1218,7 +1218,7 @@ RSpec.describe Runner do
   end
 
   describe "scopes" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it ".subscription returns only subscription runners" do
       sub = user.runners.find_by(runner_key: "claude")
@@ -1274,60 +1274,6 @@ RSpec.describe Runner do
     end
   end
 
-  describe ".ensure_default_for" do
-    let(:user) { create(:user) }
-
-    it "creates the default runner when missing" do
-      user.runners.delete_all
-      default_key = described_class.default_runner_key
-
-      expect { described_class.ensure_default_for(user) }
-        .to change { user.runners.where(runner_key: default_key).count }
-        .from(0).to(1)
-    end
-
-    it "creates a subscription runner by default" do
-      user.runners.delete_all
-      default_key = described_class.default_runner_key
-
-      described_class.ensure_default_for(user)
-      runner = user.runners.find_by(runner_key: default_key)
-
-      expect(runner.auth_type).to eq("subscription")
-    end
-
-    it "is idempotent" do
-      default_key = described_class.default_runner_key
-
-      expect { described_class.ensure_default_for(user) }
-        .not_to change { user.runners.where(runner_key: default_key).count }
-    end
-
-    it "resets the runners sequence and retries on primary key conflicts" do
-      default_key = described_class.default_runner_key
-      relation = user.runners.kept_only
-      conflict = ActiveRecord::RecordNotUnique.new
-      calls = 0
-      connection = instance_double(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter, reset_pk_sequence!: true)
-
-      allow(user.runners).to receive(:kept_only).and_return(relation)
-      allow(relation).to receive(:find_or_create_by!).and_wrap_original do |original, *args, **kwargs|
-        calls += 1
-        raise conflict if calls == 1
-
-        original.call(*args, **kwargs)
-      end
-      allow(described_class).to receive(:connection).and_return(connection)
-      allow(described_class).to receive(:primary_key_conflict?).with(conflict).and_return(true)
-
-      described_class.ensure_default_for(user)
-
-      expect(connection).to have_received(:reset_pk_sequence!).with("runners")
-      expect(relation).to have_received(:find_or_create_by!)
-        .with(runner_key: default_key, auth_type: "subscription").twice
-    end
-  end
-
   describe ".display_name" do
     it "uses agent harness runner display names when available" do
       expect(described_class.display_name("codex")).to eq("OpenAI Codex CLI")
@@ -1341,7 +1287,7 @@ RSpec.describe Runner do
   end
 
   describe ".for_identifier" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it "prefers the subscription entry for plain runner keys" do
       subscription = user.runners.find_by!(runner_key: "claude")
@@ -2428,22 +2374,11 @@ RSpec.describe Runner do
   describe "agent-run runner guardrails" do
     let(:user) { create(:user) }
 
-    it "prevents disabling the last runner enabled for agent runs" do
-      runner = user.runners.find_by!(runner_key: "claude")
+    # @spec RUNNER-PROVISIONING-005
+    it "allows disabling the last subscription runner" do
+      runner = create(:runner, user: user, runner_key: "claude")
 
-      expect(runner.update(enabled_for_agent_runs: false)).to be(false)
-      expect(runner.errors[:enabled_for_agent_runs]).to include("must keep at least one runner enabled for agent runs")
-    end
-
-    it "does not allow disabling the default runner even when another runner is enabled" do
-      user.runners.create!(runner_key: "cursor")
-      default_key = described_class.default_runner_key
-      runner = user.runners.find_by!(runner_key: default_key)
-
-      expect(runner.update(enabled_for_agent_runs: false)).to be(false)
-      expect(runner.errors[:enabled_for_agent_runs]).to include(
-        "#{described_class.display_name(default_key)} must remain enabled for agent runs"
-      )
+      expect(runner.update(enabled_for_agent_runs: false)).to be(true)
     end
 
     it "allows disabling a non-default runner when the default remains enabled" do
@@ -2454,7 +2389,7 @@ RSpec.describe Runner do
   end
 
   describe "multiple entries per runner_key" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
 
     it "allows both subscription and api_key entries for the same runner_key" do
       api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
@@ -2512,22 +2447,6 @@ RSpec.describe Runner do
       discarded_runner = described_class.with_discarded.find(runner.id)
       expect(discarded_runner).to be_discarded
       expect(discarded_runner.provider_api_key_id).to be_nil
-    end
-
-    it "does not clear the API key reference when discard is aborted by a guard" do
-      user = create(:user)
-      api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
-      runner = create(:runner, :api_key, user: user, runner_key: "cursor", provider_api_key: api_key)
-      user.runners.kept_only.where.not(id: runner.id).update_all(enabled_for_agent_runs: false, enabled_for_fallback: false)
-
-      expect(runner.discard).to be(false)
-
-      expect(runner.provider_api_key_id).to eq(api_key.id)
-      expect(runner.errors[:base]).to include("Cannot delete the last runner enabled for agent runs")
-
-      persisted_runner = described_class.find(runner.id)
-      expect(persisted_runner).to be_kept
-      expect(persisted_runner.provider_api_key_id).to eq(api_key.id)
     end
   end
 
