@@ -112,7 +112,7 @@ module Knowledge
       clone_repo_on_host!
       provision_container!
       seed_workspace!
-      disconnect_network! if @network_connected
+      disconnect_network_after_seeding! if @network_connected
 
       Knowledge::CollectorRunner.call(
         project: project,
@@ -279,6 +279,13 @@ module Knowledge
     # API socket rather than relying on filesystem path visibility.
     # The tar output is streamed directly to Docker to avoid buffering
     # the entire archive in memory.
+    #
+    # A Docker fault while the container is being prepared — a container that
+    # stopped running, or a daemon error raised while streaming the checkout
+    # in — is a transient infrastructure fault rather than a repository fault,
+    # so it is classified as a provisioning failure and reaches the collector
+    # job's bounded retry policy.
+    # @spec KNOWLEDGE-017
     def seed_workspace!
       stream_repo_tar_to_container!
 
@@ -315,7 +322,19 @@ module Knowledge
     rescue ContainerError
       raise
     rescue Docker::Error::DockerError, Errno::ENOENT => e
-      raise ContainerError, "Failed to seed workspace: #{e.message}"
+      raise ProvisionError, "Failed to seed workspace: #{e.message}"
+    end
+
+    # A container that stopped running between seed_workspace! completing and
+    # this network teardown is the same transient infrastructure fault
+    # seed_workspace! classifies as a provisioning failure, so it also reaches
+    # the collector job's bounded retry policy rather than failing the
+    # collection terminally.
+    # @spec KNOWLEDGE-017
+    def disconnect_network_after_seeding!
+      disconnect_network!
+    rescue ContainerError => e
+      raise ProvisionError, e.message
     end
 
     # Runs a workspace setup command as root and raises ProvisionError on
@@ -323,7 +342,7 @@ module Knowledge
     # jobs' bounded retry policy applies to transient Docker exec failures.
     # Centralizes the exec+check pattern so the order and error shape of
     # seed_workspace! is easy to read at a glance.
-    # @spec KNOWLEDGE-018
+    # @spec KNOWLEDGE-017 KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e

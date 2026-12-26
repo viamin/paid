@@ -43,9 +43,9 @@ exhaustion is best-effort: if the project lookup still cannot reach the
 database, the skipped status write is logged and the original collection error
 is still notified and re-raised. Each collector releases its container before the
 next starts; Ruby heap memory remains subject to garbage collection. The
-collector execution job also retries a Docker failure while provisioning its
-isolated collector container with the same bounded backoff, retaining the
-project's collecting status until the retry policy is exhausted.
+collector execution job also retries a Docker failure while provisioning or
+seeding its isolated collector container with the same bounded backoff,
+retaining the project's collecting status until the retry policy is exhausted.
 tree-sitter and symbol-index collectors scan at most 25 source files per
 continuation. Their stable relative-path cursor is persisted on the unique
 collector run for a project version and collector type only after that shard's
@@ -167,11 +167,17 @@ therefore recovers on retry instead of immediately failing the project.
 
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.
-Those exec failures are classified as provisioning failures (`ProvisionError`)
-rather than the base container error, so the collector jobs' bounded retry
-policy covers transient setup failures before terminal failure marking. This
-makes a failed setup diagnosable without logging repository contents or
-environment values.
+This makes a failed setup diagnosable without logging repository contents or
+environment values. A Docker failure during that setup — a container that
+stopped running before the setup finished, or a daemon error raised while
+streaming the checkout in — is a transient infrastructure fault rather than a
+repository fault, so it is classified as a provisioning failure (`ProvisionError`)
+rather than the base container error, and recovered by the bounded
+collector-job retry policy, which re-runs the collection against a fresh
+container. A setup command that keeps failing consumes those bounded
+attempts and still ends in the same terminal failure and notification path, so
+the retry policy trades a slower terminal failure for recovery from transient
+container faults.
 
 ### Derived vector indexing
 

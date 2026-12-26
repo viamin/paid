@@ -61,9 +61,10 @@
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
-  knowledge collector container, the collector SHALL classify the failure as a
-  provisioning failure and retry it through the bounded collector-job retry
-  policy, retaining the project's `collecting` status while a retry remains.
+  knowledge collector container, or while seeding that container's workspace,
+  the collector SHALL classify the failure as a provisioning failure and retry
+  it through the bounded collector-job retry policy, retaining the project's
+  `collecting` status while a retry remains.
   After that policy is exhausted, it SHALL mark the collection failed and
   report the terminal failure through the exception-notification path.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
