@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "worker_admission_native"
+require_relative "../../bin/lib/rolling_worker_handoff"
 require "fileutils"
 require "open3"
 require "rbconfig"
@@ -134,22 +135,12 @@ module WorkerAdmissionRecovery
   end
 
   def self.handoff(directory)
-    root = File.expand_path("../..", __dir__)
-    script = <<~PYTHON
-      import sys
-      from pathlib import Path
-      from rolling_worker_handoff import Handoff
-      root=Path(sys.argv[1])
-      paths=lambda generation: {role:root/generation/('paid-worker-ready-temporal_worker-'+role) for role in ('poll','agent')}
-      h=Handoff(root/'state',paths('old'),paths('new'),compatible_workflows=True,
-                check_source=lambda *_args,**_options:None,check_services=lambda *_args:None)
-      print(h.run(5))
-    PYTHON
-    output, status = Open3.capture2e({ "PYTHONPATH" => File.join(root, "bin/lib"), "PYTHONDONTWRITEBYTECODE" => "1" },
-      "python3", "-c", script, directory)
-    raise "handoff failed: #{output}" unless status.success?
-
-    output.strip
+    controller = Class.new(Paid::WorkerAdmission::RollingWorkerHandoff) do
+      # The native SDK fixture uses temporary workspaces with no Git checkout.
+      def check_source(*) = nil
+    end
+    controller.new(File.join(directory, "state"), controller.readiness_paths(File.join(directory, "old")),
+      controller.readiness_paths(File.join(directory, "new")), compatible_workflows: true).run(5)
   end
 
   def self.wait_for
