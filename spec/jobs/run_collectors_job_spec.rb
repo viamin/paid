@@ -173,6 +173,22 @@ RSpec.describe RunCollectorsJob do
         expect(ExceptionHandler::IssueFiler).not_to have_received(:call)
       end
 
+      # @spec KNOWLEDGE-019
+      it "waits long enough for a retained collector lease to expire before retrying" do
+        allow(Knowledge::ContainerizedRunner).to receive(:call)
+          .and_raise(Knowledge::ContainerizedRunner::ProvisionError, "collector container lease is still active")
+        job = described_class.new(project.id, commit_sha)
+        job.exception_executions = { "[Knowledge::ContainerizedRunner::ProvisionError]" => 0 }
+
+        travel_to(Time.current.change(usec: 0)) do
+          clear_enqueued_jobs
+
+          expect { job.perform_now }.not_to raise_error
+
+          expect(enqueued_jobs.last.fetch(:at)).to be >= 5.minutes.from_now.to_f
+        end
+      end
+
       # @spec KNOWLEDGE-016
       it "retries a host-side clone timeout without notifying" do
         allow(Knowledge::ContainerizedRunner).to receive(:call)
