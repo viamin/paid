@@ -171,7 +171,7 @@ classified as provisioning failures (`ProvisionError`) rather than the base
 container error. The raised error retains the underlying Docker error and, for
 workspace setup, the failed action. The collector jobs' bounded retry policy
 therefore covers transient failures before terminal failure marking. A
-host-filesystem `Errno::ENOENT` while accessing the source tree remains the
+missing host `tar` executable raises `Errno::ENOENT`, which remains the
 terminal base container error. This makes failures diagnosable without logging
 repository contents or environment values.
 

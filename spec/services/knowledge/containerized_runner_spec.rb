@@ -434,13 +434,14 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-018
-    it "keeps host filesystem failures while streaming the workspace terminal" do
-      allow(mock_container).to receive(:archive_in_stream)
-        .and_raise(Errno::ENOENT, "No such file or directory")
+    it "keeps a missing host tar executable terminal" do
+      allow(Open3).to receive(:popen3)
+        .with("tar", "-cf", "-", "-C", "/tmp/paid-collector-test", ".")
+        .and_raise(Errno::ENOENT, "No such file or directory - tar")
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
-      }.to raise_error(/Failed to seed workspace.*No such file or directory/) do |error|
+      }.to raise_error(/Failed to seed workspace.*No such file or directory - tar/) do |error|
         expect(error.class).to eq(Knowledge::ContainerizedRunner::ContainerError)
       end
     end
