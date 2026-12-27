@@ -281,13 +281,13 @@ RSpec.describe Containers::HeartbeatSetup do
     context "with upstream harness provider" do
       let(:harness_provider) { instance_double(AgentHarness::Providers::Base) }
 
-      it "returns true for tool_call granularity" do
+      it "treats OpenCode tool hooks as coarse activity signals" do
         allow(harness_provider).to receive_messages(supports_activity_heartbeat?: true, heartbeat_integration: { supported: true, env: {}, preparation: nil, granularity: :tool_call })
         setup = described_class.new(
           provider: "opencode", worktree_path: worktree_path,
           host_heartbeat_path: host_heartbeat_path, harness_provider: harness_provider
         )
-        expect(setup).to be_reliable_heartbeat
+        expect(setup).not_to be_reliable_heartbeat
       end
 
       it "returns false for turn granularity" do
@@ -342,13 +342,14 @@ RSpec.describe Containers::HeartbeatSetup do
     context "with upstream harness provider" do
       let(:harness_provider) { instance_double(AgentHarness::Providers::Base) }
 
-      it "returns base timeout for upstream provider with tool_call granularity" do
+      # @spec RUNNER-FALLBACK-021
+      it "allows a coarse idle window for OpenCode even with advertised tool hooks" do
         allow(harness_provider).to receive_messages(supports_activity_heartbeat?: true, heartbeat_integration: { supported: true, env: {}, preparation: nil, granularity: :tool_call })
         setup = described_class.new(
           provider: "opencode", worktree_path: worktree_path,
           host_heartbeat_path: host_heartbeat_path, harness_provider: harness_provider
         )
-        expect(setup.idle_timeout_for(base_timeout)).to eq(base_timeout)
+        expect(setup.idle_timeout_for(base_timeout)).to eq(base_timeout * described_class::COARSE_HEARTBEAT_IDLE_TIMEOUT_MULTIPLIER)
       end
 
       it "returns extended timeout for upstream provider with turn granularity" do
