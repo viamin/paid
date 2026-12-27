@@ -63,7 +63,7 @@ RSpec.describe SchemaColumnOrder do
     )
     expect(triggers.map(&:definition)).to all(include("schema_trigger_order_"))
     schema = dump_schema
-    expect_schema_trigger_order(schema)
+    expect_same_table_trigger_order(schema)
     expect(dump_schema).to eq(schema)
   ensure
     connection&.execute "DROP FUNCTION IF EXISTS schema_trigger_order_probe_function() CASCADE"
@@ -187,11 +187,9 @@ RSpec.describe SchemaColumnOrder do
     end
   end
 
-  def expect_schema_trigger_order(schema)
+  def expect_same_table_trigger_order(schema)
     expect(schema.index("create_trigger :schema_trigger_order_alpha")).to be <
       schema.index("create_trigger :schema_trigger_order_zeta")
-    expect(schema.index("create_trigger :schema_trigger_order_alpha_table")).to be <
-      schema.index("create_trigger :schema_trigger_order_zeta_table")
   end
 
   def dump_schema

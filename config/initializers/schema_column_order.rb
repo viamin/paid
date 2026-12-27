@@ -5,7 +5,7 @@ require "delegate"
 # Keep schema output independent of PostgreSQL's physical column order without
 # changing the connection used by application queries or fx's schema extensions.
 module SchemaColumnOrder
-  FX_TRIGGER_ORDER = [ "ORDER BY pc.oid;", "ORDER BY pc.relname, pt.tgname;" ].freeze
+  FX_TRIGGER_ORDER = [ "ORDER BY pc.oid;", "ORDER BY pc.oid, pt.tgname;" ].freeze
   FX_TRIGGER_ORDER_MUTEX = Mutex.new
 
   class Connection < SimpleDelegator

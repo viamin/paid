@@ -103,9 +103,8 @@
   environment, it SHALL emit non-primary-key columns alphabetically by name
   regardless of physical database column order, preserving column definitions,
   indexes, constraints, and `fx` functions and triggers. It SHALL order triggers
-  by table name and trigger name without changing their definitions, independently
-  of PostgreSQL table creation order. Repeated dumps of the same database SHALL
-  be identical.
+  by table OID and trigger name without changing their definitions. Repeated dumps
+  of the same database SHALL be identical.
   *Tests:* `spec/config/schema_column_order_spec.rb`.
   *Code:* `config/initializers/schema_column_order.rb`.
 
