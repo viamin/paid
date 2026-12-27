@@ -15,7 +15,7 @@ RSpec.describe RemoveRedundantTimeLimitRecoveryGrantIssueIdIndex do # @spec POST
     with_owned_catalog { example.run }
   end
 
-  it "removes only the redundant prefix, retains its full coverer, and restores it on rollback" do
+  it "removes only the redundant prefix, retains its full coverer, restores it on rollback, and reapplies cleanly" do
     original = catalog
     rows = data_rows
 
@@ -32,6 +32,36 @@ RSpec.describe RemoveRedundantTimeLimitRecoveryGrantIssueIdIndex do # @spec POST
 
     expect(catalog).to eq(original)
     expect(data_rows).to eq(rows)
+
+    migration.migrate(:up)
+
+    expect(catalog).to eq(original.except(redundant))
+  end
+
+  it "leaves the catalog unchanged when the redundant index is already absent" do
+    connection.remove_index :time_limit_recovery_grants, name: redundant
+    original = catalog
+
+    expect { migration.migrate(:up) }.not_to raise_error
+    expect(catalog).to eq(original)
+  end
+
+  it "rejects a changed redundant index without catalog mutation" do
+    connection.remove_index :time_limit_recovery_grants, name: redundant
+    connection.add_index :time_limit_recovery_grants, :status, name: redundant
+    original = catalog
+
+    expect { migration.migrate(:up) }.to raise_error(ActiveRecord::MigrationError)
+    expect(catalog).to eq(original)
+  end
+
+  it "refuses rollback when a differently defined redundant index already exists" do
+    migration.migrate(:up)
+    connection.add_index :time_limit_recovery_grants, :status, name: redundant
+    original = catalog
+
+    expect { migration.migrate(:down) }.to raise_error(ActiveRecord::MigrationError)
+    expect(catalog).to eq(original)
   end
 
   it "refuses a missing, invalid, partial, unique, or differently keyed coverer without mutation" do
