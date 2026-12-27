@@ -31,6 +31,29 @@ module Capacity
       end
     end
 
+    # Capacity diagnostics deliberately expose scheduler-owned identifiers and
+    # declared profile data only; source payloads and execution handles stay
+    # behind their normal tenant-scoped status surfaces.
+    # @spec CONTAINER-RUNTIME-090
+    def diagnostics(now: Time.current, **filters)
+      matching(filters).map do |entry|
+        {
+          reservation_id: entry.public_id,
+          kind: entry.kind,
+          account_id: entry.account_id,
+          project_id: entry.project_id,
+          container_host: entry.container_host,
+          capacity_class: entry.capacity_class,
+          profile_name: entry.profile_name,
+          profile_version: entry.profile_version,
+          memory_bytes: entry.memory_bytes,
+          age_seconds: [ (now - entry.requested_at).to_i, 0 ].max,
+          expires_at: entry.request_expires_at,
+          defer_reason: entry.defer_reason
+        }
+      end
+    end
+
     private
 
     def matching(filters)
