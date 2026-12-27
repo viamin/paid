@@ -61,6 +61,38 @@ resolved focus flows through the workflow into the created agent run.
   classes, with an explicit instruction to ignore the fix-forward directive
   for them so the agent neither regresses nor silently fixes them.
 
+## Linked CI and review repairs
+
+The project opt-in `paired_pr_repairs` allows one repair to address a
+trusted inline finding and a failing CI diagnostic at the same file and
+line. The scanner keeps the primary focus. Prompt preparation checks the
+admitted head, the current PR head, the original review commit and the
+completed check's head. One unambiguous match makes both inputs available
+to the coding agent. It must verify the shared cause before editing and
+report separate review and CI evidence. A location match alone proves
+neither causation nor resolution.
+
+The shared-cause rule applies even when a custom template omits priorities.
+Technical acceptance follow-ups keep their own scope. When a pilot CI
+repair excludes review feedback, the prompt hands no threads to assessment.
+Deferred CI summaries use check status alone. Only a CI repair needs the
+workflow configuration, and pairing uses the existing bounded log excerpt.
+Only a complete, unambiguous diagnostic in the redacted check output can
+qualify. Assessment must match the captured trusted thread version and the
+run's resulting head, or the admitted head for a no-change run. Paired CI
+repairs use the same bounded review recovery as review repairs.
+GitHub can clear a comment's current line when a repair replaces that line.
+For a paired assessment, the original line may restore the captured location
+when it matches the recorded finding and the entire trusted version still
+matches. Resolution continues to verify the current thread and head.
+
+The pilot covers automatic CI and review repairs with one trusted thread
+and one failing check. Conflicts, recovery runs, unrelated review findings,
+missing evidence and stale revisions keep their usual scope. CI output
+remains quarantined. The preparation phase records the paired inputs for
+comparison with subsequent CI results and thread assessments. Each gate
+retains its own evidence and remaining work is eligible for ordinary scans.
+
 ## Review-thread closure evidence
 
 The review-feedback prompt captures trusted unresolved thread identities so a
@@ -316,6 +348,11 @@ bounded outcome, reason, observed head and exact thread versions on the run;
 provider messages and response bodies are excluded. Pending, inconclusive,
 invalid and unavailable assessments leave review threads open.
 
+A clean bot review with an open thread supplies only thread feedback.
+The scanner checks the captured thread versions before escalating at a draft
+or ready follow-up limit. A parked assessment consumes no additional round.
+An independent finding or an eligible recovery still faces the configured limit.
+
 The scanner offers one focused checkout-based recovery after an inconclusive
 assessment with no supported resolution. Normal queue admission records the
 recovery against the PR head and exact trusted thread versions. Prompt
@@ -335,7 +372,20 @@ Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.
 
+A marker-bearing clean `paid-code-reviewer` verdict on the current head
+supersedes that reviewer’s older unresolved threads for scanner admission. This
+is intentionally a scanner projection, not a GitHub thread mutation: the
+threads remain visible until an explicitly authorized resolution flow closes
+them. A stale verdict, unavailable head identity, or a thread authored by
+another reviewer remains blocking.
+
 ### Bounded assessment recovery
+
+When the primary runner cannot verify feedback, the assessment can use the
+owner's fallback order only when at least one fallback is usable under the
+request's availability, privacy-policy, and credential gates. With an eligible
+alternative, each runner gets at most half the shared budget. Selected-only
+runs and runs with no eligible fallback retain the full single-runner budget.
 
 One assessment activity may make at most two text requests sharing the existing
 120-second request budget including cleanup. Each request receives only the

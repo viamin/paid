@@ -24,6 +24,151 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     allow(Llm::Request).to receive(:call).and_return(response)
   end
 
+  # @spec FOCUSED-RUN-019
+  context "with a paired repair" do
+    before do
+      agent_run.update!(focus: "ci_fix", expected_remote_head_sha: "original-head", result_commit_sha: "current-head")
+      AgentRunPhase.record!(agent_run:, phase_key: "prepare_pr_prompt", phase_group: "prompt",
+        started_at: Time.current, finished_at: Time.current, metadata: {
+          paired_pr_repair: { head_sha: "original-head", thread_id: "thread_1" },
+          review_thread_versions: ReviewThreads::FollowupAssessment.versions_for([ thread ], project:)
+        })
+    end
+
+    it "assesses the captured version on the resulting head" do
+      result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+      expect(result[:authorized]).to be true
+    end
+
+    it "refuses an edited thread before requesting a judgment" do
+      trusted_comment[:body] = "Different finding"
+      result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+      expect(result[:authorized]).to be false
+      expect(Llm::Request).not_to have_received(:call)
+    end
+
+    context "when the repair replaces the reviewed line" do
+      let(:trusted_comment) { super().merge(path: "input.rb", line: 5, commit_id: "original-head") }
+
+      before do
+        phase = agent_run.agent_run_phases.find_by!(phase_key: "prepare_pr_prompt")
+        phase.update!(metadata: phase.metadata.deep_merge("paired_pr_repair" => { "line" => 5, "path" => "input.rb" }))
+        trusted_comment.merge!(line: nil, original_line: 5)
+      end
+
+      it "assesses the unchanged finding and binds resolution to the current thread" do
+        result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+        expect(result[:authorized]).to be true
+        expect(result[:thread_versions]).to eq("thread_1" => ReviewThreads::ContentDigest.call(thread))
+        expect(trusted_comment[:line]).to be_nil
+      end
+
+      it "refuses an edited finding even when the original line matches" do
+        trusted_comment[:body] = "Different finding"
+        result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+        expect(result[:authorized]).to be false
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      it "refuses an original line that differs from the captured location" do
+        trusted_comment[:original_line] = 6
+        result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+        expect(result[:authorized]).to be false
+        expect(Llm::Request).not_to have_received(:call)
+      end
+    end
+
+    it "refuses a concurrent push" do
+      agent_run.update!(result_commit_sha: "another-head")
+      result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+      expect(result[:authorized]).to be false
+      expect(Llm::Request).not_to have_received(:call)
+    end
+
+    it "only accepts the admitted head without a published commit for a no-change run" do
+      agent_run.update!(result_commit_sha: nil)
+      allow(github_client).to receive_messages(
+        pull_request_ref_oids: { base: "base-sha", head: "original-head" },
+        detailed_compare_files: [ { filename: "input.rb", patch: "+validate(input)" } ]
+      )
+      allow(response).to receive(:output).and_return(output.sub("current-head", "original-head"))
+      input = { agent_run_id: agent_run.id, thread_ids: [ "thread_1" ] }
+      expect(described_class.new.execute(input)[:authorized]).to be false
+      agent_run.complete_no_output!
+      expect(described_class.new.execute(input)[:authorized]).to be true
+    end
+
+    it "keeps a concurrent push eligible for a fresh review after no changes" do
+      agent_run.update!(result_commit_sha: nil)
+      ReviewThreads::FollowupAssessment.prepare_pending!(agent_run)
+      agent_run.complete_no_output!
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+      state = agent_run.reload.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+      expect(state["head_sha"]).to eq("original-head")
+      expect(Llm::Request).not_to have_received(:call)
+    end
+  end
+
+  context "with a configured assessment fallback" do
+    let(:owner) { project.effective_owner }
+    let(:primary) { owner.runners.find_by!(runner_key: "claude") }
+    let(:fallback) { create(:runner, user: owner, runner_key: "codex") }
+
+    before do
+      owner.settings.update!(fallback_enabled: true, fallback_runners: [ fallback.routing_key ])
+      agent_run.update!(runner: primary)
+      create(:runner_credential, runner: fallback, account: project.account)
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "reserves time for an eligible fallback within the assessment deadline" do
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        fallback_runner_identifiers: [ fallback.routing_key ], per_runner_timeout: 60
+      ))
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget when the configured fallback lacks a managed credential" do
+      allow(Runners::ManagedCredentialLifecycle).to receive(:credential_for)
+        .with(account: fallback.user.account, runner_key: fallback.runner_key).and_return(nil)
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect_full_assessment_budget
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget when the configured API fallback lacks its credential" do
+      allow(Runner).to receive(:for_identifier).and_call_original
+      allow(Runner).to receive(:for_identifier).with(anything, fallback.routing_key).and_return(fallback)
+      allow(fallback).to receive_messages(api_key?: true, effective_api_secret: nil)
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect_full_assessment_budget
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget when project privacy policy excludes the configured fallback" do
+      agent_run.update!(external_metadata: { "zdr_required" => true })
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect_full_assessment_budget
+    end
+
+    # @spec FOCUSED-RUN-015
+    it "keeps the full budget for a selected-only run" do
+      agent_run.update!(external_metadata: { "runner_selection_mode" => "selected_only" })
+
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: agent_run, timeout: anything)
+    end
+  end
+
   # @spec FOCUSED-RUN-015
   it "recovers verification after a failed response without changing the coding outcome" do
     agent_run.update!(status: "no_output", error_message: "no_changes")
@@ -236,6 +381,13 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       release.pop
       success
     end
+  end
+
+  def expect_full_assessment_budget
+    expect(Llm::Request).to have_received(:call).with(hash_including(
+      agent_run: agent_run, timeout: be_within(1).of(120)
+    ))
+    expect(Llm::Request).not_to have_received(:call).with(hash_including(:fallback_runner_identifiers))
   end
 
   # @spec FOCUSED-RUN-013
