@@ -51,8 +51,9 @@ module WorkerAdmissionConsumerHelpers
     executable("git", "echo \"$*\" >> git-calls; test \"$*\" = 'rev-parse HEAD' && echo #{TARGET}")
   end
 
+  attr_reader :workers
+
   def path(name) = File.join(@root, name)
-  def workers = @workers
   def target_revision = TARGET
   def pause = PAUSE
   def requests = Dir.glob(path("tmp/*.admission.request"))
