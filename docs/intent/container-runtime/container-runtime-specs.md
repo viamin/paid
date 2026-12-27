@@ -110,7 +110,9 @@
   Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
   by the configured non-root agent. Claude global configuration and its atomic
   replacement files SHALL use the private writable Claude directory through
-  `CLAUDE_CONFIG_DIR`. OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
+  `CLAUDE_CONFIG_DIR`. Pi home state at `/home/agent/.pi` SHALL use a 64 MiB,
+  mode-0700 tmpfs for request-scoped authentication and CLI state.
+  OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
   mode-0700 tmpfs with agent ownership established through both batched and
   fallback setup. Docker inspection SHALL report the effective restrictions,
   and ordinary agent execs SHALL NOT gain setup privileges.
