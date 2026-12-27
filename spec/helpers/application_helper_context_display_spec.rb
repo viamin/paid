@@ -47,6 +47,7 @@ RSpec.describe ApplicationHelper, :no_db do
         "enhance_issue_goal?": false,
         "analyze_issue_goal?": false,
         "technical_prerequisite_validation_goal?": false,
+        goal: nil,
         issue: nil,
         custom_prompt: nil,
         source_pull_request_number: nil,
@@ -437,6 +438,14 @@ RSpec.describe ApplicationHelper, :no_db do
 
         expect(result).to include("-")
       end
+    end
+
+    # @spec DASHBOARD-LIVE-STATS-004
+    it "shows the associated issue for a closeout check" do
+      issue = stub_issue(github_number: 55, github_url: "https://github.com/o/r/issues/55", title: "Stalled closeout")
+      run = stub_run(goal: "closeout_verification", issue: issue)
+
+      expect(helper.agent_run_context_display(run)).to include("Issue #55", issue.github_url)
     end
 
     context "when unknown goal" do

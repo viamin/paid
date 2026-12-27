@@ -23,8 +23,9 @@
   *Code:* `scripts/lib/toolchain_pins.rb`, `bin/update`.
 
 - [x] **TOOLCHAIN-PIN-003** — Every version a registry entry currently records
-  SHALL be identical across all files in that entry's consistency group, so
-  environments never diverge on a pin.
+  SHALL be identical across all files in that entry's consistency group, and
+  across every declaration one file makes, so environments never diverge on a
+  pin.
   *Tests:* `spec/config/toolchain_pins_spec.rb`.
   *Code:* `scripts/lib/toolchain_pins.rb`.
 
@@ -92,7 +93,9 @@
 
 - [x] **TOOLCHAIN-PIN-024** — CI SHALL verify that each image's pinned
   PostgreSQL client package matches the pinned server version and that image's
-  target distribution, without assuming a fixed PGDG package revision.
+  target distribution, without assuming a fixed PGDG package revision, and
+  SHALL verify that every workflow service block that declares the pinned
+  server names the pinned version.
   *Tests:* `spec/config/ci_workflow_file_spec.rb`.
   *Code:* `.github/workflows/ci.yml`.
 
@@ -147,13 +150,15 @@
   *Tests:* `spec/config/system_workflow_file_spec.rb`.
   *Code:* `.github/workflows/system_tests.yml`.
 
-- [x] **TOOLCHAIN-PIN-036** — When required CI and system-test jobs start
-  PostgreSQL or Qdrant services, they SHALL pull the pinned images through
-  Google's public Docker Hub cache. An unavailable image SHALL remain a failed
-  setup prerequisite and SHALL NOT establish a passing test result.
+- [x] **TOOLCHAIN-PIN-036** — When required CI, system-test, and mutation jobs
+  start PostgreSQL or Qdrant services, they SHALL pull the pinned images
+  through Google's public Docker Hub cache. An unavailable image SHALL remain
+  a failed setup prerequisite and SHALL NOT establish a passing test result.
   *Tests:* `spec/config/ci_workflow_file_spec.rb`,
-  `spec/config/system_workflow_file_spec.rb`.
-  *Code:* `.github/workflows/ci.yml`, `.github/workflows/system_tests.yml`.
+  `spec/config/system_workflow_file_spec.rb`,
+  `spec/config/mutation_workflow_file_spec.rb`.
+  *Code:* `.github/workflows/ci.yml`, `.github/workflows/system_tests.yml`,
+  `.github/workflows/mutation.yml`.
 
 ## Contract-Owned Agent CLI Versions
 

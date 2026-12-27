@@ -274,7 +274,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
-  it "removes a stale Overmind socket before restarting the dev environment" do
+  it "removes an independently verified stale Overmind socket before restarting the dev environment" do # @spec RAILS-CONTROL-PLANE-055
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
       socket_path = create_stale_socket(dir)
@@ -294,6 +294,27 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
       Timeout.timeout(5) do
         sleep 0.1 until File.exist?(File.join(dir, "dev-ran"))
       end
+    end
+  end
+
+  it "preserves a live socket when Overmind status is unavailable" do # @spec RAILS-CONTROL-PLANE-055
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir)
+      env = poll_env.merge(
+        "PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
+        "OVERMIND_SOCKET" => ".overmind.sock"
+      )
+
+      _stdout, _stderr, status, socket_retained = with_active_overmind_socket(dir) do
+        socket_path = File.join(dir, ".overmind.sock")
+        result = Open3.capture3(env, script_path, "--full", chdir: dir)
+        [ *result, File.socket?(socket_path) ]
+      end
+
+      expect(status.success?).to be(false)
+      expect(socket_retained).to be(true)
+      expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+      expect(read_updater_log(dir)).to include("failed inspection is unknown, not proof of absence")
     end
   end
 

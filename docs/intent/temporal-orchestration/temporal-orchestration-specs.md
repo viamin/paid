@@ -586,3 +586,16 @@
   `spec/services/containers/provision_spec.rb`.
   *Code:* `Activities::RunAgentActivity#with_periodic_heartbeat`,
   `Containers::Provision#cancel_current_execution`.
+
+- [x] **TEMPORAL-ORCHESTRATION-036** — During one ready-PR scan,
+  `ScanPaidPrsActivity` SHALL reuse each checks, reviews, and unresolved-thread
+  signal already collected for ready-trigger detection, including an explicitly
+  unavailable (`nil`) result. Omitted signal inputs SHALL still be collected by
+  that detector. An unavailable signal SHALL remain unavailable rather than
+  becoming an empty healthy collection: independent actionable signals remain
+  actionable, while an otherwise clear incomplete scan remains unstamped. The
+  reuse is limited to that activity execution; it SHALL not introduce
+  cross-scan caching or alter authentication and rate-limit propagation.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+  *Code:* `Activities::ScanPaidPrsActivity#scan_ready_pr`,
+  `Activities::ScanPaidPrsActivity#detect_ready_triggers`.
