@@ -61,6 +61,10 @@ module Knowledge
     ALLOWED_NETWORK_MODES = %w[none bridge].freeze
     HOST_FETCH_TIMEOUT_SECONDS = 5.minutes.to_i
     GIT_TERMINATE_GRACE_SECONDS = 1
+    # Throttles lease renewal while streaming the repo tar so an unbounded
+    # transfer for a large repository can't silently outlive
+    # CollectorRun::CONTAINER_LEASE_DURATION before the next explicit renewal.
+    LEASE_RENEWAL_INTERVAL = 2.minutes
 
     # Minimal database.yml stub written over the repo's copy so the routes
     # collector can boot the target Rails app regardless of the original
@@ -269,6 +273,12 @@ module Knowledge
       collector_run.acquire_container_lease!(host: Containers.backend.identifier).tap do |token|
         @container_lease_token = token
       end
+    rescue CollectorRun::ContainerLeaseUnavailable => e
+      # A retained lease self-clears within CONTAINER_LEASE_DURATION, so this is
+      # transient like other provisioning faults (KNOWLEDGE-017): a bounded retry
+      # with the previous attempt's lease still active, or a GoodJob re-perform
+      # after worker loss while the interrupted run's lease has not yet expired.
+      raise ProvisionError, "Failed to acquire collector container lease: #{e.message}"
     end
 
     def renew_container_lease!
@@ -360,7 +370,9 @@ module Knowledge
     # Centralizes the exec+check pattern so the order and error shape of
     # seed_workspace! is easy to read at a glance.
     # @spec KNOWLEDGE-018
+    # @spec KNOWLEDGE-019
     def exec_setup!(command, failing_action)
+      renew_container_lease!
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
@@ -381,10 +393,18 @@ module Knowledge
       )
     end
 
+    # @spec KNOWLEDGE-019
     def stream_repo_tar_to_container!
+      next_lease_renewal_at = Time.current + LEASE_RENEWAL_INTERVAL
       Open3.popen3("tar", "-cf", "-", "-C", @host_repo_dir, ".") do |_stdin, stdout, stderr, wait_thr|
         stdout.binmode
-        @container.archive_in_stream(options[:workspace_mount]) { stdout.read(8192).to_s }
+        @container.archive_in_stream(options[:workspace_mount]) do
+          if Time.current >= next_lease_renewal_at
+            renew_container_lease!
+            next_lease_renewal_at = Time.current + LEASE_RENEWAL_INTERVAL
+          end
+          stdout.read(8192).to_s
+        end
         status = wait_thr.value
         unless status.success?
           error_output = stderr.read.to_s.strip

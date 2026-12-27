@@ -245,6 +245,64 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    # @spec KNOWLEDGE-019
+    # Regression: a bounded KNOWLEDGE-017 retry (previous lease retained after a
+    # failed cleanup) or a GoodJob re-perform after worker loss both re-enter
+    # #run while the prior lease has not yet expired. That raised the model's
+    # bare ContainerLeaseUnavailable, which collector jobs do not retry_on,
+    # discarding the bounded retry chain instead of waiting out the transient
+    # condition like other provisioning faults.
+    it "classifies an unavailable container lease as a retryable provisioning failure" do
+      allow(collector_run).to receive(:acquire_container_lease!)
+        .and_raise(CollectorRun::ContainerLeaseUnavailable, "collector container lease is still active")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        "Failed to acquire collector container lease: collector container lease is still active"
+      )
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: the lease was only renewed from #execute (collector commands),
+    # so a slow/large repository could still be mid-setup when the 10-minute
+    # lease expired, letting the janitor treat the live container as abandoned.
+    it "renews the lease before each workspace setup command" do
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      # chown(workspace), mkdir, database.yml stub, chmod(workspace), chown(writable), chmod(writable)
+      expect(collector_run).to have_received(:renew_container_lease!).with(token: "lease-token-abc").exactly(6).times
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: unbounded tar streaming into the container had no renewal at
+    # all, so a large repository transfer alone could exceed the lease window.
+    it "renews the lease mid-stream when tar transfer outlives the renewal interval" do
+      allow(mock_container).to receive(:archive_in_stream) do |_path, &block|
+        block.call
+        travel(described_class::LEASE_RENEWAL_INTERVAL + 1.second)
+        block.call
+      end
+
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(collector_run).to have_received(:renew_container_lease!).with(token: "lease-token-abc").at_least(:once)
+    end
+
+    # @spec KNOWLEDGE-019
+    it "does not renew the lease on every tar chunk before the renewal interval elapses" do
+      renewal_calls = 0
+      allow(collector_run).to receive(:renew_container_lease!) { renewal_calls += 1 }
+      allow(mock_container).to receive(:archive_in_stream) do |_path, &block|
+        3.times { block.call }
+      end
+
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(renewal_calls).to eq(6) # only the per-setup-command renewals; no mid-stream renewal fired
+    end
+
     it "streams repo tar into the container via Docker API" do
       described_class.new(project: project, commit_sha: commit_sha).run
 
