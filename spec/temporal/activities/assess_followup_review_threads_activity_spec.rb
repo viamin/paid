@@ -47,6 +47,37 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       expect(Llm::Request).not_to have_received(:call)
     end
 
+    context "when the repair replaces the reviewed line" do
+      let(:trusted_comment) { super().merge(path: "input.rb", line: 5, commit_id: "original-head") }
+
+      before do
+        phase = agent_run.agent_run_phases.find_by!(phase_key: "prepare_pr_prompt")
+        phase.update!(metadata: phase.metadata.deep_merge("paired_pr_repair" => { "line" => 5, "path" => "input.rb" }))
+        trusted_comment.merge!(line: nil, original_line: 5)
+      end
+
+      it "assesses the unchanged finding and binds resolution to the current thread" do
+        result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+        expect(result[:authorized]).to be true
+        expect(result[:thread_versions]).to eq("thread_1" => ReviewThreads::ContentDigest.call(thread))
+        expect(trusted_comment[:line]).to be_nil
+      end
+
+      it "refuses an edited finding even when the original line matches" do
+        trusted_comment[:body] = "Different finding"
+        result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+        expect(result[:authorized]).to be false
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      it "refuses an original line that differs from the captured location" do
+        trusted_comment[:original_line] = 6
+        result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+        expect(result[:authorized]).to be false
+        expect(Llm::Request).not_to have_received(:call)
+      end
+    end
+
     it "refuses a concurrent push" do
       agent_run.update!(result_commit_sha: "another-head")
       result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])

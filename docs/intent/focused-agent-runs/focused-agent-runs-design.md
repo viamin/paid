@@ -77,6 +77,10 @@ Only a complete, unambiguous diagnostic in the redacted check output can
 qualify. Assessment must match the captured trusted thread version and the
 run's resulting head, or the admitted head for a no-change run. Paired CI
 repairs use the same bounded review recovery as review repairs.
+GitHub can clear a comment's current line when a repair replaces that line.
+For a paired assessment, the original line may restore the captured location
+when it matches the recorded finding and the entire trusted version still
+matches. Resolution continues to verify the current thread and head.
 
 The pilot covers automatic CI and review repairs with one trusted thread
 and one failing check. Conflicts, recovery runs, unrelated review findings,

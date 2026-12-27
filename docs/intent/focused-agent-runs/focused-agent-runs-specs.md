@@ -54,7 +54,10 @@
   evidence SHALL retain the original scope. CI and review gates SHALL
   independently verify their outcomes. Paired review assessment SHALL
   require the captured trusted thread version and the run's resulting
-  head (the admitted head for no changes). No-change paired CI runs
+  head (the admitted head for no changes). When GitHub clears the current
+  line after a repair, assessment SHALL accept the original line only
+  if it reproduces the captured finding and trusted thread version.
+  No-change paired CI runs
   SHALL use the same bounded review recovery as review runs.
   *Code:* `Prompts::BuildForPr`, `Activities::PreparePrPromptActivity`,
   `ReviewThreads::FollowupAssessment`.

@@ -202,7 +202,18 @@ module ReviewThreads
       return false unless head_sha == expected_head
       return false unless threads.one? && threads.first[:id] == pair["thread_id"]
 
-      versions_for(threads, project: run.project) == metadata["review_thread_versions"]
+      # GitHub clears the current line when the repair replaces it. Only restore
+      # the original location for the capture comparison, never for resolution.
+      thread = threads.first
+      return false unless thread[:comments].one?
+
+      comment = thread[:comments].first
+      if comment[:line].nil? && comment[:original_line].present?
+        return false unless comment[:original_line] == pair["line"] && comment[:path] == pair["path"]
+
+        thread = thread.merge(comments: [ comment.merge(line: comment[:original_line]) ])
+      end
+      versions_for([ thread ], project: run.project) == metadata["review_thread_versions"]
     end
 
     def versions_for(threads, project:)
