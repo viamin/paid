@@ -69,7 +69,7 @@ module PartialCloseouts
 
       result = Issues::RequestContinuation.call(
         issue: agent_run.issue, actor: agent_run.project.effective_owner, origin: :automatic,
-        reason: continuation_reason(gap),
+        reason: delegated_continuation_reason,
         evidence_context: { "partial_closeout_gap_identity" => identity, "remaining_work" => gap,
           "prior_closeout_evidence" => prior_closeout_evidence,
           "partial_closeout_continuation_admission" => { "authority" => authority,
@@ -105,10 +105,8 @@ module PartialCloseouts
       }
     end
 
-    def continuation_reason(gap)
-      criterion = gap.fetch("criterion").to_s.strip.truncate(500)
-      body = gap["body"].to_s.strip.truncate(1_000)
-      "Complete the remaining accepted criterion: #{criterion}. #{body}".truncate(1_500)
+    def delegated_continuation_reason
+      "Continue the source-retained agent-owned gap recorded in the current partial-closeout assessment."
     end
 
     def previously_continued?(identity)

@@ -18,13 +18,16 @@
   hold, project opt-out, or unavailable action SHALL cancel and supersede the
   queued continuation. It SHALL preserve the normal scoped continuation
   admission and dequeue guards, retain the prior evidence and remaining-work
-  scope, and require one focused human decision for unavailable delegation or
-  changed revisions. A prior closed owner SHALL not satisfy the criterion.
+  scope as evidence rather than an operator plan, and require one focused human
+  decision for unavailable delegation or changed revisions. A prior closed
+  owner SHALL not satisfy the criterion.
   *Code:* `app/services/partial_closeouts/advance.rb`,
   `app/services/partial_closeouts/implementation_authority.rb`,
   `app/services/issues/request_continuation.rb`,
-  `app/services/agent_runs/recheck_issue_eligibility.rb`.
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompt_assembly/sections/continuation_context.rb`.
   *Test:* `spec/services/partial_closeouts/advance_spec.rb`,
+  `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
   `spec/services/issues/request_continuation_spec.rb`,
   `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
 
