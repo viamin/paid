@@ -39,6 +39,11 @@ module Activities
       base_sha = refs[:base].to_s
       threads = unresolved_captured_threads(client, project, agent_run, captured_ids)
       return unavailable("no_actionable_evidence", agent_run, head_sha, threads) if head_sha.blank? || base_sha.blank? || threads.empty?
+      unless ReviewThreads::FollowupAssessment.paired_scope_current?(agent_run, head_sha:, threads:)
+        # Keep the rejection scoped to the run so a concurrent push can trigger fresh work.
+        run_head = agent_run.result_commit_sha.presence || agent_run.expected_remote_head_sha
+        return unavailable("paired_scope_changed", agent_run, run_head, [])
+      end
 
       # Bind the evidence to the immutable commit range so a concurrent push
       # between reading the head and fetching the diff cannot assess a
@@ -145,7 +150,7 @@ module Activities
     # @spec FOCUSED-RUN-015
     def request_assessment(prompt, run, head_sha, threads, requests:)
       deadline = assessment_now + TIMEOUT
-      fallback_options = assessment_fallback_options(run)
+      fallback_options = Llm::AssessmentFallback.call(run, timeout: TIMEOUT)
       failure = nil
       ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
         record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
@@ -171,41 +176,6 @@ module Activities
         end
       end
       [ nil, failure ]
-    end
-
-    # @spec FOCUSED-RUN-015
-    def assessment_fallback_options(run)
-      return {} if run.selected_runner_only?
-
-      settings = run.project.effective_owner&.settings
-      return {} unless settings&.fallback_enabled?
-
-      primary = run.effective_runner_record
-      return {} unless primary
-
-      fallbacks = settings.fallback_priority_for(primary_runner: primary.routing_key, identifiers: true)
-      return {} if fallbacks.empty?
-      return {} unless fallbacks.any? { |identifier| usable_assessment_fallback?(run, identifier, primary) }
-
-      { fallback_runner_identifiers: fallbacks, per_runner_timeout: TIMEOUT / 2 }
-    end
-
-    def usable_assessment_fallback?(run, identifier, primary)
-      runner = Runner.for_identifier(run.project.effective_owner, identifier)
-      return false unless runner&.enabled_for_agent_runs?
-      policy = runner.effective_privacy_policy(project: run.project, required_zdr: assessment_requires_zdr?(run, primary))
-      return false unless policy.eligible
-
-      return runner.effective_api_secret.present? if runner.api_key?
-
-      Runners::ManagedCredentialLifecycle.credential_for(
-        account: runner.user.account,
-        runner_key: runner.runner_key
-      ).present?
-    end
-
-    def assessment_requires_zdr?(run, primary)
-      run.project.restricted? || run.external_metadata.to_h["zdr_required"] == true || primary.zero_data_retention?
     end
 
     def assessment_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
