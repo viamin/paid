@@ -64,9 +64,11 @@ It runs from an `after_initialize` hook in
   it copies the vendor tree before `bundle install` because a wildcard copy
   flattens the bundled path gem.
   The production-image CI workflow builds the root `Dockerfile` from a clean
-  checkout, including its Redis client load assertion, and
-  `spec/config/production_image_workflow_file_spec.rb` keeps its trigger paths
-  aligned with the files the Dockerfile copies.
+  checkout, including its Redis client load assertion. The Dockerfile's
+  `COPY . .` makes nearly every repository file a build input, so the
+  workflow's pull-request trigger carries no path filter;
+  `spec/config/production_image_workflow_file_spec.rb` asserts that filter
+  stays absent.
   `Config::ProductionValidator.build_command?` detects `assets:*` tasks (via
   Rake top-level tasks plus ARGV) and skips them, so the image build is not
   falsely blocked. Runtime processes and deploy-time `db:*` tasks carry secrets

@@ -59,6 +59,7 @@
   `spec/config/redis_gemfile_spec.rb` asserts the Redis client stays outside
   the development and test groups;
   `spec/config/production_image_workflow_file_spec.rb` asserts the image build
-  trigger covers the files the Dockerfile copies;
+  trigger carries no pull-request path filter, so the Dockerfile's whole-tree
+  `COPY . .` stays covered;
   `.github/workflows/production-image.yml` builds the root `Dockerfile` with
   development gems excluded.

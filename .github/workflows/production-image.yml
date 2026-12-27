@@ -1,18 +1,10 @@
 name: Production Image
 
 on:
-  pull_request:
-    paths:
-      - Dockerfile
-      - Gemfile
-      - Gemfile.lock
-      - package.json
-      - yarn.lock
-      - .yarnrc
-      - vendor/**
-      - bin/install-temporal-build-tools
-      - bin/yarn-postinstall
-      - .github/workflows/production-image.yml
+  # No path filter: Dockerfile:106 `COPY . .` makes nearly every
+  # non-ignored repository file a production-image build input, so any
+  # PR change can break the image.
+  pull_request: {}
   push:
     branches: [ main ]
 
