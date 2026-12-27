@@ -125,16 +125,18 @@ RSpec.describe RemoveRedundantOutcomeFeedbacksProjectIdIndex do # @spec POSTGRES
     end
   end
 
-  it "rejects an invalid redundant index during rollback without catalog mutation" do
-    original = catalog
-    allow(connection).to receive(:indexes).and_wrap_original do |method, *arguments|
-      method.call(*arguments).each do |index|
-        allow(index).to receive(:valid?).and_return(false) if index.name == redundant
+  %i[up down].each do |direction|
+    it "rejects a reported invalid redundant index during #{direction} without catalog mutation" do
+      original = catalog
+      allow(connection).to receive(:indexes).and_wrap_original do |method, *arguments|
+        method.call(*arguments).each do |index|
+          allow(index).to receive(:valid?).and_return(false) if index.name == redundant
+        end
       end
-    end
 
-    expect { migration.migrate(:down) }.to raise_error(ActiveRecord::MigrationError)
-    expect(catalog).to eq(original)
+      expect { migration.migrate(direction) }.to raise_error(ActiveRecord::MigrationError)
+      expect(catalog).to eq(original)
+    end
   end
 
   it "preserves the public outcome feedback catalog through fixture cleanup" do

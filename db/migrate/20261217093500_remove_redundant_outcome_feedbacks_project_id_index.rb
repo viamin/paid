@@ -13,7 +13,7 @@ class RemoveRedundantOutcomeFeedbacksProjectIdIndex < ActiveRecord::Migration[8.
     return unless original
 
     unless redundant_prefix?(original)
-      raise ActiveRecord::MigrationError, "Outcome feedback project index no longer matches the original prefix"
+      raise ActiveRecord::MigrationError, "Outcome feedback project index no longer matches the valid original prefix"
     end
 
     coverer = indexes.find { |index| index.name == COVERING_INDEX }
@@ -28,7 +28,7 @@ class RemoveRedundantOutcomeFeedbacksProjectIdIndex < ActiveRecord::Migration[8.
   def down
     existing = connection.indexes(:outcome_feedbacks).find { |index| index.name == REDUNDANT_INDEX }
     if existing
-      return if existing.valid? && redundant_prefix?(existing)
+      return if redundant_prefix?(existing)
 
       raise ActiveRecord::MigrationError, "Outcome feedback project index already exists with an unexpected definition"
     end
@@ -39,7 +39,7 @@ class RemoveRedundantOutcomeFeedbacksProjectIdIndex < ActiveRecord::Migration[8.
   private
 
   def redundant_prefix?(index)
-    index.columns == [ "project_id" ] && !index.unique && plain_btree?(index)
+    index.valid? && index.columns == [ "project_id" ] && !index.unique && plain_btree?(index)
   end
 
   def plain_btree?(index)
