@@ -660,6 +660,38 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect(Notifications::Rules::ZeroIterationTimeout).to have_received(:call).with(scope: agent_run)
     end
+
+    # @spec REVIEW-RESULT-001
+    it "retains the selected route and timeout result for a failed review run" do
+      agent_run.update!(goal: "review", source_pull_request_number: 10, status: "running",
+        started_at: 1.minute.ago, iterations: 0, tokens_input: 0)
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::ApplicationError, "All runners exhausted")
+
+      expect(agent_run.reload.review_execution_diagnostics).to include(
+        "selected_execution_route" => "claude",
+        "agent_result_category" => "timed_out"
+      )
+    end
+
+    # @spec REVIEW-RESULT-001
+    it "retains the selected route and failure result for an exhausted review run" do
+      agent_run.update!(goal: "review", source_pull_request_number: 10, status: "running",
+        started_at: 1.minute.ago, iterations: 0, tokens_input: 0)
+      allow(activity).to receive(:run_agent_with_runner)
+        .and_raise(Activities::RunAgentActivity::RunnerExecutionError, "runner failed")
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::ApplicationError, "All runners exhausted")
+
+      expect(agent_run.reload.review_execution_diagnostics).to include(
+        "selected_execution_route" => "claude",
+        "agent_result_category" => "failed"
+      )
+    end
   end
 
   describe "timeout fallback to next runner", :container_execution do
@@ -4259,6 +4291,20 @@ RSpec.describe Activities::RunAgentActivity do
           expect(agent_run.status).to eq("timeout")
           expect(agent_run.error_message).to start_with(params.fetch(:prefix))
         end
+      end
+
+      # @spec REVIEW-RESULT-001
+      it "retains the selected route and cleanup cancellation for a review run" do
+        agent_run.update!(goal: "review", source_pull_request_number: 10)
+
+        expect {
+          activity.execute(agent_run_id: agent_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError)
+
+        expect(agent_run.reload.review_execution_diagnostics).to include(
+          "selected_execution_route" => "claude_code",
+          "agent_result_category" => "cancelled_by_cleanup"
+        )
       end
 
       it "stops iterating runners instead of attempting fallbacks" do

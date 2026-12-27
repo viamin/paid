@@ -119,6 +119,17 @@
 
 ## Metrics
 
+- [x] **REVIEW-VERIFY-009** — Each run SHALL record candidate and verdict
+  counts, dedup group count, posted comment count, outcome, per-stage and
+  total latency, LLM call counts, model(s), and token usage with cost — via
+  phase metadata, an agent-run system log, and a structured log line. Logs
+  and phase metadata SHALL NOT contain repository content (paths, patches,
+  summaries, or comment bodies).
+  *Code:* `app/services/reviews/verification/pipeline.rb`,
+  `app/temporal/activities/run_verified_review_activity.rb`.
+  *Tests:* `spec/services/reviews/verification/pipeline_spec.rb`,
+  `spec/temporal/activities/run_verified_review_activity_spec.rb`.
+
 ## Retained review-execution diagnosis (#5396)
 
 - [x] **REVIEW-RESULT-001** — When a review-goal main agent terminates, the
@@ -127,7 +138,8 @@
   be represented as the agent result.
   *Code:* `AgentRun#record_review_execution_diagnostic!`,
   `Activities::RunAgentActivity`.
-  *Tests:* `spec/temporal/activities/complete_review_goal_activity_spec.rb`.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
 
 - [x] **REVIEW-RESULT-002** — When the review proxy is invoked, the system
   SHALL retain whether publication was attempted and its proxy/upstream outcome
@@ -146,17 +158,6 @@
   or reset the existing finite retry counter.
   *Code:* `Tools::GetAgentRun`.
   *Tests:* `spec/mcp/tools/get_agent_run_spec.rb`.
-
-- [x] **REVIEW-VERIFY-009** — Each run SHALL record candidate and verdict
-  counts, dedup group count, posted comment count, outcome, per-stage and
-  total latency, LLM call counts, model(s), and token usage with cost — via
-  phase metadata, an agent-run system log, and a structured log line. Logs
-  and phase metadata SHALL NOT contain repository content (paths, patches,
-  summaries, or comment bodies).
-  *Code:* `app/services/reviews/verification/pipeline.rb`,
-  `app/temporal/activities/run_verified_review_activity.rb`.
-  *Tests:* `spec/services/reviews/verification/pipeline_spec.rb`,
-  `spec/temporal/activities/run_verified_review_activity_spec.rb`.
 
 ## Pilot measurement
 

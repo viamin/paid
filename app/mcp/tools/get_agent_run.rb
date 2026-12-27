@@ -62,10 +62,7 @@ module Tools
     def review_execution_diagnostics(run)
       return unless run.review_goal?
 
-      run.review_execution_diagnostics.to_h.slice(
-        "selected_execution_route", "agent_result_category", "publication_attempted",
-        "publication_outcome", "publication_http_status", "publication_error_class", "recorded_at"
-      )
+      run.review_execution_diagnostics.to_h.slice(*AgentRun::REVIEW_EXECUTION_RECEIPT_KEYS, "recorded_at")
     end
 
     # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-066 PARTIAL-CLOSEOUT-072 PARTIAL-CLOSEOUT-073

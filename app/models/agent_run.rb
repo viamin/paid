@@ -3317,23 +3317,27 @@ class AgentRun < ApplicationRecord
   # bounded publication facts so a cleaned-up review can be diagnosed without
   # preserving prompts, credentials, or tool output.
   # @spec REVIEW-RESULT-001 REVIEW-RESULT-002
+  REVIEW_EXECUTION_RECEIPT_KEYS = %w[
+    selected_execution_route agent_result_category publication_attempted
+    publication_outcome publication_http_status publication_error_class
+  ].freeze
+
   def record_review_execution_diagnostic!(selected_execution_route: nil, agent_result_category: nil,
                                           publication_attempted: nil, publication_outcome: nil,
                                           publication_http_status: nil, publication_error_class: nil)
     return unless review_goal?
 
-    receipt = review_execution_diagnostics.to_h.slice(
-      "selected_execution_route", "agent_result_category", "publication_attempted",
-      "publication_outcome", "publication_http_status", "publication_error_class"
-    )
-    receipt["selected_execution_route"] = selected_execution_route.to_s.truncate(100) if selected_execution_route.present?
-    receipt["agent_result_category"] = agent_result_category.to_s if agent_result_category.present?
-    receipt["publication_attempted"] = publication_attempted unless publication_attempted.nil?
-    receipt["publication_outcome"] = publication_outcome.to_s if publication_outcome.present?
-    receipt["publication_http_status"] = publication_http_status.to_i if publication_http_status.present?
-    receipt["publication_error_class"] = publication_error_class.to_s.truncate(200) if publication_error_class.present?
-    receipt["recorded_at"] = Time.current.iso8601
-    update!(review_execution_diagnostics: receipt)
+    with_lock do
+      receipt = review_execution_diagnostics.to_h.slice(*REVIEW_EXECUTION_RECEIPT_KEYS)
+      receipt["selected_execution_route"] = selected_execution_route.to_s.truncate(100) if selected_execution_route.present?
+      receipt["agent_result_category"] = agent_result_category.to_s if agent_result_category.present?
+      receipt["publication_attempted"] = publication_attempted unless publication_attempted.nil?
+      receipt["publication_outcome"] = publication_outcome.to_s if publication_outcome.present?
+      receipt["publication_http_status"] = publication_http_status.to_i if publication_http_status.present?
+      receipt["publication_error_class"] = publication_error_class.to_s.truncate(200) if publication_error_class.present?
+      receipt["recorded_at"] = Time.current.iso8601
+      update_columns(review_execution_diagnostics: receipt)
+    end
   end
 
   def observable_main_agent_execution?(attempt)

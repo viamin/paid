@@ -10,6 +10,31 @@ RSpec.describe AgentRun do
     Rails.cache.clear
   end
 
+  # @spec REVIEW-RESULT-001 REVIEW-RESULT-002
+  it "merges a proxy publication receipt with a stale runner instance" do
+    agent_run = create(:agent_run, :review_goal)
+    proxy_run = described_class.find(agent_run.id)
+    runner_run = described_class.find(agent_run.id)
+
+    proxy_run.record_review_execution_diagnostic!(
+      publication_attempted: true,
+      publication_outcome: "succeeded",
+      publication_http_status: 200
+    )
+    runner_run.record_review_execution_diagnostic!(
+      selected_execution_route: "claude_code",
+      agent_result_category: "completed"
+    )
+
+    expect(agent_run.reload.review_execution_diagnostics).to include(
+      "selected_execution_route" => "claude_code",
+      "agent_result_category" => "completed",
+      "publication_attempted" => true,
+      "publication_outcome" => "succeeded",
+      "publication_http_status" => 200
+    )
+  end
+
   describe ".ransackable_attributes" do
     # @spec AGENT-RUNS-INDEX-004
     it "limits Agent Runs index filtering to its explicitly allowlisted attributes" do

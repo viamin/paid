@@ -816,6 +816,7 @@ module Activities
 
         error_type = "AllRunnersExhausted"
         error_message = "All runners exhausted"
+        record_review_execution_diagnostic(agent_run, last_attempted_label, last_error)
 
         # When the only compatible runner(s) were all rate-limited or
         # circuit-open, surface the real cause instead of the generic
@@ -1712,6 +1713,24 @@ module Activities
         agent_run_id: agent_run.id,
         error: error.message
       )
+    end
+
+    # @spec REVIEW-RESULT-001
+    def record_review_execution_diagnostic(agent_run, route, last_error)
+      return if route.blank?
+
+      category = if agent_run.cancelled_by_cleanup?
+        "cancelled_by_cleanup"
+      elsif last_error == "timeout"
+        "timed_out"
+      elsif last_error == "auth_expired"
+        "auth_expired"
+      elsif last_error == "rate_limited"
+        "rate_limited"
+      else
+        "failed"
+      end
+      agent_run.record_review_execution_diagnostic!(selected_execution_route: route, agent_result_category: category)
     end
 
     # Returns the canonical settings-level runner name for a given agent type.
