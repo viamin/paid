@@ -542,7 +542,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    # @spec KNOWLEDGE-018
+    # @spec KNOWLEDGE-017
     it "keeps a missing host tar executable terminal" do
       allow(Open3).to receive(:popen3)
         .with("tar", "-cf", "-", "-C", "/tmp/paid-collector-test", ".")

@@ -91,7 +91,9 @@
   retry it through the bounded collector-job retry policy,
   retaining the project's `collecting` status while a retry remains.
   After that policy is exhausted, it SHALL mark the collection failed and
-  report the terminal failure through the exception-notification path.
+  report the terminal failure through the exception-notification path. When the
+  host `tar` executable is missing, the collector SHALL raise the base container
+  error without retry.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
   `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
