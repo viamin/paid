@@ -515,7 +515,22 @@ RSpec.describe DockerOrphanCleanupJob do
         stub_service_containers
       end
 
-      it "retains stopped legacy collector containers with unknown ownership" do
+      # @spec KNOWLEDGE-019
+      it "removes stale stopped legacy collector containers without lease labels" do
+        container = make_container(
+          labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
+          running: false,
+          created_at: 2.hours.ago
+        )
+        stub_collector_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "retains recently stopped legacy collector containers until the stale window passes" do
         container = make_container(
           labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
           running: false
@@ -525,6 +540,26 @@ RSpec.describe DockerOrphanCleanupJob do
         job.perform
 
         expect(container).not_to have_received(:delete)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes stale stopped collector containers whose owner run was deleted" do
+        container = make_container(
+          labels: {
+            "paid.resource" => "collector_container",
+            "paid.project_id" => "42",
+            "paid.collector_run_id" => "0",
+            "paid.collector_lease_token" => "deleted-owner-token",
+            "paid.collector_host" => backend.identifier
+          },
+          running: false,
+          created_at: 2.hours.ago
+        )
+        stub_collector_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
       end
 
       it "keeps running collector containers regardless of age" do
@@ -556,17 +591,18 @@ RSpec.describe DockerOrphanCleanupJob do
         expect(container).not_to have_received(:delete)
       end
 
-      it "retains stopped legacy collector containers reported with list-API string state" do
+      it "removes stale stopped legacy collector containers reported with list-API string state" do
         container = make_container(
           labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
           running: false,
+          created_at: 2.hours.ago,
           state_shape: :string
         )
         stub_collector_containers(container)
 
         job.perform
 
-        expect(container).not_to have_received(:delete)
+        expect(container).to have_received(:delete).with(force: true, v: true)
       end
     end
 

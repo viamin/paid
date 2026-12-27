@@ -134,8 +134,8 @@ queue_as :within_5_minutes
     end
   end
 
-  # Phase 3: remove stopped containers and running collectors whose exact
-  # persisted ownership lease expired after its worker disappeared.
+  # Phase 3: remove collectors whose exact persisted ownership lease expired
+  # after its worker disappeared, and stale stopped collectors with no owner.
   def cleanup_collector_containers(backend:)
     containers = list_containers_by_label(COLLECTOR_CONTAINER_LABEL, backend: backend)
     return 0 if containers.empty?
@@ -395,50 +395,54 @@ queue_as :within_5_minutes
 
   # `State` shape differs by backend: Docker's list API (local/remote) returns a
   # string ("running", "exited", ...), while the swarm backend builds a nested
-  # hash ({ "Running" => true, ... }). Tolerate both so a live collector is never
-  # misread as inactive — which would delete its in-use volume.
+  # hash ({ "Running" => true, ... }); both are tolerated. A running collector
+  # is active unless its owner resolves and its matching lease has expired, so
+  # an expired-lease collector's volume is not protected here. In-use volume
+  # protection for that case relies on Docker refusing to remove a volume that
+  # a live container still mounts.
   def collector_container_active?(container, backend:)
     return false unless collector_running?(container)
 
-    return true unless collector_run_for(container)
+    collector_run = collector_run_for(container)
+    return true unless collector_run
 
-    collector_container_lease_valid?(container, backend:)
+    lease = collector_container_lease_for(container, backend:, collector_run:)
+    lease.present? && lease.expires_at > Time.current
   end
 
   # @spec KNOWLEDGE-019
   def cleanup_abandoned_collector_container(container, project_id:, backend:)
     collector_run = collector_run_for(container)
-    return unknown_collector_ownership!(container, backend:) unless collector_run
+    return cleanup_unowned_collector_container(container, project_id:, backend:) unless collector_run
 
     collector_run.with_lock do
       lease = collector_container_lease_for(container, backend:, collector_run:)
       return unknown_collector_ownership!(container, backend:) unless lease
-      return false if collector_running?(container) && collector_lease_expires_at(lease) > Time.current
+      return false if collector_running?(container) && lease.expires_at > Time.current
 
       removed = stop_and_remove_container(container, "collector", project_id, backend:)
-      collector_run.remove_container_lease!(token: collector_lease_token(lease)) if removed
+      collector_run.remove_container_lease!(token: lease.token) if removed
       removed
     end
   end
 
-  def collector_container_lease_valid?(container, backend:, collector_run: collector_run_for(container))
-    lease = collector_container_lease_for(container, backend:, collector_run:)
-    lease && collector_lease_expires_at(lease) > Time.current
+  # A container with no resolvable owner was created before lease labels
+  # existed, or its CollectorRun was destroyed with its project. No lease can
+  # be verified, so a stopped one keeps the pre-lease age rule and a running
+  # one is retained for an operator.
+  # @spec KNOWLEDGE-019
+  def cleanup_unowned_collector_container(container, project_id:, backend:)
+    return unknown_collector_ownership!(container, backend:) if collector_running?(container)
+    return false if container_created_at(container) > COLLECTOR_STALE_AFTER.ago
+
+    stop_and_remove_container(container, "collector", project_id, backend:)
   end
 
   def collector_container_lease_for(container, backend:, collector_run:)
     labels = container.info.fetch("Labels", {})
-    return unless collector_run && labels["paid.collector_lease_token"].present? && labels["paid.collector_host"] == backend.identifier
+    return unless labels["paid.collector_lease_token"].present? && labels["paid.collector_host"] == backend.identifier
 
     collector_run.container_lease_for(token: labels["paid.collector_lease_token"], host: backend.identifier)
-  end
-
-  def collector_lease_expires_at(lease)
-    lease.respond_to?(:container_lease_expires_at) ? lease.container_lease_expires_at : lease.expires_at
-  end
-
-  def collector_lease_token(lease)
-    lease.respond_to?(:container_lease_token) ? lease.container_lease_token : lease.token
   end
 
   def collector_run_for(container)

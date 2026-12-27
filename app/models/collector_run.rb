@@ -3,6 +3,10 @@
 class CollectorRun < ApplicationRecord
   class ContainerLeaseUnavailable < StandardError; end
 
+  # The run's current lease, in the same token/expires_at shape as a preserved
+  # CollectorContainerLease row.
+  ContainerLease = Data.define(:token, :expires_at)
+
   CONTAINER_LEASE_DURATION = 10.minutes
   STATUSES = %w[pending running completed failed stale skipped].freeze
 
@@ -99,8 +103,11 @@ class CollectorRun < ApplicationRecord
     end
   end
 
+  # @spec KNOWLEDGE-019
   def container_lease_for(token:, host:)
-    return self if container_lease_token == token && container_lease_host == host && container_lease_expires_at.present?
+    if container_lease_token == token && container_lease_host == host && container_lease_expires_at.present?
+      return ContainerLease.new(token:, expires_at: container_lease_expires_at)
+    end
 
     collector_container_leases.find_by(token:, host:)
   end
@@ -111,6 +118,13 @@ class CollectorRun < ApplicationRecord
     else
       collector_container_leases.find_by(token:)&.destroy!
     end
+  end
+
+  # A run still pending was never taken over by its collector. Failing it keeps
+  # the version retryable for the staleness detector instead of in flight.
+  # @spec KNOWLEDGE-019
+  def mark_failed_unless_started!(error:)
+    with_lock { mark_failed!(error:) if status == "pending" }
   end
 
   private

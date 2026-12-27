@@ -36,7 +36,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       id: 7,
       acquire_container_lease!: "lease-token-abc",
       renew_container_lease!: true,
-      release_container_lease!: true
+      release_container_lease!: true,
+      mark_failed_unless_started!: nil
     )
   end
 
@@ -262,6 +263,41 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         Knowledge::ContainerizedRunner::ProvisionError,
         "Failed to acquire collector container lease: collector container lease is still active"
       )
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: the lease owner's run is created before container setup. A
+    # setup failure left it "pending", which the staleness detector treats as
+    # in flight, so the commit was never re-collected.
+    it "fails the lease owner's unstarted run when container provisioning fails" do
+      allow(Docker::Container).to receive(:create)
+        .and_raise(Docker::Error::ServerError.new("read timeout reached"))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(Knowledge::ContainerizedRunner::ProvisionError)
+
+      expect(collector_run).to have_received(:mark_failed_unless_started!)
+        .with(error: "Failed to provision collector container: read timeout reached")
+    end
+
+    # @spec KNOWLEDGE-019
+    it "binds the lease to the first requested collector's run" do
+      described_class.new(project: project, commit_sha: commit_sha,
+        options: { collector_types: %w[git_history routes] }).run
+
+      expect(CollectorRun).to have_received(:create_or_find_by!)
+        .with(project_version: anything, collector_type: "git_history")
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: a synthetic lifecycle row for full collections was never
+    # transitioned by CollectorRunner and stayed "pending" forever.
+    it "binds the lease to the first registered collector's run for a full collection" do
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(CollectorRun).to have_received(:create_or_find_by!)
+        .with(project_version: anything, collector_type: Knowledge::CollectorRunner.registry.keys.first)
     end
 
     # @spec KNOWLEDGE-019

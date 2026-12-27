@@ -127,6 +127,10 @@ module Knowledge
         options: { container_runner: self }.merge(options.slice(:collector_types, :partial_collection,
           :resume_interrupted, :collector_cursor))
       )
+    rescue StandardError => e
+      # No-op once CollectorRunner has taken over the lease owner's run.
+      @collector_run&.mark_failed_unless_started!(error: e.message)
+      raise
     ensure
       cleanup!
     end
@@ -296,11 +300,12 @@ module Knowledge
       end
     end
 
+    # The lease lives on a real collector's run, which CollectorRunner
+    # transitions out of "pending" once collection starts. A synthetic row
+    # would stay pending and block staleness re-collection for the version.
     def container_lifecycle_type
-      requested_types = Array(options[:collector_types]).map(&:to_s).uniq
-      return requested_types.first if requested_types.one?
-
-      "container_lifecycle"
+      Array(options[:collector_types]).first&.to_s || Knowledge::CollectorRunner.registry.keys.first ||
+        raise(ArgumentError, "no knowledge collectors registered")
     end
 
     # Creates a Docker named volume for the workspace. Named volumes are
