@@ -420,16 +420,29 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       ).ordered
     end
 
-    it "wraps Docker errors from seed_workspace! as ContainerError" do
+    # @spec KNOWLEDGE-017
+    it "reports Docker errors while streaming the workspace as retryable ProvisionError" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to seed workspace.*daemon error/
       )
+    end
+
+    # @spec KNOWLEDGE-018
+    it "keeps host filesystem failures while streaming the workspace terminal" do
+      allow(mock_container).to receive(:archive_in_stream)
+        .and_raise(Errno::ENOENT, "No such file or directory")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(/Failed to seed workspace.*No such file or directory/) do |error|
+        expect(error.class).to eq(Knowledge::ContainerizedRunner::ContainerError)
+      end
     end
 
     it "raises ContainerError when tar fails" do
