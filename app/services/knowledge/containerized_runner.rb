@@ -313,14 +313,12 @@ module Knowledge
       # also re-owned to agent so Rails can rotate/truncate them.
       exec_setup!([ "chown", "-R", "agent:agent", *writable_paths ], "set Rails writable directory ownership")
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
-    rescue ContainerError
-      raise
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
     rescue Errno::ENOENT => e
-      # Host-side fault from the tar stream (missing tar binary or vanished
-      # checkout), not a Docker fault — a retry cannot fix it, so keep the
-      # terminal ContainerError rather than the retryable ProvisionError.
+      # Host-side fault from the tar stream (missing tar binary), not a
+      # Docker fault — a retry cannot fix it, so keep the terminal
+      # ContainerError rather than the retryable ProvisionError.
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 
@@ -332,7 +330,7 @@ module Knowledge
     # @spec KNOWLEDGE-018
     def exec_setup!(command, failing_action)
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
       message = "Failed to #{failing_action}: #{e.message}"
       message << " stderr: #{stderr}" if stderr.present?

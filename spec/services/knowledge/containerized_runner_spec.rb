@@ -361,6 +361,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-018
+    # Regression: a dropped Docker API socket during a setup exec raises a
+    # raw Excon::Error, not a Docker::Error::DockerError. It must classify
+    # the same as a Docker fault so the collector job retries.
+    it "raises ProvisionError when an Excon fault interrupts a setup exec" do
+      allow(mock_container).to receive(:exec)
+        .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to set workspace ownership.*connection reset/
+      )
+    end
+
+    # @spec KNOWLEDGE-018
     it "raises ProvisionError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true))
@@ -430,6 +447,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       }.to raise_error(
         Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to seed workspace.*daemon error/
+      )
+    end
+
+    # @spec KNOWLEDGE-017
+    # Regression: a dropped Docker API socket during archive streaming raises
+    # a raw Excon::Error, not a Docker::Error::DockerError (docker-api only
+    # wraps HTTP status failures). It must classify the same as a Docker
+    # fault so the collector job retries instead of failing terminally.
+    it "classifies Excon faults from seed_workspace! as retryable provisioning failures" do
+      allow(mock_container).to receive(:archive_in_stream)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to seed workspace.*connection reset/
       )
     end
 
