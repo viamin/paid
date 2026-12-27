@@ -27,6 +27,8 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
     allow(github_client).to receive(:issue_comments).and_return([ comment ])
     first_issue
     second_issue
+    # Initialize settings while the fixture's runner is visible to the test.
+    user.settings
     Warden.test_mode!
     login_as(user, scope: :user)
   end
