@@ -115,6 +115,7 @@ class Issue < ApplicationRecord
   has_many :bounded_delegated_actions, dependent: :destroy
   has_many :trusted_measurement_attempts, dependent: :destroy
   has_many :agent_planning_holds, dependent: :destroy
+  has_many :time_limit_recovery_grants, dependent: :destroy
   has_many :code_scanning_remediation_attempts, dependent: :destroy
   has_many :auto_merge_attempts, dependent: :destroy
   has_many :change_intents, dependent: :nullify
