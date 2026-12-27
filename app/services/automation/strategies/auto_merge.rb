@@ -230,7 +230,7 @@ module Automation
         when :intent_conformance_ok
           "Review the intent-conformance decision in the Inbox and choose fix PR, a bounded exception, or a design amendment."
         when :conflict_repair_scope_ok
-          "Review the automatic conflict-repair scope blocker in the Inbox; retry or complete the bounded repair assessment for this HEAD without broadening the pull request."
+          "Check the conflict-repair run. If verification failed, use Reassess conflict-repair scope on that run. Fix any out-of-scope edits first."
         when :owner_approved
           "Ask #{reviewer_handle} to approve this pull request, then wait for the next automatic merge evaluation."
         when :checks_green

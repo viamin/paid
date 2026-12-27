@@ -17,7 +17,8 @@
   `effective_runner_in`, and `trigger_type_in` categorical controls SHALL
   support multiple values with OR semantics within each field, and the text
   search control SHALL search only branch name and Temporal workflow ID. The
-  account-wide index SHALL retain policy scope and synthetic-run exclusion; the
+  account-wide index SHALL retain policy scope and synthetic-run exclusion
+  except for waiting checks in the Queued view under DASHBOARD-LIVE-STATS-004; the
   project index SHALL retain its project scope. Active filters and a reset
   action SHALL be visible and the controls SHALL remain keyboard- and
   screen-reader-accessible.

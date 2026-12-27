@@ -2,11 +2,14 @@
 
 module PartialCloseouts
   # Durable, idempotent recovery state for the post-push source-closure gate.
-  # @spec PARTIAL-CLOSEOUT-044 PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060
+  # @spec PARTIAL-CLOSEOUT-044 PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-073
   class SourceClosureRecovery
     AUTOMATIC_CLAIM = Object.new.freeze
     KEY = "source_closure_recovery"
     RETRY_DELAY = 10.minutes
+    # A comparison names what the guard saw, not what it concluded: an
+    # unavailable provider answer is neither drift nor success.
+    REVISION_COMPARISONS = %w[verified moved missing unavailable].freeze
     RESUMABLE_STOPS = %w[
       automatic_recovery_budget_exhausted automatic_recovery_authorization_withdrawn
       automatic_recovery_paused automatic_recovery_source_untrusted
@@ -26,6 +29,7 @@ module PartialCloseouts
     def self.claim!(...) = new(...).claim!
     def self.release_claim!(...) = new(...).release_claim!
     def self.record_assessment_request!(...) = new(...).record_assessment_request!
+    def self.record_revision_observation!(...) = new(...).record_revision_observation!
     def self.operator_admission(...) = new(...).operator_admission
     def self.claim_active?(...) = new(...).claim_active?
     def self.resume_automatic!(...) = new(...).resume_automatic!
@@ -49,7 +53,7 @@ module PartialCloseouts
     end
 
     def initialize(agent_run:, category: nil, attempts: nil, now: Time.current, expected_recovery_attempt: nil,
-      operator: AUTOMATIC_CLAIM, auto_retry: true, expected_retry_at: nil)
+      operator: AUTOMATIC_CLAIM, auto_retry: true, expected_retry_at: nil, revision_observation: nil)
       @agent_run = agent_run
       @category = category
       @attempts = attempts
@@ -58,6 +62,7 @@ module PartialCloseouts
       @operator = operator
       @auto_retry = auto_retry
       @expected_retry_at = expected_retry_at
+      @revision_observation = revision_observation
     end
 
     def park!
@@ -73,6 +78,8 @@ module PartialCloseouts
           "next_retry_at" => next_retry_at,
           "stop_reason" => stop_reason_for_parking
         )
+        revision_observation = bounded_revision_observation
+        recovery["revision_observation"] = revision_observation if revision_observation
         agent_run.update!(status: "waiting_recovery", reconciliation: agent_run.reconciliation.merge(KEY => recovery)) unless agent_run.finished?
       end
     end
@@ -88,17 +95,33 @@ module PartialCloseouts
         admission = SourceClosureRecoveryAdmission.call(agent_run:, operator: @operator, operator_claim: operator_claim?)
         next stop!(admission.reason) unless admission.allowed
 
-        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => state.merge(
+        recovery = state.merge(
           "claimed_at" => now.iso8601,
           "recovery_attempt" => state.fetch("recovery_attempt", 0).to_i + 1,
           "automatic_recovery_attempt" => automatic_attempts,
           attempt_key => attempts_for_claim + 1,
           "stop_reason" => nil,
           "next_retry_at" => nil
-        )))
+        )
+        recovery.merge!(authorized_revision_disposition || {})
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => recovery))
         true
       end
       claimed
+    end
+
+    # @spec PARTIAL-CLOSEOUT-073
+    def record_revision_observation!
+      observation = bounded_revision_observation
+      return false unless observation
+
+      agent_run.with_lock do
+        agent_run.reload
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+          KEY => state.merge("revision_observation" => observation)
+        ))
+      end
+      true
     end
 
     def record_assessment_request!
@@ -243,6 +266,41 @@ module PartialCloseouts
       state["claimed_at"].blank? || Time.zone.parse(state.fetch("claimed_at")) <= now - RETRY_DELAY
     rescue ArgumentError
       true
+    end
+
+    def bounded_revision_observation
+      return unless @revision_observation.is_a?(Hash)
+
+      observation = @revision_observation.deep_symbolize_keys
+      comparison = observation[:comparison]
+      return unless comparison.in?(REVISION_COMPARISONS)
+
+      {
+        "expected_head_sha" => observation[:expected_head_sha].to_s.first(64),
+        "observed_head_sha" => observation[:observed_head_sha].presence&.to_s&.first(64),
+        "comparison" => comparison
+      }
+    end
+
+    # Only an operator may continue from a moved head, and only the observed
+    # revision it selected becomes the publication revision. Missing and
+    # unavailable comparisons are never selectable.
+    def authorized_revision_disposition
+      return unless operator_claim?
+
+      observation = state["revision_observation"].to_h
+      revision = observation["observed_head_sha"]
+      return unless observation["comparison"] == "moved" && revision.present?
+
+      {
+        "publication_commit_sha" => revision,
+        "revision_disposition" => {
+          "action" => "continue_observed",
+          "revision" => revision,
+          "authorized_by_id" => @operator.id,
+          "authorized_at" => now.iso8601
+        }
+      }
     end
   end
 end
