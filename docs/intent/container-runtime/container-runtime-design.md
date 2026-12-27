@@ -491,12 +491,18 @@ lifecycle.
 
 Today the review-dependency image build is the only wired pending non-agent
 reservation producer, so it is the only non-agent owner admission charges and
-diagnoses. Acceptance and maintenance executions are the intended next
-producers: admission already charges and surfaces any non-`agent_run`
-reservation host-scoped, but their request-to-reservation lifecycle (create,
+diagnoses. Admission's charging and diagnostics logic is itself generic over
+any reservation whose kind is not `agent_run`, but `ExecutionReservation::KINDS`
+only permits `agent_run` and `review_dependency_image`, and both the
+`typed_owner` model validation and the database's
+`execution_reservations_typed_owner` check constraint reject every other kind.
+Acceptance and maintenance executions are the intended next producers, and
+need two things before a pending request can reserve headroom: a kind/typed-
+owner taxonomy change (extending `KINDS`, `typed_owner`, and a generated
+migration for the check constraint) so the request can be represented as a
+reservation at all, and the request-to-reservation lifecycle itself (create,
 renew, reconcile, release under the required concurrency/expiry/cleanup
-isolation) still needs wiring before a pending acceptance or maintenance
-request reserves headroom (#5520).
+isolation) (#5520).
 
 Agent admission and pending non-agent work read the same host-scoped snapshot
 and reservation set under the scheduler admission lock. Existing observed agent

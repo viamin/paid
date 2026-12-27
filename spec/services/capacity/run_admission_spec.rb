@@ -111,6 +111,18 @@ RSpec.describe Capacity::RunAdmission do
     end
 
     # @spec CONTAINER-RUNTIME-090
+    it "excludes the candidate's own waiting claim from pending non-agent diagnostics" do
+      reservation.update!(state: "waiting", defer_reason: "capacity_wait")
+
+      decision = described_class.call(user: user, project: project, selected_host: "local",
+        execution_reservation: reservation, requested_resources: reservation.requested_resources,
+        docker_snapshot: docker_snapshot)
+
+      expect(decision[:pending_non_agent_reservations]).to be_empty
+      expect(decision[:pending_non_agent_memory_bytes]).to eq(0)
+    end
+
+    # @spec CONTAINER-RUNTIME-090
     # The review-dependency image reservation is the only wired pending
     # non-agent producer today; acceptance/maintenance producers still need
     # their request-to-reservation lifecycle (#5520). This asserts the
