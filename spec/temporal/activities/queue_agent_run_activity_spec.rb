@@ -7,7 +7,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
   include ActiveJob::TestHelper
 
   let(:activity) { described_class.new }
-  let(:user) { create(:user) }
+  let(:user) { create(:user, :with_default_runner) }
   let(:project) { create(:project, account: user.account, created_by: user) }
   let(:issue) { create(:issue, project: project) }
 
@@ -439,18 +439,20 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(decision.inputs.dig("policy_constraints", "default_agent_runner")).to eq(codex_runner.routing_key)
     end
 
-    it "uses the tenant API key runner for the default runner" do
+    # @spec RUNNER-PROVISIONING-002
+    it "does not materialize a runner from the tenant API key preference" do
       api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
       create(:tenant_setting, account: user.account,
         provider_preferences: { "api_key_ids" => { "anthropic" => api_key.id.to_s } })
 
-      result = activity.execute(project_id: project.id, issue_id: issue.id)
+      result = nil
+      expect { result = activity.execute(project_id: project.id, issue_id: issue.id) }.not_to change(Runner, :count)
 
       agent_run = AgentRun.find(result[:agent_run_id])
       expect(agent_run.runner).to have_attributes(
         runner_key: "claude",
-        auth_type: "api_key",
-        provider_api_key_id: api_key.id
+        auth_type: "subscription",
+        provider_api_key_id: nil
       )
       expect(agent_run.agent_type).to eq("claude_code")
     end

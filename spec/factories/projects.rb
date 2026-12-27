@@ -40,6 +40,16 @@ FactoryBot.define do
       total_tokens_used { 50_000 }
     end
 
+    # @spec RUNNER-PROVISIONING-001
+    trait :with_default_runner do
+      after(:create) do |project|
+        project.created_by.runners.find_or_create_by!(
+          runner_key: Runner.default_runner_key,
+          auth_type: "subscription"
+        )
+      end
+    end
+
     trait :without_creator do
       created_by { nil }
     end

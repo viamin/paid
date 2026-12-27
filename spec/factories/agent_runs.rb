@@ -16,6 +16,16 @@ FactoryBot.define do
       status { "queued" }
     end
 
+    # @spec RUNNER-PROVISIONING-001
+    trait :with_default_runner do
+      after(:build) do |agent_run|
+        agent_run.project.created_by.runners.find_or_create_by!(
+          runner_key: Runner.default_runner_key,
+          auth_type: "subscription"
+        )
+      end
+    end
+
     trait :with_custom_prompt do
       issue { nil }
       custom_prompt { "Make the requested changes" }

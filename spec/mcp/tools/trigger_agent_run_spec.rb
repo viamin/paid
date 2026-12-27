@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Tools::TriggerAgentRun do
   let(:account) { create(:account) }
-  let(:user) { create(:user, :owner, account: account) }
+  let(:user) { create(:user, :owner, :with_default_runner, account: account) }
   let(:session) { create(:chat_session, account: account, created_by: user) }
   let(:tool) { described_class.new(user: user, session: session) }
 
@@ -38,7 +38,7 @@ RSpec.describe Tools::TriggerAgentRun do
   end
 
   describe "#call" do
-    let(:project) { create(:project, account: account) }
+    let(:project) { create(:project, account: account, created_by: user) }
     let(:issue) { create(:issue, project: project) }
 
     # @spec RUNNER-FALLBACK-016
@@ -71,7 +71,7 @@ RSpec.describe Tools::TriggerAgentRun do
 
     # @spec RUNNER-FALLBACK-016
     it "rejects a runner owned by another user" do
-      other = create(:user, account: account)
+      other = create(:user, :with_default_runner, account: account)
       runner = other.runners.find_by!(runner_key: "claude")
 
       expect do

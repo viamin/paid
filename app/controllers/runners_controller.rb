@@ -1066,8 +1066,4 @@ class RunnersController < ApplicationController
   def resource_api_service_type_for(runner_key)
     Runner.api_service_type_for(runner_key)
   end
-
-  def resource_default_key
-    Runner.default_runner_key
-  end
 end

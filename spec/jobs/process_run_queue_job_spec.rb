@@ -26,7 +26,7 @@ RSpec.describe ProcessRunQueueJob do
   describe "post-start provisioning bookkeeping" do
     # @spec CONTAINER-RUNTIME-027
     it "records the admitted resources before dispatch even if the host default changes" do
-      run = create(:agent_run, :queued)
+      run = create(:agent_run, :with_default_runner, :queued)
       host = create(:docker_host, account: run.project.account, default_agent_memory_gib: 3)
       request = { cpu_quota: 200_000, memory_bytes: 3.gigabytes, disk_bytes: 2.gigabytes }
       host.update!(default_agent_memory_gib: 4)
@@ -44,7 +44,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec RUNNER-FALLBACK-016
     it "fails a missing selected-only runner before admission or rebinding" do
-      run = create(:agent_run)
+      run = create(:agent_run, :with_default_runner)
       runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
       run.update!(runner: runner, external_metadata: { "runner_selection_mode" => "selected_only" })
       run.update_column(:runner_id, nil)
@@ -58,7 +58,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec RUNNER-FALLBACK-016
     it "does not rebind a selected-only run when its runner is unavailable" do
-      run = create(:agent_run)
+      run = create(:agent_run, :with_default_runner)
       selected_runner = create(:runner, user: run.project.effective_owner, runner_key: "codex")
       run.update!(runner: selected_runner, external_metadata: { "runner_selection_mode" => "selected_only" })
       skipped = Set.new
@@ -72,7 +72,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec TEMPORAL-ORCHESTRATION-019
     it "preserves a resume claim written after the scheduler loaded the run" do
-      run = create(:agent_run, :running, external_metadata: { "existing" => "retained" })
+      run = create(:agent_run, :with_default_runner, :running, external_metadata: { "existing" => "retained" })
       scheduler_run = AgentRun.find(run.id)
       run.update!(external_metadata: run.external_metadata.merge(
         "queued_run_resume" => { "attempt" => 2 }, "activity_evidence" => "retained"
@@ -91,7 +91,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec TEMPORAL-ORCHESTRATION-019
     it "preserves a newer terminal result while recording accepted provisioning" do
-      run = create(:agent_run, :running)
+      run = create(:agent_run, :with_default_runner, :running)
       scheduler_run = AgentRun.find(run.id)
       completed_at = Time.current.change(usec: 0)
       run.update!(status: "failed", completed_at: completed_at,
@@ -109,10 +109,10 @@ RSpec.describe ProcessRunQueueJob do
 
   # @spec PARTIAL-CLOSEOUT-067
   describe "native validation in the main queue" do
-    let(:project) { create(:project) }
+    let(:project) { create(:project, :with_default_runner) }
     let(:issue) { create(:issue, project:) }
     let(:native_run) do
-      create(:agent_run, project:, issue:, initiating_user: project.effective_owner,
+      create(:agent_run, :with_default_runner, project:, issue:, initiating_user: project.effective_owner,
         agent_type: "internal_agent", goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
         synthetic: true, trigger_type: "manual", base_commit_sha: "a" * 40,
         external_metadata: { TechnicalPrerequisites::RECIPE_KEY => {
@@ -134,7 +134,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "ranks a manual native request ahead of automatic coding through the shared queue" do
-      ordinary = create(:agent_run, project:, trigger_type: "automatic", created_at: 1.hour.ago)
+      ordinary = create(:agent_run, :with_default_runner, project:, trigger_type: "automatic", created_at: 1.hour.ago)
       native_run
 
       expect(AgentRun.peek_next_queued_run&.id).to eq(native_run.id)
@@ -142,12 +142,12 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "includes merged native checks but excludes preview and live-observation operations" do
-      merged = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+      merged = create(:agent_run, :with_default_runner, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
         synthetic: true, agent_type: "internal_agent", base_commit_sha: "b" * 40)
-      live = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
+      live = create(:agent_run, :with_default_runner, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
         synthetic: true, agent_type: "internal_agent", closeout_target_revision: "c" * 40)
-      preview = create(:agent_run, project:, synthetic: true)
-      invalid_role = create(:agent_run, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: false)
+      preview = create(:agent_run, :with_default_runner, project:, synthetic: true)
+      invalid_role = create(:agent_run, :with_default_runner, project:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: false)
 
       candidates = AgentRun.unclaimed_with_priority.pluck(:id)
       expect(candidates).to include(merged.id)
@@ -216,24 +216,24 @@ RSpec.describe ProcessRunQueueJob do
     strict_account.tenant_setting!.update!(queue_fairness_mode: "strict_priority")
     strict_user = create(:user, account: strict_account)
     strict_user.settings.update!(max_concurrent_runs: 1)
-    busy_project = create(:project, account: strict_account, created_by: strict_user)
+    busy_project = create(:project, :with_default_runner, account: strict_account, created_by: strict_user)
 
     fair_account = create(:account)
     fair_account.tenant_setting!.update!(queue_fairness_mode: "fair_share")
     fair_user = create(:user, account: fair_account)
     fair_user.settings.update!(max_concurrent_runs: 1)
-    idle_project = create(:project, account: fair_account, created_by: fair_user)
+    idle_project = create(:project, :with_default_runner, account: fair_account, created_by: fair_user)
 
     strict_issue_a = create(:issue, project: busy_project, labels: [ "P1" ])
     strict_issue_b = create(:issue, project: busy_project, labels: [ "P1" ])
     strict_issue_c = create(:issue, project: busy_project, labels: [ "P1" ])
-    create(:agent_run, :running, project: busy_project, trigger_type: "automatic", issue: strict_issue_a)
-    create(:agent_run, :running, project: busy_project, trigger_type: "automatic", issue: strict_issue_b)
-    strict_run = create(:agent_run, :queued, project: busy_project, trigger_type: "automatic",
+    create(:agent_run, :with_default_runner, :running, project: busy_project, trigger_type: "automatic", issue: strict_issue_a)
+    create(:agent_run, :with_default_runner, :running, project: busy_project, trigger_type: "automatic", issue: strict_issue_b)
+    strict_run = create(:agent_run, :with_default_runner, :queued, project: busy_project, trigger_type: "automatic",
       issue: strict_issue_c, created_at: 2.minutes.ago)
 
     fair_issue = create(:issue, project: idle_project, labels: [ "P2" ])
-    fair_run = create(:agent_run, :queued, project: idle_project, trigger_type: "automatic",
+    fair_run = create(:agent_run, :with_default_runner, :queued, project: idle_project, trigger_type: "automatic",
       issue: fair_issue, created_at: 1.minute.ago)
 
     [ strict_run, fair_run ]
@@ -244,24 +244,24 @@ RSpec.describe ProcessRunQueueJob do
     first_account.tenant_setting!.update!(queue_fairness_mode: "strict_priority")
     first_user = create(:user, account: first_account)
     first_user.settings.update!(max_concurrent_runs: 1)
-    busy_project = create(:project, account: first_account, created_by: first_user)
+    busy_project = create(:project, :with_default_runner, account: first_account, created_by: first_user)
 
     second_account = create(:account)
     second_account.tenant_setting!.update!(queue_fairness_mode: "strict_priority")
     second_user = create(:user, account: second_account)
     second_user.settings.update!(max_concurrent_runs: 1)
-    idle_project = create(:project, account: second_account, created_by: second_user)
+    idle_project = create(:project, :with_default_runner, account: second_account, created_by: second_user)
 
     first_issue_a = create(:issue, project: busy_project, labels: [ "P1" ])
     first_issue_b = create(:issue, project: busy_project, labels: [ "P1" ])
     first_issue_c = create(:issue, project: busy_project, labels: [ "P1" ])
-    create(:agent_run, :running, project: busy_project, trigger_type: "automatic", issue: first_issue_a)
-    create(:agent_run, :running, project: busy_project, trigger_type: "automatic", issue: first_issue_b)
-    first_run = create(:agent_run, :queued, project: busy_project, trigger_type: "automatic",
+    create(:agent_run, :with_default_runner, :running, project: busy_project, trigger_type: "automatic", issue: first_issue_a)
+    create(:agent_run, :with_default_runner, :running, project: busy_project, trigger_type: "automatic", issue: first_issue_b)
+    first_run = create(:agent_run, :with_default_runner, :queued, project: busy_project, trigger_type: "automatic",
       issue: first_issue_c, created_at: 2.minutes.ago)
 
     second_issue = create(:issue, project: idle_project, labels: [ "P2" ])
-    second_run = create(:agent_run, :queued, project: idle_project, trigger_type: "automatic",
+    second_run = create(:agent_run, :with_default_runner, :queued, project: idle_project, trigger_type: "automatic",
       issue: second_issue, created_at: 1.minute.ago)
 
     [ first_run, second_run ]
@@ -309,14 +309,14 @@ RSpec.describe ProcessRunQueueJob do
     # Host occupancy needs distinct runs/issues, not a new project per host slot.
     host_counts.each do |host, count|
       count.times do
-        other_project ||= create(:project, account: other_account, created_by: other_user)
-        create(:agent_run, :running, project: other_project, container_host: host)
+        other_project ||= create(:project, :with_default_runner, account: other_account, created_by: other_user)
+        create(:agent_run, :with_default_runner, :running, project: other_project, container_host: host)
       end
     end
   end
 
   def create_host_selected_run(project:, host:, created_at:)
-    create(:agent_run, :queued, project: project, created_at: created_at, external_metadata: {
+    create(:agent_run, :with_default_runner, :queued, project: project, created_at: created_at, external_metadata: {
       "container_host_selection" => {
         "explicit_host" => host
       }
@@ -324,7 +324,7 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   def create_preferred_host_run(project:, host: "elguapo", fallback: "first_healthy")
-    create(:agent_run, :queued, project: project, external_metadata: {
+    create(:agent_run, :with_default_runner, :queued, project: project, external_metadata: {
       "container_host_selection" => {
         "preferred_host" => host,
         "fallback" => fallback
@@ -590,7 +590,7 @@ RSpec.describe ProcessRunQueueJob do
   describe "#perform" do
     # @spec LLM-ROUTING-015
     context "with an API default for lightweight work" do
-      let(:project) { create(:project) }
+      let(:project) { create(:project, :with_default_runner) }
       let(:api_runner) do
         create(:runner, :api_key, user: project.created_by, runner_key: "opencode",
           provider_api_key: create(:provider_api_key, user: project.created_by, api_service_type: "openrouter"),
@@ -602,7 +602,7 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "retains automatic analysis fallback and the text executor's default host" do
-        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, goal: "analyze_issue")
 
         described_class.new.perform
 
@@ -616,7 +616,7 @@ RSpec.describe ProcessRunQueueJob do
         stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy"))
         create(:docker_host, account: project.account, identifier: "elguapo")
         project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
-        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, goal: "analyze_issue")
 
         described_class.new.perform
 
@@ -626,7 +626,7 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "retains automatic enhancement fallback on its ordinary host" do
-        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "enhance_issue")
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, goal: "enhance_issue")
 
         described_class.new.perform
 
@@ -638,7 +638,7 @@ RSpec.describe ProcessRunQueueJob do
       # @spec LLM-ROUTING-015 @spec CONTAINER-RUNTIME-089
       it "binds an unbound enhancement before placement so the API host is used" do
         project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
-        run = create(:agent_run, :queued, project:, runner: nil, goal: "enhance_issue")
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: nil, goal: "enhance_issue")
 
         described_class.new.perform
 
@@ -650,7 +650,7 @@ RSpec.describe ProcessRunQueueJob do
       # @spec LLM-ROUTING-015
       it "keeps an unbound analysis on the text executor's default backend" do
         project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
-        run = create(:agent_run, :queued, project:, runner: nil, goal: "analyze_issue")
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: nil, goal: "analyze_issue")
 
         described_class.new.perform
 
@@ -662,7 +662,7 @@ RSpec.describe ProcessRunQueueJob do
       it "does not admit preferred-host analysis when its actual text backend is full" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
         create_host_saturation_runs("local" => 2)
-        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue", external_metadata: {
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, goal: "analyze_issue", external_metadata: {
           "container_host_selection" => { "preferred_host" => "elguapo", "fallback" => "first_healthy" }
         })
 
@@ -677,9 +677,9 @@ RSpec.describe ProcessRunQueueJob do
         create_host_saturation_runs("local" => 2)
         project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
         6.times do |index|
-          create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue", created_at: (10 - index).minutes.ago)
+          create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, goal: "analyze_issue", created_at: (10 - index).minutes.ago)
         end
-        eligible = create(:agent_run, :queued, project:, runner: api_runner, created_at: 1.minute.ago)
+        eligible = create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, created_at: 1.minute.ago)
 
         described_class.new.perform
 
@@ -688,7 +688,7 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "preserves an explicitly selected-only analysis runner" do
-        run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue",
+        run = create(:agent_run, :with_default_runner, :queued, project:, runner: api_runner, goal: "analyze_issue",
           external_metadata: { "runner_selection_mode" => "selected_only" })
 
         described_class.new.perform
@@ -700,13 +700,13 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec CONTAINER-RUNTIME-089
     it "selects the API host after binding a runner-agnostic queued run" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       runner = create(:runner, :api_key, user: user, runner_key: "opencode",
         provider_api_key: create(:provider_api_key, user: user, api_service_type: "openrouter"),
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
       user.runners.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
-      run = create(:agent_run, :queued, project: project, runner: nil)
+      run = create(:agent_run, :with_default_runner, :queued, project: project, runner: nil)
       create(:docker_host, account: project.account, identifier: "elguapo")
       stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
       project.account.tenant_setting!.update!(api_runner_docker_host_identifier: "elguapo")
@@ -721,7 +721,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec CONTAINER-RUNTIME-089
     it "reroutes unclaimed API-default work when its tentative runner fails preflight" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
       runner = create(:runner, :api_key, user: user, runner_key: "opencode",
@@ -729,7 +729,7 @@ RSpec.describe ProcessRunQueueJob do
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
       user.runners.where.not(id: [ runner.id, subscription.id ]).update_all(enabled_for_agent_runs: false)
       create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
-      run = create(:agent_run, :queued, project: project, runner: runner)
+      run = create(:agent_run, :with_default_runner, :queued, project: project, runner: runner)
       stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
 
       described_class.new.perform
@@ -743,12 +743,12 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec CONTAINER-RUNTIME-089
     it "preserves the admitted API pair when account placement changes after the claim" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       runner = create(:runner, :api_key, user:, runner_key: "opencode",
         provider_api_key: create(:provider_api_key, user:, api_service_type: "openrouter"),
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
-      run = create(:agent_run, :queued, project:, runner:)
+      run = create(:agent_run, :with_default_runner, :queued, project:, runner:)
       create(:docker_host, account: project.account, identifier: "aws-runner-1")
       stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
       allow(AgentRun).to receive(:claim_next_queued_run).and_wrap_original do |original, **args|
@@ -767,12 +767,12 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec CONTAINER-RUNTIME-089
     it "does not persist a strict runner or derived host when API admission is deferred" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       runner = create(:runner, :api_key, user:, runner_key: "opencode",
         provider_api_key: create(:provider_api_key, user:, api_service_type: "openrouter"),
         config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
-      run = create(:agent_run, :queued, project:, runner:)
+      run = create(:agent_run, :with_default_runner, :queued, project:, runner:)
       stub_multi_host_registry(build_host_registry(fallback_policy: "first_healthy", api_key_default_host: "elguapo"))
       allow(Capacity::RunAdmission).to receive(:preview).and_return(
         backing_storage_reserve_denied_admission(available_at: 1.minute.from_now))
@@ -785,7 +785,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "falls back to another host with free slots when the preferred host is full" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
       queued_run = create_preferred_host_run(project: project)
       create_host_saturation_runs("elguapo" => 4, "local" => 2)
@@ -818,7 +818,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "logs the selected host, selection reason, and fallback chain" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
       queued_run = create_preferred_host_run(project: project)
       create_host_saturation_runs("elguapo" => 4, "local" => 2)
@@ -842,12 +842,12 @@ RSpec.describe ProcessRunQueueJob do
     %w[project user memory].each do |constraint|
       it "uses fallback after a host-local #{constraint} denial" do
         stub_multi_host_registry(build_host_registry)
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
           max_concurrent_runs: constraint == "user" ? 1 : 10,
           max_parallel_agents_per_project: constraint == "project" ? 1 : 10)
-        create(:agent_run, :running, project: project, container_host: "local")
+        create(:agent_run, :with_default_runner, :running, project: project, container_host: "local")
         queued = create_preferred_host_run(project: project, host: "local")
         if constraint == "memory"
           stub_policy_decision(local_auto_decision)
@@ -863,9 +863,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       context "when every host denies its #{constraint} budget" do
-        let(:project) { create(:project) }
+        let(:project) { create(:project, :with_default_runner) }
         let(:other_user) { constraint == "project" ? project.created_by : create(:user, account: project.account) }
-        let(:other_project) { create(:project, account: project.account, created_by: other_user) }
+        let(:other_project) { create(:project, :with_default_runner, account: project.account, created_by: other_user) }
         let(:eligible) { create_host_selected_run(project: other_project, host: "local", created_at: 1.minute.ago) }
 
         before do
@@ -877,10 +877,10 @@ RSpec.describe ProcessRunQueueJob do
             max_concurrent_runs: constraint == "user" ? 1 : 10,
             max_parallel_agents_per_project: constraint == "project" ? 1 : 10)
           %w[local elguapo aws-runner-1].each do |host|
-            create(:agent_run, :running, project: project, container_host: host)
+            create(:agent_run, :with_default_runner, :running, project: project, container_host: host)
           end
           6.times do |index|
-            create(:agent_run, :queued, project: project, created_at: (20 - index).minutes.ago,
+            create(:agent_run, :with_default_runner, :queued, project: project, created_at: (20 - index).minutes.ago,
               external_metadata: { "container_host_selection" => { "preferred_host" => "local", "fallback" => "first_healthy" } })
           end
           unless other_user == user
@@ -906,10 +906,10 @@ RSpec.describe ProcessRunQueueJob do
     # @spec CONTAINER-RUNTIME-074
     it "does not use fallback to evade a tenant owner quota" do
       stub_multi_host_registry(build_host_registry)
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.account.tenant_setting!.update!(max_concurrent_runs: 1)
       project.created_by.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
-      create(:agent_run, :running, project: project, container_host: "local")
+      create(:agent_run, :with_default_runner, :running, project: project, container_host: "local")
       queued = create_preferred_host_run(project: project, host: "local")
 
       expect(temporal_client).not_to receive(:start_workflow)
@@ -921,16 +921,16 @@ RSpec.describe ProcessRunQueueJob do
     it "blocks the saturated tenant owner for the pass instead of exhausting the iteration budget on their backlog" do
       stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
       stub_multi_host_registry(build_host_registry)
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.account.tenant_setting!.update!(max_concurrent_runs: 1)
       project.created_by.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 10)
-      create(:agent_run, :running, project: project, container_host: "local")
+      create(:agent_run, :with_default_runner, :running, project: project, container_host: "local")
       6.times do |index|
         create_preferred_host_run(project: project, host: "local").tap do |run|
           run.update!(created_at: (20 - index).minutes.ago)
         end
       end
-      eligible = create_preferred_host_run(project: create(:project), host: "local")
+      eligible = create_preferred_host_run(project: create(:project, :with_default_runner), host: "local")
       allow(Rails.logger).to receive(:info)
 
       described_class.new.perform
@@ -944,12 +944,12 @@ RSpec.describe ProcessRunQueueJob do
     # @spec CONTAINER-RUNTIME-075
     %w[project user memory legacy].each do |constraint|
       context "with a saturated local #{constraint} backlog" do
-        let(:project) { create(:project) }
+        let(:project) { create(:project, :with_default_runner) }
         let(:eligible) { create_host_selected_run(project: project, host: "elguapo", created_at: 1.minute.ago) }
         let(:blocked) do
           Array.new(6) do |index|
             if constraint == "legacy"
-              create(:agent_run, :queued, project: project, container_host: "elguapo",
+              create(:agent_run, :with_default_runner, :queued, project: project, container_host: "elguapo",
                 external_metadata: {}, created_at: (20 - index).minutes.ago)
             else
               create_host_selected_run(project: project, host: "local", created_at: (20 - index).minutes.ago)
@@ -964,7 +964,7 @@ RSpec.describe ProcessRunQueueJob do
           user.settings.update!(run_concurrency_mode: constraint == "memory" ? "auto" : "manual",
             max_concurrent_runs: constraint == "user" ? 1 : 10,
             max_parallel_agents_per_project: %w[project legacy].include?(constraint) ? 1 : 10)
-          create(:agent_run, :running, project: project, container_host: "local")
+          create(:agent_run, :with_default_runner, :running, project: project, container_host: "local")
           blocked
           eligible
           if constraint == "memory"
@@ -986,7 +986,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "keeps a host-saturated run queued without blocking other host candidates for the user" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 20, max_parallel_agents_per_project: 20)
       blocked_run = create_host_selected_run(project: project, host: "elguapo", created_at: 2.minutes.ago)
       eligible_run = create_host_selected_run(project: project, host: "aws-runner-1", created_at: 1.minute.ago)
@@ -1008,7 +1008,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "logs compatibility and health failures when no host can be selected" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       queued_run = create_preferred_host_run(project: project)
       registry_bundle = build_host_registry
       stub_multi_host_registry(registry_bundle)
@@ -1030,10 +1030,10 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "skips a run whose runtime image selection is invalid and continues dispatching later runs" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 2, max_parallel_agents_per_project: 2)
       poisoned_run = create_preferred_host_run(project: project)
-      eligible_run = create(:agent_run, :queued, project: project, created_at: 1.minute.from_now)
+      eligible_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 1.minute.from_now)
       stub_multi_host_registry(build_host_registry)
       allow(Rails.logger).to receive(:info)
       allow(ExecutionRunners::RunSpec).to receive(:resolve_architecture).and_call_original
@@ -1055,7 +1055,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "chooses the healthiest capacity-aware host instead of the first healthy fallback" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       queued_run = stub_capacity_aware_preferred_run(project: project)
       stub_host_capacity_snapshots(
         elguapo: { available: true, effective_agent_budget_bytes: 5.gigabytes, snapshot_at: Time.current, confidence: "high", degraded_reasons: [] },
@@ -1080,7 +1080,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "falls back to manual first-healthy ordering when capacity snapshots are degraded" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       queued_run = stub_capacity_aware_preferred_run(project: project)
       stub_host_capacity_snapshots(
         elguapo: { available: false, reason: "docker_timeout", degraded_reasons: [ "docker_timeout" ], snapshot_at: Time.current, confidence: "low" },
@@ -1094,7 +1094,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "falls back to manual first-healthy ordering when capacity snapshots are stale" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       queued_run = stub_capacity_aware_preferred_run(project: project)
       stub_host_capacity_snapshots(
         elguapo: { available: false, reason: "docker_unavailable", degraded_reasons: [ "stale_cache", "docker_unavailable" ], snapshot_at: 3.minutes.ago, confidence: "low" },
@@ -1108,8 +1108,8 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "starts the oldest queued run when capacity is available" do # @spec TEMPORAL-ORCHESTRATION-005
-      queued_run = create(:agent_run, :queued, created_at: 2.minutes.ago)
-      create(:agent_run, :queued, created_at: 1.minute.ago)
+      queued_run = create(:agent_run, :with_default_runner, :queued, created_at: 2.minutes.ago)
+      create(:agent_run, :with_default_runner, :queued, created_at: 1.minute.ago)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1135,9 +1135,9 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec AUTOMATION-PHASES-013
     it "rechecks phase authorization after claiming an automatic run" do
-      project = create(:project, auto_pick_enabled: true)
+      project = create(:project, :with_default_runner, auto_pick_enabled: true)
       issue = create(:issue, project:, github_state: "open")
-      queued_run = create(:agent_run, :queued, project:, issue:, goal: "create_pr", trigger_type: "automatic")
+      queued_run = create(:agent_run, :with_default_runner, :queued, project:, issue:, goal: "create_pr", trigger_type: "automatic")
       FeatureFlags.enable!(:automation_phases, project:)
       allow(Automation::RolloutGuard).to receive(:enabled?).with(project).and_return(true)
 
@@ -1158,9 +1158,9 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec AUTOMATION-PHASES-013
     it "rechecks a revoked continuation grant after claiming an automatic run" do
-      project = create(:project, auto_pick_enabled: true)
+      project = create(:project, :with_default_runner, auto_pick_enabled: true)
       issue = create(:issue, project:, github_state: "open")
-      queued_run = create(:agent_run, :queued, project:, issue:, goal: "create_pr", trigger_type: "automatic")
+      queued_run = create(:agent_run, :with_default_runner, :queued, project:, issue:, goal: "create_pr", trigger_type: "automatic")
       grant = create(:work_item_continuation_grant, project:, issue:, start_phase: "coding", endpoint: "merge")
       project.update!(Automation::PhaseSettings::SETTINGS_KEY => {
         Automation::PhaseSettings::PHASES_KEY => { "coding" => false }
@@ -1182,10 +1182,10 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "starts multiple queued runs up to user capacity" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 2)
-      older = create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
-      newer = create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
+      older = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
+      newer = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
 
       expect(temporal_client).to receive(:start_workflow).twice.and_return(workflow_handle)
 
@@ -1196,10 +1196,10 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "keeps auto-mode runs queued when Docker capacity is insufficient" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
-      queued_run = create(:agent_run, :queued, project: project)
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
       stub_auto_mode_capacity(auto_mode_snapshot)
 
       expect(temporal_client).not_to receive(:start_workflow)
@@ -1213,15 +1213,15 @@ RSpec.describe ProcessRunQueueJob do
     it "bulk-skips an auto-mode user's backlog when Docker capacity is insufficient" do
       stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-      blocked_project = create(:project)
+      blocked_project = create(:project, :with_default_runner)
       blocked_user = blocked_project.created_by
       blocked_user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
       10.times do |i|
-        create(:agent_run, :queued, project: blocked_project, created_at: (20 - i).minutes.ago)
+        create(:agent_run, :with_default_runner, :queued, project: blocked_project, created_at: (20 - i).minutes.ago)
       end
 
-      eligible_project = create(:project)
-      eligible_run = create(:agent_run, :queued, project: eligible_project, created_at: 1.minute.ago)
+      eligible_project = create(:project, :with_default_runner)
+      eligible_run = create(:agent_run, :with_default_runner, :queued, project: eligible_project, created_at: 1.minute.ago)
 
       stub_auto_mode_capacity(auto_mode_snapshot)
 
@@ -1237,13 +1237,13 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "keeps project-level blocking scoped when auto mode degrades to manual admission" do
-      blocked_project = create(:project)
+      blocked_project = create(:project, :with_default_runner)
       blocked_user = blocked_project.created_by
       blocked_user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil, max_parallel_agents_per_project: 1)
-      create(:agent_run, :running, project: blocked_project)
-      create(:agent_run, :queued, project: blocked_project, created_at: 2.minutes.ago)
-      eligible_project = create(:project, account: blocked_project.account, created_by: blocked_user)
-      eligible_run = create(:agent_run, :queued, project: eligible_project, created_at: 1.minute.ago)
+      create(:agent_run, :with_default_runner, :running, project: blocked_project)
+      create(:agent_run, :with_default_runner, :queued, project: blocked_project, created_at: 2.minutes.ago)
+      eligible_project = create(:project, :with_default_runner, account: blocked_project.account, created_by: blocked_user)
+      eligible_run = create(:agent_run, :with_default_runner, :queued, project: eligible_project, created_at: 1.minute.ago)
       stub_auto_mode_capacity(available: false, reason: "docker_timeout",
         snapshot_at: Time.current, confidence: "low")
       started_ids = []
@@ -1256,11 +1256,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "reuses one Docker snapshot per queue pass" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
-      create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
-      create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
+      create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
+      create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
       stub_auto_mode_capacity(
         available: true,
         effective_agent_budget_bytes: 16 * 1024 * 1024 * 1024,
@@ -1275,13 +1275,13 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "caches reserved local agent memory across auto-mode admissions in one queue pass" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
-      running_run = create(:agent_run, :running, project: project, container_host: Containers::LOCAL_BACKEND_KEY.to_s)
+      running_run = create(:agent_run, :with_default_runner, :running, project: project, container_host: Containers::LOCAL_BACKEND_KEY.to_s)
       create(:container_metric, agent_run: running_run, memory_limit_bytes: 6.gigabytes, recorded_at: 1.minute.ago)
-      create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
-      create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
+      create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 2.minutes.ago)
+      create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
       stub_auto_mode_capacity(
         available: true,
         effective_agent_budget_bytes: 20.gigabytes,
@@ -1301,16 +1301,16 @@ RSpec.describe ProcessRunQueueJob do
       # Scenario: auto-mode user A has two queued runs; manual-mode user B has one.
       # Docker budget is exactly 2 × DEFAULT_ESTIMATED_MEMORY_BYTES (4 GB each = 8 GB).
       # Once both runs reserve 4 GB each, A's second run must be blocked.
-      auto_project = create(:project)
+      auto_project = create(:project, :with_default_runner)
       auto_user = auto_project.created_by
       auto_user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: nil)
 
-      manual_project = create(:project)
+      manual_project = create(:project, :with_default_runner)
       manual_project.created_by.settings.update!(max_concurrent_runs: 10)
 
-      auto_run1 = create(:agent_run, :queued, project: auto_project, created_at: 5.minutes.ago)
-      manual_run  = create(:agent_run, :queued, project: manual_project, created_at: 3.minutes.ago)
-      auto_run2   = create(:agent_run, :queued, project: auto_project, created_at: 1.minute.ago)
+      auto_run1 = create(:agent_run, :with_default_runner, :queued, project: auto_project, created_at: 5.minutes.ago)
+      manual_run  = create(:agent_run, :with_default_runner, :queued, project: manual_project, created_at: 3.minutes.ago)
+      auto_run2   = create(:agent_run, :with_default_runner, :queued, project: auto_project, created_at: 1.minute.ago)
 
       stub_auto_mode_capacity(
         available: true,
@@ -1328,12 +1328,12 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "stops when user capacity is exhausted" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 2)
-      create(:agent_run, :running, project: project)
-      create(:agent_run, :running, project: project)
-      queued_run = create(:agent_run, :queued, project: project)
+      create(:agent_run, :with_default_runner, :running, project: project)
+      create(:agent_run, :with_default_runner, :running, project: project)
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -1343,7 +1343,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does nothing when no queued runs exist" do
-      create(:agent_run, :running)
+      create(:agent_run, :with_default_runner, :running)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -1351,7 +1351,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "uses the account id as the Temporal fairness key" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1366,7 +1366,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec TEMPORAL-ORCHESTRATION-019
     it "allows the queued-run activity to resume the scheduler-admitted running run" do
-      queued_run = create(:agent_run, :queued, :automatic)
+      queued_run = create(:agent_run, :with_default_runner, :queued, :automatic)
       resumed_result = nil
 
       allow(temporal_client).to receive(:start_workflow) do |_workflow, input, **_options|
@@ -1383,9 +1383,9 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "dispatches an operator-prioritized coding retry with its Temporal priority" do # @spec QUEUE-TIER-009
-      project = create(:project, auto_pick_enabled: true)
+      project = create(:project, :with_default_runner, auto_pick_enabled: true)
       issue = create(:issue, project:, github_state: "open")
-      queued_run = create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
+      queued_run = create(:agent_run, :with_default_runner, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
         operator_coding_priority_requested_at: Time.current)
       priority = Temporalio::Priority.new(priority_key: 2, fairness_key: queued_run.project.account_id.to_s)
 
@@ -1399,13 +1399,13 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "selects an explicit prerequisite before an ordinary PR in the same fair-share cohort" do # @spec QUEUE-TIER-009
-      project = create(:project, auto_pick_enabled: true)
+      project = create(:project, :with_default_runner, auto_pick_enabled: true)
       project.created_by.settings.update!(max_concurrent_runs: 1)
       prerequisite_issue = create(:issue, project:, github_state: "open")
       ordinary_issue = create(:issue, project:, github_state: "open")
-      prerequisite = create(:agent_run, :queued, :automatic, project:, issue: prerequisite_issue,
+      prerequisite = create(:agent_run, :with_default_runner, :queued, :automatic, project:, issue: prerequisite_issue,
         goal: "create_pr", auto_pick: true, operator_coding_priority_requested_at: Time.current)
-      ordinary_pr = create(:agent_run, :queued, :automatic, :existing_pr, project:, issue: ordinary_issue,
+      ordinary_pr = create(:agent_run, :with_default_runner, :queued, :automatic, :existing_pr, project:, issue: ordinary_issue,
         goal: "create_pr", created_at: 1.minute.ago)
 
       job.perform
@@ -1416,7 +1416,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "keeps the account id as the Temporal fairness key for strict-priority accounts" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
       queued_run.project.account.tenant_setting!.update!(queue_fairness_mode: "strict_priority")
 
       expect(temporal_client).to receive(:start_workflow).with(
@@ -1469,10 +1469,10 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "processes runs in FIFO order within the same priority" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 1)
-      older = create(:agent_run, :queued, project: project, created_at: 3.minutes.ago)
-      newer = create(:agent_run, :queued, project: project, created_at: 1.minute.ago)
+      older = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 3.minutes.ago)
+      newer = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -1488,10 +1488,10 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "starts manual runs before automatic runs regardless of creation time" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 1)
-      auto = create(:agent_run, :queued, project: project, trigger_type: "automatic", created_at: 3.minutes.ago)
-      manual = create(:agent_run, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
+      auto = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", created_at: 3.minutes.ago)
+      manual = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual", created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -1507,11 +1507,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "starts an older queued manual run before a later auto-continue followup" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 1)
-      manual = create(:agent_run, :queued, :manual, project: project, created_at: 2.minutes.ago)
+      manual = create(:agent_run, :with_default_runner, :queued, :manual, project: project, created_at: 2.minutes.ago)
       followup_issue = create(:issue, project: project)
-      auto_continue = create(:agent_run, :queued, :automatic, :existing_pr,
+      auto_continue = create(:agent_run, :with_default_runner, :queued, :automatic, :existing_pr,
         project: project, issue: followup_issue, created_at: 1.minute.ago)
 
       started_ids = []
@@ -1528,11 +1528,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "starts review runs before create_pr runs when scheduler priorities tie" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 1)
-      create_pr_run = create(:agent_run, :queued, :automatic, :existing_pr,
+      create_pr_run = create(:agent_run, :with_default_runner, :queued, :automatic, :existing_pr,
         project: project, goal: "create_pr", source_pull_request_number: 42, created_at: 2.minutes.ago)
-      review_run = create(:agent_run, :queued, :automatic, :review_goal,
+      review_run = create(:agent_run, :with_default_runner, :queued, :automatic, :review_goal,
         project: project, source_pull_request_number: 43, created_at: 1.minute.ago)
 
       started_ids = []
@@ -1549,12 +1549,12 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "uses spare capacity for lower-priority work after claiming a manual run" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 2)
-      manual = create(:agent_run, :queued, :manual, project: project, goal: "review", source_pull_request_number: 42,
+      manual = create(:agent_run, :with_default_runner, :queued, :manual, project: project, goal: "review", source_pull_request_number: 42,
         created_at: 2.minutes.ago)
       p1_issue = create(:issue, project: project, labels: [ "P1" ])
-      p1_run = create(:agent_run, :queued, :automatic, project: project, issue: p1_issue, created_at: 1.minute.ago)
+      p1_run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project, issue: p1_issue, created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -1570,12 +1570,12 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "uses spare capacity while higher-priority work from the same project is claimed" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       project.created_by.settings.update!(max_concurrent_runs: 2)
-      create(:agent_run, :queued, :manual, project: project, goal: "review", source_pull_request_number: 42,
+      create(:agent_run, :with_default_runner, :queued, :manual, project: project, goal: "review", source_pull_request_number: 42,
         temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
       p1_issue = create(:issue, project: project, labels: [ "P1" ])
-      p1_run = create(:agent_run, :queued, :automatic, project: project, issue: p1_issue)
+      p1_run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project, issue: p1_issue)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1589,14 +1589,14 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "uses spare capacity for lower-priority work while higher-priority work from the same project is running" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 10)
 
       p1_issue = create(:issue, project: project, github_number: 100, labels: [ "P1" ])
-      create(:agent_run, :running, project: project, trigger_type: "automatic", issue: p1_issue)
+      create(:agent_run, :with_default_runner, :running, project: project, trigger_type: "automatic", issue: p1_issue)
       p2_issue = create(:issue, project: project, github_number: 200, labels: [ "P2" ])
-      p2_run = create(:agent_run, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
+      p2_run = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1610,16 +1610,16 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does not start lower-priority work when the same project is at its concurrency cap" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 3)
 
       3.times do |i|
         p1_issue = create(:issue, project: project, github_number: 100 + i, labels: [ "P1" ])
-        create(:agent_run, :running, project: project, trigger_type: "automatic", issue: p1_issue)
+        create(:agent_run, :with_default_runner, :running, project: project, trigger_type: "automatic", issue: p1_issue)
       end
       p2_issue = create(:issue, project: project, github_number: 200, labels: [ "P2" ])
-      p2_run = create(:agent_run, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
+      p2_run = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -1629,7 +1629,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does not let paused or completed higher-priority work block lower-priority work" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 10)
 
@@ -1637,12 +1637,12 @@ RSpec.describe ProcessRunQueueJob do
       # whose run already finished (PR now sitting in review) are not in
       # flight, so neither should preempt runnable lower-priority work.
       paused_p1 = create(:issue, project: project, github_number: 1, labels: [ "P1" ])
-      create(:agent_run, :paused, project: project, trigger_type: "automatic", issue: paused_p1)
+      create(:agent_run, :with_default_runner, :paused, project: project, trigger_type: "automatic", issue: paused_p1)
       done_p1 = create(:issue, project: project, github_number: 2, labels: [ "P1" ])
-      create(:agent_run, :completed, project: project, trigger_type: "automatic", issue: done_p1)
+      create(:agent_run, :with_default_runner, :completed, project: project, trigger_type: "automatic", issue: done_p1)
 
       p2_issue = create(:issue, project: project, github_number: 3, labels: [ "P2" ])
-      p2_run = create(:agent_run, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
+      p2_run = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1656,14 +1656,14 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "lets a queued run start when only lower-priority work is in flight" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 10)
 
       # A lower-priority auto-pick run is in flight; it must not block higher-priority queued work.
-      create(:agent_run, :running, project: project, trigger_type: "automatic")
+      create(:agent_run, :with_default_runner, :running, project: project, trigger_type: "automatic")
       p2_issue = create(:issue, project: project, github_number: 200, labels: [ "P2" ])
-      p2_run = create(:agent_run, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
+      p2_run = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", issue: p2_issue)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1677,14 +1677,14 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "uses spare capacity for equal-priority queued work from the same project" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 10)
 
       running_p1 = create(:issue, project: project, github_number: 10, labels: [ "P1" ])
-      create(:agent_run, :running, project: project, trigger_type: "automatic", issue: running_p1)
+      create(:agent_run, :with_default_runner, :running, project: project, trigger_type: "automatic", issue: running_p1)
       queued_p1 = create(:issue, project: project, github_number: 11, labels: [ "P1" ])
-      p1_run = create(:agent_run, :queued, project: project, trigger_type: "automatic", issue: queued_p1)
+      p1_run = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", issue: queued_p1)
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -1698,8 +1698,8 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "keeps the run claimed for stale cleanup and continues when workflow start fails" do
-      failing_run = create(:agent_run, :queued, created_at: 2.minutes.ago)
-      good_run = create(:agent_run, :queued, created_at: 1.minute.ago)
+      failing_run = create(:agent_run, :with_default_runner, :queued, created_at: 2.minutes.ago)
+      good_run = create(:agent_run, :with_default_runner, :queued, created_at: 1.minute.ago)
 
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
         raise StandardError, "Connection refused" if input[:agent_run_id] == failing_run.id
@@ -1722,7 +1722,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does not enqueue finished-run followups when workflow start cleanup is pending" do
-      failing_run = create(:agent_run, :queued)
+      failing_run = create(:agent_run, :with_default_runner, :queued)
 
       allow(temporal_client).to receive(:start_workflow).and_raise(StandardError, "Connection refused")
 
@@ -1737,7 +1737,7 @@ RSpec.describe ProcessRunQueueJob do
     # @spec INFRA-SPEND-002
     # @spec OBSERVABILITY-002
     it "records provisioning spend metadata only after workflow start succeeds" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
 
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
         run = AgentRun.find(input[:agent_run_id])
@@ -1763,7 +1763,7 @@ RSpec.describe ProcessRunQueueJob do
     # @spec INFRA-SPEND-002
     # @spec OBSERVABILITY-002
     it "cancels and fails the run when provisioning metadata persistence fails after workflow start" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
 
       allow(job).to receive(:record_provisioning_start!).and_raise(StandardError, "metadata write failed")
       expect(workflow_handle).to receive(:cancel)
@@ -1781,7 +1781,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec OBSERVABILITY-002
     it "keeps the run claimed when post-start cancellation cannot be confirmed" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
 
       allow(job).to receive(:record_provisioning_start!).and_raise(StandardError, "metadata write failed")
       allow(workflow_handle).to receive(:cancel).and_raise(StandardError, "cancel timed out")
@@ -1799,7 +1799,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec OBSERVABILITY-002
     it "keeps the run claimed when Temporal reports NOT_FOUND during post-start cancellation" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
       error = Temporalio::Error::RPCError.allocate
       allow(error).to receive(:code).and_return(Temporalio::Error::RPCError::Code::NOT_FOUND)
 
@@ -1818,7 +1818,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "admits a claimed run even when unrelated validations drift after queueing" do
-      queued_run = create(:agent_run, :queued)
+      queued_run = create(:agent_run, :with_default_runner, :queued)
       other_user = create(:user)
       queued_run.update_columns(initiating_user_id: other_user.id)
       allow(ConfigurationBundles::AssignToRun).to receive(:call)
@@ -1833,7 +1833,7 @@ RSpec.describe ProcessRunQueueJob do
 
     # @spec CONFIDENCE-DELIVERY-009
     it "cancels a queued confidence-delivery run when its admitted snapshot changes" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       issue = create(:issue, project: project)
       feature = create(:feature_intent, :confidence_driven, project: project)
       initial_mapping = confidence_delivery_mapping(scope_revision: "scope-v1")
@@ -1841,7 +1841,7 @@ RSpec.describe ProcessRunQueueJob do
         release_state: "released",
         readiness_mapping: initial_mapping,
         release_snapshot: confidence_delivery_snapshot(project:, mapping: initial_mapping))
-      queued_run = create(:agent_run, :queued, project: project, issue: issue, goal: "create_pr")
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project, issue: issue, goal: "create_pr")
       expect(queued_run.base_commit_sha).to eq("a" * 40)
       expect(queued_run.confidence_delivery_snapshot).to include("scope_revision" => "scope-v1")
 
@@ -1861,11 +1861,11 @@ RSpec.describe ProcessRunQueueJob do
     # existed have it nil while base_commit_sha already carries the admitted
     # revision; dispatch must not treat that nil as a provenance mismatch.
     it "admits a queued run with legacy nil approved_design_revision matching the admitted revision" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       issue = create(:issue, project: project)
       feature = create(:feature_intent, project: project, approved_design_revision: "a" * 40)
       create(:feature_intent_issue, feature_intent: feature, issue: issue)
-      queued_run = create(:agent_run, :queued, project: project, issue: issue, goal: "create_pr")
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project, issue: issue, goal: "create_pr")
       expect(queued_run.base_commit_sha).to eq("a" * 40)
       queued_run.update_columns(approved_design_revision: nil)
 
@@ -1878,7 +1878,7 @@ RSpec.describe ProcessRunQueueJob do
     # @spec FEATURE-APPROVAL-023 @spec FEATURE-APPROVAL-024
     it "admits a resumed non-feature create PR run with its prior checkout revision" do
       issue = create(:issue)
-      agent_run = create(:agent_run, :running, project: issue.project, issue: issue, goal: "create_pr",
+      agent_run = create(:agent_run, :with_default_runner, :running, project: issue.project, issue: issue, goal: "create_pr",
         base_commit_sha: "a" * 40)
       agent_run.pause!(violation_type: "loop_detected")
       agent_run.resume!
@@ -1890,8 +1890,8 @@ RSpec.describe ProcessRunQueueJob do
 
     it "fails run when project owner cannot be resolved" do
       job = described_class.new
-      project = create(:project)
-      queued_run = create(:agent_run, :queued, project: project)
+      project = create(:project, :with_default_runner)
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
       allow(project).to receive(:effective_owner).and_return(nil)
       allow(queued_run).to receive(:project).and_return(project)
       allow(job).to receive(:next_queued_run_for_scheduler).and_return(queued_run, nil)
@@ -1905,11 +1905,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "re-queues run when user concurrency limit is reached" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 1)
-      create(:agent_run, :running, project: project)
-      queued_run = create(:agent_run, :queued, project: project)
+      create(:agent_run, :with_default_runner, :running, project: project)
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -1919,11 +1919,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does not start a run when the project parallel limit is already reached" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 10, max_parallel_agents_per_project: 1)
-      create(:agent_run, :running, project: project)
-      queued_run = create(:agent_run, :queued, project: project)
+      create(:agent_run, :with_default_runner, :running, project: project)
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -1934,8 +1934,8 @@ RSpec.describe ProcessRunQueueJob do
 
     it "does not start queued runs when the account's scheduler is paused" do
       paused_account = create(:account, scheduler_paused_at: Time.current)
-      paused_project = create(:project, account: paused_account, created_by: create(:user, account: paused_account))
-      paused_run = create(:agent_run, :queued, project: paused_project)
+      paused_project = create(:project, :with_default_runner, account: paused_account, created_by: create(:user, account: paused_account))
+      paused_run = create(:agent_run, :with_default_runner, :queued, project: paused_project)
 
       expect(temporal_client).not_to receive(:start_workflow)
 
@@ -1946,11 +1946,11 @@ RSpec.describe ProcessRunQueueJob do
 
     it "still starts queued runs for accounts whose scheduler is not paused" do
       paused_account = create(:account, scheduler_paused_at: Time.current)
-      paused_project = create(:project, account: paused_account, created_by: create(:user, account: paused_account))
-      paused_run = create(:agent_run, :queued, project: paused_project, created_at: 2.minutes.ago)
+      paused_project = create(:project, :with_default_runner, account: paused_account, created_by: create(:user, account: paused_account))
+      paused_run = create(:agent_run, :with_default_runner, :queued, project: paused_project, created_at: 2.minutes.ago)
 
-      active_project = create(:project)
-      active_run = create(:agent_run, :queued, project: active_project, created_at: 1.minute.ago)
+      active_project = create(:project, :with_default_runner)
+      active_run = create(:agent_run, :with_default_runner, :queued, project: active_project, created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -1966,14 +1966,14 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "skips blocked user and starts runs for other users" do
-      blocked_project = create(:project)
+      blocked_project = create(:project, :with_default_runner)
       blocked_user = blocked_project.created_by
       blocked_user.settings.update!(max_concurrent_runs: 1)
-      create(:agent_run, :running, project: blocked_project)
-      blocked_run = create(:agent_run, :queued, project: blocked_project, created_at: 2.minutes.ago)
+      create(:agent_run, :with_default_runner, :running, project: blocked_project)
+      blocked_run = create(:agent_run, :with_default_runner, :queued, project: blocked_project, created_at: 2.minutes.ago)
 
-      other_project = create(:project)
-      eligible_run = create(:agent_run, :queued, project: other_project, created_at: 1.minute.ago)
+      other_project = create(:project, :with_default_runner)
+      eligible_run = create(:agent_run, :with_default_runner, :queued, project: other_project, created_at: 1.minute.ago)
 
       expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -1986,16 +1986,16 @@ RSpec.describe ProcessRunQueueJob do
     it "bulk-skips a blocked owner's backlog so later runnable owners are still reached" do
       stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-      blocked_project = create(:project)
+      blocked_project = create(:project, :with_default_runner)
       blocked_user = blocked_project.created_by
       blocked_user.settings.update!(max_concurrent_runs: 1)
-      create(:agent_run, :running, project: blocked_project)
+      create(:agent_run, :with_default_runner, :running, project: blocked_project)
       10.times do |i|
-        create(:agent_run, :queued, project: blocked_project, created_at: (20 - i).minutes.ago)
+        create(:agent_run, :with_default_runner, :queued, project: blocked_project, created_at: (20 - i).minutes.ago)
       end
 
-      eligible_project = create(:project)
-      eligible_run = create(:agent_run, :queued, project: eligible_project, created_at: 1.minute.ago)
+      eligible_project = create(:project, :with_default_runner)
+      eligible_run = create(:agent_run, :with_default_runner, :queued, project: eligible_project, created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -2009,7 +2009,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "force-fails an unclaimable run at the queue head and continues dispatching the rest" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 2)
 
@@ -2018,9 +2018,9 @@ RSpec.describe ProcessRunQueueJob do
       # It is already bound to a runner, so BindRunner does not overwrite the
       # bad value. Claiming calls update!, which re-validates and raises
       # RecordInvalid — without the rescue this stalls every dispatch tick.
-      poisoned = create(:agent_run, :queued, project: project, created_at: 3.minutes.ago)
+      poisoned = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 3.minutes.ago)
       poisoned.update_columns(agent_type: "bogus_invalid_type", runner_id: create(:runner, user: user).id)
-      eligible = create(:agent_run, :queued, project: project, created_at: 1.minute.ago)
+      eligible = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -2036,11 +2036,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does not start queued runs when user is at capacity" do
-      project = create(:project, auto_pick_enabled: true)
+      project = create(:project, :with_default_runner, auto_pick_enabled: true)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 1)
-      create(:agent_run, :running, project: project)
-      queued_run = create(:agent_run, :queued, project: project)
+      create(:agent_run, :with_default_runner, :running, project: project)
+      queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
 
       described_class.new.perform
 
@@ -2048,11 +2048,11 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "never exceeds per-user capacity even when starting multiple queued runs" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 4, max_parallel_agents_per_project: 10)
 
-      runs = 6.times.map { |i| create(:agent_run, :queued, project: project, created_at: (6 - i).minutes.ago) }
+      runs = 6.times.map { |i| create(:agent_run, :with_default_runner, :queued, project: project, created_at: (6 - i).minutes.ago) }
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
@@ -2068,19 +2068,19 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "rechecks capacity from DB after each start and respects concurrent external starts" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 2)
 
-      run1 = create(:agent_run, :queued, project: project, created_at: 3.minutes.ago)
-      _run2 = create(:agent_run, :queued, project: project, created_at: 2.minutes.ago)
-      _run3 = create(:agent_run, :queued, project: project, created_at: 1.minute.ago)
+      run1 = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 3.minutes.ago)
+      _run2 = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 2.minutes.ago)
+      _run3 = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 1.minute.ago)
 
       started_ids = []
       allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
         started_ids << input[:agent_run_id]
         if input[:agent_run_id] == run1.id
-          create(:agent_run, :running, project: project)
+          create(:agent_run, :with_default_runner, :running, project: project)
         end
         workflow_handle
       end
@@ -2091,7 +2091,7 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "does not seed auto-pick work while dequeuing" do
-      project = create(:project, auto_pick_enabled: true)
+      project = create(:project, :with_default_runner, auto_pick_enabled: true)
       create(:issue, project: project)
 
       allow(Issues::BulkEnqueueEligible).to receive(:call)
@@ -2102,12 +2102,12 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "starts a queued manual run alongside running auto-pick work" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       user = project.created_by
       user.settings.update!(max_concurrent_runs: 4, max_parallel_agents_per_project: 4)
 
-      3.times { create(:agent_run, :running, project: project, trigger_type: "automatic") }
-      manual_run = create(:agent_run, :queued, project: project, trigger_type: "manual")
+      3.times { create(:agent_run, :with_default_runner, :running, project: project, trigger_type: "automatic") }
+      manual_run = create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual")
 
       expect(temporal_client).to receive(:start_workflow).with(
         Workflows::AgentExecutionWorkflow,
@@ -2121,17 +2121,17 @@ RSpec.describe ProcessRunQueueJob do
     end
 
     it "fails a budget-blocked run without consuming capacity or counting as a failure" do
-      blocked_project = create(:project)
+      blocked_project = create(:project, :with_default_runner)
       user = blocked_project.created_by
       user.settings.update!(max_concurrent_runs: 2)
       create(:cost_budget, :hard_stop, :daily, project: blocked_project,
         limit_cents: 100, current_usage_cents: 200,
         period_started_at: Time.current.beginning_of_day)
 
-      unblocked_project = create(:project, account: blocked_project.account, created_by: user)
+      unblocked_project = create(:project, :with_default_runner, account: blocked_project.account, created_by: user)
 
-      blocked_run = create(:agent_run, :queued, project: blocked_project, created_at: 2.minutes.ago)
-      normal_run = create(:agent_run, :queued, project: unblocked_project, created_at: 1.minute.ago)
+      blocked_run = create(:agent_run, :with_default_runner, :queued, project: blocked_project, created_at: 2.minutes.ago)
+      normal_run = create(:agent_run, :with_default_runner, :queued, project: unblocked_project, created_at: 1.minute.ago)
 
       expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2147,14 +2147,14 @@ RSpec.describe ProcessRunQueueJob do
       # so update callbacks (closed/paused label sync, orphan-run
       # cancellation) don't pre-empt the recheck under test.
       it "cancels a queued auto-pick run whose issue carries a skip label and starts the next eligible run" do
-        project = create(:project, auto_pick_enabled: true)
+        project = create(:project, :with_default_runner, auto_pick_enabled: true)
         ineligible_issue = create(:issue, project: project, github_state: "open", labels: [ "planning" ],
           github_number: 1)
-        ineligible_run = create(:agent_run, :queued, :automatic, project: project,
+        ineligible_run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project,
           issue: ineligible_issue, goal: "create_pr", auto_pick: true, created_at: 2.minutes.ago)
 
         eligible_issue = create(:issue, project: project, github_state: "open", github_number: 2)
-        eligible_run = create(:agent_run, :queued, :automatic, project: project,
+        eligible_run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project,
           issue: eligible_issue, goal: "create_pr", auto_pick: true, created_at: 1.minute.ago)
 
         started_ids = []
@@ -2171,9 +2171,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "starts a run whose open issue only has an internal Paid state" do # @spec AUTO-PICK-QUEUE-008
-        project = create(:project, auto_pick_enabled: true)
+        project = create(:project, :with_default_runner, auto_pick_enabled: true)
         issue = create(:issue, project: project, github_state: "open", paid_state: "needs_input")
-        run = create(:agent_run, :queued, :automatic, project: project,
+        run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project,
           issue: issue, goal: "create_pr", auto_pick: true)
 
         expect(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
@@ -2184,11 +2184,11 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "cancels a run whose issue is blocked by an open dependency" do
-        project = create(:project, auto_pick_enabled: true)
+        project = create(:project, :with_default_runner, auto_pick_enabled: true)
         dependent = create(:issue, project: project, github_state: "open")
         blocker = create(:issue, project: project, github_state: "open")
         create(:issue_dependency, issue: dependent, depends_on_issue: blocker)
-        run = create(:agent_run, :queued, :automatic, project: project,
+        run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project,
           issue: dependent, goal: "create_pr", auto_pick: true)
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2199,9 +2199,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "cancels a run whose issue was closed after seeding" do
-        project = create(:project, auto_pick_enabled: true)
+        project = create(:project, :with_default_runner, auto_pick_enabled: true)
         issue = create(:issue, project: project, github_state: "closed")
-        run = create(:agent_run, :queued, :automatic, project: project,
+        run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project,
           issue: issue, goal: "create_pr", auto_pick: true)
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2212,9 +2212,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "starts an eligible auto-pick run unchanged" do
-        project = create(:project, auto_pick_enabled: true)
+        project = create(:project, :with_default_runner, auto_pick_enabled: true)
         issue = create(:issue, project: project, github_state: "open")
-        run = create(:agent_run, :queued, :automatic, project: project,
+        run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project,
           issue: issue, goal: "create_pr", auto_pick: true)
 
         expect(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
@@ -2226,9 +2226,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "does not dispatch an operator-prioritized coding retry while its project is paused" do # @spec QUEUE-TIER-009
-        project = create(:project, auto_pick_enabled: true, paused: true)
+        project = create(:project, :with_default_runner, auto_pick_enabled: true, paused: true)
         issue = create(:issue, project:, github_state: "open")
-        run = create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
+        run = create(:agent_run, :with_default_runner, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
           operator_coding_priority_requested_at: Time.current)
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2243,7 +2243,7 @@ RSpec.describe ProcessRunQueueJob do
       # action, no matter which path queued the run (retries included).
       context "with delegated-work boundary rechecks" do
         def record_current_assessment(work_item)
-          assessment_run = create(:agent_run, :completed, project: work_item.project, issue: work_item)
+          assessment_run = create(:agent_run, :with_default_runner, :completed, project: work_item.project, issue: work_item)
           assessment_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(
             assessment_run, { "criteria" => [], "gaps" => [] }
           ) })
@@ -2271,13 +2271,13 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "cancels a queued run whose delegated authorization was revoked" do # @spec PROJECT-DELEGATION-004 BOUNDED-PHASE-AUTHORIZATION-004
-          project = create(:project, auto_pick_enabled: true)
+          project = create(:project, :with_default_runner, auto_pick_enabled: true)
           enable_project_delegation(project)
           pull_request = create(:issue, :pull_request, project: project, github_number: 42,
             github_state: "open", pr_review_phase: "ready")
           record_current_assessment(pull_request)
           authorization = authorize_delegated_review(pull_request)
-          run = create(:agent_run, :queued, :automatic, project: project, goal: "review",
+          run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project, goal: "review",
             issue: nil, source_pull_request_number: 42)
           authorization.update!(status: "revoked")
 
@@ -2293,10 +2293,10 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "passes persisted proposed repair evidence into the dequeue recheck" do # @spec BOUNDED-PHASE-AUTHORIZATION-006
-          project = create(:project, :with_github_installation, auto_pick_enabled: true)
-          audit = create(:agent_run, :completed, project: project, goal: "layered_verification_audit")
+          project = create(:project, :with_default_runner, :with_github_installation, auto_pick_enabled: true)
+          audit = create(:agent_run, :with_default_runner, :completed, project: project, goal: "layered_verification_audit")
           evidence = { "cycle_evidence" => [ "failed_check" ], "proposed_repair" => "Repair the failed check" }
-          run = create(:agent_run, :queued, :automatic, project: project, goal: "layered_verification_repair",
+          run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project, goal: "layered_verification_repair",
             originating_audit_run: audit, external_metadata: { "action_evidence" => evidence })
           blocked_recheck = instance_double(Automation::DelegatedWorkBoundary::Result,
             permitted?: false, boundary: :dequeue, reasons: [ :scope_correspondence ])
@@ -2309,15 +2309,15 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "cancels a user-triggered PR retry at the same dequeue boundary" do # @spec PROJECT-DELEGATION-004 PROJECT-DELEGATION-005
-          project = create(:project, auto_pick_enabled: true)
+          project = create(:project, :with_default_runner, auto_pick_enabled: true)
           pull_request = create(:issue, :pull_request, project: project, github_number: 42,
             github_state: "open", pr_review_phase: "ready")
           record_current_assessment(pull_request)
           authorization = authorize_delegated_review(pull_request)
-          original = create(:agent_run, :failed, :automatic, project: project, goal: "review",
+          original = create(:agent_run, :with_default_runner, :failed, :automatic, project: project, goal: "review",
             issue: nil, source_pull_request_number: 42)
           original.retry!(decision_point: "boundary_spec_retry")
-          retry_run = create(:agent_run, :queued, :manual, project: project, goal: "review",
+          retry_run = create(:agent_run, :with_default_runner, :queued, :manual, project: project, goal: "review",
             issue: nil, source_pull_request_number: 42, external_metadata: {})
           authorization.update!(status: "revoked")
 
@@ -2332,13 +2332,13 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "starts a queued run whose delegated authorization is still current" do # @spec PROJECT-DELEGATION-004
-          project = create(:project, :with_github_installation, auto_pick_enabled: true)
+          project = create(:project, :with_default_runner, :with_github_installation, auto_pick_enabled: true)
           enable_project_delegation(project)
           pull_request = create(:issue, :pull_request, project: project, github_number: 42,
             github_state: "open", pr_review_phase: "ready")
           record_current_assessment(pull_request)
           authorize_delegated_review(pull_request)
-          run = create(:agent_run, :queued, :automatic, project: project, goal: "review",
+          run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project, goal: "review",
             issue: nil, source_pull_request_number: 42)
 
           expect(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
@@ -2352,7 +2352,7 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec EXEC-DISABLE-002
       it "parks queued runs when a global execution disable is enabled" do
-        run = create(:agent_run, :queued)
+        run = create(:agent_run, :with_default_runner, :queued)
         create(:execution_control, :global, :enabled, reason: "Global maintenance")
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2365,8 +2365,8 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec EXEC-DISABLE-002
       it "parks queued runs when a project execution disable is enabled" do
-        project = create(:project)
-        run = create(:agent_run, :queued, project: project)
+        project = create(:project, :with_default_runner)
+        run = create(:agent_run, :with_default_runner, :queued, project: project)
         create(:execution_control, :project_scope, :enabled, project: project, reason: "Project maintenance")
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2379,9 +2379,9 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec EXEC-DISABLE-002
       it "parks a runner-unbound queued run before admission so it skips host/runner binding entirely" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         issue = create(:issue, project: project, github_state: "open")
-        run = create(:agent_run, :queued, :automatic, project: project, issue: issue, goal: "create_pr", auto_pick: true)
+        run = create(:agent_run, :with_default_runner, :queued, :automatic, project: project, issue: issue, goal: "create_pr", auto_pick: true)
         create(:execution_control, :project_scope, :enabled, project: project, reason: "Project maintenance")
 
         expect(Containers::BackendScheduler).not_to receive(:call)
@@ -2396,11 +2396,11 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec EXEC-DISABLE-003
       it "reroutes a pinned run when only the pinned runner has an execution disable" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         disabled_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         fallback_runner = create(:runner, user: user, runner_key: "codex")
-        run = create(:agent_run, :queued, project: project, runner: disabled_runner)
+        run = create(:agent_run, :with_default_runner, :queued, project: project, runner: disabled_runner)
         create(:execution_control, :runner_scope, :enabled, runner: disabled_runner, reason: "Runner maintenance")
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
@@ -2415,9 +2415,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "does not recheck a manual run even if its issue is ineligible" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         issue = create(:issue, project: project, github_state: "open", labels: [ "planning" ])
-        run = create(:agent_run, :queued, :manual, project: project,
+        run = create(:agent_run, :with_default_runner, :queued, :manual, project: project,
           issue: issue, goal: "create_pr")
 
         expect(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
@@ -2432,7 +2432,7 @@ RSpec.describe ProcessRunQueueJob do
     context "when GitHub circuit is open" do
       it "skips dispatching entirely" do
         create(:github_health_state, :circuit_open)
-        create(:agent_run, :queued)
+        create(:agent_run, :with_default_runner, :queued)
         allow(Rails.logger).to receive(:info)
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2448,7 +2448,7 @@ RSpec.describe ProcessRunQueueJob do
       it "attempts circuit recovery when timeout has elapsed" do
         state = create(:github_health_state, circuit_state: "open",
           circuit_opened_at: 10.minutes.ago, failure_count: 5)
-        create(:agent_run, :queued)
+        create(:agent_run, :with_default_runner, :queued)
 
         expect(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
 
@@ -2460,10 +2460,10 @@ RSpec.describe ProcessRunQueueJob do
 
     context "when GitHub is rate limited" do
       let(:reset_at) { 30.minutes.from_now }
-      let(:blocked_project) { create(:project) }
-      let(:runnable_project) { create(:project) }
-      let!(:blocked_run) { create(:agent_run, :queued, project: blocked_project, created_at: 2.minutes.ago) }
-      let!(:runnable_run) { create(:agent_run, :queued, project: runnable_project, created_at: 1.minute.ago) }
+      let(:blocked_project) { create(:project, :with_default_runner) }
+      let(:runnable_project) { create(:project, :with_default_runner) }
+      let!(:blocked_run) { create(:agent_run, :with_default_runner, :queued, project: blocked_project, created_at: 2.minutes.ago) }
+      let!(:runnable_run) { create(:agent_run, :with_default_runner, :queued, project: runnable_project, created_at: 1.minute.ago) }
 
       before do
         create(:github_health_state, endpoint: blocked_project.github_health_endpoint, rate_limited_until: reset_at)
@@ -2490,9 +2490,9 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "resumes dispatching once the rate-limit window has elapsed" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         create(:github_health_state, endpoint: project.github_health_endpoint, rate_limited_until: 1.minute.ago)
-        create(:agent_run, :queued, project: project)
+        create(:agent_run, :with_default_runner, :queued, project: project)
 
         expect(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
 
@@ -2502,7 +2502,7 @@ RSpec.describe ProcessRunQueueJob do
 
     it "includes workflow input fields from the agent run" do
       issue = create(:issue)
-      queued_run = create(:agent_run, :queued,
+      queued_run = create(:agent_run, :with_default_runner, :queued,
         project: issue.project,
         issue: issue,
         custom_prompt: "Fix the bug",
@@ -2526,11 +2526,11 @@ RSpec.describe ProcessRunQueueJob do
 
     context "when runner preflight fails" do
       it "skips the run when the runner circuit is open" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: user, runner_name: runner.state_key)
-        queued_run = create(:agent_run, :queued, project: project, runner: runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: runner)
         allow(Rails.logger).to receive(:info)
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2545,11 +2545,11 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "skips the run when the runner is rate limited" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
-        queued_run = create(:agent_run, :queued, project: project, runner: runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: runner)
         allow(Rails.logger).to receive(:info)
 
         expect(temporal_client).not_to receive(:start_workflow)
@@ -2564,12 +2564,12 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "falls back to a healthy runner when an API-key runner has no secret" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         provider_api_key = create(:provider_api_key, user: user)
         runner = create(:runner, user: user, runner_key: "cursor", auth_type: "api_key", provider_api_key: provider_api_key)
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
-        queued_run = create(:agent_run, :queued, project: project, runner: runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: runner)
         allow(Rails.logger).to receive(:info)
 
         allow(Runners::PreflightCheck).to receive(:call).and_call_original
@@ -2591,14 +2591,14 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "starts a run from another project when one runner fails preflight" do
-        blocked_project = create(:project)
+        blocked_project = create(:project, :with_default_runner)
         blocked_user = blocked_project.created_by
         blocked_runner = blocked_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: blocked_user, runner_name: blocked_runner.state_key)
-        blocked_run = create(:agent_run, :queued, project: blocked_project, runner: blocked_runner, created_at: 2.minutes.ago)
+        blocked_run = create(:agent_run, :with_default_runner, :queued, project: blocked_project, runner: blocked_runner, created_at: 2.minutes.ago)
 
-        other_project = create(:project)
-        other_run = create(:agent_run, :queued, project: other_project, created_at: 1.minute.ago)
+        other_project = create(:project, :with_default_runner)
+        other_run = create(:agent_run, :with_default_runner, :queued, project: other_project, created_at: 1.minute.ago)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2612,13 +2612,13 @@ RSpec.describe ProcessRunQueueJob do
       it "bulk-skips runs with the same failed runner without repeated preflight checks" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         user.settings.update!(max_concurrent_runs: 10)
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: user, runner_name: runner.state_key)
 
-        10.times { |i| create(:agent_run, :queued, project: project, runner: runner, created_at: (20 - i).minutes.ago) }
+        10.times { |i| create(:agent_run, :with_default_runner, :queued, project: project, runner: runner, created_at: (20 - i).minutes.ago) }
 
         allow(Runners::PreflightCheck).to receive(:call).and_call_original
 
@@ -2628,12 +2628,12 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "reroutes a pinned run to a healthy alternative when its runner is rate limited" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
         codex_runner = create(:runner, user: user, runner_key: "codex")
-        queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2648,12 +2648,12 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "reroutes a manually pinned run when its runner circuit is open" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :circuit_open, user: user, runner_name: claude_runner.state_key)
         codex_runner = create(:runner, user: user, runner_key: "codex")
-        queued_run = create(:agent_run, :queued, project: project, runner: claude_runner, trigger_type: "manual")
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner, trigger_type: "manual")
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2663,11 +2663,11 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "restores the pin and keeps the run queued when no healthy alternative exists" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: runner.state_key)
-        queued_run = create(:agent_run, :queued, project: project, runner: runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: runner)
 
         expect(temporal_client).not_to receive(:start_workflow)
 
@@ -2680,11 +2680,11 @@ RSpec.describe ProcessRunQueueJob do
 
       # @spec INFRA-SPEND-002
       it "parks the run when the runner spend threshold is exceeded and no alternative exists" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         user.runners.kept_only.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
-        queued_run = create(:agent_run, :queued, project: project, runner: runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: runner)
         allow(Rails.logger).to receive(:info)
         available_at = Time.utc(2026, 8, 23, 13, 0, 0)
 
@@ -2706,11 +2706,11 @@ RSpec.describe ProcessRunQueueJob do
       # @spec INFRA-SPEND-002
       # @spec INFRA-SPEND-003
       it "applies runner spend enforcement after late binding an auto-pick run" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         user.runners.kept_only.where.not(id: runner.id).update_all(enabled_for_agent_runs: false)
-        queued_run = create(:agent_run, :queued, project: project, runner: nil, agent_type: "claude_code")
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: nil, agent_type: "claude_code")
         allow(Rails.logger).to receive(:info)
         available_at = Time.utc(2026, 8, 23, 13, 0, 0)
 
@@ -2739,12 +2739,12 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "reroutes a pinned run to a healthy alternative inside a block window" do
-          project = create(:project)
+          project = create(:project, :with_default_runner)
           user = project.created_by
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
           codex_runner = create(:runner, user: user, runner_key: "codex")
-          queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
+          queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner)
 
           expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2758,13 +2758,13 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "parks the run when every alternative is also time-window-blocked" do
-          project = create(:project)
+          project = create(:project, :with_default_runner)
           user = project.created_by
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
           codex_runner = create(:runner, user: user, runner_key: "codex")
           codex_runner.update_columns(time_restrictions: block_config(1, 6))
-          queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
+          queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner)
 
           expect(temporal_client).not_to receive(:start_workflow)
 
@@ -2778,7 +2778,7 @@ RSpec.describe ProcessRunQueueJob do
         end
 
         it "parks the run even when the pinned runner is the only eligible runner" do
-          project = create(:project)
+          project = create(:project, :with_default_runner)
           user = project.created_by
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
           claude_runner.update_columns(time_restrictions: block_config(1, 4))
@@ -2787,7 +2787,7 @@ RSpec.describe ProcessRunQueueJob do
           user.runners.kept_only.where.not(id: claude_runner.id).each do |r|
             r.update_columns(enabled_for_agent_runs: false)
           end
-          queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
+          queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner)
 
           expect(temporal_client).not_to receive(:start_workflow)
 
@@ -2803,7 +2803,7 @@ RSpec.describe ProcessRunQueueJob do
         it "caches the park decision so TimeWindowPark is bounded by reroute context count" do
           stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 8)
 
-          project = create(:project)
+          project = create(:project, :with_default_runner)
           user = project.created_by
           user.settings.update!(max_concurrent_runs: 10)
           claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
@@ -2811,7 +2811,7 @@ RSpec.describe ProcessRunQueueJob do
           codex_runner = create(:runner, user: user, runner_key: "codex")
           codex_runner.update_columns(time_restrictions: block_config(1, 4))
 
-          3.times { |i| create(:agent_run, :queued, project: project, runner: claude_runner, created_at: (10 - i).minutes.ago) }
+          3.times { |i| create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner, created_at: (10 - i).minutes.ago) }
 
           allow(Runners::TimeWindowPark).to receive(:call).and_call_original
 
@@ -2830,14 +2830,14 @@ RSpec.describe ProcessRunQueueJob do
       it "caches reroute resolution so BindRunner is called once per blocked runner context" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         user.settings.update!(max_concurrent_runs: 10)
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
         codex_runner = create(:runner, user: user, runner_key: "codex")
 
-        3.times { |i| create(:agent_run, :queued, project: project, runner: claude_runner, created_at: (10 - i).minutes.ago) }
+        3.times { |i| create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner, created_at: (10 - i).minutes.ago) }
 
         allow(AgentRuns::BindRunner).to receive(:call).and_call_original
 
@@ -2851,7 +2851,7 @@ RSpec.describe ProcessRunQueueJob do
       it "snapshots ZDR before applying a cached reroute" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         user.settings.update!(max_concurrent_runs: 10)
         original_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
@@ -2861,7 +2861,7 @@ RSpec.describe ProcessRunQueueJob do
           provider_api_key: create(:provider_api_key, user: user, api_service_type: "openrouter"),
           config: { "opencode" => { "api_provider" => "openrouter", "model" => "openai/gpt-oss-20b" } })
         runs = 2.times.map do |index|
-          create(:agent_run, :queued, project: project, runner: original_runner,
+          create(:agent_run, :with_default_runner, :queued, project: project, runner: original_runner,
             created_at: (2 - index).minutes.ago)
         end
 
@@ -2874,16 +2874,16 @@ RSpec.describe ProcessRunQueueJob do
       it "does not reuse a cached reroute across projects with different resolver context" do
         owner = create(:user, :owner)
         account = owner.account
-        first_project = create(:project, account: account, created_by: owner,
+        first_project = create(:project, :with_default_runner, account: account, created_by: owner,
           model_preferences: { "preferred_agent_type" => "codex" })
-        second_project = create(:project, account: account, created_by: owner,
+        second_project = create(:project, :with_default_runner, account: account, created_by: owner,
           model_preferences: { "preferred_agent_type" => "cursor" })
         claude_runner = owner.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: owner, runner_name: claude_runner.state_key)
         codex_runner = create(:runner, user: owner, runner_key: "codex")
         cursor_runner = create(:runner, user: owner, runner_key: "cursor")
-        codex_run = create(:agent_run, :queued, project: first_project, runner: claude_runner, created_at: 2.minutes.ago)
-        cursor_run = create(:agent_run, :queued, project: second_project, runner: claude_runner, created_at: 1.minute.ago)
+        codex_run = create(:agent_run, :with_default_runner, :queued, project: first_project, runner: claude_runner, created_at: 2.minutes.ago)
+        cursor_run = create(:agent_run, :with_default_runner, :queued, project: second_project, runner: claude_runner, created_at: 1.minute.ago)
 
         allow(AgentRuns::BindRunner).to receive(:call).and_call_original
 
@@ -2895,12 +2895,12 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "logs runner switch in audit trail when rerouting" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
         create(:runner, user: user, runner_key: "codex")
-        queued_run = create(:agent_run, :queued, project: project, runner: claude_runner)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2916,13 +2916,13 @@ RSpec.describe ProcessRunQueueJob do
       it "skips reroute audit logging when a routing key cannot be resolved" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         create(:runner_state, :rate_limited, user: user, runner_name: claude_runner.state_key)
         create(:runner, user: user, runner_key: "codex")
-        first_run = create(:agent_run, :queued, project: project, runner: claude_runner, created_at: 2.minutes.ago)
-        second_run = create(:agent_run, :queued, project: project, runner: claude_runner, created_at: 1.minute.ago)
+        first_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner, created_at: 2.minutes.ago)
+        second_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: claude_runner, created_at: 1.minute.ago)
         job = described_class.new
 
         allow(job).to receive(:runner_routing_key).and_call_original
@@ -2941,7 +2941,7 @@ RSpec.describe ProcessRunQueueJob do
     # eligible runner is time-window-blocked are parked until a window opens.
     context "when all runners are time-window-blocked for an auto-pick run" do
       it "parks an unbound run until the earliest window opens" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         claude_runner = user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
         claude_runner.update_columns(time_restrictions: {
@@ -2949,7 +2949,7 @@ RSpec.describe ProcessRunQueueJob do
           "windows" => [ { "start_hour" => 1, "end_hour" => 4 } ]
         })
         # An auto-pick run has no runner pinned (runner_id nil).
-        queued_run = create(:agent_run, :queued, project: project, runner: nil, agent_type: "claude_code")
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, runner: nil, agent_type: "claude_code")
 
         expect(temporal_client).not_to receive(:start_workflow)
 
@@ -2965,12 +2965,12 @@ RSpec.describe ProcessRunQueueJob do
 
     context "when account create_pr concurrency cap is configured" do
       it "does not start create_pr runs when account is at the create_pr cap" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         create(:tenant_setting, account: project.account, max_concurrent_create_pr_runs: 2)
 
-        create(:agent_run, :running, project: project, goal: "create_pr")
-        create(:agent_run, :running, project: project, goal: "create_pr")
-        queued_run = create(:agent_run, :queued, project: project, goal: "create_pr")
+        create(:agent_run, :with_default_runner, :running, project: project, goal: "create_pr")
+        create(:agent_run, :with_default_runner, :running, project: project, goal: "create_pr")
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project, goal: "create_pr")
 
         expect(temporal_client).not_to receive(:start_workflow)
 
@@ -2980,12 +2980,12 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "still starts non-create_pr runs when create_pr cap is reached" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         create(:tenant_setting, account: project.account, max_concurrent_create_pr_runs: 1)
 
-        create(:agent_run, :running, project: project, goal: "create_pr")
-        create_pr_run = create(:agent_run, :queued, project: project, goal: "create_pr", created_at: 2.minutes.ago)
-        other_run = create(:agent_run, :queued, project: project, goal: "create_issue", created_at: 1.minute.ago)
+        create(:agent_run, :with_default_runner, :running, project: project, goal: "create_pr")
+        create_pr_run = create(:agent_run, :with_default_runner, :queued, project: project, goal: "create_pr", created_at: 2.minutes.ago)
+        other_run = create(:agent_run, :with_default_runner, :queued, project: project, goal: "create_issue", created_at: 1.minute.ago)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -2996,13 +2996,13 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "starts create_pr runs for accounts with available capacity" do
-        capped_project = create(:project)
+        capped_project = create(:project, :with_default_runner)
         create(:tenant_setting, account: capped_project.account, max_concurrent_create_pr_runs: 1)
-        create(:agent_run, :running, project: capped_project, goal: "create_pr")
-        capped_run = create(:agent_run, :queued, project: capped_project, goal: "create_pr", created_at: 2.minutes.ago)
+        create(:agent_run, :with_default_runner, :running, project: capped_project, goal: "create_pr")
+        capped_run = create(:agent_run, :with_default_runner, :queued, project: capped_project, goal: "create_pr", created_at: 2.minutes.ago)
 
-        open_project = create(:project)
-        open_run = create(:agent_run, :queued, project: open_project, goal: "create_pr", created_at: 1.minute.ago)
+        open_project = create(:project, :with_default_runner)
+        open_run = create(:agent_run, :with_default_runner, :queued, project: open_project, goal: "create_pr", created_at: 1.minute.ago)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -3016,9 +3016,9 @@ RSpec.describe ProcessRunQueueJob do
     context "when the dispatch circuit breaker is open for an account" do
       it "blocks all queued runs for that account in a single pass" do
         account = create(:account)
-        project = create(:project, account: account)
+        project = create(:project, :with_default_runner, account: account)
         create(:dispatch_circuit_breaker, :open, account: account)
-        runs = Array.new(3) { create(:agent_run, :queued, project: project) }
+        runs = Array.new(3) { create(:agent_run, :with_default_runner, :queued, project: project) }
 
         expect(temporal_client).not_to receive(:start_workflow)
 
@@ -3031,15 +3031,15 @@ RSpec.describe ProcessRunQueueJob do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 4)
 
         halted_account = create(:account)
-        halted_project = create(:project, account: halted_account)
+        halted_project = create(:project, :with_default_runner, account: halted_account)
         create(:dispatch_circuit_breaker, :open, account: halted_account)
         # More halted-account runs than the iteration budget so only the peek
         # exclusion (not in-memory skipping) lets the other account through.
-        Array.new(5) { |i| create(:agent_run, :queued, project: halted_project, created_at: (20 - i).minutes.ago) }
+        Array.new(5) { |i| create(:agent_run, :with_default_runner, :queued, project: halted_project, created_at: (20 - i).minutes.ago) }
 
         open_account = create(:account)
-        open_project = create(:project, account: open_account)
-        open_run = create(:agent_run, :queued, project: open_project, created_at: 1.minute.ago)
+        open_project = create(:project, :with_default_runner, account: open_account)
+        open_run = create(:agent_run, :with_default_runner, :queued, project: open_project, created_at: 1.minute.ago)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -3052,10 +3052,10 @@ RSpec.describe ProcessRunQueueJob do
     context "when the dispatch circuit breaker is half_open for an account" do
       it "allows a single probe run and blocks the rest until the interval elapses" do
         account = create(:account)
-        project = create(:project, account: account)
+        project = create(:project, :with_default_runner, account: account)
         create(:dispatch_circuit_breaker, :half_open, account: account, last_probe_at: nil)
-        probe_run = create(:agent_run, :queued, project: project, created_at: 2.minutes.ago)
-        blocked_run = create(:agent_run, :queued, project: project, created_at: 1.minute.ago)
+        probe_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 2.minutes.ago)
+        blocked_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 1.minute.ago)
 
         expect(temporal_client).to receive(:start_workflow).once.and_return(workflow_handle)
 
@@ -3067,9 +3067,9 @@ RSpec.describe ProcessRunQueueJob do
 
       it "stamps the dispatched probe run id on the breaker so only its outcome counts" do
         account = create(:account)
-        project = create(:project, account: account)
+        project = create(:project, :with_default_runner, account: account)
         breaker = create(:dispatch_circuit_breaker, :half_open, account: account, last_probe_at: nil)
-        probe_run = create(:agent_run, :queued, project: project, created_at: 2.minutes.ago)
+        probe_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 2.minutes.ago)
 
         allow(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
 
@@ -3080,9 +3080,9 @@ RSpec.describe ProcessRunQueueJob do
 
       it "does not stamp the probe when the workflow start fails" do
         account = create(:account)
-        project = create(:project, account: account)
+        project = create(:project, :with_default_runner, account: account)
         breaker = create(:dispatch_circuit_breaker, :half_open, account: account, last_probe_at: nil)
-        probe_run = create(:agent_run, :queued, project: project, created_at: 2.minutes.ago)
+        probe_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 2.minutes.ago)
 
       allow(temporal_client).to receive(:start_workflow).and_raise(StandardError, "Connection refused")
 
@@ -3098,9 +3098,9 @@ RSpec.describe ProcessRunQueueJob do
 
       it "does not stamp the probe when the claim is lost before dispatch" do
         account = create(:account)
-        project = create(:project, account: account)
+        project = create(:project, :with_default_runner, account: account)
         breaker = create(:dispatch_circuit_breaker, :half_open, account: account, last_probe_at: nil)
-        lost_run = create(:agent_run, :queued, project: project, created_at: 2.minutes.ago)
+        lost_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 2.minutes.ago)
 
         # Another process wins the claim between peek and claim.
         allow(AgentRun).to receive(:claim_next_queued_run).and_return(nil)
@@ -3116,10 +3116,10 @@ RSpec.describe ProcessRunQueueJob do
 
       it "keeps the breaker probeable so the next run retries when a probe start fails" do
         account = create(:account)
-        project = create(:project, account: account)
+        project = create(:project, :with_default_runner, account: account)
         breaker = create(:dispatch_circuit_breaker, :half_open, account: account, last_probe_at: nil)
-        failed_probe = create(:agent_run, :queued, project: project, created_at: 3.minutes.ago)
-        retry_run = create(:agent_run, :queued, project: project, created_at: 2.minutes.ago)
+        failed_probe = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 3.minutes.ago)
+        retry_run = create(:agent_run, :with_default_runner, :queued, project: project, created_at: 2.minutes.ago)
 
         allow(temporal_client).to receive(:start_workflow) do |_wf, input, **_opts|
           raise StandardError, "Connection refused" if input[:agent_run_id] == failed_probe.id
@@ -3143,7 +3143,7 @@ RSpec.describe ProcessRunQueueJob do
       %w[memory sampling].each do |failure|
         %w[local elguapo].each do |blocked_host|
           context "with #{blocked_host} #{failure} policy failure" do
-            let(:project) { create(:project) }
+            let(:project) { create(:project, :with_default_runner) }
             let(:blocked) { create_host_selected_run(project: project, host: blocked_host, created_at: 2.minutes.ago) }
             let(:healthy_host) { blocked_host == "local" ? "elguapo" : "local" }
             let(:eligible) { create_host_selected_run(project: project, host: healthy_host, created_at: 1.minute.ago) }
@@ -3183,7 +3183,7 @@ RSpec.describe ProcessRunQueueJob do
       # @spec CONTAINER-RUNTIME-090
       %w[first_healthy capacity_aware].each do |fallback|
         context "with #{fallback} policy fallback" do
-          let(:project) { create(:project) }
+          let(:project) { create(:project, :with_default_runner) }
           let(:queued) { create_preferred_host_run(project: project, host: "local", fallback: fallback) }
 
           before do
@@ -3276,7 +3276,7 @@ RSpec.describe ProcessRunQueueJob do
       # @spec CONTAINER-RUNTIME-090
       it "keeps all-host policy exhaustion blocked with capacity-aware placement" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "capacity_aware"))
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         project.created_by.settings.update!(run_concurrency_mode: "auto")
         queued = create_preferred_host_run(project: project, host: "local", fallback: "capacity_aware")
         stub_policy_decision(capacity_blocked_decision)
@@ -3290,10 +3290,10 @@ RSpec.describe ProcessRunQueueJob do
       # @spec CONTAINER-RUNTIME-090
       it "retains a cached host-safety denial for a later manual owner" do
         stub_multi_host_registry(build_host_registry(fallback_policy: "disabled"))
-        auto_project = create(:project)
+        auto_project = create(:project, :with_default_runner)
         auto_project.created_by.settings.update!(run_concurrency_mode: "auto")
         auto_run = create_host_selected_run(project: auto_project, host: "local", created_at: 2.minutes.ago)
-        manual_run = create_host_selected_run(project: create(:project), host: "local", created_at: 1.minute.ago)
+        manual_run = create_host_selected_run(project: create(:project, :with_default_runner), host: "local", created_at: 1.minute.ago)
         stub_policy_decision(capacity_blocked_decision)
         expect(temporal_client).not_to receive(:start_workflow)
 
@@ -3339,11 +3339,11 @@ RSpec.describe ProcessRunQueueJob do
       it "blocks dispatch when the user is at manual capacity even if auto ceiling is higher" do
         # remote_backend_decision has effective_max_concurrent: 10, but auto_allowed
         # is false so only the user's manual limit (2) governs concurrency.
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         project.created_by.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: 2)
-        create(:agent_run, :running, project: project)
-        create(:agent_run, :running, project: project)
-        queued_run = create(:agent_run, :queued, project: project)
+        create(:agent_run, :with_default_runner, :running, project: project)
+        create(:agent_run, :with_default_runner, :running, project: project)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
         stub_policy_decision(remote_backend_decision)
         allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
           auto_mode_snapshot.merge(effective_agent_budget_bytes: 16.gigabytes)
@@ -3396,10 +3396,10 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "falls back to manual limits when the policy cannot be resolved" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         project.created_by.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: 1)
-        queued_run = create(:agent_run, :queued, project: project)
-        create(:agent_run, :running, project: project)
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
+        create(:agent_run, :with_default_runner, :running, project: project)
 
         # The policy is consulted because the owner is in auto mode. When
         # DockerSnapshot.call raises, ProcessRunQueueJob should log the
@@ -3423,12 +3423,12 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       it "keeps tenant max_concurrent_runs as a hard ceiling in auto mode" do
-        project = create(:project)
+        project = create(:project, :with_default_runner)
         user = project.created_by
         user.settings.update!(run_concurrency_mode: "auto", max_concurrent_runs: 5)
         create(:tenant_setting, account: user.account, guardrails: { "max_concurrent_runs" => 3 })
-        3.times { create(:agent_run, :running, project: project) }
-        queued_run = create(:agent_run, :queued, project: project)
+        3.times { create(:agent_run, :with_default_runner, :running, project: project) }
+        queued_run = create(:agent_run, :with_default_runner, :queued, project: project)
         stub_policy_decision(local_auto_decision)
         allow(Capacity::DockerSnapshot).to receive(:fetch).and_return(
           available: true,
@@ -3573,7 +3573,7 @@ RSpec.describe ProcessRunQueueJob do
       it_behaves_like "parks spend-limited admission", scope: "project", blocked_scope: :project
 
       it "preserves unrelated external metadata when parking for capacity" do
-        queued_run = create(:agent_run, :queued, external_metadata: { "keep" => "value" })
+        queued_run = create(:agent_run, :with_default_runner, :queued, external_metadata: { "keep" => "value" })
         allow(Rails.logger).to receive(:info)
 
         job.send(:park_run_for_capacity, queued_run, Time.utc(2026, 8, 17, 12, 5, 0), "project_provisioning_rate_limit")
@@ -3588,9 +3588,9 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   def create_queued_run_with_policy(max_concurrent_runs:)
-    project = create(:project)
+    project = create(:project, :with_default_runner)
     project.created_by.settings.update!(max_concurrent_runs: max_concurrent_runs)
-    create(:agent_run, :queued, project: project)
+    create(:agent_run, :with_default_runner, :queued, project: project)
   end
 
   def stub_policy_decision(decision)
@@ -3782,7 +3782,7 @@ RSpec.describe ProcessRunQueueJob do
   end
 
   describe "#temporal_priority_for" do # @spec QUEUE-TIER-001
-    let(:project) { create(:project) }
+    let(:project) { create(:project, :with_default_runner) }
     let(:expected_temporal_keys) do
       {
         manual: 1,
@@ -3800,18 +3800,18 @@ RSpec.describe ProcessRunQueueJob do
 
     def issue_run(label: nil)
       issue = create(:issue, project: project, labels: Array(label))
-      create(:agent_run, :queued, project: project, trigger_type: "automatic", issue: issue)
+      create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", issue: issue)
     end
 
     def pr_run(github_number:, label: nil)
       create(:issue, project: project, is_pull_request: true, github_number: github_number, labels: Array(label))
-      create(:agent_run, :queued, project: project, trigger_type: "automatic", source_pull_request_number: github_number)
+      create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "automatic", source_pull_request_number: github_number)
     end
 
     def runs_by_tier
       {
-        manual: create(:agent_run, :queued, project: project, trigger_type: "manual"),
-        operator_coding: create(:agent_run, :queued, :automatic, project: project, goal: "create_pr",
+        manual: create(:agent_run, :with_default_runner, :queued, project: project, trigger_type: "manual"),
+        operator_coding: create(:agent_run, :with_default_runner, :queued, :automatic, project: project, goal: "create_pr",
           auto_pick: true, operator_coding_priority_requested_at: Time.current),
         pr_p1: pr_run(github_number: 101, label: "P1"),
         pr_p2: pr_run(github_number: 102, label: "P2"),

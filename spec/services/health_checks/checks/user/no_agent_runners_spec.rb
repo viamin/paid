@@ -20,7 +20,7 @@ RSpec.describe HealthChecks::Checks::User::NoAgentRunners do
   end
 
   it "returns no findings when at least one runner is enabled for agent runs" do
-    user = create(:user)
+    user = create(:user, :with_default_runner)
 
     expect(described_class.call(user)).to eq([])
   end

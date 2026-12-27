@@ -6,7 +6,10 @@ require "ostruct"
 RSpec.describe Activities::CreateAgentRunActivity do
   # @spec TEST-SUITE-017
   let_it_be(:project, refind: true) do
-    TenantContext.with_system_access { create(:project, primary_language: "Ruby") }
+    TenantContext.with_system_access do
+      owner = create(:user, :with_default_runner)
+      create(:project, account: owner.account, created_by: owner, primary_language: "Ruby")
+    end
   end
   let(:activity) { described_class.new }
   let(:issue) { create(:issue, project: project) }
