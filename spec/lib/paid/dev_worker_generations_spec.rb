@@ -239,7 +239,8 @@ RSpec.describe Paid::DevWorkerGenerations do
                bin/lib/dev_worker_generations.rb bin/lib/dev_worker_snapshot.rb bin/lib/dev_worker_generation_snapshot.rb]
     expect(Paid::DevWorkerGenerationSnapshot.compatible?(paths)).to be(true)
     %w[app/temporal/workflows/agent.rb config/database.yml db/migrate/new.rb Gemfile.lock bin/temporal_worker
-       bin/dev-temporal-worker lib/paid/worker_admission.rb unknown Procfile.dev].each do |path|
+       bin/dev-temporal-worker lib/paid/worker_admission.rb bin/lib/dev_worker_generations.py
+       bin/lib/dev_local_updates.py unknown Procfile.dev].each do |path|
       expect(Paid::DevWorkerGenerationSnapshot.compatible?([ path ])).to be(false)
     end
     expect(Paid::DevWorkerGenerationSnapshot.compatible?([ "app/services/new\nconfig/database.yml" ])).to be(false)

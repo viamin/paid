@@ -47,9 +47,13 @@
   Patch-registry changes outside the AgentExecutionWorkflow section SHALL defer;
   both registry inputs SHALL remain bounded to 64 KiB and bound to the compared
   old and target revisions.
-  *Code:* `bin/lib/dev_executor_handoff.py`, `lib/paid/dev_executor_workflow_replay.rb`.
+  *Code:* `bin/lib/dev_executor_handoff.rb`, `bin/lib/dev_executor_preflight.rb`,
+  `bin/lib/dev_executor_primary.rb`, `bin/lib/dev_executor_supervisor.rb`,
+  `bin/lib/dev_executor_probe.rb`, `lib/paid/dev_executor_workflow_replay.rb`.
   *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`,
-  `spec/support/dev_executor_handoff_cases.py`,
+  `spec/lib/paid/dev_executor_supervisor_spec.rb`,
+  `spec/lib/paid/dev_executor_preflight_spec.rb`,
+  `spec/lib/paid/self_adoption_journal_spec.rb`,
   `spec/lib/paid/dev_executor_workflow_replay_spec.rb`.
 
 - [ ] **DEVELOPMENT-ENVIRONMENT-UPDATE-016** — While an accepted-executor
@@ -61,15 +65,19 @@
   working root so the private readiness directory cannot become the workspace.
   A rejected pre-stop callback SHALL retain maintenance phase and its exact
   worker snapshots without stop intent. Recovery SHALL retain the target and
-  SHALL NOT repeat uncertain signals.
+  SHALL NOT repeat uncertain signals. The Ruby coordinator SHALL read existing
+  protocol 1 journals under the workspace update lock and return a launch
+  plan without starting a process. Recovery SHALL NOT issue another plan.
   Idle preflight SHALL count live GoodJob advisory claims and row claims with
   active or unknown owners. Unclaimed interrupted history and claims owned
   only by natively inactive processes SHALL remain available for recovery
   without counting as executing work. The check SHALL preserve history,
   attempts and scheduling inputs without acquiring job claims.
-  *Code:* `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_executor_generations.py`,
+  *Code:* `bin/lib/dev_executor_handoff.rb`, `bin/lib/dev_executor_launch.rb`,
+  `bin/lib/dev_executor_preflight.rb`, `bin/lib/dev_executor_probe.rb`,
   `bin/lib/dev_worker_maintenance.rb`.
-  *Tests:* `spec/support/dev_executor_handoff_cases.py`,
+  *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`, `spec/lib/paid/self_adoption_journal_spec.rb`,
+  `spec/lib/paid/dev_executor_preflight_spec.rb`,
   `spec/lib/paid/dev_worker_maintenance_spec.rb`,
   `spec/lib/paid/dev_worker_generations_spec.rb`,
   `spec/lib/paid/dev_executor_job_preflight_spec.rb`.
@@ -84,8 +92,9 @@
   SHALL require its exact source-pinned `bin/dev-web` parent, stable owned process
   identities and target working directory. Incorrect or nonempty unpinned
   environments, unrelated launchers and ambiguous health ownership SHALL defer.
-  It SHALL release only its target fences and retain old retirement
-  evidence. Failed or changed boots SHALL remain incomplete. Recovery from a
+  It SHALL retain old retirement evidence before releasing only its target
+  fences. Conflicting retirement evidence SHALL leave the fences in place.
+  Failed or changed boots SHALL remain incomplete. Recovery from a
   partial release SHALL accept only the recorded target instances. Ordinary
   updates from the retired editing workspace SHALL remain deferred.
   An explicit finish-only preservation signature MAY acknowledge editing changes
@@ -94,8 +103,9 @@
   dependencies and operating configuration, and retain all target and retirement
   guards. Malformed, stale or racing acknowledgements SHALL NOT release fences
   or write a checkpoint. Ordinary finish SHALL continue refusing source drift.
-  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.py`, `bin/lib/dev_worker_generations.rb`.
-  *Tests:* `spec/support/dev_executor_handoff_cases.py`.
+  *Code:* `bin/dev`, `bin/lib/dev_executor_handoff.rb`, `bin/lib/dev_worker_generations.rb`,
+  `bin/lib/dev_executor_supervisor.rb`.
+  *Tests:* `spec/lib/paid/dev_executor_handoff_spec.rb`, `spec/lib/paid/dev_executor_supervisor_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-001** — When `git stash push
   --include-untracked` fails while `bin/dev-update` handles a dirty working
@@ -209,6 +219,7 @@
   Retirement SHALL NOT acknowledge current quiescence or authorize stop/resume;
   a new drain SHALL independently satisfy the existing acknowledgement contract.
   *Required tests:* `spec/lib/dev_update_spec.rb`,
+  `spec/lib/paid/worker_admission_consumer_spec.rb`,
   `spec/lib/paid/worker_admission_cohort_spec.rb`, the protocol's supplier and
   controller tests, and real unchanged-budget SDK/server adoption evidence.
   *Retirement tests:* `spec/lib/paid/worker_admission_retirement_spec.rb`.
@@ -327,7 +338,7 @@
   symlink checks as other source directories. The primary-only
   `in_progress_sessions.md` note SHALL remain outside the captured source while
   its edits remain part of the preservation signature.
-  *Code:* `bin/lib/dev_worker_snapshot.rb`, `bin/lib/dev_worker_snapshot.py`.
+  *Code:* `bin/lib/dev_worker_snapshot.rb`.
   *Tests:* `spec/lib/paid/dev_worker_snapshot_spec.rb`.
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-011** — When converting a mutable primary
