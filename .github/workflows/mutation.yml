@@ -95,7 +95,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.14
+        # @spec MUTATION-CI-005
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -240,7 +241,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16.14
+        # @spec MUTATION-CI-005
+        image: mirror.gcr.io/library/postgres:16.15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

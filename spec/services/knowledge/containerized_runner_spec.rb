@@ -27,6 +27,11 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     instance_double(Docker::Network, connect: true, disconnect: true)
   end
 
+  let(:git_status) { instance_double(Process::Status, success?: true, exitstatus: 0) }
+  # The wait thread's `pid` is a singleton method open3 attaches (not a real
+  # Thread instance method), so a plain double stands in for it.
+  let(:git_wait_thr) { double(pid: 42_001, value: git_status) }
+
   before do
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
     allow(mock_container).to receive(:connection=)
@@ -36,7 +41,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     allow(Docker::Network).to receive(:get).with("bridge").and_return(mock_bridge_network)
     # Stub host-side git clone
     allow(Dir).to receive(:mktmpdir).and_return("/tmp/paid-collector-test")
-    allow(Open3).to receive(:capture3).and_return([ "", "", instance_double(Process::Status, success?: true) ])
+    allow(Open3).to receive(:popen3)
+      .and_yield(StringIO.new, StringIO.new, StringIO.new, git_wait_thr)
     allow(FileUtils).to receive(:chmod)
     allow(FileUtils).to receive(:rm_rf)
     # Stub tar streaming and Docker archive_in_stream for seeding
@@ -115,10 +121,11 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     it "clones on host before provisioning the container" do
       described_class.new(project: project, commit_sha: commit_sha).run
 
-      expect(Open3).to have_received(:capture3).with("git", "init", "/tmp/paid-collector-test")
-      expect(Open3).to have_received(:capture3).with(
+      expect(Open3).to have_received(:popen3)
+        .with("git", "init", "/tmp/paid-collector-test", pgroup: true)
+      expect(Open3).to have_received(:popen3).with(
         "git", "-C", "/tmp/paid-collector-test",
-        "fetch", "--depth", "1", "origin", commit_sha
+        "fetch", "--depth", "1", "origin", commit_sha, pgroup: true
       )
     end
 
@@ -132,24 +139,42 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-016
-    it "cleans up the host checkout when the pinned shallow fetch times out" do
-      allow(Open3).to receive(:capture3)
-        .with("git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha)
-        .and_raise(Timeout::Error, "execution expired")
+    it "fails a timed-out pinned fetch as a CloneError naming the invocation and budget" do
+      stub_fetch_timeout
+      runner = described_class.new(project: project, commit_sha: commit_sha)
+      allow(runner).to receive(:sleep)
 
-      expect {
-        described_class.new(project: project, commit_sha: commit_sha).run
-      }.to raise_error(Knowledge::ContainerizedRunner::CloneError, /Failed to clone repo: execution expired/)
+      expect { runner.run }.to raise_error(Knowledge::ContainerizedRunner::CloneTimeoutError) do |error|
+        expect(error).to be_a(Knowledge::ContainerizedRunner::CloneError)
+        expect(error.message).to eq(
+          "git -C /tmp/paid-collector-test fetch --depth 1 origin #{commit_sha} timed out after 300 seconds"
+        )
+      end
 
       expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
     end
 
+    # @spec KNOWLEDGE-016
+    it "terminates the timed-out fetch process instead of stranding it in the removed checkout" do
+      stub_fetch_timeout
+      runner = described_class.new(project: project, commit_sha: commit_sha)
+      allow(runner).to receive(:sleep)
+
+      expect { runner.run }.to raise_error(Knowledge::ContainerizedRunner::CloneTimeoutError)
+
+      expect(Process).to have_received(:kill).with("TERM", -42_001)
+      expect(Process).to have_received(:kill).with("KILL", -42_001)
+    end
+
     # @spec KNOWLEDGE-018
     it "reports a failed host Git command with its invocation, exit status, and available output" do
-      failed_status = instance_double(Process::Status, success?: false, exitstatus: 128)
-      allow(Open3).to receive(:capture3)
-        .with("git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha)
-        .and_return([ "", "", failed_status ])
+      failed_wait_thr = double(
+        pid: 42_001,
+        value: instance_double(Process::Status, success?: false, exitstatus: 128)
+      )
+      allow(Open3).to receive(:popen3)
+        .with("git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha, pgroup: true)
+        .and_yield(StringIO.new, StringIO.new, StringIO.new, failed_wait_thr)
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
@@ -687,8 +712,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
   end
 
-  describe "#execute" do
-    it "runs a command inside the container and returns stdout" do
+  describe "#execute" do    it "runs a command inside the container and returns stdout" do
       runner_result = { project_version: Object.new, results: [] }
       runner = described_class.new(project: project, commit_sha: commit_sha)
 
@@ -764,5 +788,14 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         Knowledge::ContainerizedRunner::ContainerError, /not provisioned/
       )
     end
+  end
+
+  def stub_fetch_timeout
+    allow(Timeout).to receive(:timeout).and_yield
+    allow(Timeout).to receive(:timeout)
+      .with(described_class::HOST_FETCH_TIMEOUT_SECONDS)
+      .and_raise(Timeout::Error, "execution expired")
+    allow(Process).to receive(:getpgid).with(42_001).and_return(42_001)
+    allow(Process).to receive(:kill)
   end
 end

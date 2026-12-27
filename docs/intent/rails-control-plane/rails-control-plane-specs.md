@@ -583,9 +583,12 @@ failures when no tmux socket responds.
   Every pool SHALL retain one protected slot;
   slower pools SHALL relinquish surplus threads first. An allocation that
   cannot fit its configured ceiling SHALL fail explicitly. Validated queue
-  names SHALL permit numeric latency targets.
+  names SHALL permit numeric latency targets. A held hourly control execution
+  SHALL NOT prevent completion, interactive, served legacy default or
+  maintenance, or shadow work from starting in its own configured pool.
   *Tests:* `spec/services/worker_settings/good_job_queues_spec.rb`,
-  `spec/config/good_job_configuration_spec.rb`.
+  `spec/config/good_job_configuration_spec.rb`,
+  `spec/system/good_job_queue_isolation_spec.rb`.
   *Code:* `WorkerSettings::GoodJobQueues`, `Paid::GoodJobConfig`, `TenantSetting`.
 
 - [x] **RAILS-CONTROL-PLANE-047** — Legacy queued-delivery migration SHALL take

@@ -145,6 +145,7 @@ module Activities
     # @spec FOCUSED-RUN-015
     def request_assessment(prompt, run, head_sha, threads, requests:)
       deadline = assessment_now + TIMEOUT
+      fallback_options = Llm::AssessmentFallback.call(run, timeout: TIMEOUT)
       failure = nil
       ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
         record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
@@ -153,7 +154,7 @@ module Activities
           return [ nil, "verification_timeout" ]
         end
         begin
-          response = Llm::Request.call(prompt: prompt, agent_run: run, timeout: remaining)
+          response = Llm::Request.call(prompt: prompt, agent_run: run, timeout: remaining, **fallback_options)
           metadata = response.metadata.to_h.symbolize_keys
           category = response.success? ? "success" : response_failure_reason(metadata)
           requests << request_diagnostic(response, category, exit_code: response.exit_code, retryable: metadata[:retryable])
