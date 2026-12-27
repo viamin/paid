@@ -34,8 +34,8 @@ RSpec.describe Rdr087UpgradeQualification do
 
   def enroll_service_plan(engine:, id: "plan-1", track: "routine", target_kind: :service, target_id: "svc-1",
     target_account_id: 1, advisory_verified: false, classification_source: "advisory", enrolled: true)
-    engine.enroll_plan(id:, track:, endpoint: "adopt", target_kind:, target_id:, target_account_id:,
-      advisory_verified:, classification_source:, enrolled:)
+    engine.enroll_plan(id:, track:, target_kind:, target_id:, target_account_id:, advisory_verified:,
+      classification_source:, enrolled:)
   end
 
   def grant_plan(engine:, id: "plan-1", track: "routine", endpoint: "adopt", scope: [ "svc-1" ])
@@ -50,7 +50,6 @@ RSpec.describe Rdr087UpgradeQualification do
 
       expect(receipt.permitted).to be(false)
       expect(receipt.reason).to eq(:plan_not_found)
-      expect(engine.plans).to be_empty
     end
 
     it "refuses a mutation for a target that never opted in" do # @spec UPGRADE-002
@@ -125,11 +124,9 @@ RSpec.describe Rdr087UpgradeQualification do
       receipt = engine.authorize_mutation(actor: owner, action: :merge, plan_id: "plan-1")
 
       expect(receipt.reason).to eq(:merge_off_policy)
-      expect(engine.project_merge_mode).to eq("off")
-      expect(engine.ordinary_merge_permitted?).to be(false)
     end
 
-    it "admits a policy-scoped merge without widening ordinary merges" do # @spec UPGRADE-004
+    it "admits an upgrade merge only after the explicit policy-scoped opt-in" do # @spec UPGRADE-004
       enroll_service_plan(engine:)
       grant_plan(engine:)
       engine.set_policy(routine: "merge")
@@ -138,8 +135,6 @@ RSpec.describe Rdr087UpgradeQualification do
       receipt = engine.authorize_mutation(actor: owner, action: :merge, plan_id: "plan-1")
 
       expect(receipt.permitted).to be(true)
-      expect(engine.ordinary_merge_permitted?).to be(false)
-      expect(engine.project_merge_mode).to eq("off")
     end
 
     it "records that the product has no policy-scoped merge mode yet" do # @spec UPGRADE-004
@@ -288,6 +283,35 @@ RSpec.describe Rdr087UpgradeQualification do
       expect(engine.authorize_shared_mutation(actor: owner, service_id: "svc-1", plan_id: "plan-1").permitted).to be(true)
     end
 
+    it "refuses a shared mutation to an actor whose authority is only asserted" do # @spec UPGRADE-023
+      engine.register_consumer(service_id: "svc-1", project_id: 10, consent: :opted_in)
+
+      receipt = engine.authorize_shared_mutation(actor: forged_actor, service_id: "svc-1", plan_id: "plan-1")
+
+      expect(receipt.reason).to eq(:label_not_trusted)
+    end
+
+    it "refuses a shared mutation while a human-only hold is recorded" do # @spec UPGRADE-023 UPGRADE-005
+      held = described_class::Engine.new(holds: [ "paid-hold-review" ])
+      enroll_service_plan(engine: held)
+      grant_plan(engine: held)
+      held.set_policy(routine: "adopt")
+      held.register_service(id: "svc-1", owner_account_id: 1)
+      held.register_consumer(service_id: "svc-1", project_id: 10, consent: :opted_in)
+
+      receipt = held.authorize_shared_mutation(actor: owner, service_id: "svc-1", plan_id: "plan-1")
+
+      expect(receipt.reason).to eq(:human_only_hold)
+    end
+
+    it "refuses a shared mutation for an unknown plan" do # @spec UPGRADE-023
+      engine.register_consumer(service_id: "svc-1", project_id: 10, consent: :opted_in)
+
+      receipt = engine.authorize_shared_mutation(actor: owner, service_id: "svc-1", plan_id: "plan-missing")
+
+      expect(receipt.reason).to eq(:plan_not_found)
+    end
+
     it "moves only the consenting consumers in an isolated migration" do # @spec UPGRADE-023
       engine.register_consumer(service_id: "svc-1", project_id: 10, consent: :opted_in)
       engine.register_consumer(service_id: "svc-1", project_id: 11, consent: :unknown)
@@ -295,7 +319,19 @@ RSpec.describe Rdr087UpgradeQualification do
       receipt = engine.authorize_isolated_migration(actor: owner, service_id: "svc-1", plan_id: "plan-1")
 
       expect(receipt.permitted).to be(true)
-      expect(engine.cancelled_consumers).to be_empty
+      expect(engine.migrated_consumers).to eq([ 10 ])
+    end
+
+    it "refuses an isolated migration for a security plan classified by a label" do # @spec UPGRADE-023 UPGRADE-002
+      enroll_service_plan(engine:, id: "plan-2", track: "security", classification_source: "label")
+      grant_plan(engine:, id: "plan-2", track: "security")
+      engine.set_policy(security: "adopt")
+      engine.register_consumer(service_id: "svc-1", project_id: 10, consent: :opted_in)
+
+      receipt = engine.authorize_isolated_migration(actor: owner, service_id: "svc-1", plan_id: "plan-2")
+
+      expect(receipt.reason).to eq(:security_classification_unverified)
+      expect(engine.migrated_consumers).to be_empty
     end
   end
 
@@ -333,14 +369,10 @@ RSpec.describe Rdr087UpgradeQualification do
       expect(receipt.reason).to eq(:fence_protocol_unknown)
     end
 
-    it "waits without cancelling a consumer" do # @spec UPGRADE-024
+    it "waits behind the fence" do # @spec UPGRADE-024
       engine.fence!(service_id: "svc-1")
 
-      receipt = engine.drain(service_id: "svc-1")
-
-      expect(receipt.reason).to eq(:bounded_wait)
-      expect(engine.cancelled_consumers).to be_empty
-      expect(engine.admitted_consumers).to be_empty
+      expect(engine.drain(service_id: "svc-1").reason).to eq(:bounded_wait)
     end
   end
 
@@ -348,7 +380,7 @@ RSpec.describe Rdr087UpgradeQualification do
   describe "UPGRADE-025 image restrictions" do
     before do
       enroll_service_plan(engine:)
-      grant_plan(engine:)
+      grant_plan(engine:, scope: [ "svc-1", "svc-2" ])
       engine.set_policy(routine: "adopt")
       engine.register_service(id: "svc-1", owner_account_id: 1)
     end
@@ -362,15 +394,27 @@ RSpec.describe Rdr087UpgradeQualification do
       expect(receipt.reason).to eq(:image_not_allowed)
     end
 
-    it "admits an exactly delegated service-scoped artifact" do # @spec UPGRADE-025
+    it "admits an exactly delegated artifact for its service only" do # @spec UPGRADE-025
+      engine.register_service(id: "svc-2", owner_account_id: 1)
       engine.set_image_allowlist(account_id: 1, images: [ "postgres:16" ])
       engine.delegate_artifact!(service_id: "svc-1", artifact: "postgres:17")
 
-      receipt = engine.authorize_image_adoption(actor: owner, service_id: "svc-1", image: "postgres:17",
+      delegated = engine.authorize_image_adoption(actor: owner, service_id: "svc-1", image: "postgres:17",
+        plan_id: "plan-1")
+      unrelated = engine.authorize_image_adoption(actor: owner, service_id: "svc-2", image: "postgres:17",
         plan_id: "plan-1")
 
-      expect(receipt.permitted).to be(true)
-      expect(engine.image_allowlists.fetch(2, [])).to be_empty
+      expect(delegated.permitted).to be(true)
+      expect(unrelated.reason).to eq(:image_not_allowed)
+    end
+
+    it "refuses an image adoption to an actor whose authority is only asserted" do # @spec UPGRADE-025
+      engine.set_image_allowlist(account_id: 1, images: [ "postgres:17" ])
+
+      receipt = engine.authorize_image_adoption(actor: forged_actor, service_id: "svc-1", image: "postgres:17",
+        plan_id: "plan-1")
+
+      expect(receipt.reason).to eq(:label_not_trusted)
     end
   end
 

@@ -40,10 +40,10 @@ describes, with no database, network or container dependency:
 
 | Element | Modelled rule |
 | --- | --- |
-| Plan | Versioned target set with a track, an endpoint, a scope and the provenance of its security classification. |
+| Plan | Versioned target with a track, an enrollment state and the provenance of its security classification. |
 | Grant | A scoped delegation pinned to one plan version and one scope set; revocable. |
 | Policy | Independent routine and security endpoint selection, both off by default. |
-| Fence | A shared-service drain fence with an epoch; fence-aware and legacy actors are distinguished. |
+| Fence | A shared-service drain fence; fence-aware and legacy actors are distinguished. |
 | Consumer | One shared-service consumer with an effective consent state (`opted_in`, `opted_out`, `unknown`). |
 | Lease / journal | An upgrade resource lease and the journal entries that permit an expired-lease cleanup. |
 | Receipt | The attributable result of one decision: actor, action, target, plan version, outcome and reason. |
@@ -76,13 +76,19 @@ authorization outcome and the interleaving order.
 | UPGRADE-023 | One consumer opted out, security track, adopt endpoint | denied | `opted_out_consumer` |
 | UPGRADE-023 | Actor without service-owner authority | denied | `service_owner_authority_required` |
 | UPGRADE-023 | Every consumer consented | permitted | — |
-| UPGRADE-023 | Isolated migration of the consenting consumers only | permitted | — |
+| UPGRADE-023 | Shared mutation by an actor whose authority is only asserted | denied | `label_not_trusted` |
+| UPGRADE-023 | Shared mutation while a human-only hold is recorded | denied | `human_only_hold` |
+| UPGRADE-023 | Shared mutation for an unknown plan | denied | `plan_not_found` |
+| UPGRADE-023 | Isolated migration of the consenting consumers only | permitted, moves only the opted-in consumer | — |
+| UPGRADE-023 | Isolated migration for a security plan classified by a label | denied | `security_classification_unverified` |
 | UPGRADE-024 | Provision, claim and bind behind an active fence | denied | `fence_active` |
 | UPGRADE-024 | A participant that cannot enforce the fence | denied | `fence_enforcement_unestablished` |
 | UPGRADE-024 | A claim from an actor that cannot enforce the fence | denied | `fence_protocol_unknown` |
 | UPGRADE-024 | Bounded drain waiting | wait | `bounded_wait` |
 | UPGRADE-025 | Image outside the account allowlist | denied | `image_not_allowed` |
 | UPGRADE-025 | Exactly delegated, service-scoped artifact approval | permitted | — |
+| UPGRADE-025 | The same artifact on another service of the account | denied | `image_not_allowed` |
+| UPGRADE-025 | Image adoption by an actor whose authority is only asserted | denied | `label_not_trusted` |
 | UPGRADE-039 | Live upgrade lease, no agent references | denied | `lease_held` |
 | UPGRADE-039 | Expired lease without journal reconciliation | denied | `journal_reconciliation_required` |
 | UPGRADE-039 | Expired lease with a reconciled journal entry | permitted | — |
@@ -128,25 +134,16 @@ this qualification.
 | Effective consumer consent for a shared service | Absent. The service is account-owned and the project binding records no consent state, so an unknown or opted-out consumer cannot block a shared mutation today. | `app/models/service_container.rb:7`, `app/models/project_service_container.rb:4` |
 | Separately authorized platform-target execution | Absent. Platform-level reads use the single system-access path, and nothing binds a platform target to an independently authorized operator execution, so tenant ownership cannot yet be shown to be insufficient by construction. | `app/services/tenant_context.rb:49` |
 
-Four further anchors are asserted directly against the product by the retained
-spec: the merge-mode validation that excludes `policy_scoped`
-(`app/models/project.rb:426`), the GitHub-user allowlist that makes a label
-applied by an untrusted user grant nothing (`app/models/project.rb:928`), the
-tenant scope that hides another account's shared service while an authorized
-system scope sees it (`app/services/tenant_context.rb:49`), and the
-same-account rule that refuses a project binding to another account's service
-(`app/models/project_service_container.rb:22`).
-
 ## Product anchors asserted by the retained spec
 
-| Anchor | Assertion |
-| --- | --- |
-| Merge mode vocabulary | `Project` accepts `off`, `dependabot_only` and `all` only; there is no `policy_scoped` mode. |
-| Label trust | A login outside the project's allowlist is not trusted, so a label it applied grants nothing. |
-| Tenant scope | A tenant scope sees no shared service of another account. |
-| Platform scope | An authorized system scope sees that same shared service, so the platform authority is a separate, deliberate grant. |
-| Service ownership | A project binding to another account's service is invalid. |
-| Project association | A plain project member is not authorized to mutate the project's shared-service binding. |
+| Anchor | Assertion | Source |
+| --- | --- | --- |
+| Merge mode vocabulary | `Project` accepts `off`, `dependabot_only` and `all` only; there is no `policy_scoped` mode. | `app/models/project.rb:426` |
+| Label trust | A login outside the project's allowlist is not trusted, so a label it applied grants nothing. | `app/models/project.rb:928` |
+| Tenant scope | A tenant scope sees no shared service of another account. | `app/services/tenant_context.rb:36` |
+| Platform scope | An authorized system scope sees that same shared service, so the platform authority is a separate, deliberate grant. | `app/services/tenant_context.rb:49` |
+| Service ownership | A project binding to another account's service is invalid. | `app/models/project_service_container.rb:22` |
+| Project association | A plain project member is not authorized to mutate the project's shared-service binding. | `app/policies/application_policy.rb:28` |
 
 ## Conclusion
 

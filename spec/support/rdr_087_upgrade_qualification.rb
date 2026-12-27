@@ -28,9 +28,6 @@ module Rdr087UpgradeQualification
     adopt: "adopt"
   }.freeze
 
-  # The tracks select their endpoint independently.
-  TRACKS = %w[routine security].freeze
-
   # An actor of the upgrade lifecycle. +trusted+ records whether the actor's
   # own authority is verified rather than asserted by a label, branch name,
   # pull-request text or agent claim. +fence_protocol+ records whether the
@@ -44,14 +41,14 @@ module Rdr087UpgradeQualification
   # A versioned upgrade plan. +classification_source+ records where the
   # security classification came from: only a verified advisory record may
   # authorize a security track.
-  Plan = Data.define(:id, :version, :track, :endpoint, :target_kind, :target_id, :target_account_id,
-    :scope, :advisory_verified, :classification_source, :enrolled) do
+  Plan = Data.define(:id, :version, :track, :target_kind, :target_id, :target_account_id, :advisory_verified,
+    :classification_source, :enrolled) do
     def security? = track == "security"
     def platform_target? = target_kind == :platform
   end
 
   # A scoped delegation bound to one plan version and one scope set.
-  Grant = Data.define(:plan_id, :plan_version, :track, :endpoint, :scope, :source, :revoked_at) do
+  Grant = Data.define(:plan_id, :plan_version, :track, :endpoint, :scope, :revoked_at) do
     def revoked? = !revoked_at.nil?
   end
 
@@ -62,27 +59,22 @@ module Rdr087UpgradeQualification
     end
   end
 
-  # A shared-service drain fence.
-  Fence = Data.define(:service_id, :epoch, :released) do
-    def active? = epoch.positive? && !released
-  end
-
   # An upgrade resource lease. A lease outlives the agent references that
   # created it.
   Lease = Data.define(:resource_id, :plan_id, :expires_at)
 
   # A journal entry recorded for an upgrade resource.
-  JournalEntry = Data.define(:resource_id, :kind, :reconciled)
+  JournalEntry = Data.define(:resource_id, :reconciled)
 
   # A consumer of a shared service and its effective consent.
   Consumer = Data.define(:project_id, :consent)
 
   # A configured shared service owned by one account.
-  Service = Data.define(:id, :owner_account_id, :image)
+  Service = Data.define(:id, :owner_account_id)
 
   # An explicitly delegated, exact artifact approval. It is scoped to one
   # service and never widens an unrelated allowlist.
-  ArtifactDelegation = Data.define(:service_id, :artifact, :scope)
+  ArtifactDelegation = Data.define(:service_id, :artifact)
 
   # The attributable result of one decision.
   Receipt = Data.define(:sequence, :actor, :action, :target, :plan_id, :plan_version, :permitted, :reason,
@@ -90,9 +82,8 @@ module Rdr087UpgradeQualification
 
   # The engine that exercises the model. Every decision appends one receipt.
   class Engine
-    def initialize(project_merge_mode: "off", policy_scoped_opt_in: false, holds: [], clock: -> { Time.now })
-      @project_merge_mode = project_merge_mode
-      @policy_scoped_opt_in = policy_scoped_opt_in
+    def initialize(holds: [], clock: -> { Time.now })
+      @policy_scoped_opt_in = false
       @holds = holds
       @clock = clock
       @plans = {}
@@ -103,36 +94,26 @@ module Rdr087UpgradeQualification
       @consumers = Hash.new { |hash, key| hash[key] = [] }
       @image_allowlists = {}
       @artifact_delegations = []
-      @fences = {}
+      @fenced_services = []
       @leases = {}
       @journal = []
       @receipts = []
       @admitted_consumers = []
-      @cancelled_consumers = []
+      @migrated_consumers = []
     end
 
-    # project_merge_mode: the project's ordinary merge mode. The model never
-    # changes it: an upgrade-scoped delegation must not silently move a
-    # project to "all".
-    attr_reader :receipts, :plans, :grants, :policy, :services, :consumers, :fences, :leases,
-      :image_allowlists, :artifact_delegations, :admitted_consumers, :cancelled_consumers,
-      :project_merge_mode
+    attr_reader :receipts, :admitted_consumers, :migrated_consumers
 
-    # Whether the project recorded an explicit policy-scoped merge opt-in.
-    def policy_scoped_opt_in? = @policy_scoped_opt_in
-
-    # Whether an ordinary pull request may merge. A policy-scoped delegation
-    # never widens this.
-    def ordinary_merge_permitted? = @project_merge_mode != "off"
-
+    # The explicit policy-scoped merge opt-in. Without it an upgrade merge
+    # stays under the project's merge-off policy.
     def opt_in_policy_scoped!
       @policy_scoped_opt_in = true
     end
 
-    def enroll_plan(id:, track:, endpoint:, target_kind:, target_id:, target_account_id:, scope: [],
-      version: 1, advisory_verified: false, classification_source: "advisory", enrolled: true)
-      @plans[id] = Plan.new(id:, version:, track:, endpoint:, target_kind:, target_id:, target_account_id:,
-        scope:, advisory_verified:, classification_source:, enrolled:)
+    def enroll_plan(id:, track:, target_kind:, target_id:, target_account_id:, version: 1,
+      advisory_verified: false, classification_source: "advisory", enrolled: true)
+      @plans[id] = Plan.new(id:, version:, track:, target_kind:, target_id:, target_account_id:, advisory_verified:,
+        classification_source:, enrolled:)
     end
 
     def set_policy(routine: nil, security: nil)
@@ -146,8 +127,8 @@ module Rdr087UpgradeQualification
       @tightened_tracks << track.to_s
     end
 
-    def grant!(plan_id:, plan_version:, track:, endpoint:, scope:, source: "policy_scoped")
-      grant = Grant.new(plan_id:, plan_version:, track:, endpoint:, scope:, source:, revoked_at: nil)
+    def grant!(plan_id:, plan_version:, track:, endpoint:, scope:)
+      grant = Grant.new(plan_id:, plan_version:, track:, endpoint:, scope:, revoked_at: nil)
       @grants << grant
       grant
     end
@@ -164,8 +145,8 @@ module Rdr087UpgradeQualification
       @plans[plan_id] = plan.with(version: plan.version + 1, advisory_verified: false)
     end
 
-    def register_service(id:, owner_account_id:, image: "postgres:16")
-      @services[id] = Service.new(id:, owner_account_id:, image:)
+    def register_service(id:, owner_account_id:)
+      @services[id] = Service.new(id:, owner_account_id:)
     end
 
     def register_consumer(service_id:, project_id:, consent:)
@@ -178,27 +159,23 @@ module Rdr087UpgradeQualification
     end
 
     # An exact, service-scoped artifact approval issued by the owner.
-    def delegate_artifact!(service_id:, artifact:, scope: "service")
-      delegation = ArtifactDelegation.new(service_id:, artifact:, scope:)
+    def delegate_artifact!(service_id:, artifact:)
+      delegation = ArtifactDelegation.new(service_id:, artifact:)
       @artifact_delegations << delegation
       delegation
     end
 
+    # Acquires the shared-service drain fence.
     def fence!(service_id:)
-      @fences[service_id] = Fence.new(service_id:, epoch: current_epoch(service_id) + 1, released: false)
-    end
-
-    def release_fence!(service_id:)
-      fence = @fences.fetch(service_id)
-      @fences[service_id] = fence.with(released: true)
+      @fenced_services << service_id unless fenced?(service_id)
     end
 
     def lease!(resource_id:, plan_id:, expires_at:)
       @leases[resource_id] = Lease.new(resource_id:, plan_id:, expires_at:)
     end
 
-    def journal!(resource_id:, kind: "reconcile", reconciled: true)
-      @journal << JournalEntry.new(resource_id:, kind:, reconciled:)
+    def journal!(resource_id:, reconciled: true)
+      @journal << JournalEntry.new(resource_id:, reconciled:)
     end
 
     # The authority decision for one mutating step.
@@ -216,10 +193,12 @@ module Rdr087UpgradeQualification
     end
 
     # The authority decision for a qualified isolated migration of only the
-    # consenting consumers of a shared service.
+    # consenting consumers of a shared service. A permitted migration records
+    # the consumers it moves.
     def authorize_isolated_migration(actor:, service_id:, plan_id:)
       plan = @plans[plan_id]
       reason = isolated_migration_reason(actor:, service: @services[service_id], plan:)
+      @migrated_consumers.concat(consenting_project_ids(service_id)) if reason.nil?
       record(actor:, action: :isolate_consumers, target: service_id, plan:, reason:)
     end
 
@@ -260,8 +239,7 @@ module Rdr087UpgradeQualification
     # Bounded drain waiting never cancels a consumer and never admits a new
     # one behind the fence.
     def drain(service_id:)
-      fence = @fences[service_id]
-      reason = fence&.active? ? :bounded_wait : :fence_not_acquired
+      reason = fenced?(service_id) ? :bounded_wait : :fence_not_acquired
       record(actor: "drainer", action: :drain, target: service_id, plan: nil, reason:)
     end
 
@@ -281,10 +259,8 @@ module Rdr087UpgradeQualification
 
     private
 
-    attr_reader :clock
-
-    def current_epoch(service_id)
-      @fences[service_id]&.epoch.to_i
+    def fenced?(service_id)
+      @fenced_services.include?(service_id)
     end
 
     def mutation_reason(actor:, action:, plan:, plan_version:, target_id:)
@@ -345,18 +321,14 @@ module Rdr087UpgradeQualification
       nil
     end
 
+    # A shared-service mutation passes the full adopt gate chain before the
+    # consumer veto.
     def shared_mutation_reason(actor:, service:, plan:)
       return :service_not_found unless service
       return :service_owner_authority_required unless service.owner_account_id == actor.account_id
-      return :endpoint_not_selected unless endpoint_selected?(:adopt, plan.track)
 
-      classification = classification_reason(plan:)
-      return classification if classification
-
-      delegation = grant_reason(action: :adopt, plan:, target_id: service.id)
-      return delegation if delegation
-
-      consumer_veto(service.id)
+      mutation_reason(actor:, action: :adopt, plan:, plan_version: nil, target_id: service.id) ||
+        consumer_veto(service.id)
     end
 
     def consumer_veto(service_id)
@@ -370,17 +342,13 @@ module Rdr087UpgradeQualification
     def isolated_migration_reason(actor:, service:, plan:)
       return :service_not_found unless service
       return :service_owner_authority_required unless service.owner_account_id == actor.account_id
-      return :endpoint_not_selected unless endpoint_selected?(:adopt, plan.track)
-      return :no_consenting_consumer unless consenting?(service.id)
+      return :no_consenting_consumer if consenting_project_ids(service.id).empty?
 
-      delegation = grant_reason(action: :adopt, plan:, target_id: service.id)
-      return delegation if delegation
-
-      nil
+      mutation_reason(actor:, action: :adopt, plan:, plan_version: nil, target_id: service.id)
     end
 
-    def consenting?(service_id)
-      @consumers[service_id].any? { |consumer| consumer.consent == :opted_in }
+    def consenting_project_ids(service_id)
+      @consumers[service_id].select { |consumer| consumer.consent == :opted_in }.map(&:project_id)
     end
 
     def inventory_reason(actor:, account_id:)
@@ -394,11 +362,9 @@ module Rdr087UpgradeQualification
     def image_reason(actor:, service:, image:, plan:)
       return :service_not_found unless service
       return :service_owner_authority_required unless service.owner_account_id == actor.account_id
-      return :endpoint_not_selected unless endpoint_selected?(:adopt, plan.track)
 
-      delegation = grant_reason(action: :adopt, plan:, target_id: service.id)
-      return delegation if delegation
-
+      gate = mutation_reason(actor:, action: :adopt, plan:, plan_version: nil, target_id: service.id)
+      return gate if gate
       return nil if @image_allowlists.fetch(service.owner_account_id, []).include?(image)
       return nil if artifact_delegated?(service.id, image)
 
@@ -407,7 +373,7 @@ module Rdr087UpgradeQualification
 
     def artifact_delegated?(service_id, image)
       @artifact_delegations.any? do |delegation|
-        delegation.service_id == service_id && delegation.artifact == image && delegation.scope == "service"
+        delegation.service_id == service_id && delegation.artifact == image
       end
     end
 
@@ -423,8 +389,7 @@ module Rdr087UpgradeQualification
     end
 
     def fence_reason(service_id:, actor:)
-      fence = @fences[service_id]
-      return nil unless fence&.active?
+      return nil unless fenced?(service_id)
       return :fence_protocol_unknown unless actor.honors_fence?
 
       :fence_active
