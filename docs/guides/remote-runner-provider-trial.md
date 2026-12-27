@@ -103,6 +103,10 @@ comparison window remain outstanding.
    and [TLS protection](https://docs.docker.com/engine/security/protect-access/).
 2. In the **Paid devcontainer**, create a private credentials directory outside the
    repository, for example `$HOME/.local/share/paid/runner-tls/hetzner`, mode 700.
+   The Rails devcontainer mounts `runner-tls` as a named volume. Before the first
+   rebuild with this mount, preserve existing certificates in the volume or
+   reinstall them from the trusted client bundle afterward. Keep private keys
+   at mode 600. Removing the volume removes the runtime credentials.
    Create a dedicated CA with an encrypted private key and short-lived certificates.
    Keep the CA passphrase in a password manager. Repeated CA passphrase prompts use
    the same passphrase. The worker's client leaf key must be usable unattended and

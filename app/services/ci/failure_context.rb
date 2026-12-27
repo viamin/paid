@@ -20,12 +20,13 @@ module Ci
       new(...).build
     end
 
-    def initialize(repo:, checks:, github_client:, max_chars: DEFAULT_MAX_CHARS, ref: nil)
+    def initialize(repo:, checks:, github_client:, max_chars: DEFAULT_MAX_CHARS, ref: nil, include_workflow: true)
       @repo = repo
       @checks = Array(checks)
       @github_client = github_client
       @max_chars = max_chars
       @ref = ref
+      @include_workflow = include_workflow
       @output = ""
       @failure_types = []
       @workflow_content = ""
@@ -35,12 +36,29 @@ module Ci
       @checks = failed_checks
       @output = extracted_output
       @failure_types = classify_failure_types
-      @workflow_content = fetch_workflow_content
+      @workflow_content = fetch_workflow_content if @include_workflow
       self
     end
 
     def failing?
       checks.any?
+    end
+
+    # @spec FOCUSED-RUN-019
+    # Match only a diagnostic in the bounded, redacted output already fetched for this prompt.
+    def diagnostic_at(path:, line:)
+      return unless path.is_a?(String) && path.present? && !path.match?(/[\r\n:]/)
+      return unless line.is_a?(Integer) && line.positive?
+
+      return if @single_check_output.blank? || @single_check_output.end_with?("... [truncated]")
+
+      prefix = "#{path}:#{line}:"
+      matches = @single_check_output.lines.filter_map do |entry|
+        text = entry.sub(/\A\d{4}-\d\d-\d\dT[\d:.]+Z\s+/, "").strip
+        text if text.match?(/\A[^:]+:\d+:(?:\d+:?)?\s+error\b/i)
+      end
+      matches.uniq!
+      matches.first if matches.one? && matches.first.start_with?(prefix)
     end
 
     private
@@ -57,11 +75,13 @@ module Ci
     def extracted_output
       remaining = max_chars
       sections = []
+      @single_check_output = nil
 
       checks.each do |check|
         extracted = extract_check_output(check, remaining)
         next if extracted.blank?
 
+        @single_check_output = extracted if checks.one?
         section = "## #{check[:name]}\n\n#{extracted.strip}"
         sections << section
         remaining = max_chars - sections.join("\n\n").length

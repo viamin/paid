@@ -289,7 +289,14 @@
   SHAs instead of re-assessing, so retries add no LLM spend. The current
   provider head SHALL match the
   producer result before reuse or assessment, and the current base ref SHALL
-  supply the integration comparison. Missing refs, a moved head or failed ref
+  supply the integration comparison. When a post-push read reports a different
+  head, Paid SHALL retry the uncached ref read at most twice within the same
+  deadline and use only the base paired with the matching head. When an eligible
+  configured fallback is available, Paid SHALL reserve half the remaining
+  semantic budget for alternatives under the existing runner policy. A malformed
+  response may use that fallback, but a valid rejection SHALL end adjudication.
+  Each concurrent completion SHALL keep its own refs, deadline, and phase record.
+  Missing refs, a persistently moved head or failed ref
   reads SHALL produce an unavailable assessment without an LLM request. When no
   assessment budget remains after the reserve — or a bounded PR metadata or
   comparison read exhausts it — the activity SHALL record an
@@ -406,7 +413,10 @@
 - [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
-  has unavailable evidence. Admission SHALL reserve
+  has unavailable evidence or the original assessment of the unchanged result
+  was unavailable on a previous base or an initial ref read failed. A missing
+  base requires a matching recorded pre-run SHA and a fresh base. The latter SHALL admit only the current
+  range and preserve the original assessment. Admission SHALL reserve
   one existing follow-up allowance and atomically persist its job identity and
   range. Current actor authorization, conflict-repair and continuation policy,
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
@@ -423,8 +433,13 @@
   status or a typed transport cause; missing resources, other non-transient API
   failures and unclassified errors SHALL be terminal. Generic explanation text
   SHALL NOT grant retry authority.
-  Before persisting or enqueueing any successor, recovery SHALL recheck fresh
-  compatible protocol-2 consumer evidence. Lost compatibility SHALL refuse
+  A fresh merge conflict SHALL take priority over reassessing the old artifact.
+  If the base changes after admission or during verification with the producer
+  head unchanged, Paid SHALL discard the stale range and use the existing
+  attempt budget for a successor bound to the newly read base. Each attempt
+  SHALL retain its base. A changed head or substantive rejection SHALL NOT
+  trigger this retry. Before persisting or enqueueing any successor, recovery SHALL recheck fresh
+  compatible protocol-4 consumer evidence. Lost compatibility SHALL refuse
   further automatic delivery with an actionable restoration reason, preserving
   the original job identity, deadline, consumed attempts and follow-up allowance.
   Legacy queued deliveries SHALL retain their original admission time,
@@ -438,13 +453,16 @@
   failed delivery range, recheck current authority and budgets, and bind the
   unchanged producer head to the current base. Replacement delivery identity SHALL
   prevent replay of the failed job from executing the reserved assessment.
-  Started assessments and other
+  When the exact GoodJob delivery has finished but its request is still running,
+  scanning SHALL reconcile the request to its durable range evidence or record
+  a failed delivery if evidence is absent, without repeating work or charging
+  another allowance. Started assessments and other
   delivery failures SHALL NOT be retried through this exception.
   Before initial reservation or replacement delivery, admission SHALL verify
   compatible GoodJob consumer advertisements refreshed within GoodJob's process
   expiry interval and an available scheduler
-  for the recovery queue. Expanded retries SHALL require loaded protocol-2
-  bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
+  for the recovery queue. Expanded retries SHALL require loaded protocol-4
+  bounded-attempt, newer-base recovery and typed assessor failure support. Missing, mixed-version, stale or partial capability
   evidence SHALL enqueue no job and consume no new allowance. Advertisements
   SHALL originate from the consumer process and prove loaded timeout-artifact
   and replacement-range support; another process SHALL NOT stamp that identity.
@@ -454,13 +472,15 @@
   only complete current approved evidence may release the scope gate, without
   granting review, CI or merge credit.
   *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/services/llm/assessment_fallback.rb`,
   `app/services/conflict_repairs/assess_scope.rb`,
   `app/jobs/reassess_automatic_conflict_scope_job.rb`,
   `app/services/conflict_repairs/scope_recovery_consumers.rb`,
   `config/initializers/scope_recovery_consumer.rb`.
   *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
   `spec/services/conflict_repairs/assess_scope_spec.rb`,
-  `spec/models/good_job/process_scope_consumer_spec.rb`.
+  `spec/models/good_job/process_scope_consumer_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **AUTO-MERGE-016** — When the repository administrator has explicitly
   disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude

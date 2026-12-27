@@ -324,7 +324,7 @@ module Activities
     def collect_scan_result(issue, result, prs_to_trigger, automation_results, lifecycle:)
       # @spec AUTO-MERGE-015
       observed = live_pr_states[issue.id]
-      if observed && lifecycle && !lifecycle.values_at(:operational_failure_breaker,
+      if observed && observed[:pr_data]&.mergeable != false && lifecycle && !lifecycle.values_at(:operational_failure_breaker,
           :failure_streak_limit_reached, :pr_auto_continue_token_limit_reached, :active_run_exists).any?
         recovery = ConflictRepairs::AutomaticScopeRecovery.call(project: issue.project, issue:,
           head_sha: observed[:head_sha], base_sha: observed[:base_sha])
@@ -825,7 +825,11 @@ module Activities
         trigger[:active_run] || !(paired_types + [ retry_type ]).include?(trigger[:type])
       end
 
-      run = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes", focus: %w[review_feedback general label_action])
+      history = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes")
+      paired_prompt = AgentRunPhase.where(phase_key: "prepare_pr_prompt", status: "completed")
+        .where("agent_run_id = agent_runs.id").order(id: :desc).limit(1).select("metadata->'paired_pr_repair'")
+      run = history.where(focus: %w[review_feedback general label_action])
+        .or(history.where(focus: "ci_fix").where("(#{paired_prompt.to_sql}) IS NOT NULL"))
         .where("external_metadata -> ? IS NOT NULL", ReviewThreads::FollowupAssessment::KEY)
         .order(completed_at: :desc, id: :desc).first
       return result unless run

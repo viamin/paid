@@ -24,6 +24,7 @@ module Activities
     PUBLICATION_RESERVE_SECONDS = 15
     STOP_RESERVE_SECONDS = 5
     MINIMUM_REQUEST_SECONDS = 1
+    POST_PUSH_REF_RETRY_DELAYS = [ 0.25, 0.75 ].freeze
     DEFAULT_ACTIVITY_DEADLINE_SECONDS = 60
     EMPTY_REPAIR_RECONCILIATION_TIMEOUT_SECONDS = 10
     EMPTY_REPAIR_BLOCKER_KEY = "empty_repair_withdrawn"
@@ -64,6 +65,15 @@ module Activities
     end
 
     def execute(input)
+      # Temporal shares the registered activity instance across concurrent tasks.
+      return dup.execute_completion(input) if Temporalio::Activity::Context.current_or_nil
+
+      execute_completion(input)
+    end
+
+    protected
+
+    def execute_completion(input)
       agent_run_id = input[:agent_run_id]
       agent_run = AgentRun.find(agent_run_id)
       return result(agent_run) if agent_run.finished?
@@ -184,7 +194,7 @@ module Activities
       else
         Timeout.timeout(budget, PullRequestMetadataDeadlineExceeded) do
           pr = client.pull_request(project.full_name, agent_run.source_pull_request_number)
-          @conflict_repair_ref_oids = client.pull_request_ref_oids(project.full_name, agent_run.source_pull_request_number)
+          @conflict_repair_ref_oids = post_push_refs(client, agent_run)
           pr
         end
       end
@@ -199,6 +209,21 @@ module Activities
       )
       record_pr_metadata_diagnostics(budget:, elapsed_seconds: monotonic_now - started)
       pr
+    end
+
+    # @spec AUTO-MERGE-011
+    def post_push_refs(client, agent_run)
+      repo = agent_run.project.full_name
+      number = agent_run.source_pull_request_number
+      refs = client.pull_request_ref_oids(repo, number)
+      POST_PUSH_REF_RETRY_DELAYS.each do |delay|
+        break if refs[:head].blank? || refs[:head] == agent_run.result_commit_sha
+        break if assessment_budget_seconds <= delay + MINIMUM_REQUEST_SECONDS
+
+        sleep(delay)
+        refs = client.pull_request_ref_oids(repo, number)
+      end
+      refs
     end
 
     def result(agent_run)

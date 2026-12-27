@@ -61,6 +61,10 @@ module Knowledge
     ALLOWED_NETWORK_MODES = %w[none bridge].freeze
     HOST_FETCH_TIMEOUT_SECONDS = 5.minutes.to_i
     GIT_TERMINATE_GRACE_SECONDS = 1
+    # Throttles lease renewal while streaming the repo tar so an unbounded
+    # transfer for a large repository can't silently outlive
+    # CollectorRun::CONTAINER_LEASE_DURATION before the next explicit renewal.
+    LEASE_RENEWAL_INTERVAL = 2.minutes
 
     # Minimal database.yml stub written over the repo's copy so the routes
     # collector can boot the target Rails app regardless of the original
@@ -110,6 +114,7 @@ module Knowledge
 
     def run
       clone_repo_on_host!
+      acquire_container_lease!
       provision_container!
       seed_workspace!
       disconnect_network_after_seeding! if @network_connected
@@ -122,6 +127,10 @@ module Knowledge
         options: { container_runner: self }.merge(options.slice(:collector_types, :partial_collection,
           :resume_interrupted, :collector_cursor))
       )
+    rescue StandardError => e
+      # No-op once CollectorRunner has taken over the lease owner's run.
+      @collector_run&.mark_failed_unless_started!(error: e.message)
+      raise
     ensure
       cleanup!
     end
@@ -173,6 +182,8 @@ module Knowledge
     # @raise [TimeoutError] when command exceeds timeout
     def execute(command, timeout: nil, env: {})
       raise ContainerError, "Container not provisioned" unless @container
+
+      renew_container_lease!
 
       timeout ||= options[:timeout_seconds]
       cmd_array = command.is_a?(Array) ? command : [ "sh", "-c", command ]
@@ -256,6 +267,45 @@ module Knowledge
     rescue Docker::Error::DockerError => e
       cleanup!
       raise ProvisionError, "Failed to provision collector container: #{e.message}"
+    end
+
+    # The collector run is the durable lifecycle identity already used for
+    # collection retry and serialization. A container carries its exact lease,
+    # rather than relying on its age or Docker's running state.
+    # @spec KNOWLEDGE-019
+    def acquire_container_lease!
+      collector_run.acquire_container_lease!(host: Containers.backend.identifier).tap do |token|
+        @container_lease_token = token
+      end
+    rescue CollectorRun::ContainerLeaseUnavailable => e
+      # A retained lease self-clears within CONTAINER_LEASE_DURATION. The
+      # ProvisionError retry policy waits long enough for a later attempt to
+      # acquire it after worker loss or a failed cleanup.
+      raise ProvisionError, "Failed to acquire collector container lease: #{e.message}"
+    end
+
+    def renew_container_lease!
+      return if collector_run.renew_container_lease!(token: @container_lease_token)
+
+      raise ContainerError, "Collector container lease was lost"
+    end
+
+    def collector_run
+      @collector_run ||= begin
+        project_version = ProjectVersion.create_or_find_by!(project: project, commit_sha: commit_sha) do |version|
+          version.branch = branch
+          version.committed_at = committed_at
+        end
+        CollectorRun.create_or_find_by!(project_version: project_version, collector_type: container_lifecycle_type)
+      end
+    end
+
+    # The lease lives on a real collector's run, which CollectorRunner
+    # transitions out of "pending" once collection starts. A synthetic row
+    # would stay pending and block staleness re-collection for the version.
+    def container_lifecycle_type
+      Array(options[:collector_types]).first&.to_s || Knowledge::CollectorRunner.registry.keys.first ||
+        raise(ArgumentError, "no knowledge collectors registered")
     end
 
     # Creates a Docker named volume for the workspace. Named volumes are
@@ -342,8 +392,11 @@ module Knowledge
     # jobs' bounded retry policy applies to transient Docker exec failures.
     # Centralizes the exec+check pattern so the order and error shape of
     # seed_workspace! is easy to read at a glance.
-    # @spec KNOWLEDGE-017 KNOWLEDGE-018
+    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-018
+    # @spec KNOWLEDGE-019
     def exec_setup!(command, failing_action)
+      renew_container_lease!
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
     rescue Docker::Error::DockerError => e
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
@@ -364,10 +417,18 @@ module Knowledge
       )
     end
 
+    # @spec KNOWLEDGE-019
     def stream_repo_tar_to_container!
+      next_lease_renewal_at = Time.current + LEASE_RENEWAL_INTERVAL
       Open3.popen3("tar", "-cf", "-", "-C", @host_repo_dir, ".") do |_stdin, stdout, stderr, wait_thr|
         stdout.binmode
-        @container.archive_in_stream(options[:workspace_mount]) { stdout.read(8192).to_s }
+        @container.archive_in_stream(options[:workspace_mount]) do
+          if Time.current >= next_lease_renewal_at
+            renew_container_lease!
+            next_lease_renewal_at = Time.current + LEASE_RENEWAL_INTERVAL
+          end
+          stdout.read(8192).to_s
+        end
         status = wait_thr.value
         unless status.success?
           error_output = stderr.read.to_s.strip
@@ -389,7 +450,10 @@ module Knowledge
         "WorkingDir" => options[:workspace_mount],
         "Labels" => {
           "paid.resource" => "collector_container",
-          "paid.project_id" => project.id.to_s
+          "paid.project_id" => project.id.to_s,
+          "paid.collector_run_id" => collector_run.id.to_s,
+          "paid.collector_lease_token" => @container_lease_token,
+          "paid.collector_host" => Containers.backend.identifier
         },
         "Tty" => false,
         "OpenStdin" => false,
@@ -603,13 +667,22 @@ module Knowledge
     end
 
     def cleanup!
-      cleanup_container!
+      container_removed = cleanup_container!
       cleanup_workspace_volume!
       cleanup_host_repo!
+      # Only release the lease once the container is confirmed gone. A
+      # surviving container still carries this exact token in its labels, so
+      # retaining the lease lets a later janitor sweep match the owner and
+      # remove the abandoned container after expiry. Clearing the token here
+      # would orphan the container permanently (its label could never match).
+      release_container_lease! if container_removed
     end
 
+    # Returns true when the container is confirmed removed (including when it
+    # was never provisioned or is already gone), false when deletion failed
+    # transiently and the container may still be running.
     def cleanup_container!
-      return unless @container
+      return true unless @container
 
       log("containerized_runner.cleanup.start", container_id: @container.id)
       begin
@@ -619,11 +692,32 @@ module Knowledge
       end
       begin
         Containers.backend.delete_container(@container, force: true)
-      rescue Docker::Error::DockerError
-        # Container may already be removed
+      rescue Docker::Error::NotFoundError
+        # Container already removed — deletion is confirmed.
+      rescue Docker::Error::DockerError => e
+        log_container_cleanup_retained(e)
+        return false
       end
       @container = nil
       log("containerized_runner.cleanup.success")
+      true
+    end
+
+    def release_container_lease!
+      return unless @container_lease_token
+
+      collector_run.release_container_lease!(token: @container_lease_token)
+    end
+
+    def log_container_cleanup_retained(error)
+      Rails.logger.warn(
+        message: "knowledge.containerized_runner.cleanup_container.retained",
+        project_id: project.id,
+        commit_sha: commit_sha,
+        container_id: @container&.id,
+        error_class: error.class.name,
+        error_message: error.message
+      )
     end
 
     def cleanup_workspace_volume!
