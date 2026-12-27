@@ -55,5 +55,9 @@
   assets and verify that the production bundle can load the Redis client
   without a running Redis server.
   *Code:* `Dockerfile`, `Gemfile`, `app/controllers/health_controller.rb`.
-  *Test:* `.github/workflows/production-image.yml` builds the root `Dockerfile`
-  with development gems excluded.
+  *Test:* `spec/config/redis_gemfile_spec.rb` asserts the Redis client stays
+  outside the development and test groups;
+  `spec/config/production_image_workflow_file_spec.rb` asserts the image build
+  trigger covers the files the Dockerfile copies;
+  `.github/workflows/production-image.yml` builds the root `Dockerfile` with
+  development gems excluded.

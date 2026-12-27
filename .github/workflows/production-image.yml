@@ -8,7 +8,10 @@ on:
       - Gemfile.lock
       - package.json
       - yarn.lock
+      - .yarnrc
+      - vendor/**
       - bin/install-temporal-build-tools
+      - bin/yarn-postinstall
       - .github/workflows/production-image.yml
   push:
     branches: [ main ]
