@@ -1330,7 +1330,7 @@ RSpec.describe Issue do
 
         issue_without_paid_pr = create(:issue, project: project)
         create(:issue, :pull_request, project: project, parent_issue: issue_without_paid_pr,
-          github_state: "open")
+          github_number: paid_pr.github_number + 1, github_state: "open")
 
         result = described_class.open_paid_generated_prs_by_issue_id(
           project: project,
