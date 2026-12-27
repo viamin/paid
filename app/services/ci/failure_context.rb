@@ -20,12 +20,13 @@ module Ci
       new(...).build
     end
 
-    def initialize(repo:, checks:, github_client:, max_chars: DEFAULT_MAX_CHARS, ref: nil)
+    def initialize(repo:, checks:, github_client:, max_chars: DEFAULT_MAX_CHARS, ref: nil, include_workflow: true)
       @repo = repo
       @checks = Array(checks)
       @github_client = github_client
       @max_chars = max_chars
       @ref = ref
+      @include_workflow = include_workflow
       @output = ""
       @failure_types = []
       @workflow_content = ""
@@ -35,7 +36,7 @@ module Ci
       @checks = failed_checks
       @output = extracted_output
       @failure_types = classify_failure_types
-      @workflow_content = fetch_workflow_content
+      @workflow_content = fetch_workflow_content if @include_workflow
       self
     end
 

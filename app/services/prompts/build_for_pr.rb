@@ -148,6 +148,7 @@ module Prompts
     end
 
     def unresolved_review_thread_ids
+      return [] if focus == "ci_fix" && paired_repair_enabled? && !paired_pr_repair
       return [] unless trusted_review_threads.any?
 
       trusted_review_threads.filter_map { |thread| thread[:id] }
@@ -1007,7 +1008,7 @@ module Prompts
     end
 
     def ci_failures_present?
-      ci_failure_context.failing?
+      failing_checks.any? { |check| check[:conclusion].present? }
     end
 
     def issue_requirements_present?
@@ -1156,13 +1157,20 @@ module Prompts
     end
 
     # @spec FOCUSED-RUN-019
+    def paired_repair_enabled?
+      return @paired_repair_enabled if defined?(@paired_repair_enabled)
+
+      @paired_repair_enabled = agent_run&.automatic? && agent_run.create_pr_goal? &&
+        FeatureFlags.enabled?(:paired_pr_repairs, project:)
+    end
+
     def find_paired_pr_repair
-      return unless focus.in?(%w[ci_fix review_feedback]) && agent_run&.automatic? && agent_run.create_pr_goal?
+      return unless focus.in?(%w[ci_fix review_feedback]) && paired_repair_enabled?
       return unless agent_run.focus == focus && rebase_succeeded && agent_run.expected_remote_head_sha.present?
       return unless agent_run.project_id == project.id && agent_run.source_pull_request_number == pr_number
       return if agent_run.tdd_phase.present?
       return if agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
-      return unless FeatureFlags.enabled?(:paired_pr_repairs, project:)
+      return if agent_run.external_metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
 
       head = pr_data.head.sha
       return unless head == agent_run.expected_remote_head_sha
@@ -1223,6 +1231,7 @@ module Prompts
         repo: project.full_name,
         checks: failing_checks,
         github_client: github_client,
+        include_workflow: focus != "review_feedback",
         ref: pr_data.head.sha
       )
     end

@@ -73,6 +73,10 @@ report separate review and CI evidence. A location match alone proves
 neither causation nor resolution.
 
 The shared-cause rule applies even when a custom template omits priorities.
+Technical acceptance follow-ups keep their own scope. When a pilot CI
+repair excludes review feedback, the prompt hands no threads to assessment.
+Deferred CI summaries use check status alone. Only a CI repair needs the
+workflow configuration, and pairing uses the existing bounded log excerpt.
 Only a complete, unambiguous diagnostic in the redacted check output can
 qualify. Assessment must match the captured trusted thread version and the
 run's resulting head, or the admitted head for a no-change run. Paired CI

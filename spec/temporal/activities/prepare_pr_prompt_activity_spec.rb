@@ -329,6 +329,38 @@ RSpec.describe Activities::PreparePrPromptActivity do
         expect(agent_run.custom_prompt).not_to include("MD018")
       end
 
+      it "does not hand an excluded finding to assessment after a CI-only repair" do
+        agent_run.update!(focus: "ci_fix")
+        allow(github_client).to receive(:check_run_log).and_return("other.md:37:1 error MD018")
+        result = activity.execute(agent_run_id: agent_run.id)
+        expect(result).to include(includes_review_threads: false, review_thread_ids: [])
+        expect(agent_run.reload.custom_prompt).to include("- unresolved code review comments")
+      end
+
+      it "keeps a technical acceptance task separate from the coding pilot" do
+        issue = create(:issue, :pull_request, project:, github_number: 42)
+        agent_run.update!(issue:, external_metadata: { "technical_merge_blocker_followup" => { "entries" => [] } })
+        allow(PullRequests::TechnicalMergeBlockers).to receive(:followup_current?).and_return(true)
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("# Technical Acceptance", "- failing CI checks")
+        expect(agent_run.custom_prompt).not_to include("shared cause")
+      end
+
+      it "does not fetch CI logs or workflows for deferred checks" do
+        allow(github_client).to receive(:check_runs_for_ref).and_return([ check, check.merge(id: 18) ])
+        expect(github_client).not_to receive(:check_run_log)
+        expect(github_client).not_to receive(:actions_run)
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("- failing CI checks")
+      end
+
+      it "fetches just the diagnostic for a paired review repair" do
+        check[:details_url] = "https://github.com/owner/repo/actions/runs/123/jobs/17"
+        expect(github_client).not_to receive(:actions_run)
+        activity.execute(agent_run_id: agent_run.id)
+        expect(agent_run.reload.custom_prompt).to include("MD018", "shared cause")
+      end
+
       it "does not import untrusted feedback into CI repair" do
         agent_run.update!(focus: "ci_fix")
         comment[:author] = "unknown"

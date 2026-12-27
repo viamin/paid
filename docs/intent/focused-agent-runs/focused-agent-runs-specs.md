@@ -51,7 +51,10 @@
   truncated or conflicting diagnostics SHALL NOT establish a match.
   The preparation phase SHALL record the check
   and thread identities and head. Missing, stale, ambiguous or conflicting
-  evidence SHALL retain the original scope. CI and review gates SHALL
+  evidence SHALL retain the original scope. Technical acceptance follow-ups
+  SHALL remain separate. A pilot CI repair that omits review feedback SHALL
+  hand no threads to assessment. Deferred summaries SHALL use check status
+  without fetching logs or workflow files. CI and review gates SHALL
   independently verify their outcomes. Paired review assessment SHALL
   require the captured trusted thread version and the run's resulting
   head (the admitted head for no changes). When GitHub clears the current
