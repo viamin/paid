@@ -8409,6 +8409,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_230000) do
   SQL
 
   execute <<~SQL
+    ALTER TABLE "public"."time_limit_recovery_grants" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."time_limit_recovery_grants" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
     ALTER TABLE "public"."token_usages" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."token_usages" FORCE ROW LEVEL SECURITY;
   SQL
@@ -11239,6 +11244,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_230000) do
 
   execute <<~SQL
     CREATE POLICY "tenant_isolation" ON "public"."tenant_settings"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."time_limit_recovery_grants"
       AS PERMISSIVE
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class CreateTimeLimitRecoveryGrants < ActiveRecord::Migration[8.1]
-  # @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-005
+  # @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-005 POSTGRESQL-PERSISTENCE-001 POSTGRESQL-PERSISTENCE-055
   def change
     create_table :time_limit_recovery_grants do |t|
       t.references :account, null: false, foreign_key: true
@@ -21,5 +21,33 @@ class CreateTimeLimitRecoveryGrants < ActiveRecord::Migration[8.1]
     # request, or queue sweep cannot mint another grant once one is granted.
     add_index :time_limit_recovery_grants, :issue_id, unique: true,
       where: "((status)::text = 'granted')", name: "index_time_limit_recovery_grants_one_per_issue"
+
+    reversible do |direction|
+      direction.up { enable_row_level_security }
+      direction.down { disable_row_level_security }
+    end
+  end
+
+  private
+
+  def enable_row_level_security
+    safety_assured do
+      execute <<~SQL
+        ALTER TABLE time_limit_recovery_grants ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE time_limit_recovery_grants FORCE ROW LEVEL SECURITY;
+        CREATE POLICY tenant_isolation ON time_limit_recovery_grants
+          AS PERMISSIVE FOR ALL
+          USING (paid_tenant_bypass() OR account_id = paid_current_account_id())
+          WITH CHECK (paid_tenant_bypass() OR account_id = paid_current_account_id());
+      SQL
+    end
+  end
+
+  def disable_row_level_security
+    safety_assured do
+      execute "DROP POLICY IF EXISTS tenant_isolation ON time_limit_recovery_grants"
+      execute "ALTER TABLE time_limit_recovery_grants NO FORCE ROW LEVEL SECURITY"
+      execute "ALTER TABLE time_limit_recovery_grants DISABLE ROW LEVEL SECURITY"
+    end
   end
 end

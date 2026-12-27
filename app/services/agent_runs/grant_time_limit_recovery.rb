@@ -37,6 +37,12 @@ module AgentRuns
     end
 
     def call
+      # An absent actor cannot be the `granted_by` of a persisted decision
+      # row (belongs_to, required), so this refusal is reported without
+      # being recorded; a present-but-unauthorized actor still gets a
+      # recorded refusal below.
+      return Result.new(status: :refused, grant: nil, reason: :not_authorized) unless actor
+
       issue.with_lock do
         return refuse(nil, :not_authorized) unless authorized?
         return refuse(nil, :allowance_exhausted) if allowance_exhausted?
@@ -61,7 +67,7 @@ module AgentRuns
     def account = project.account
 
     def authorized?
-      actor.present? && actor.has_role?(:owner, account)
+      actor.has_role?(:owner, account)
     end
 
     def allowance_exhausted?

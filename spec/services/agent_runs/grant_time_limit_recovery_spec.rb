@@ -96,6 +96,17 @@ RSpec.describe AgentRuns::GrantTimeLimitRecovery do
       expect(result).to be_refused
       expect(result.reason).to eq(:not_authorized)
     end
+
+    it "refuses without persisting a grant when no actor is present" do
+      run = create_time_limit_stop
+
+      result = described_class.call(issue:, agent_run: run, actor: nil)
+
+      expect(result).to be_refused
+      expect(result.reason).to eq(:not_authorized)
+      expect(result.grant).to be_nil
+      expect(TimeLimitRecoveryGrant.where(issue:)).to be_none
+    end
   end
 
   describe "concurrency" do

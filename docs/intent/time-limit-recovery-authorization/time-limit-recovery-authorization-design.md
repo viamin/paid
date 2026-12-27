@@ -107,7 +107,8 @@ them.
 
 ## Record
 
-Every call — granted or refused — persists one `TimeLimitRecoveryGrant` row:
+Every decision with an authenticated actor — granted or refused — persists one
+`TimeLimitRecoveryGrant` row:
 `issue`, the inspected `agent_run` (nil only for `not_authorized` and
 `allowance_exhausted`, which short-circuit before a target run is resolved),
 `granted_by` (the actor), `status` (`granted`/`refused`), `reason` (refusal
@@ -117,6 +118,8 @@ active-owner and budget disposition at decision time). This is the "source,
 inspected evidence, grant, successor, and refusal reasons" record the
 acceptance criteria require, and the basis for the scope/spend/remaining-
 allowance display on the agent run page (`app/views/projects/agent_runs/show.html.erb`).
+An invocation without an actor is refused as `not_authorized` without a row:
+the required `granted_by` provenance cannot be truthfully recorded.
 
 ## Authorization boundary
 
