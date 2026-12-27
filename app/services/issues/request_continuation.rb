@@ -212,7 +212,7 @@ module Issues
       request = nil
       run = nil
       ActiveRecord::Base.transaction do
-        evidence = evidence_snapshot(status).merge("continuation_mode" => continuation_mode).merge(evidence_context)
+        evidence = evidence_context.merge(evidence_snapshot(status)).merge("continuation_mode" => continuation_mode)
         request = IssueContinuationRequest.create!(
           issue: issue,
           project: issue.project,

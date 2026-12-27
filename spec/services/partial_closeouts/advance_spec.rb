@@ -76,11 +76,26 @@ RSpec.describe PartialCloseouts::Advance do
 
     request = described_class.call(agent_run: run, assessment:).agent_run.continuation_request
 
-    expect(request.evidence.dig("partial_closeout_continuation_admission", "action")).to eq("bounded_implementation_choice")
-    expect(request.evidence.dig("partial_closeout_continuation_admission", "gap_identity")).to be_present
-    expect(request.evidence.dig("partial_closeout_continuation_admission", "action_plan_evidence")).to include(
+    expect(request.evidence.dig("partial_closeout_continuation_admission", "authority")).to include(
+      "action" => "bounded_implementation_choice", "gap_identity" => be_present,
       "intent_revision" => assessment.fetch("intent_revision"), "evidence_revision" => assessment.fetch("source_revision")
     )
+    expect(request.evidence.dig("partial_closeout_continuation_admission", "action_plan_evidence")).not_to include("policy_signature")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-075
+  it "bounds a delegated continuation reason from persisted assessment text" do
+    FeatureFlags.enable!(:automation_phases, project: project)
+    FeatureFlags.enable!(:project_delegation, project: project)
+    create(:project_delegation_posture, project: project, level: "bounded_delivery", selected_by: owner)
+    assessment = { "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue), "gaps" => [
+        { "criterion" => "dispatch " * 500, "kind" => "agent", "retain_on_source" => true, "body" => "body " * 1_000 }
+      ] }
+
+    request = described_class.call(agent_run: run, assessment:).agent_run.continuation_request
+
+    expect(request.reason.length).to be <= 1_500
   end
 
   # @spec PARTIAL-CLOSEOUT-057

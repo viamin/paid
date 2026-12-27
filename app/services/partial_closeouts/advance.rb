@@ -6,7 +6,7 @@ module PartialCloseouts
   # may instead take one revision-bound implementation continuation when the
   # project explicitly delegates the bounded technical choice. All execution
   # authority remains in the existing project gate and continuation service.
-  # @spec PARTIAL-CLOSEOUT-024 PARTIAL-CLOSEOUT-057
+  # @spec PARTIAL-CLOSEOUT-024 PARTIAL-CLOSEOUT-075
   class Advance
     Result = Data.define(:agent_run, :code) do
       def scheduled? = agent_run.present?
@@ -48,7 +48,9 @@ module PartialCloseouts
       gap = gaps.sole
       return Result.new(agent_run: nil, code: :human_decision_required) unless revisions_current?
 
-      identity = Digest::SHA256.hexdigest({ source_revision: assessment["source_revision"], intent_revision: assessment["intent_revision"], gap: gap }.to_json)
+      identity = ImplementationAuthority.gap_identity(
+        gap:, source_revision: assessment["source_revision"], intent_revision: assessment["intent_revision"]
+      )
       return Result.new(agent_run: nil, code: :unchanged_gap) if previously_continued?(identity)
 
       policy = Automation::EffectivePolicy.call(
@@ -57,25 +59,21 @@ module PartialCloseouts
       )
       return Result.new(agent_run: nil, code: :human_decision_required) if policy.blocked?
 
+      authority = authority_evidence(identity, policy)
       action_plan_evidence = decision_evidence(gap)
       decision = ProjectDelegation::ActionPlan.call(
         project: agent_run.project, work_item: agent_run.issue, actor: agent_run.project.effective_owner,
-        action: "bounded_implementation_choice", evidence: action_plan_evidence
+        action: authority.fetch("action"), evidence: authority.slice(*ProjectDelegation::ActionPlan::COMMON_EVIDENCE).merge(action_plan_evidence)
       )
       return Result.new(agent_run: nil, code: :human_decision_required) if decision.blocked?
 
       result = Issues::RequestContinuation.call(
         issue: agent_run.issue, actor: agent_run.project.effective_owner, origin: :automatic,
-        reason: "Complete the remaining accepted criterion: #{gap.fetch("criterion")}. #{gap["body"].to_s.strip}",
+        reason: continuation_reason(gap),
         evidence_context: { "partial_closeout_gap_identity" => identity, "remaining_work" => gap,
           "prior_closeout_evidence" => prior_closeout_evidence,
-          "partial_closeout_continuation_admission" => {
-            "action" => "bounded_implementation_choice",
-            "source_revision" => assessment["source_revision"],
-            "intent_revision" => assessment["intent_revision"],
-            "gap_identity" => identity,
-            "action_plan_evidence" => action_plan_evidence
-          },
+          "partial_closeout_continuation_admission" => { "authority" => authority,
+            "action_plan_evidence" => action_plan_evidence },
           "technical_choice" => { "selected_option" => "implement the focused source-retained gap",
             "audit_event_id" => decision.audit_event.id, "effective_policy" => policy.to_h } }
       )
@@ -83,19 +81,34 @@ module PartialCloseouts
     end
 
     def decision_evidence(gap)
-      current = current_assessment
       {
-        "intent_revision" => assessment["intent_revision"] || PartialCloseouts::Assessment.intent_revision_for(agent_run.issue),
-        "acceptance_revision" => Automation::DelegatedActionAdmission.acceptance_revision_for(current),
-        "evidence_revision" => assessment["source_revision"] || current.current_source_revision,
-        "policy_signature" => ProjectDelegation::Posture.resolve(agent_run.project).policy_signature,
-        "lineage" => Automation::DelegatedActionAdmission.lineage_issue_ids(agent_run.issue),
         "alternatives" => [ "ask for a new product decision", "implement the focused source-retained gap" ],
         "selected_option" => "implement the focused source-retained gap",
         "rationale" => "The current assessment confines the remaining work to #{gap.fetch("criterion")}.",
         "tests" => [ "fresh acceptance audit" ],
         "review_evidence" => [ assessment["source_revision"], assessment["intent_revision"] ].compact
       }
+    end
+
+    def authority_evidence(identity, policy)
+      {
+        "action" => "bounded_implementation_choice",
+        "source_revision" => assessment.fetch("source_revision"),
+        "intent_revision" => assessment.fetch("intent_revision"),
+        "acceptance_revision" => Automation::DelegatedActionAdmission.acceptance_revision_for(current_assessment),
+        "evidence_revision" => assessment.fetch("source_revision"),
+        "gap_identity" => identity,
+        "policy_signature" => ProjectDelegation::Posture.resolve(agent_run.project).policy_signature,
+        "posture_level" => policy.posture&.level,
+        "enabled_action_class" => "bounded_implementation_choice",
+        "lineage" => Automation::DelegatedActionAdmission.lineage_issue_ids(agent_run.issue)
+      }
+    end
+
+    def continuation_reason(gap)
+      criterion = gap.fetch("criterion").to_s.strip.truncate(500)
+      body = gap["body"].to_s.strip.truncate(1_000)
+      "Complete the remaining accepted criterion: #{criterion}. #{body}".truncate(1_500)
     end
 
     def previously_continued?(identity)

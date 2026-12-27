@@ -64,6 +64,19 @@ RSpec.describe Issues::RequestContinuation do # @spec PARTIAL-CLOSEOUT-003 @spec
       expect(run.initiating_user).to eq(user)
     end
 
+    # @spec PARTIAL-CLOSEOUT-075
+    it "does not allow supplemental evidence to replace continuation authority" do
+      merged_partial_pr(number: 12)
+
+      result = described_class.call(
+        issue:, actor: user, reason:,
+        evidence_context: { "continuation_mode" => "acceptance_audit", "merged_prs" => [] }
+      )
+
+      expect(result.request.evidence["continuation_mode"]).to eq("implementation")
+      expect(result.request.evidence["merged_prs"].map { |pr| pr["number"] }).to contain_exactly(12)
+    end
+
     it "enqueues ProcessRunQueueJob" do
       merged_partial_pr(number: 12)
 

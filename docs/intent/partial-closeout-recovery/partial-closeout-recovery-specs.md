@@ -19,6 +19,7 @@
   scope, and require one focused human decision for unavailable delegation or
   changed revisions. A prior closed owner SHALL not satisfy the criterion.
   *Code:* `app/services/partial_closeouts/advance.rb`,
+  `app/services/partial_closeouts/implementation_authority.rb`,
   `app/services/issues/request_continuation.rb`,
   `app/services/agent_runs/recheck_issue_eligibility.rb`.
   *Test:* `spec/services/partial_closeouts/advance_spec.rb`,

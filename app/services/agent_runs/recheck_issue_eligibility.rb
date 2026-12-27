@@ -260,12 +260,13 @@ module AgentRuns
         )
     end
 
-    # @spec PARTIAL-CLOSEOUT-005 PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-064
+    # @spec PARTIAL-CLOSEOUT-005 PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-064 PARTIAL-CLOSEOUT-075
     def recheck_continuation
       issue.reload
       request = agent_run.continuation_request
       return cancel_continuation("Continuation authorization is no longer open.") unless request&.open?
-      unless continuation_requester_authorized?(request) || delegated_acceptance_audit_authorized?(request)
+      unless continuation_requester_authorized?(request) || delegated_acceptance_audit_authorized?(request) ||
+          delegated_implementation_authorized?(request)
         return cancel_continuation("Continuation requester no longer has execution authority.")
       end
       if issue.closeout_closing?
@@ -309,6 +310,13 @@ module AgentRuns
       return false unless agent_run.automatic? && self.class.acceptance_audit_run?(agent_run)
 
       PartialCloseouts::AuditAuthority.call(issue:, request:)&.permitted?
+    end
+
+    def delegated_implementation_authorized?(request)
+      return false unless agent_run.automatic? && agent_run.create_pr_goal?
+      return false unless request.evidence["continuation_mode"] == "implementation"
+
+      PartialCloseouts::ImplementationAuthority.call(issue:, request:)
     end
 
     def acceptance_audit_source_changed?(request)
