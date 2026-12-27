@@ -237,8 +237,10 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
-      if RetryPolicy.version_bound?(mapping) ||
-          (RetryPolicy.reviewed_receipt_bindings?(mapping) && evidence.key?("immutable_inputs"))
+      # Prepared-input provenance is a version-bound claim. A time-bound
+      # renewal may retain it, but must not become stale merely because that
+      # optional proof is unavailable or changes.
+      if RetryPolicy.version_bound?(mapping)
         unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
           reasons << "immutable_inputs_unavailable_or_changed"
         end

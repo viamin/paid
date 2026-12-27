@@ -389,6 +389,19 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(described_class.records_for(source_issue).sole).to include("current" => true, "stale_reasons" => [])
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "does not require immutable-input provenance for time-bound default evidence" do
+    persist_assessment!
+    mapping = approve_default_mapping
+    run = create_verification_run(mapping:, outcome: "passed")
+    receipt = run.verification_result.fetch("closeout_verification").merge("immutable_inputs" => { "build_id" => -1 })
+    run.update!(closeout_receipt_digest: described_class.receipt_digest(receipt),
+      verification_result: { "closeout_verification" => receipt,
+                             "closeout_verification_digest" => described_class.receipt_digest_for(receipt) })
+
+    expect(described_class.records_for(source_issue).sole).to include("current" => true, "stale_reasons" => [])
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-020 STAGED-CLOSEOUT-ADOPTION-021
   it "renews expired default-policy evidence only when its receipt integrity was recorded" do
     persist_assessment!
