@@ -494,6 +494,7 @@ module Api
       diagnostics = diagnostics.merge(forwarded_summary_length: forwarded_summary.length) if forwarded_summary.is_a?(String)
       record_review_proxy_diagnostic(
         outcome: publication.delivered? ? "succeeded" : publication.status.to_s,
+        http_status: response.status,
         publication: diagnostics
       )
       return unless publication.delivered?

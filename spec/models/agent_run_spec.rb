@@ -35,6 +35,29 @@ RSpec.describe AgentRun do
     )
   end
 
+  # @spec REVIEW-RESULT-002
+  it "replaces earlier publication facts when a later proxy attempt is recorded" do
+    agent_run = create(:agent_run, :review_goal)
+    agent_run.record_review_execution_diagnostic!(selected_execution_route: "claude_code", agent_result_category: "completed")
+    agent_run.record_review_execution_diagnostic!(
+      publication_attempted: true, publication_outcome: "timeout", publication_error_class: "Faraday::TimeoutError"
+    )
+    agent_run.record_review_execution_diagnostic!(
+      publication_attempted: true, publication_outcome: "upstream_error", publication_http_status: 422
+    )
+    agent_run.record_review_execution_diagnostic!(
+      publication_attempted: true, publication_outcome: "succeeded", publication_http_status: 200
+    )
+
+    expect(agent_run.reload.review_execution_diagnostics.except("recorded_at")).to eq(
+      "selected_execution_route" => "claude_code",
+      "agent_result_category" => "completed",
+      "publication_attempted" => true,
+      "publication_outcome" => "succeeded",
+      "publication_http_status" => 200
+    )
+  end
+
   describe ".ransackable_attributes" do
     # @spec AGENT-RUNS-INDEX-004
     it "limits Agent Runs index filtering to its explicitly allowlisted attributes" do

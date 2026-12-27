@@ -3331,7 +3331,12 @@ class AgentRun < ApplicationRecord
       receipt = review_execution_diagnostics.to_h.slice(*REVIEW_EXECUTION_RECEIPT_KEYS)
       receipt["selected_execution_route"] = selected_execution_route.to_s.truncate(100) if selected_execution_route.present?
       receipt["agent_result_category"] = agent_result_category.to_s if agent_result_category.present?
-      receipt["publication_attempted"] = publication_attempted unless publication_attempted.nil?
+      # Publication facts describe one proxy attempt; replace them as a group
+      # so a prior attempt's status or error class never survives a later one.
+      unless publication_attempted.nil?
+        receipt.except!("publication_outcome", "publication_http_status", "publication_error_class")
+        receipt["publication_attempted"] = publication_attempted
+      end
       receipt["publication_outcome"] = publication_outcome.to_s if publication_outcome.present?
       receipt["publication_http_status"] = publication_http_status.to_i if publication_http_status.present?
       receipt["publication_error_class"] = publication_error_class.to_s.truncate(200) if publication_error_class.present?

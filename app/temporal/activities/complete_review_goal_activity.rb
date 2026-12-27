@@ -276,7 +276,7 @@ module Activities
     def proxy_diagnostic_suffix(agent_run)
       execution_suffix = review_execution_suffix(agent_run)
       diagnostics = agent_run.review_proxy_diagnostics
-      return execution_suffix.presence || "." if diagnostics.blank?
+      return "#{execution_suffix}#{receipt_publication_suffix(agent_run)}." if diagnostics.blank?
 
       case diagnostics["outcome"]
       when "timeout"
@@ -289,20 +289,27 @@ module Activities
       when "attempted"
         "#{execution_suffix} — a review-creation proxy POST was attempted but no confirmation was recorded."
       else
-        execution_suffix.presence || "."
+        "#{execution_suffix}."
       end
     end
 
+    # Only the agent half: the proxy branches above describe publication.
     def review_execution_suffix(agent_run)
       receipt = agent_run.review_execution_diagnostics.to_h
       route = receipt["selected_execution_route"]
       result = receipt["agent_result_category"]
       return "" if route.blank? || result.blank?
 
+      " — agent #{result} via #{route}"
+    end
+
+    def receipt_publication_suffix(agent_run)
+      receipt = agent_run.review_execution_diagnostics.to_h
       publication = receipt["publication_outcome"]
+      return "" if publication.blank?
+
       status = receipt["publication_http_status"]
-      detail = publication.present? ? "; publication failed with #{publication}#{" (HTTP #{status})" if status}" : ""
-      " — agent #{result} via #{route}#{detail}"
+      "; publication outcome: #{publication}#{" (HTTP #{status})" if status}"
     end
   end
 end
