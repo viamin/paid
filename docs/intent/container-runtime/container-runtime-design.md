@@ -1530,6 +1530,15 @@ retain the same stack. `docker-compose.yml` itself is left unchanged so
 | One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
 | Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
 
+### Devcontainer remote Docker credentials
+
+The development runtime reads client TLS files from the paths in
+`CONTAINER_BACKENDS_CONFIG` on each Docker connection. A dedicated Compose
+volume preserves `~/.local/share/paid/runner-tls` across devcontainer
+replacement. Only the Rails devcontainer mounts it. The encrypted Docker host
+inventory supports setup and recovery, while the runtime uses the explicitly
+configured files. Operators install or rotate credentials in the volume.
+
 ## Automatic prepared review admission
 
 The default-off `automatic_prepared_review_dependencies` project flag authorizes

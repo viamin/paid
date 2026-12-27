@@ -1330,6 +1330,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/lib/dev_compose_spec.rb`.
   *Code:* `bin/dev-compose`.
 
+- [x] **CONTAINER-RUNTIME-093** — When Compose replaces the Rails devcontainer,
+  the remote Docker client TLS directory SHALL retain its contents in a
+  dedicated named volume accessible to the devcontainer user. Only the
+  Rails service SHALL mount that volume.
+  *Tests:* `spec/config/devcontainer_file_spec.rb`.
+  *Code:* `.devcontainer/compose.yaml`, `.devcontainer/init-agent-volumes.sh`.
+
 - [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
