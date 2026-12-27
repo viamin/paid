@@ -1,0 +1,153 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+# @spec MODEL-EVIDENCE-004
+# @spec MODEL-EVIDENCE-009
+RSpec.describe ModelEvidence::Import do
+  let(:fixture_path) { Rails.root.join("db/fixtures/model_evidence/worked-example-2026-12-27.json") }
+  let(:reviewer) { create(:user) }
+
+  describe ".call with the #6559 worked example fixture" do
+    it "imports the dated sample data with the documented counts" do
+      result = described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      aggregate_failures do
+        expect(result.models_created).to eq(5)
+        expect(result.prices_upserted).to eq(5)
+        expect(result.benchmarks_upserted).to eq(6)
+        expect(result.aliases_upserted).to eq(1)
+        expect(result.digest).to match(/\A[0-9a-f]{64}\z/)
+      end
+    end
+
+    it "creates inert sample catalog rows for missing model ids" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      helium = LlmModel.find_by!(model_id: "google/gemini-helium")
+
+      expect(helium).to have_attributes(catalog_source: "sample", active: false, provider: "google")
+      expect(LlmModel.where(catalog_source: "sample").count).to eq(5)
+      expect(LlmModel.dropdown_options_for("google")).not_to include(helium)
+    end
+
+    it "attaches versioned price rows with source, observation time, currency, units, and conditions" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      helium = LlmModel.find_by!(model_id: "google/gemini-helium")
+
+      expect(helium.llm_model_prices.sole).to have_attributes(
+        route: "openrouter",
+        billing_kind: "api",
+        source: "sample_import",
+        currency: "USD",
+        units: "per_million_tokens",
+        input_price: 1.5,
+        output_price: 7.5,
+        cached_input_price: nil,
+        observed_at: Time.utc(2026, 12, 27),
+        expires_at: nil
+      )
+      expect(helium.llm_model_prices.sole.pricing_conditions)
+        .to include("basis" => "Standard OpenRouter prices in USD per million input / output tokens")
+    end
+
+    it "records benchmark name, version, source, evaluated model, effort, conditions, score, and date" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      carbon = LlmModel.find_by!(model_id: "google/gemini-4-carbon")
+
+      expect(carbon.model_benchmark_results.sole).to have_attributes(
+        benchmark_name: "Terminal-Bench",
+        benchmark_version: "4.1",
+        source: "artificial_analysis",
+        effort: "high",
+        score: 66.7,
+        evaluated_model: "google/gemini-4-carbon",
+        evaluated_at: Time.utc(2026, 12, 27)
+      )
+    end
+
+    it "keeps the medium-effort score distinct from the high-effort score" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      helium = LlmModel.find_by!(model_id: "google/gemini-helium")
+
+      expect(helium.model_benchmark_results.for_effort("high").map(&:score)).to contain_exactly(58.6)
+      expect(helium.model_benchmark_results.for_effort("medium").map(&:score)).to contain_exactly(39.4)
+    end
+
+    it "resolves the imported alias to its dated target" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      alias_row = LlmModelAlias.find_by!(alias_name: "gemini-helium")
+
+      expect(alias_row.llm_model).to eq(LlmModel.find_by!(model_id: "google/gemini-helium"))
+      expect(alias_row.effective_from).to eq(Time.utc(2026, 12, 27))
+    end
+
+    it "stamps the reviewed import on the benchmark rows" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      expect(ModelBenchmarkResult.count).to eq(6)
+      expect(ModelBenchmarkResult.all).to all(have_attributes(reviewed_by: reviewer))
+      expect(ModelBenchmarkResult.all).to all(be_reviewed)
+    end
+
+    it "records every benchmark row with a review attribution and a non-reviewed import leaves review state untouched" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+      described_class.call(path: fixture_path)
+
+      expect(ModelBenchmarkResult.count).to eq(6)
+      expect(ModelBenchmarkResult.all).to all(have_attributes(reviewed_by: reviewer))
+    end
+
+    it "never writes a benchmark score into a catalog capability score" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      expect(LlmModel.where(catalog_source: "sample")).to all(have_attributes(capability_score: nil))
+    end
+
+    it "is idempotent: re-importing the same fixture adds no rows and keeps the digest" do
+      first = described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      expect {
+        second = described_class.call(path: fixture_path, reviewed_by: reviewer)
+        expect(second.digest).to eq(first.digest)
+      }.not_to change { [ LlmModel.count, LlmModelPrice.count, ModelBenchmarkResult.count, LlmModelAlias.count ] }
+    end
+
+    it "reproduces the same lookup fingerprint when re-imported after a full teardown" do
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+      first = ModelEvidence::Lookup.call(model_id: "google/gemini-helium", effort: "high", route: "openrouter").fingerprint
+
+      LlmModelPrice.delete_all
+      ModelBenchmarkResult.delete_all
+      LlmModelAlias.delete_all
+      LlmModel.where(catalog_source: "sample").delete_all
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      expect(ModelEvidence::Lookup.call(model_id: "google/gemini-helium", effort: "high", route: "openrouter").fingerprint).to eq(first)
+    end
+
+    it "leaves an existing catalog row untouched and attaches evidence to it instead" do
+      existing = create(:llm_model, model_id: "google/gemini-helium", provider: "google",
+        catalog_source: "seeded", active: true, tier: "mid", capability_score: 8.0)
+
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      existing.reload
+      expect(existing).to have_attributes(catalog_source: "seeded", active: true, tier: "mid", capability_score: 8.0)
+      expect(existing.llm_model_prices.count).to eq(1)
+      expect(LlmModel.where(catalog_source: "sample").count).to eq(4)
+    end
+
+    it "rejects a fixture missing required structure" do
+      bad_path = Rails.root.join("tmp/bad-model-evidence-fixture.json")
+      File.write(bad_path, JSON.generate({ "models" => [] }))
+
+      expect { described_class.call(path: bad_path, reviewed_by: reviewer) }
+        .to raise_error(ArgumentError, /missing observed_at/)
+    end
+  end
+end

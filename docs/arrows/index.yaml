@@ -11,7 +11,7 @@
 # areas may remain unmapped until they are converted. See docs/intent/README.md.
 
 schema_version: 2
-last_updated: 2026-12-06
+last_updated: 2026-12-27
 
 # Taxonomy groups mapped segments by domain cluster. Purely organizational.
 taxonomy:
@@ -503,6 +503,15 @@ arrows:
     taxonomy: catalog
     status: OK
     audited: 2026-09-21
+  model-evidence:
+    title: Model Price and Benchmark Evidence
+    path: docs/intent/model-evidence/model-evidence-design.md
+    specs: docs/intent/model-evidence/model-evidence-specs.md
+    parent: PAID
+    taxonomy: catalog
+    status: OK
+    audited: 2026-12-27
+    next: "Evidence store for #6559 price-sensitive selection (#6561). The bounded lookup is not yet consumed by selection; #6563 shadow evaluation and later selector issues read from it."
   rails-control-plane:
     title: Rails Control Plane
     path: docs/intent/rails-control-plane/rails-control-plane-design.md

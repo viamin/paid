@@ -107,6 +107,56 @@ RSpec.describe FreeModels::Sync do
       expect(pareto.pricing_tier).to eq("paid")
     end
 
+    # @spec MODEL-EVIDENCE-002
+    it "records a free-route price observation for each synced free model" do
+      described_class.call
+
+      free_price = LlmModel.find_by!(model_id: "deepseek/deepseek-v4-flash:free").llm_model_prices.sole
+      aggregate_failures do
+        expect(free_price).to have_attributes(
+          route: "openrouter",
+          billing_kind: "free",
+          source: "openrouter_sync",
+          currency: "USD",
+          units: "per_million_tokens",
+          input_price: 0,
+          output_price: 0
+        )
+        expect(free_price.observed_at).to be_within(1.minute).of(Time.current)
+        expect(LlmModel.find_by!(model_id: "qwen/qwen-lite-free").llm_model_prices.sole.cached_input_price).to be_nil
+      end
+    end
+
+    it "records an api price observation for a paid catalog model present in the payload" do
+      allow(FreeModels::Client).to receive(:call).and_return(free_payloads + [ paid_deepseek_payload ])
+
+      described_class.call
+
+      paid_price = LlmModel.find_by!(model_id: "deepseek/deepseek-v4-flash").llm_model_prices.sole
+      aggregate_failures do
+        expect(paid_price).to have_attributes(
+          route: "openrouter",
+          billing_kind: "api",
+          input_price: 1.5,
+          cached_input_price: 0.2,
+          output_price: 10.0
+        )
+        expect(LlmModelPrice.count).to eq(3)
+      end
+    end
+
+    def paid_deepseek_payload
+      {
+        "id" => "deepseek/deepseek-v4-flash",
+        "name" => "DeepSeek V4 Flash",
+        "context_length" => 1_048_576,
+        "supported_parameters" => [ "tools", "reasoning" ],
+        "architecture" => { "input_modalities" => [ "text" ] },
+        "top_provider" => { "max_completion_tokens" => 131_072 },
+        "pricing" => { "prompt" => "0.0000015", "completion" => "0.00001", "cache_read" => "0.0000002" }
+      }
+    end
+
     def expect_synced_model(model)
       aggregate_failures do
         expect(model.attributes.slice("pricing_tier", "catalog_source", "provider", "display_name", "data_training_risk"))
