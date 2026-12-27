@@ -1929,7 +1929,7 @@ module Activities
           preparation: command_preparation,
           **command_stdin_options(command_context, prompt, agent_run: agent_run),
           heartbeat_path: heartbeat.available? ? heartbeat.heartbeat_path : nil,
-          abort_patterns: aggregated_abort_patterns,
+          abort_patterns: abort_patterns_for(runner),
           cancellable: true
         )
       end
@@ -2058,10 +2058,7 @@ module Activities
         stderr: detail.presence || e.matched_output.to_s,
         sanitized_output: detail.presence || e.matched_output.to_s
       )
-      if output_abort_rate_limit_error?(e) || (detail.present? && rate_limit_error?(detail, runner_key: runner))
-        # Either a configured quota/rate-limit pattern matched stderr, or the
-        # streaming event's own payload carries a rate-limit signal (a real
-        # upstream 429/quota can arrive as a JSONL {"type":"error"} event).
+      if output_abort_rate_limit_error?(e, runner_key: runner)
         # Classify as rate-limited so dashboards and retry logic apply backoff.
         reset_at = rate_limit_reset_at(runner, detail.presence || e.matched_output.to_s)
         raise RunnerRateLimitError.new(
@@ -2200,8 +2197,18 @@ module Activities
           stderr: result[:stderr],
           fallback_output: sanitized_output
         )
-
         return
+      end
+
+      # @spec RUNNER-FALLBACK-006
+      # Claude reports expired OAuth in a result envelope even on exit 1.
+      if RunnerSupport.runner_key_for_agent_type(runner) == "claude"
+        raise_auth_expired_if_detected!(
+          runner: runner,
+          stdout: result[:stdout],
+          stderr: result[:stderr],
+          fallback_output: sanitized_output
+        )
       end
 
       if rate_limit_error?(sanitized_output, runner_key: runner)
@@ -2229,7 +2236,7 @@ module Activities
         stderr: detail.presence || e.matched_output.to_s,
         sanitized_output: detail.presence || e.matched_output.to_s
       )
-      if output_abort_rate_limit_error?(e) || (detail.present? && rate_limit_error?(detail, runner_key: runner))
+      if output_abort_rate_limit_error?(e, runner_key: runner)
         reset_at = rate_limit_reset_at(runner, detail.presence || e.matched_output.to_s)
         log_preflight_failure(agent_run: agent_run, runner: runner, reason: "Rate limited by #{runner} during preflight")
         raise RunnerRateLimitError.new(
@@ -2273,7 +2280,7 @@ module Activities
           env: env,
           preparation: preparation,
           **command_stdin_options(command_context, prompt, agent_run: agent_run),
-          abort_patterns: aggregated_abort_patterns
+          abort_patterns: abort_patterns_for(runner)
         )
         return result if result.success? || attempt >= 2 || !runner_storage_failure?(runner, smoke_output(result, prompt))
 
@@ -2445,14 +2452,10 @@ module Activities
     end
 
     # @spec RUNNER-FALLBACK-003
-    # An OutputAbortError is a rate limit only when it originated from a
-    # configured quota/rate-limit pattern (e.g. "Free tier limit reached").
-    # Streaming JSONL error/turn.failed events (:streaming_event source) are
-    # generic execution failures and must not be classified as rate limits —
-    # doing so marks the runner rate-limited and triggers fallbacks for
-    # non-rate-limit errors such as a Codex 400 invalid_request_error.
-    def output_abort_rate_limit_error?(abort_error)
-      abort_error.source == :pattern
+    # Both pattern aborts and streaming errors need independent quota evidence.
+    def output_abort_rate_limit_error?(abort_error, runner_key:)
+      evidence = abort_error.detail.presence || abort_error.matched_output
+      rate_limit_error?(evidence, runner_key: runner_key)
     end
 
     # Checks if the output indicates a rate limit error.
@@ -2501,6 +2504,16 @@ module Activities
     def provider_auth_classification(runner, stdout:, stderr:, fallback_output:)
       if codex_runner?(runner)
         codex_provider_auth_classification(stdout: stdout, stderr: stderr)
+      elsif RunnerSupport.runner_key_for_agent_type(runner) == "claude" &&
+          (envelope = AgentHarness::Providers::Anthropic.parse_cli_json_envelope(stdout))
+        return unless envelope[:error] == "Authentication error"
+
+        {
+          origin: "stdout",
+          category: "auth_expired",
+          event_path: "result",
+          terminal_diagnostic: envelope[:output].to_s.truncate(500)
+        }
       elsif auth_expired_error?(runner, fallback_output)
         {
           origin: "combined_output",
@@ -2864,10 +2877,9 @@ module Activities
       # Strip agent-authored content (command I/O, narration) once per chunk
       # before pattern matching so a timed-out agent that read, edited, or
       # discussed a file mentioning a trigger phrase is not reclassified as a
-      # rate limit. Resolve the codex check once rather than per chunk.
-      redact_agent_content = codex_runner?(runner_key)
+      # rate limit.
       normalized_chunks = chunks.filter_map do |chunk|
-        prepared = redact_agent_content ? redact_codex_agent_authored_content(chunk) : chunk
+        prepared = redact_tool_output_for_classification(runner_key, chunk)
         stripped = strip_prompt_echo_with(prepared, prompt, normalized_prompt, prompt_lines).strip
         next if stripped.blank?
 
@@ -2923,13 +2935,23 @@ module Activities
     #   * agent_message      -> `text` (the agent's own narration)
     # Error payloads, event structure, and non-JSON stderr lines are preserved.
     #
-    # Only applied to Codex; other providers' output passes through unchanged
-    # (a nil/blank runner_key disables redaction for any other caller).
+    # OpenCode emits tool results and narration as separate JSONL events.
     def redact_tool_output_for_classification(runner_key, text)
       return text if text.blank?
+      return redact_opencode_agent_content(text) if runner_key.to_s == "opencode"
       return text unless codex_runner?(runner_key)
 
       redact_codex_agent_authored_content(text)
+    end
+
+    # @spec RUNNER-FALLBACK-003
+    def redact_opencode_agent_content(text)
+      text.each_line.reject do |line|
+        event = JSON.parse(line)
+        event.is_a?(Hash) && %w[tool_use text].include?(event["type"])
+      rescue JSON::ParserError
+        false
+      end.join
     end
 
     def redact_codex_agent_authored_content(text)
@@ -2990,8 +3012,8 @@ module Activities
       AgentHarness.provider(harness_key)
     end
 
-    def aggregated_abort_patterns
-      RunnerSupport.aggregated_error_classification_patterns(:abort)
+    def abort_patterns_for(runner)
+      RunnerSupport.error_classification_patterns_for(RunnerSupport.runner_key_for_agent_type(runner), :abort)
     end
 
     def track_harness_tokens(agent_run, runner_candidate, runner_key, user, result, execution_started_at)

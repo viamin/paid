@@ -4779,6 +4779,22 @@ RSpec.describe Activities::RunAgentActivity do
         expect(container_service).to have_received(:container_running?).once
       end
 
+      # @spec RUNNER-FALLBACK-006
+      it "reports expired Claude authentication before truncating a failed smoke response" do
+        runner = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        message = "Failed to authenticate: OAuth session expired and could not be refreshed"
+        envelope = { usage: { padding: "x" * 600 }, type: "result", subtype: "success",
+          is_error: true, result: message }.to_json
+        allow(container_service).to receive(:execute).and_return(
+          Containers::Provision::Result.failure(error: "exit 1", stdout: envelope, stderr: "", exit_code: 1)
+        )
+
+        expect {
+          run_smoke_preflight(activity: activity, agent_run: agent_run, container_service: container_service,
+            provider: runner, user: user)
+        }.to raise_error(described_class::RunnerAuthExpiredError, message)
+      end
+
       # @spec RUNNER-FALLBACK-003
       it "classifies a preflight streaming-event abort as an execution error, not rate_limited" do
         opencode_provider = create_opencode_provider_for(user)
@@ -6496,7 +6512,8 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
       end
 
-      it "applies runner-specific idle timeout to opencode via upstream harness" do
+      # @spec RUNNER-FALLBACK-021
+      it "applies the coarse heartbeat allowance to opencode" do
         agent_run.update!(agent_type: "opencode")
         project.update!(max_execution_seconds: 86_400)
         allow(container_service).to receive(:execute).and_return(exec_success)
@@ -6507,7 +6524,7 @@ RSpec.describe Activities::RunAgentActivity do
           hash_including(
             timeout: AGENT_TIMEOUT_DEFAULT,
             startup_timeout: described_class::CREATE_PR_RUNNER_STARTUP_TIMEOUTS["opencode"],
-            idle_timeout: described_class::CREATE_PR_RUNNER_IDLE_TIMEOUTS["opencode"],
+            idle_timeout: described_class::CREATE_PR_RUNNER_IDLE_TIMEOUTS["opencode"] * Containers::HeartbeatSetup::COARSE_HEARTBEAT_IDLE_TIMEOUT_MULTIPLIER,
             heartbeat_path: "/tmp/paid-heartbeat-test/.paid-heartbeat"
           )
         ).and_return(exec_success)

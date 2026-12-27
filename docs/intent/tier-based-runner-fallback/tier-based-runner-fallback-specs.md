@@ -61,12 +61,15 @@
   so backoff still applies; otherwise (b) classify it as a generic execution
   error — surfacing the real payload in the message so deterministic config
   faults (model-not-found, outdated CLI) can skip the circuit breaker — and
-  SHALL NOT mark the runner rate-limited. An abort matching a configured
-  quota/rate-limit output pattern is always classified as a rate limit.
+  SHALL NOT mark the runner rate-limited. The system SHALL use the executing
+  runner's abort patterns and require quota or rate-limit evidence even for a
+  pattern abort. OpenCode tool and text events SHALL NOT supply that evidence
+  on completion or timeout.
   *Code:* `Containers::Provision::OutputAbortError#source`/`#detail`,
   `StreamingEventProcessor#last_error_message`,
   `Activities::RunAgentActivity#output_abort_rate_limit_error?`.
-  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_no_db_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-004** — When an OpenCode-engine runner's (OpenCode or
   Kilocode) smoke preflight exits non-zero with a local storage failure
@@ -91,7 +94,9 @@
 
 - [x] **RUNNER-FALLBACK-006** — When a runner's preflight, completed transport,
   or streaming abort reports a provider-state failure, the system SHALL classify
-  the provider's structured error before diagnostics are truncated: credit
+  the provider's structured error before diagnostics are truncated: a Claude
+  authentication error SHALL use the expired-auth path with the result
+  message even on a nonzero preflight exit; credit
   exhaustion SHALL use the billing backoff path regardless of exit status;
   a Claude `is_error` session-limit envelope SHALL record rate-limited state and
   its harness-parsed reset time even if `subtype` is `success`; and a Codex
@@ -101,6 +106,14 @@
   *Code:* `Activities::RunAgentActivity#raise_classified_provider_state!`.
   *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`,
   `spec/temporal/activities/run_agent_activity_no_db_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-021** — When OpenCode runs with a configured activity
+  heartbeat, Paid SHALL use the coarse idle allowance even when the harness
+  advertises per-tool hooks. A missing heartbeat SHALL NOT extend the
+  wall-clock deadline.
+  *Code:* `Containers::HeartbeatSetup#idle_timeout_for`.
+  *Tests:* `spec/services/containers/heartbeat_setup_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-007** — When a provider explicitly rejects a selected
   model for the configured authentication, Paid SHALL discover alternatives
