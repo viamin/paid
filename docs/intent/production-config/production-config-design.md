@@ -60,7 +60,9 @@ It runs from an `after_initialize` hook in
 - **Build commands are skipped.** The Docker image's `assets:precompile` step
   boots Rails in the production environment without runtime secrets.
   The build creates the runtime directories before this step because a clean
-  Docker context can omit empty directories and Avo opens its log on boot.
+  Docker context can omit empty directories and Avo opens its log on boot, and
+  it copies the vendor tree before `bundle install` because a wildcard copy
+  flattens the bundled path gem.
   The production-image CI workflow builds the root `Dockerfile` from a clean
   checkout, including its Redis client load assertion, and
   `spec/config/production_image_workflow_file_spec.rb` keeps its trigger paths
@@ -98,5 +100,6 @@ It runs from an `after_initialize` hook in
 - `config/initializers/production_config.rb`
 - `spec/services/config/production_validator_spec.rb`
 - `Dockerfile`
+- `spec/config/production_dockerfile_spec.rb`
 - `spec/config/redis_gemfile_spec.rb`
 - `spec/config/production_image_workflow_file_spec.rb`

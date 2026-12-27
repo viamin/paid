@@ -51,12 +51,13 @@
   *Test:* `spec/services/config/production_validator_spec.rb`.
 
 - [x] **PROD-CONFIG-007** — When building the production image from a clean
-  checkout, the build SHALL create the runtime directories before compiling
-  assets and verify that the production bundle can load the Redis client
-  without a running Redis server.
+  checkout, the build SHALL copy the vendored path gem so the bundle resolves,
+  create the runtime directories before compiling assets, and verify that the
+  production bundle can load the Redis client without a running Redis server.
   *Code:* `Dockerfile`, `Gemfile`, `app/controllers/health_controller.rb`.
-  *Test:* `spec/config/redis_gemfile_spec.rb` asserts the Redis client stays
-  outside the development and test groups;
+  *Test:* `spec/config/production_dockerfile_spec.rb` asserts the build steps;
+  `spec/config/redis_gemfile_spec.rb` asserts the Redis client stays outside
+  the development and test groups;
   `spec/config/production_image_workflow_file_spec.rb` asserts the image build
   trigger covers the files the Dockerfile copies;
   `.github/workflows/production-image.yml` builds the root `Dockerfile` with
