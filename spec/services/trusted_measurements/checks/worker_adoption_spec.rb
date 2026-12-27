@@ -7,6 +7,21 @@ RSpec.describe TrustedMeasurements::Checks::WorkerAdoption do
   let(:project) { create(:project) }
   let(:now) { Time.utc(2026, 11, 22, 7, 0, 58) }
 
+  before do
+    allow(TrustedMeasurements::DeploymentSignal).to receive(:for_workers) { |deployment_revision:, **| deployment_revision }
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
+  it "retains primary evidence identity while comparing the admitted snapshot identity" do
+    allow(TrustedMeasurements::DeploymentSignal).to receive(:for_workers).with(deployment_revision: "primary", environment: Rails.env).and_return("snapshot")
+    record_role("poll", pid: 101, ready_at: now - 1.minute, heartbeat_at: now, deployment_revision: "snapshot")
+    record_role("agent", pid: 102, ready_at: now - 1.minute, heartbeat_at: now, deployment_revision: "snapshot")
+    result = collect(deployment_revision: "primary")
+    expect(result).to be_passing
+    expect(result.deployment_revision).to eq("primary")
+    expect(result.workers.fetch("agent").sole).to include("expected_deployment_revision" => "snapshot")
+  end
+
   def collect(at: now, deployment_revision: "revision-1", environment: Rails.env)
     described_class.new(project:, deployment_revision:, clock: -> { at }, environment:).call
   end

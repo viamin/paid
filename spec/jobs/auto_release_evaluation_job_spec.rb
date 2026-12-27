@@ -43,6 +43,16 @@ RSpec.describe AutoReleaseEvaluationJob do
     allow(Projects::EnsureStandardLabels).to receive(:call_best_effort)
   end
 
+  # @spec STAGED-CI-003
+  it "rechecks staged evidence at the final release merge boundary" do
+    project.update!(review_settings: { "ci_stages" => { "ready_checks" => [ "Ready CI" ] } })
+    pr_data.draft = false
+    allow(client).to receive(:check_runs_for_ref).and_return([])
+    result = OpenStruct.new(pr_number: 100)
+    described_class.new.send(:merge_release_pr, client, project, result)
+    expect(client).not_to have_received(:merge_pull_request)
+  end
+
   describe "#perform" do
     # @spec AUTO-MERGE-012
     it "does not merge a release PR with an internal technical stop" do

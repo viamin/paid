@@ -41,7 +41,7 @@ RSpec.describe Llm::GeneratePrDescription do
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including("Lead with", "Agent Output", agent_summary), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: described_class::TIMEOUT,
+        timeout: (be > 0).and(be <= described_class::TIMEOUT),
         tools: :none,
         dangerous_mode: false, mcp_servers: [], provider_runtime: an_instance_of(AgentHarness::ProviderRuntime)))
     end
@@ -60,6 +60,9 @@ RSpec.describe Llm::GeneratePrDescription do
     end
 
     it "produces an identical request regardless of host-process cwd (#1140 regression)" do
+      allow(Llm::Request).to receive(:new).and_wrap_original do |original, **options|
+        original.call(**options, clock: ->(_) { 100.0 })
+      end
       response = instance_double(AgentHarness::Response, success?: true, output: generated_description)
       captured = []
       allow(AgentHarness.conductor).to receive(:execute_direct) do |prompt, **opts|

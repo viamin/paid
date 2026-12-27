@@ -149,13 +149,17 @@ class NetworkPolicy
     #   proxy-mode callback to PAID_PROXY_EXTERNAL_URL (issue #3545).
     # @spec CONTAINER-RUNTIME-047
     def ensure_network!(network: NETWORK_NAME, backend: Containers.backend, deadline: nil)
-      existing = deadline ? backend.get_network(network, deadline:) : backend.get_network(network)
-      reject_internal_remote_network!(existing, network_name: network, backend: backend)
-      existing
+      verify_network!(network: network, backend: backend, deadline: deadline)
     rescue Docker::Error::NotFoundError
       raise Error, "Docker network #{network} does not exist" unless network == NETWORK_NAME
 
       create_network(backend: backend, deadline: deadline)
+    end
+
+    def verify_network!(network: NETWORK_NAME, backend: Containers.backend, deadline: nil)
+      existing = deadline ? backend.get_network(network, deadline:) : backend.get_network(network)
+      reject_internal_remote_network!(existing, network_name: network, backend: backend)
+      existing
     end
 
     # Checks whether the agent network exists.
@@ -217,11 +221,11 @@ class NetworkPolicy
         service_destinations: service_destinations
       )
 
-      _stdout, stderr, exit_code = backend.exec_in_container(container, [ "sh", "-c", script ])
-
-      return if exit_code == 0
-
-      raise Error, "Failed to apply firewall rules (exit #{exit_code}): #{stderr&.join}"
+      Containers::ExecTrustedSetup.call(
+        container: container, command: [ "sh", "-ec", script ], backend: backend)
+      nil
+    rescue Docker::Error::DockerError => e
+      raise Error, "Firewall setup failed: #{e.message}"
     end
 
     # Fetches current GitHub IP ranges from the GitHub API.

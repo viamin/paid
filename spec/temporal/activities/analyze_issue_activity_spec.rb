@@ -74,6 +74,33 @@ RSpec.describe Activities::AnalyzeIssueActivity do
   end
 
   describe "#execute" do
+    # @spec EXCEPTION-NOTIFY-005
+    it "routes a filed incident without a repair target through trusted enhancement" do
+      create(:exception_incident, account: project.account, project: project,
+        github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+      issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+
+      result = activity.execute(agent_run_id: agent_run.id)
+
+      expect(result).to include(sufficient_context: false)
+      expect(result.fetch(:missing_context_areas)).to include("incident repair acceptance target")
+    end
+
+    # @spec EXCEPTION-NOTIFY-005
+    it "routes an incident through enhancement when the analyzer returns a scalar missing-context area" do
+      create(:exception_incident, account: project.account, project: project,
+        github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+      issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+      allow(llm_response).to receive(:output).and_return(
+        { sufficient_context: true, reasoning: "The incident is actionable.", missing_context_areas: "incident details" }.to_json
+      )
+
+      result = activity.execute(agent_run_id: agent_run.id)
+
+      expect(result).to include(sufficient_context: false)
+      expect(result.fetch(:missing_context_areas)).to include("incident details", "incident repair acceptance target")
+    end
+
     it "analyzes an assigned non-GitHub work item without fetching GitHub content" do
       # @spec UNIFIED-WORK-ITEMS-005
       account = project.account
@@ -682,6 +709,19 @@ RSpec.describe Activities::AnalyzeIssueActivity do
         issue.reload
         expect(issue.last_analyzer_sufficient_context).to be true
         expect(issue.last_analyzer_missing_context_areas).to eq([])
+      end
+
+      # @spec EXCEPTION-NOTIFY-005
+      it "keeps a pending incident repair target insufficient at the round cap" do
+        create(:exception_incident, account: project.account, project: project,
+          github_issue_number: issue.github_number, github_issue_url: "#{project.github_url}/issues/#{issue.github_number}")
+        issue.update!(body: "#{ExceptionHandler::RepairTarget::HEADING}\n#{ExceptionHandler::RepairTarget::PENDING}")
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:sufficient_context]).to be false
+        expect(result[:missing_context_areas]).to include("incident repair acceptance target")
+        expect(issue.reload.last_analyzer_sufficient_context).to be false
       end
 
       it "does not override when a trusted human commented after the last enhancement round" do

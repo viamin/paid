@@ -2,7 +2,7 @@
 
 module Scaling
   class QueueMonitor
-    GOOD_JOB_QUEUES = %w[default maintenance metrics knowledge low_priority shadow_evaluation].freeze
+    GOOD_JOB_QUEUES = WorkerSettings::GoodJobQueues::TARGETS.keys.freeze
 
     DEFAULT_THRESHOLDS = {
       good_job: {
@@ -20,8 +20,10 @@ module Scaling
     }.freeze
 
     Result = Struct.new(:queue_depths, :alerts, :healthy?, keyword_init: true)
-    QueueDepth = Struct.new(:name, :type, :depth, :threshold_warning, :threshold_critical, :status, keyword_init: true)
-    Alert = Struct.new(:queue_name, :queue_type, :depth, :threshold, :severity, keyword_init: true)
+    QueueDepth = Struct.new(:name, :type, :depth, :threshold_warning, :threshold_critical, :status,
+      :latency_seconds, :target_latency_seconds, keyword_init: true)
+    Alert = Struct.new(:queue_name, :queue_type, :depth, :threshold, :severity,
+      :latency_seconds, :target_latency_seconds, keyword_init: true)
 
     CACHE_TTL = 6.minutes
     FALLBACK_CACHE_TTL = 1.minute
@@ -44,7 +46,7 @@ module Scaling
     end
 
     def self.cache_key(account)
-      "scaling/queue_monitor/#{account.id}"
+      "scaling/queue_monitor/v2/#{account.id}"
     end
 
     def self.write_cache(account, result, expires_in: CACHE_TTL)
@@ -56,11 +58,12 @@ module Scaling
         queue_depths: result.queue_depths.map { |d|
           { name: d.name, type: d.type, depth: d.depth,
             threshold_warning: d.threshold_warning, threshold_critical: d.threshold_critical,
-            status: d.status }
+            status: d.status, latency_seconds: d.latency_seconds, target_latency_seconds: d.target_latency_seconds }
         },
         alerts: result.alerts.map { |a|
           { queue_name: a.queue_name, queue_type: a.queue_type,
-            depth: a.depth, threshold: a.threshold, severity: a.severity }
+            depth: a.depth, threshold: a.threshold, severity: a.severity,
+            latency_seconds: a.latency_seconds, target_latency_seconds: a.target_latency_seconds }
         },
         healthy: result.healthy?
       }
@@ -108,22 +111,37 @@ module Scaling
 
     attr_reader :account, :thresholds, :only, :precomputed_depth, :skip_temporal
 
+    # @spec RAILS-CONTROL-PLANE-048
     def measure_good_job_queues
-      counts = GoodJob::Job.where(finished_at: nil)
+      now = Time.current
+      rows = GoodJob::Job.where(finished_at: nil, performed_at: nil, locked_at: nil, locked_by_id: nil)
+        .where("COALESCE(scheduled_at, created_at) <= ?", now)
         .group(:queue_name)
-        .count
+        .pluck(:queue_name, Arel.sql("COUNT(*)"), Arel.sql("MIN(COALESCE(scheduled_at, created_at))"))
+        .to_h { |name, count, oldest| [ name, [ count, oldest ] ] }
 
-      GOOD_JOB_QUEUES.map do |queue_name|
-        depth = counts.fetch(queue_name, 0)
+      (GOOD_JOB_QUEUES | rows.keys).map do |queue_name|
+        depth, oldest = rows.fetch(queue_name, [ 0, nil ])
+        target = WorkerSettings::GoodJobQueues::TARGETS[queue_name]
+        latency = oldest ? [ now - oldest, 0 ].max.round(1) : 0
         QueueDepth.new(
           name: queue_name,
           type: :good_job,
           depth: depth,
           threshold_warning: thresholds.dig(:good_job, :warning),
           threshold_critical: thresholds.dig(:good_job, :critical),
-          status: status_for(depth, :good_job)
+          status: target ? latency_status(latency, target) : status_for(depth, :good_job),
+          latency_seconds: latency,
+          target_latency_seconds: target
         )
       end
+    end
+
+    def latency_status(latency, target)
+      return :critical if latency > target
+      return :warning if latency >= target * 0.8
+
+      :ok
     end
 
     def measure_temporal_queues
@@ -206,8 +224,10 @@ module Scaling
         queue_name: depth.name,
         queue_type: depth.type,
         depth: depth.depth,
-        threshold: depth.status == :critical ? depth.threshold_critical : depth.threshold_warning,
-        severity: depth.status
+        threshold: depth.target_latency_seconds || ((depth.status == :critical) ? depth.threshold_critical : depth.threshold_warning),
+        severity: depth.status,
+        latency_seconds: depth.latency_seconds,
+        target_latency_seconds: depth.target_latency_seconds
       )
     end
 
@@ -216,7 +236,10 @@ module Scaling
         message: "scaling.queue_monitor.completed",
         queue_count: depths.size,
         alert_count: alerts.size,
-        depths: depths.map { |d| { name: d.name, type: d.type, depth: d.depth, status: d.status } }
+        depths: depths.map { |d|
+          { name: d.name, type: d.type, depth: d.depth, status: d.status,
+            latency_seconds: d.latency_seconds, target_latency_seconds: d.target_latency_seconds }
+        }
       )
 
       alerts.each do |alert|

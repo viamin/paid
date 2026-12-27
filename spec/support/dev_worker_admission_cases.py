@@ -330,11 +330,20 @@ python3 -c 'import sys,time; print(float(sys.argv[1])-time.monotonic())' "$WORKE
         return subprocess.run(["bash", "-c", code], cwd=source, env=environment,
                               capture_output=True, text=True, timeout=5)
 
-    def test_default_budget_remains_120_seconds(self):
+    def test_default_budget_allows_a_45_minute_drain(self):
         result = self.deadline()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(float(result.stdout), 118)
-        self.assertLessEqual(float(result.stdout), 120)
+        self.assertGreater(float(result.stdout), 2698)
+        self.assertLessEqual(float(result.stdout), 2700)
+
+    def test_deferred_response_explains_why_acknowledgement_failed(self):
+        source = Path(__file__).resolve().parents[2]
+        code = """source bin/lib/dev_worker_admission.sh
+worker_admission_status '{"status":"deferred","reason":"active work has not finished"}' acknowledged
+"""
+        result = subprocess.run(["bash", "-c", code], cwd=source, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("active work has not finished", result.stderr)
 
     def test_configured_count_and_fractional_interval_bound_the_deadline(self):
         result = self.deadline("2", "0.5")
@@ -343,7 +352,7 @@ python3 -c 'import sys,time; print(float(sys.argv[1])-time.monotonic())' "$WORKE
         self.assertLessEqual(float(result.stdout), 1)
 
     def test_nonpositive_or_nonfinite_budget_refuses_before_discovery(self):
-        for count, interval in (("0", "1"), ("-1", "1"), ("1", "nan"), ("2", "0")):
+        for count, interval in (("0", "1"), ("-1", "1"), ("1", "nan"), ("2", "0"), ("3601", "1")):
             with self.subTest(count=count, interval=interval):
                 result = self.deadline(count, interval)
                 self.assertNotEqual(result.returncode, 0, result.stdout)

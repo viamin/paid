@@ -154,25 +154,10 @@ module Automation
           roots | pull_request_ids
         end
 
+        # The same effective policy the dequeue recheck applies, so a queued
+        # run's phase authority is read from one place.
         def phase_unauthorized?(run)
-          return false unless automatic_authorization?(run)
-
-          capability = AgentRuns::RecheckIssueEligibility::PHASE_CAPABILITIES[run.goal]
-          return false if capability.nil?
-
-          policy = Automation::EffectivePolicy.call(
-            project: run.project.reload,
-            phase: Automation::Phases.for_capability(capability),
-            work_item: run,
-            trigger: :automatic
-          )
-          !policy.permitted?
-        end
-
-        # The same automatic-authorization notion the dequeue recheck applies.
-        def automatic_authorization?(run)
-          run.automatic? || run.external_metadata["automatic_authorization"].present? ||
-            (run.manual? && run.source_pull_request_number.present? && run.initiating_user_id.nil?)
+          AgentRuns::RecheckIssueEligibility.withdrawn_phase_policy(run).present?
         end
 
         def active_grant_refusal(grants)

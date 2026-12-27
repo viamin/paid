@@ -286,7 +286,13 @@ What ships today:
 - chat-advertised tool schemas keep an OpenAI-compatible root object. Tool
   descriptions may express individual property constraints, but alternative
   argument combinations are enforced by the Paid tool's argument validation
-  rather than a root composition keyword that OpenAI rejects
+  rather than a root composition keyword that OpenAI rejects.
+  Review requests through `trigger_agent_run` select an existing pull request
+  using `issue_id`; the run retains that record and its repository PR number.
+  Missing or ordinary-issue targets fail before activation or queueing. A
+  blocking run of any goal attached by issue or PR number rejects a review
+  before activation, matching queue admission's worktree protection. Existing
+  active-run indexes remain the same-goal race backstop.
 - the transcript hides leading `<think>` reasoning blocks from assistant
   messages during streaming and on reload while retaining the original
   content and escaping ordinary HTML

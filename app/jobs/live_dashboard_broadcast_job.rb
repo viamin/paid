@@ -3,7 +3,7 @@
 class LiveDashboardBroadcastJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :low_priority
+queue_as :within_5_seconds
   discard_on ActiveRecord::RecordNotFound
 
   # Coalesce rapid-fire broadcasts for the same agent run. Only the latest

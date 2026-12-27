@@ -145,6 +145,8 @@ RSpec.describe "Issue continuations" do # @spec PARTIAL-CLOSEOUT-007 @spec PARTI
       def accepted_audit
         run = create(:agent_run, :completed, project:, issue:)
         run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, {
+          "criterion_inventory" => [ { "id" => "the-work", "criterion" => "the work" } ],
+          "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
           "criteria" => [ { "criterion" => "the work", "state" => "satisfied" } ], "gaps" => []
         }) })
       end

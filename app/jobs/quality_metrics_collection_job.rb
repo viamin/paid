@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class QualityMetricsCollectionJob < ApplicationJob
-  queue_as :metrics
+queue_as :within_1_hour
 
   def perform(agent_run_id)
     agent_run = AgentRun.find(agent_run_id)

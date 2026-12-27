@@ -26,11 +26,15 @@ module PreCommitRequirements
       new(...).call
     end
 
-    def call # @spec QUALITY-LOOPS-002 PARTIAL-CLOSEOUT-042
-      requirements = PreCommitRequirement.resolve(
+    def self.requirements_for(agent_run)
+      PreCommitRequirement.resolve(
         project: agent_run.project,
         user: agent_run.settings_user
-      ).reject { |requirement| requirement.check_type == "performance_measurement" }
+      ).select(&:run_before_commit?).reject { |requirement| requirement.check_type == "performance_measurement" }
+    end
+
+    def call # @spec QUALITY-LOOPS-002 QUALITY-LOOPS-010 PARTIAL-CLOSEOUT-042
+      requirements = self.class.requirements_for(agent_run)
 
       return { passed: true, results: [], blocking: false } if requirements.empty?
 

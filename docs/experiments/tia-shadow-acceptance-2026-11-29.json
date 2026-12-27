@@ -1,0 +1,398 @@
+{
+  "tested_revision": "4c898d2992b3c7a5778c0c90499d21fd99815d27",
+  "environment": {
+    "kind": "private Docker acceptance environment in the operating devcontainer",
+    "ruby": "3.4.13",
+    "postgresql": "16.15",
+    "cpu_limit": 2,
+    "memory_limit_gib": 3,
+    "host_mounts": false,
+    "host_docker_socket": false,
+    "production_deployment": false
+  },
+  "dependency": {
+    "repository": "viamin/crystalball",
+    "revision": "20e7f76844205e514eb937df4eb280c14b2626c1",
+    "frozen_install": "passed",
+    "non_test_dependency_boot": "passed; default Psych and ActiveRecord loaded without Crystalball",
+    "adopted_merged_revision": "56a53b355df2978975cecb43af62d155c123d6d8",
+    "merged_revision_equivalence": "library and gemspec bytes match the originally tested revision; only one workflow blank line differs",
+    "merged_revision_frozen_install": "passed",
+    "merged_revision_end_to_end": "five real shard collections, reporter-bound exports and injected shared-context regression detection passed; one integration example, seed 25708"
+  },
+  "focused_contracts": {
+    "source": "named changed files over the existing isolated recovery snapshot",
+    "seed": 25708,
+    "examples": 68,
+    "failures": 0,
+    "includes": [
+      "five real RSpec/SimpleCov shard collections and reporter-bound exports",
+      "selected spec detects injected nested shared-context dependency regression",
+      "baseline workflow and publisher attempt provenance",
+      "independent tracked inventory and artifact digests",
+      "traversal, duplicate, symlink and oversized archive rejection",
+      "provider pagination, redirect credential isolation and response limits",
+      "kill switch and unchanged full workflow/shard contracts"
+    ]
+  },
+  "exact_source_paid_compatibility": {
+    "source": "clean checkout from a Git bundle at tested_revision",
+    "command": "RSPEC_IMPACT_COLLECT=true RSPEC_SHARD_INDEX=0 RSPEC_SHARD_COUNT=5 bundle exec rspec --require ./scripts/lib/rspec_impact/collection_hook.rb spec/services/containers/git_operations_spec.rb --format progress --format json --out tmp/tia-paid-acceptance.json",
+    "seed": 37879,
+    "examples": 168,
+    "failures": 0,
+    "raw_map_rows": 168,
+    "reporter_checked_compatibility_map_bytes": 5425,
+    "simplecov_result_present": true,
+    "project_model_and_factory_dependencies_present": true,
+    "rspec_seconds": 56.69,
+    "load_seconds": 48.94,
+    "instrumented_session_seconds": 104.87601199999335,
+    "overhead_seconds": null,
+    "scope": "compatibility slice, not a complete normal shard or publishable baseline"
+  },
+  "exact_source_cli": {
+    "kill_switch": "passed",
+    "full_scope_files": 2233,
+    "provider_requests_required": false,
+    "full_verification_required": true
+  },
+  "static_checks": {
+    "changed_file_lint": "passed",
+    "explicit_ruby_lint_including_executables": "15 files; no offenses",
+    "secret_scan_and_commit_hooks": "passed",
+    "lid_coherence": "exit 0; five existing orphan IDs",
+    "publisher_actionlint_shellcheck": "passed",
+    "ci_actionlint_shellcheck": "same eight warnings on base and candidate; no new warnings",
+    "workflow_security_scan": "passed with a narrow documented workflow_run exception for the trusted read-only JSON evaluator"
+  },
+  "remaining_acceptance": [
+    "current Paid PR review and full-head hosted verification after merged-pin adoption",
+    "complete hosted main shard collection and trusted baseline publication",
+    "representative historical and injected regression campaign, including factory and teardown cases",
+    "whole-workflow runtime and runner-minute measurements including publisher costs",
+    "source-inspection always-run inventory audit",
+    "main-CI recovery enablement and rehearsal before selective promotion"
+  ],
+  "executed_ci_savings_seconds": null,
+  "selective_execution_enabled": false,
+  "source_inspection_regression": {
+    "base_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "environment": "named policy/test overlays in the isolated devcontainer; private Git fixtures, no application database",
+    "seed": 25708,
+    "red_examples": 1,
+    "red_failures": 1,
+    "helper_examples": 26,
+    "helper_failures": 0,
+    "raw_prediction_omits_guard": true,
+    "effective_selection_detects_injected_failure": true,
+    "added_scope": "script/CLI tests and nine known cross-file source contracts",
+    "repository_inventory_audit_complete": false,
+    "coverage": "five real RSpec/SimpleCov collections; raw prediction omits a source-only MCP guard; effective policy retains it and executes the failing guard",
+    "policy_sha256": "7e8ad910445093871d601ef792dcdc06865a1e9a5d624222d3ca699136154281",
+    "ci_savings_verified": false
+  },
+  "paired_collection_measurement": {
+    "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "seed": 40147,
+    "shard_index": 0,
+    "shard_count": 5,
+    "resource_limits": {
+      "cpus": 2,
+      "memory_gib": 3
+    },
+    "identical_example_ids_and_outcomes": true,
+    "examples": 6154,
+    "failures": 0,
+    "pending": 1,
+    "collected_rspec_seconds": 2229.498920216,
+    "control_rspec_seconds": 1026.1427439,
+    "difference_seconds": 1203.356176316,
+    "ratio": 2.172698616707531,
+    "extra_rspec_percent": 117.26986167075309,
+    "collection_wrapper_status": 1,
+    "control_wrapper_status": 0,
+    "collection_wrapper_failure": "Dead zombie descendants; reproduced and corrected separately in PR5899",
+    "caveats": [
+      "One sequential paired devcontainer shard, not whole CI savings",
+      "Collected first; warm state and brief concurrent focused probes differed",
+      "Full RSpec outcomes and IDs match; no trusted selection baseline published"
+    ]
+  },
+  "constant_read_regression": {
+    "base_revision": "da7c000fd032060125ea5fe90cee919491696e61",
+    "raw_selected_files": [
+      "spec/a_spec.rb"
+    ],
+    "raw_selection_passed": true,
+    "full_run_detected_failure": "spec/b_spec.rb constant-only read",
+    "planner_red_examples": 3,
+    "planner_red_failures": 3,
+    "corrected_helper_examples": 30,
+    "corrected_helper_failures": 0,
+    "seed": 25708,
+    "corrected_behavior": "full scope for explicit constant assignments in either committed version, including changed specs; raw proposal retained",
+    "invalid_or_oversized_ruby": "full fallback; source limit 1 MiB",
+    "scope_limitation": "per-file conservative guard may run full scope for a method-only edit in a constant-defining file",
+    "literal_path_example": 1,
+    "literal_path_failures": 0
+  },
+  "collector_profiling": {
+    "tested_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "environment": "same private 2 CPU / 3 GiB acceptance container and existing dedicated database",
+    "scope": "spec/services/containers/git_operations_spec.rb",
+    "seed": 40147,
+    "examples_per_run": 168,
+    "failures_per_run": 0,
+    "supervisor_exits": [
+      0,
+      0,
+      0
+    ],
+    "native": {
+      "measurements": {
+        "peek_result": {
+          "calls": 419,
+          "seconds": 9.316708130470943
+        },
+        "yaml_dump": {
+          "calls": 4,
+          "seconds": 0.11953152602654882
+        },
+        "execution_detector": {
+          "calls": 251,
+          "seconds": 3.721010422013933
+        }
+      },
+      "first_snapshot": {
+        "total_files": 4586,
+        "project_files": 423
+      },
+      "instrumented_wall_seconds": 82.92328879600973,
+      "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+      "collector": "CoverageStrategy"
+    },
+    "prefilter_diagnostic": {
+      "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+      "environment": "isolated paid-tia-recovery-check devcontainer; existing paid_tia_shadow_d58 database",
+      "examples": 168,
+      "failures": 0,
+      "seed": 40147,
+      "supervisor_exit": 0,
+      "exact_detector_parity": true,
+      "detector_calls": 251,
+      "original_detector_seconds": 4.79723901397665,
+      "prefiltered_detector_seconds": 2.4722077879705466,
+      "detector_reduction_percent": 48.466028464126474,
+      "snapshot_seconds": 13.604345802013995,
+      "conclusion": "Prefiltering reduces detector cost but leaves global coverage snapshots expensive. Diagnostic executes both implementations; overall run duration is not an optimized-runtime comparison. No production implementation or CI speedup claim."
+    },
+    "line_events_experiment": {
+      "rspec_seconds": 72.39,
+      "native_rspec_seconds": 75.25,
+      "coverage_running_at_finalize": true,
+      "missing_native_dependencies": 0,
+      "extra_dependency_occurrences": 2017,
+      "status": "not adopted; single sequential slice provides no convincing speedup and does not establish whole-suite dependency safety"
+    },
+    "interpretation": "Global snapshots dominate the measured collector suboperations; YAML output is negligible. Prefiltering nearly halves detector time but does not address global snapshot cost. Both experiments are private hooks; production source and dependency pin are unchanged. Host contention and boot differences prevent a CI speedup claim."
+  },
+  "cli_recipe_regression": {
+    "reviewed_remote_revision": "da7c000fd032060125ea5fe90cee919491696e61",
+    "environment": "named current helper and test overlays in isolated /tia-paid snapshot; no Rails database boot",
+    "red": "CLI-only committed change left recipe unchanged: 1 example, 1 failure, exit 1",
+    "green": "complete spec/paid/rspec_impact directory: 23 examples, 0 failures, seed 25708, exit 0",
+    "correction": "Include bin/rspec-impact bytes in the immutable recipe inputs",
+    "checks": "RuboCop passed for both changed Ruby files; coherence exit 0 with existing five reverse orphans",
+    "coverage_scope": "Focused contracts only; no combined suite coverage or full hosted CI claim"
+  },
+  "short_example_collector_experiment": {
+    "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "environment": "same isolated2CPU/3GiB container and existing dedicated database",
+    "seed": 40147,
+    "examples": 227,
+    "failures": 0,
+    "all_supervisor_exits": 0,
+    "same_example_ids_and_statuses": true,
+    "rspec_seconds": {
+      "native": 30.460569947,
+      "targeted": 5.727220129,
+      "control": 3.691226639
+    },
+    "map_comparison": {
+      "missing_native_dependencies": 0,
+      "extra_dependency_occurrences": 2
+    },
+    "limitations": "One sequential small workload, native first; host contention and boot differences remain. Whole-shard cost and dependency safety not established. Private hooks only; no production adoption.",
+    "committed_implementation": {
+      "fork_revision": "8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6",
+      "paid_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+      "examples": 227,
+      "failures": 0,
+      "supervisor_exit": 0,
+      "same_ids_and_statuses_as_native_and_control": true,
+      "rspec_seconds": 8.800096282,
+      "coverage_running": true,
+      "missing_native_dependencies": 0,
+      "extra_dependency_occurrences": 2,
+      "scope": "Committed implementation loaded from separate immutable fork library archive; Paid source/dependency pin unchanged. Sequential short workload only, not whole-shard acceptance."
+    }
+  },
+  "ruby_binding_regression": {
+    "source_before_correction": "20e39899d",
+    "fork_revision": "8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6",
+    "probe": {
+      "raw_prediction_status": "selected",
+      "raw_selected": [
+        "spec/a_spec.rb"
+      ],
+      "captured_dependencies": {
+        "spec/a_spec.rb[1:1]": [
+          "app/child.rb"
+        ],
+        "spec/b_spec.rb[1:1]": [
+          "app/parents.rb"
+        ]
+      },
+      "selected_passed": true,
+      "full_passed": false,
+      "full_detected_regression": true,
+      "corrected_fallback_reason": "ruby_binding_changed"
+    },
+    "red": "Four planner cases failed before the guard: superclass, module name, namespace move and removed class.",
+    "green": "26 baseline contracts passed, seed25708, including an added inherited override, a changed mixin and an ordinary method-body edit remaining eligible.",
+    "environment": "Separate isolated pure-Ruby helper snapshot in paid-tia-crystalball-dev, fork spec_helper; no operating or acceptance database access.",
+    "limitations": "Does not establish safety for arbitrary dynamic Ruby binding or a complete source-inspection audit. No selective execution is enabled."
+  },
+  "committed_collector_full_shard": {
+    "paid_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "fork_revision": "8fec1fab2f42b19dfe1ec7143ef63696ee00c8a6",
+    "supervisor_exit": 1,
+    "timeout_seconds": 2700,
+    "attempts": 1,
+    "expected_examples": 6154,
+    "reported_examples": 4153,
+    "summary": {
+      "duration": 2671.164670513,
+      "example_count": 4153,
+      "failure_count": 0,
+      "pending_count": 1,
+      "errors_outside_of_examples_count": 0
+    },
+    "reported_outcomes_match_control_subset": false,
+    "oom_kill_events": 0,
+    "complete_scope": false,
+    "baseline_published": false,
+    "decision": "Reject this collector candidate for Paid adoption: bounded full-shard acceptance failed; small-workload timings did not establish acceptable full-shard cost.",
+    "limitations": "Shared devcontainer with concurrent host work and brief helper probes; not an isolated hosted-CI performance comparison.",
+    "reported_status_counts": {
+      "passed": 4151,
+      "pending": 1,
+      "": 1
+    },
+    "unreported_examples": 2001,
+    "interrupted_or_unresolved_examples": 1,
+    "completed_examples": 4152,
+    "not_completed_examples": 2002,
+    "outcome_difference": "One interrupted example has empty status; all completed reported outcomes match the control."
+  },
+  "native_framework_preload_experiment": {
+    "paid_revision": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+    "collector_revision": "56a53b355df2978975cecb43af62d155c123d6d8",
+    "environment": "same isolated2CPU/3GiB recovery container, existing dedicated database, sequential runs",
+    "scope": "227 short examples, seed40147",
+    "same_example_ids_and_outcomes": true,
+    "all_supervisor_exits": 0,
+    "rspec_seconds": {
+      "native": 27.321891756,
+      "preloaded": 14.716295856,
+      "guarded": 18.821424092
+    },
+    "profiles": {
+      "native": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 14.329163455957314
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.0241077319951728
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 5.580461539997486
+          }
+        },
+        "first_snapshot": {
+          "total_files": 4589,
+          "project_files": 426
+        },
+        "instrumented_wall_seconds": 36.24055229400983,
+        "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+        "collector": "CoverageStrategy"
+      },
+      "preloaded": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 8.025617490027798
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.029720441001700237
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 3.1333224951231387
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3670,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 19.880115844978718,
+        "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+        "collector": "CoverageStrategy"
+      },
+      "guarded": {
+        "measurements": {
+          "peek_result": {
+            "calls": 575,
+            "seconds": 9.931458890991053
+          },
+          "yaml_dump": {
+            "calls": 4,
+            "seconds": 0.053733422013465315
+          },
+          "execution_detector": {
+            "calls": 348,
+            "seconds": 3.5981458708411083
+          }
+        },
+        "first_snapshot": {
+          "total_files": 3670,
+          "project_files": 452
+        },
+        "instrumented_wall_seconds": 28.34794206600054,
+        "source_sha": "0219442e67e918bc55a421688a12ef7a2a43ce19",
+        "collector": "CoverageStrategy"
+      }
+    },
+    "startup_observation": {
+      "preloaded_framework_seconds": 4.287465843022801,
+      "project_features_before_coverage": [],
+      "compiled_project_files_before_coverage": [],
+      "rails_application_loaded_before_coverage": false,
+      "coverage_running_before_runner": false,
+      "rails_environment": "test"
+    },
+    "map_difference": {
+      "missing_native_dependency": "app/models/account_membership.rb in one TenantSetting example",
+      "native_observation": "File was first loaded there; permission_level and at_least? body counters both stayed zero. Difference reflects class-load timing, not an observed method invocation.",
+      "remaining_requirement": "Full load-order, coverage, fixture and dependency acceptance remains required; this is not proof of complete map safety."
+    },
+    "decision": "Promising dependency-preload experiment only. No normal runner/source/dependency changes and no trusted baseline or executed CI savings claim.",
+    "limitations": "Warm order and host contention varied; startup cost is reported separately and the timings do not establish whole-CI improvement."
+  }
+}

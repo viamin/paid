@@ -5,12 +5,12 @@ require "rails_helper"
 RSpec.describe Issues::RequestAcceptanceAudit do
   let(:account) { create(:account) }
   let(:user) { create(:user, account:) }
-  let(:project) { create(:project, account:, created_by: user, owner: "acme", repo: "alpha") }
+  let(:project) { create(:project, acceptance_audit_max_attempts: 3, account:, created_by: user, owner: "acme", repo: "alpha") }
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "in_progress") }
 
-  def merged_partial_pr
+  def merged_partial_pr(body: "This is the issue body")
     create(:issue, :pull_request, project:, github_number: 12, github_state: "closed",
-      pr_review_phase: "merged", parent_issue: issue, created_at: 2.days.ago)
+      pr_review_phase: "merged", parent_issue: issue, body:, created_at: 2.days.ago)
   end
 
   def resolve_current_evidence
@@ -19,10 +19,12 @@ RSpec.describe Issues::RequestAcceptanceAudit do
       closeout_resolved_by: user)
   end
 
-  def record_acceptance_audit(criteria:, gaps: [])
+  def record_acceptance_audit(criteria:, gaps: [], inventory: nil)
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
       pull_request_url: nil, pull_request_number: nil)
-    assessment = PartialCloseouts::Assessment.snapshot(run, { "criteria" => criteria, "gaps" => gaps })
+    payload = { "criteria" => criteria, "gaps" => gaps }
+    payload["criterion_inventory"] = inventory if inventory
+    assessment = PartialCloseouts::Assessment.snapshot(run, payload)
     run.update!(reconciliation: { "assessment" => assessment })
   end
 
@@ -129,6 +131,18 @@ RSpec.describe Issues::RequestAcceptanceAudit do
 
     expect(result.code).to eq(:assessment_current)
     expect(result.agent_run).to be_nil
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "admits a bounded audit when the recorded inventory is not bound to the current intent revision" do
+    merged_partial_pr
+    record_acceptance_audit(criteria: [ { "criterion" => "the work", "state" => "satisfied" } ],
+      inventory: [ { "id" => "the-work", "criterion" => "the work" } ])
+
+    result = described_class.call(issue:, actor: user)
+
+    expect(result).to be_success
+    expect(result.agent_run.goal).to eq("analyze_issue")
   end
 
   # @spec PARTIAL-CLOSEOUT-051
@@ -258,5 +272,86 @@ RSpec.describe Issues::RequestAcceptanceAudit do
     expect(result.code).to eq(:assessment_current)
     expect(result.agent_run).to be_nil
     expect(issue.reload).not_to be_closeout_resolved
+  end
+
+  # @spec PARTIAL-CLOSEOUT-071
+  describe "a recovered bounded audit input" do
+    it "admits one bounded assessment for the recovered input" do
+      merged_partial_pr(body: "a" * 6_357)
+      record_incomplete_input_assessment!(project:, issue:)
+
+      result = described_class.call(issue:, actor: user)
+
+      expect(result).to be_success
+      expect(result.agent_run.goal).to eq("analyze_issue")
+      expect(result.request.evidence["recovered_input"]).to include(
+        "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "previous_reasons" => [ "merged_pr_body_truncated" ],
+        "pr_numbers" => [ 12 ]
+      )
+    end
+
+    it "refuses a second request for the same recovered packet" do
+      merged_partial_pr(body: "a" * 6_357)
+      record_incomplete_input_assessment!(project:, issue:)
+      first = described_class.call(issue:, actor: user)
+      first.agent_run.update!(status: "failed", error_message: "Partial closeout assessment transport failed.",
+        completed_at: 2.hours.ago)
+
+      result = described_class.call(issue:, actor: user)
+
+      expect(result.code).to eq(:recovery_admitted)
+      expect(result.agent_run).to be_nil
+      expect(issue.agent_runs.count).to eq(2)
+    end
+
+    it "does not admit a recovery while the description is still truncated" do
+      merged_partial_pr(body: "a" * 72_001)
+      record_incomplete_input_assessment!(project:, issue:)
+
+      result = described_class.call(issue:, actor: user)
+
+      expect(result.code).to eq(:assessment_current)
+      expect(result.agent_run).to be_nil
+    end
+
+    it "admits an ordinary audit when a stale source remains incomplete" do
+      merged_partial_pr(body: "a" * 6_357)
+      record_incomplete_input_assessment!(project:, issue:)
+      Issue.find_by(project_id: project.id, github_number: 12, is_pull_request: true).update!(body: "a" * 72_001)
+
+      result = described_class.call(issue:, actor: user)
+
+      expect(result).to be_success
+      expect(result.request.evidence).not_to have_key("recovered_input")
+    end
+
+    it "keeps unmet criteria open after a complete recovered packet" do
+      merged_partial_pr(body: "a" * 6_357)
+      record_incomplete_input_assessment!(project:, issue:)
+      first = described_class.call(issue:, actor: user)
+      first.agent_run.update!(status: "completed", completed_at: Time.current)
+      record_complete_input_assessment!(project:, issue:)
+
+      expect(issue.reload).not_to be_closeout_resolved
+      expect(described_class.call(issue:, actor: user).code).to eq(:assessment_current)
+    end
+
+    it "stops with an exhausted attempt budget instead of a new recovery" do
+      merged_partial_pr(body: "a" * 6_357)
+      3.times do
+        attempt = described_class.call(issue:, actor: user)
+        attempt.agent_run.update!(status: "failed", error_message: "Partial closeout assessment transport failed.",
+          completed_at: 2.hours.ago)
+      end
+      record_incomplete_input_assessment!(project:, issue:)
+
+      result = described_class.call(issue:, actor: user)
+
+      expect(result.code).to eq(:retry_exhausted)
+      expect(result.agent_run).to be_nil
+      expect(issue.agent_runs.count).to eq(4)
+    end
   end
 end

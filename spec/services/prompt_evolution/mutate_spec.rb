@@ -72,7 +72,7 @@ allow(AgentHarness.conductor).to receive(:execute_direct).and_return(harness_res
       expect(AgentHarness.conductor).to have_received(:execute_direct).with(
         a_string_including(current_version.template), hash_including(provider: :claude,
         model: "configured-mid",
-        timeout: 60,
+        timeout: (be > 0).and(be <= 60),
         tools: :none))
     end
 

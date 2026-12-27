@@ -20,9 +20,12 @@ module Dashboard
 
     attr_reader :account
 
+    # @spec DASHBOARD-LIVE-STATS-001 DASHBOARD-LIVE-STATS-002 DASHBOARD-LIVE-STATS-003 DASHBOARD-LIVE-STATS-004
     def build_stats
       today = Time.current.beginning_of_day
-      run_counts = agent_runs.pick(
+      contributing_runs = agent_runs.where(status: %w[running queued])
+        .or(agent_runs.where(completed_at: today..))
+      run_counts = contributing_runs.pick(
         Arel.sql("COUNT(*) FILTER (WHERE status = 'running')"),
         Arel.sql("COUNT(*) FILTER (WHERE status = 'queued' AND temporal_workflow_id IS NULL)"),
         Arel.sql(completed_today_sql(today)),
@@ -41,7 +44,7 @@ module Dashboard
     end
 
     def agent_runs
-      @agent_runs ||= AgentRun.excluding_synthetic.joins(:project).where(projects: { account_id: account.id })
+      @agent_runs ||= AgentRun.including_queued_checks.joins(:project).where(projects: { account_id: account.id })
     end
 
     def cache_key

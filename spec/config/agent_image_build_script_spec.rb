@@ -178,6 +178,17 @@ RSpec.describe AgentImageBuildScript, :no_db do
         "scripts/test-paid-journey-launch-contract-inner.sh"
       )
     end
+
+    # @spec CONTAINER-RUNTIME-086
+    it "validates the agent image on main when Temporal dependency inputs change" do
+      push_paths = workflow.fetch(true).fetch("push").fetch("paths")
+
+      expect(push_paths).to include(
+        "Gemfile",
+        "Gemfile.lock",
+        "bin/install-temporal-build-tools"
+      )
+    end
   end
 
   describe PaidJourneyLaunchContract do
@@ -317,6 +328,16 @@ RSpec.describe AgentImageBuildScript, :no_db do
       expect(dockerfile_source).to include('echo "${EXPECTED_CHECKSUM}  ${ZIPFILE}" | sha256sum -c -')
     end
 
+    # @spec CONTAINER-RUNTIME-086
+    it "installs the pinned Temporal native build tools for ordinary coding containers" do
+      expect(dockerfile_source).to include("COPY bin/install-temporal-build-tools /usr/local/bin/install-temporal-build-tools")
+      expect(dockerfile_source).to include("PAID_TEMPORAL_BUILD_TOOLS=/opt/paid-temporal-build /usr/local/bin/install-temporal-build-tools")
+      expect(dockerfile_source).to include("RUSTUP_HOME=/opt/paid-temporal-build/rustup")
+      expect(dockerfile_source).to include("CARGO_HOME=/tmp/paid-temporal-cargo")
+      expect(dockerfile_source).to include("cargo --version")
+      expect(dockerfile_source).to include("protoc --version")
+    end
+
     # @spec TOOLCHAIN-PIN-054
     it "retries the PostgreSQL package repository signing-key download" do
       expect(dockerfile_source).to include("curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 10")
@@ -399,6 +420,19 @@ RSpec.describe AgentImageBuildScript, :no_db do
       expect(dockerfile_source).to include('export OMP_INSTALL_TMPDIR="${OMP_INSTALL_WORKDIR}/tmp"')
       expect(dockerfile_source).to include('TMPDIR="${OMP_INSTALL_TMPDIR}" TMP="${OMP_INSTALL_TMPDIR}" TEMP="${OMP_INSTALL_TMPDIR}"')
       expect(dockerfile_source).to include('npm_config_tmp="${OMP_INSTALL_TMPDIR}" npm_config_cache="${OMP_INSTALL_WORKDIR}/cache"')
+    end
+
+    # @spec CONTAINER-RUNTIME-086
+    it "smoke-tests the locked Temporal source dependency as the nonroot coding user" do
+      smoke_script = Rails.root.join("scripts/test-agent-image.sh").read
+      inner_script = Rails.root.join("scripts/test-agent-image-inner.sh").read
+
+      expect(smoke_script).to include(":/source:ro")
+      expect(inner_script).to include("bundle install --jobs 1 --retry 3")
+      expect(inner_script).to include("cd /source")
+      expect(inner_script).to include("BUNDLE_FROZEN=true")
+      expect(inner_script).to include("require 'temporalio'")
+      expect(inner_script).to include("Gem.loaded_specs.fetch('temporalio').full_gem_path")
     end
 
     it "runs the agent-harness omp install command with optional deps omitted for CI disk budget" do

@@ -47,6 +47,13 @@ RSpec.describe Paid::GoodJobWorker::HealthSnapshot do
     expect(snapshot.fetch(:process).fetch(:schedulers).map { |pool| pool.fetch("runnable_jobs") }).to eq([ 2, 2 ])
   end
 
+  it "reports active execution ownership for the process and eligible scheduler pool" do
+    job = enqueue_job
+    GoodJob::Execution.create!(active_job_id: job.id, process_id: process_record.id)
+
+    expect(snapshot.fetch(:process).fetch(:schedulers).sole.fetch("active_executions")).to eq(1)
+  end
+
   it "excludes paused queues, job classes, and labels using GoodJob eligibility" do
     allow(GoodJob.configuration).to receive(:enable_pauses).and_return(true)
     GoodJob::Setting.pause(queue: "default")

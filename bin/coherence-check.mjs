@@ -14,12 +14,7 @@
  * executable, and run `./bin/coherence-check.mjs` (or `node bin/coherence-check.mjs`).
  * Adjust the file globs and spec-ID regex to match your project's conventions.
  *
- * Paid adaptations (vs. the upstream reference impl): the grep include list adds
- * `*.rb` (this is a Rails app) and the exclude list adds `vendor`, `tmp`,
- * `.bundle`, `storage` (gem sources / transient Rails dirs that would yield
- * false-positive @spec matches); `--color=never` guards the line parser against
- * a `GREP_OPTIONS=--color=always` env silently injecting ANSI escapes. Re-apply
- * these after re-syncing from upstream.
+ * Paid scans local source, excluding generated directories and nested checkouts.
  *
  * Checks performed (aligned with audit-checklist.md):
  *   1. @spec annotation integrity (orphaned refs, reverse orphans)
@@ -30,14 +25,18 @@
  * Not a blocker. Not a CI gate. Just a fast report. Exit code is always 0.
  */
 
-import { readFileSync, readdirSync, existsSync } from 'fs';
+import { readFileSync, readdirSync, existsSync, lstatSync } from 'fs';
 import { join, resolve } from 'path';
-import { execSync } from 'child_process';
 
 const ROOT = resolve(process.cwd());
 const INTENT_DIR = join(ROOT, 'docs', 'intent');
 const ARROWS_DIR = join(ROOT, 'docs', 'arrows');
 const ARROWS_INDEX = join(ARROWS_DIR, 'index.yaml');
+const SOURCE_EXTENSIONS = ['.rb', '.ts', '.tsx', '.js', '.jsx', '.py', '.go', '.rs'];
+const GENERATED_DIRECTORIES = new Set([
+  'node_modules', '.git', 'dist', 'build', 'target', 'cdk.out', 'coverage',
+  '.next', '__pycache__', 'vendor', 'tmp', '.bundle', 'storage'
+]);
 
 // ───────── Helpers ─────────
 
@@ -63,34 +62,25 @@ function daysSince(dateStr) {
 // ───────── 1. @spec annotation integrity ─────────
 
 function collectSpecIdsFromCode() {
-  let output;
-  try {
-    output = execSync(
-      `grep -rn --color=never "@spec" --include="*.rb" --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --include="*.py" --include="*.go" --include="*.rs" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=build --exclude-dir=target --exclude-dir=cdk.out --exclude-dir=coverage --exclude-dir=.next --exclude-dir=__pycache__ --exclude-dir=vendor --exclude-dir=tmp --exclude-dir=.bundle --exclude-dir=storage .`,
-      { cwd: ROOT, encoding: 'utf-8', maxBuffer: 50 * 1024 * 1024 }
-    );
-  } catch (e) {
-    output = e.stdout || '';
-  }
-
   const codeRefs = new Map(); // specId -> [{file, line}]
   // Negative lookahead (?![a-z]) prevents mid-CamelCase matches like "GSI-B" from "GSI-ByReminderDue"
   // Post-filter (below): require at least one digit — excludes "A-Z" and "YYYYMMDD-HHMM" false positives
   const idPattern = /[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?![a-z])/g;
 
-  for (const line of output.split('\n').filter(Boolean)) {
-    const match = line.match(/^\.\/(.+?):(\d+):(.*)/);
-    if (!match) continue;
-    const [, file, lineNum, rest] = match;
-
-    if (!/\bspec\b/i.test(rest)) continue; // filter to @spec context
-
-    let m;
-    while ((m = idPattern.exec(rest)) !== null) {
-      const id = m[0];
-      if (!/\d/.test(id)) continue; // skip ID-shaped tokens with no digits
-      if (!codeRefs.has(id)) codeRefs.set(id, []);
-      codeRefs.get(id).push({ file, line: parseInt(lineNum) });
+  const files = walkFiles(ROOT,
+    path => SOURCE_EXTENSIONS.some(extension => path.endsWith(extension)), GENERATED_DIRECTORIES);
+  for (const file of files) {
+    const content = readFile(file);
+    if (!content || content.includes('\0')) continue;
+    for (const [lineIndex, rest] of content.split('\n').entries()) {
+      if (!rest.includes('@spec') || !/\bspec\b/i.test(rest)) continue;
+      let m;
+      while ((m = idPattern.exec(rest)) !== null) {
+        const id = m[0];
+        if (!/\d/.test(id)) continue; // skip ID-shaped tokens with no digits
+        if (!codeRefs.has(id)) codeRefs.set(id, []);
+        codeRefs.get(id).push({ file: relative(file), line: lineIndex + 1 });
+      }
     }
   }
 
@@ -99,22 +89,12 @@ function collectSpecIdsFromCode() {
 
 // Node-as-folder: spec files live beside their design doc as `*-specs.md`
 // anywhere in the docs/intent/ tree. Walk it recursively.
-function walkSpecFiles(dir) {
-  const out = [];
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, ent.name);
-    if (ent.isDirectory()) out.push(...walkSpecFiles(p));
-    else if (ent.name.endsWith('-specs.md')) out.push(p);
-  }
-  return out;
-}
-
 function collectSpecIdsFromSpecs() {
   const specDefs = new Map();
 
   if (!existsSync(INTENT_DIR)) return specDefs;
 
-  const files = walkSpecFiles(INTENT_DIR);
+  const files = walkFiles(INTENT_DIR, path => path.endsWith('-specs.md'));
 
   for (const file of files) {
     const content = readFile(file);
@@ -284,13 +264,21 @@ function coverageSummary(specDefs, codeRefs) {
 
 // ───────── 5. Drift signals ─────────
 
-function walkFiles(dir, predicate, out = []) {
+// @spec LID-RUNS-014
+function walkFiles(dir, predicate, excludedDirectories = new Set(), out = []) {
   if (!existsSync(dir)) return out;
-
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+  let entries;
+  try {
+    if (dir !== ROOT && (lstatSync(dir).isSymbolicLink() || existsSync(join(dir, '.git')))) return out;
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const ent of entries) {
+    if (ent.name === '.git' || excludedDirectories.has(ent.name)) continue;
     const path = join(dir, ent.name);
-    if (ent.isDirectory()) walkFiles(path, predicate, out);
-    else if (predicate(path)) out.push(path);
+    if (ent.isDirectory()) walkFiles(path, predicate, excludedDirectories, out);
+    else if (ent.isFile() && predicate(path)) out.push(path);
   }
 
   return out;

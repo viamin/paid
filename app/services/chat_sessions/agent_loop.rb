@@ -265,12 +265,34 @@ module ChatSessions
             executed_results << [ tool_call, tool_result ]
           end
         else
-          persist_pending_tool_call_message(tool_call, provider_state:, tool_call_batch_id:)
-          paused_for_confirmation = true
+          invalid_destination = invalid_issue_destination_result(tool_call)
+          if invalid_destination
+            persist_tool_call_message(tool_call, provider_state:, tool_call_batch_id:)
+            persist_tool_result_message(tool_call, invalid_destination)
+            executed_results << [ tool_call, invalid_destination ]
+          else
+            persist_pending_tool_call_message(tool_call, provider_state:, tool_call_batch_id:)
+            paused_for_confirmation = true
+          end
         end
       end
 
       [ executed_results, paused_for_confirmation ]
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def invalid_issue_destination_result(tool_call)
+      return unless tool_call[:name] == "create_issue"
+
+      arguments = parse_tool_arguments(tool_call)
+      project_id = arguments["project_id"] || arguments[:project_id]
+      return if Project.where(account: chat_session.account).exists?(id: project_id)
+
+      {
+        status: "error",
+        error: "invalid_arguments",
+        message: "create_issue requires a project_id from this account"
+      }
     end
 
     # Splits a write-tool batch into tools the per-session auto-approve toggle
@@ -322,13 +344,24 @@ module ChatSessions
     def dispatch_auto_approved_tool(tool_call)
       name = tool_call[:name]
       arguments = parse_tool_arguments(tool_call)
+      invalid_destination = invalid_issue_destination_result(tool_call)
+      return invalid_destination if invalid_destination
 
-      return dispatch_tool(name: name, arguments: arguments.merge("confirmed" => true)) unless Tools::Registry.post_dispatch_confirmation?(name)
+      return dispatch_tool(name: name, arguments: confirmed_auto_approve_arguments(name, arguments)) unless Tools::Registry.post_dispatch_confirmation?(name)
 
       draft_result = dispatch_tool(name: name, arguments: arguments)
       return draft_result unless ready_for_post_dispatch_confirmation?(draft_result)
 
       resolve_tool_confirmation(name: name, decision: :approve, pending_result: draft_result)
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def confirmed_auto_approve_arguments(name, arguments)
+      confirmed = arguments.merge("confirmed" => true)
+      return confirmed unless name == "create_issue"
+
+      project = Project.where(account: chat_session.account).find_by(id: arguments["project_id"] || arguments[:project_id])
+      confirmed.merge("confirmed_repository" => project.full_name)
     end
 
     # Mirrors ResolveToolCall#error_result?: a post-dispatch tool whose
@@ -503,15 +536,16 @@ module ChatSessions
     end
 
     def persist_tool_call_message(tool_call, status: nil, tool_result: nil, provider_state: nil, tool_call_batch_id: nil)
+      arguments = parse_tool_arguments(tool_call)
       tool_call_message = chat_session.messages.create!(
         role: "assistant",
         content: nil,
         tool_name: tool_call[:name],
-        tool_arguments: parse_tool_arguments(tool_call),
+        tool_arguments: arguments,
         tool_call_id: tool_call[:id],
         tool_status: status,
         tool_result: tool_result,
-        metadata: provider_state ? { "provider_state" => provider_state, "tool_call_batch_id" => tool_call_batch_id } : {}
+        metadata: tool_call_metadata(tool_call[:name], arguments, provider_state:, tool_call_batch_id:)
       )
 
       track_created_message(tool_call_message)
@@ -525,6 +559,17 @@ module ChatSessions
 
     def persist_pending_tool_call_message(tool_call, tool_result: nil, provider_state: nil, tool_call_batch_id: nil)
       persist_tool_call_message(tool_call, status: "pending", tool_result:, provider_state:, tool_call_batch_id:)
+    end
+
+    # @spec CHAT-TOOL-CONFIRMATION-006
+    def tool_call_metadata(name, arguments, provider_state:, tool_call_batch_id:)
+      metadata = provider_state ? { "provider_state" => provider_state, "tool_call_batch_id" => tool_call_batch_id } : {}
+      return metadata unless name == "create_issue"
+
+      project = Project.where(account: chat_session.account).find_by(id: arguments["project_id"] || arguments[:project_id])
+      return metadata unless project
+
+      metadata.merge("destination_project_id" => project.id, "destination_repository" => project.full_name)
     end
 
     def persist_tool_result_message(tool_call, tool_result)

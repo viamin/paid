@@ -61,23 +61,31 @@ module Containers
         identifier
       end
 
-      def get_container(id)
-        Docker::Container.get(id)
+      def get_container(id, deadline: nil)
+        return Docker::Container.get(id) unless deadline
+
+        Docker::Container.get(id, {}, connection_with_deadline(Docker.connection, deadline))
       end
 
-      def create_container(config = nil, deadline: nil, **keyword_config)
+      def create_container(config = nil, deadline: nil, execution_permit: nil, **keyword_config)
         config ||= keyword_config
+        deadline = ExecutionAdmission::ImagePermit.authorize_create!(backend: self, config: config,
+          permit: execution_permit, deadline: deadline)
         return Docker::Container.create(config) unless deadline
 
         Docker::Container.create(config, connection_with_deadline(Docker.connection, deadline))
       end
 
-      def start_container(container, deadline: nil)
+      def start_container(container, deadline: nil, execution_permit: nil)
+        info = with_deadline(container, deadline) { container.json }
+        deadline = ExecutionAdmission::ImagePermit.authorize_start!(backend: self, container: container,
+          info: info, permit: execution_permit, deadline: deadline)
         with_deadline(container, deadline) { container.start }
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def stop_container(container, deadline: nil, **options)
-        with_deadline(container, deadline) { container.stop(**options) }
+        with_deadline(container, deadline) { container.stop(options.stringify_keys) }
       end
 
       def delete_container(container, deadline: nil, **options)
@@ -126,6 +134,10 @@ module Containers
         Docker::Image.get(name)
       end
 
+      def commit_container(container, deadline: nil, **options)
+        with_deadline(container, deadline) { container.commit(options) }
+      end
+
       def build_image(dockerfile, opts = {}, &block)
         Docker::Image.build(dockerfile, opts, &block)
       end
@@ -166,10 +178,14 @@ module Containers
         container.connection = original_connection if original_connection
       end
 
+      # @spec CONTAINER-RUNTIME-082
       def connection_with_deadline(connection, deadline)
         return connection unless deadline
 
-        Docker::Connection.new(connection.url, connection.options.merge(timeout: deadline, retry_limit: 0))
+        Docker::Connection.new(connection.url, connection.options.merge(
+          timeout: deadline, connect_timeout: deadline, read_timeout: deadline,
+          write_timeout: deadline, retry_limit: 0
+        ))
       end
 
       def host_memory
@@ -205,9 +221,10 @@ module Containers
         hostname = Socket.gethostname
         return false unless hostname.match?(/\A[a-f0-9]{12,64}\z/)
 
-        info = get_container(hostname).info
+        container = get_container(hostname)
+        info = container.info
         return false unless info.is_a?(Hash)
-        return false unless info["Id"].to_s.start_with?(hostname) && info.dig("Config", "Hostname") == hostname
+        return false unless container.id.to_s.start_with?(hostname) && info.dig("Config", "Hostname") == hostname
 
         Array(info["Mounts"]).any? do |mount|
           mount.is_a?(Hash) && mount["Type"] == "bind" && mount["RW"] == false &&

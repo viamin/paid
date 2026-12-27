@@ -10,19 +10,21 @@ RSpec.describe CreatePageLoadMeasurements, :aggregate_failures do
   self.use_transactional_tests = false
 
   let(:connection) { ActiveRecord::Base.connection }
-  let(:measurements_migration) { described_class.new }
-  let(:findings_migration) { CreatePageLoadRegressionFindings.new }
-  let(:attempts_migration) { AddFollowupAttemptsToPageLoadRegressionFindings.new }
-  let(:route_path_migration) { AddRoutePathToPageLoadRegressionFindings.new }
+  let(:measurements_migration) { described_class.new("CreatePageLoadMeasurements", 20260824021817) }
+  let(:findings_migration) { CreatePageLoadRegressionFindings.new("CreatePageLoadRegressionFindings", 20260824021819) }
+  let(:attempts_migration) { AddFollowupAttemptsToPageLoadRegressionFindings.new("AddFollowupAttemptsToPageLoadRegressionFindings", 20260825015920) }
+  let(:route_path_migration) { AddRoutePathToPageLoadRegressionFindings.new("AddRoutePathToPageLoadRegressionFindings", 20260825052711) }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    ActiveRecord::Migration.suppress_messages do
+    connection.transaction(requires_new: true) do
       teardown!
+
       example.run
-    ensure
-      teardown!
-      migrate_up!
+      raise ActiveRecord::Rollback
     end
+  ensure
+    reset_column_information!
   end
 
   before do
@@ -65,12 +67,9 @@ RSpec.describe CreatePageLoadMeasurements, :aggregate_failures do
 
   private
 
-  # Every migration that touches these tables replays here, not just the two
-  # that create them: restoring a stale shape would break every later spec in
-  # the same process.
   def migrate_up!
-    measurements_migration.up
-    findings_migration.up
+    measurements_migration.migrate(:up)
+    findings_migration.migrate(:up)
     attempts_migration.migrate(:up)
     route_path_migration.migrate(:up)
     reset_column_information!
@@ -78,8 +77,8 @@ RSpec.describe CreatePageLoadMeasurements, :aggregate_failures do
 
   def teardown!
     route_path_migration.migrate(:down) if connection.column_exists?(:page_load_regression_findings, :route_path)
-    findings_migration.down if connection.table_exists?(:page_load_regression_findings)
-    measurements_migration.down if connection.table_exists?(:page_load_measurements)
+    findings_migration.migrate(:down) if connection.table_exists?(:page_load_regression_findings)
+    measurements_migration.migrate(:down) if connection.table_exists?(:page_load_measurements)
     reset_column_information!
   end
 

@@ -63,6 +63,10 @@ module Reviews
         return false
       end
 
+      # @spec STAGED-CI-002
+      draft = pr_data.respond_to?(:draft) ? pr_data.draft : pr_data&.dig(:draft)
+      return true if draft == true && Ci::StagePolicy.new(project.review_settings).deferred?(action_name.strip)
+
       return true if ci_action_check_skipped_for_fork?(action_name, pr_data)
 
       Array(checks).any? { |c| c[:name] == action_name.strip && c[:conclusion] == "success" }

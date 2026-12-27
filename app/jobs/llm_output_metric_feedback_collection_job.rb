@@ -10,7 +10,7 @@
 # PR description and issue title feedback are collected via
 # HumanFeedbackCollectionJob; this job covers the remaining output types.
 class LlmOutputMetricFeedbackCollectionJob < ApplicationJob
-  queue_as :low_priority
+queue_as :within_1_hour
 
   # Only process metrics created within this window.
   LOOKBACK_WINDOW = 7.days

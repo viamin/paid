@@ -4,7 +4,7 @@ module PartialCloseouts
   # Runs URL retrieval and semantic validation outside the operator request.
   # @spec PARTIAL-CLOSEOUT-033
   class ValidateEvidenceJob < ApplicationJob
-    queue_as :default
+queue_as :within_5_minutes
 
     discard_on ActiveRecord::RecordNotFound
 

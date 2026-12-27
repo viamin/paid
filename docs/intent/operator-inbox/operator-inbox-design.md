@@ -51,6 +51,11 @@ entries into one responsive page.
    - planning approvals/rejections/revisions still post through
      `PlanReviewsController`, which signals the Temporal workflow
 
+Technical blocks are action-required entries, not clarifying questions. Their
+persisted remediation payload names the current owner or external prerequisite
+and the release condition; it does not ask an operator to remove a label or
+retrigger unchanged work.
+
 The shared two-pane shell, pane chrome, empty state, and active-row treatment
 (`LIST-DETAIL-001`–`LIST-DETAIL-006`) are not inbox-specific — Chat
 (`/chat`, `/chat/:id`) renders through the same shell. The Inbox keeps its
@@ -73,6 +78,12 @@ safe fallback to the filtered collection rather than rendering its detail.
 
 ## Request cost
 
+Merge-approval queue, count and availability reads batch current recovery policy
+and state for their candidate PRs once per request. They share the same
+presentation predicate; technical stops do not add a query per row. These
+request-local snapshots cannot authorize a merge: the final provider boundary
+continues to reread uncached policy and state.
+
 The collection response renders the queue and filter controls before the
 selected detail loads through a separate eager Turbo Frame, so progress,
 actions, and history never hold up the first list response. The eager loading
@@ -93,6 +104,22 @@ full-page navigation that refreshes the list, filters, and empty state.
 Interactive-chat authorization performs one targeted lookup itself, retaining
 the current lane policy and membership checks without repeating a controller
 lookup.
+
+## Bounded clarifying-question lists
+
+The high-volume clarifying-question collection uses a page projection rather
+than constructing the heterogeneous queue and slicing it in the controller.
+It reads ordered issue candidates in fixed-size batches, retains entry payloads
+for at most one candidate batch at a time, and discards entries from preceding
+candidates while advancing to the requested page.
+The page and heterogeneous queue share one scope filter for personal removals
+and phase relevance, then apply the allowlisted search to the scoped entries.
+The scan also tallies matching projects for filter availability, so governed
+availability excludes this lane from its heterogeneous queue build. This leaves
+a deliberately lightweight linear candidate scan; it bounds retained entry
+payloads, not database work. Page links preserve the existing filters and sort
+order, and a page beyond the end returns to the preceding reachable page rather
+than making earlier actionable work unreachable.
 Full unfiltered renders derive filter availability from the queue already
 built for the request. Closeout entries carry their computed status through
 to the detail pane and assessment so rendering does not repeat admission or
@@ -345,13 +372,36 @@ Red or pending CI, merge conflicts, unresolved review threads, dependencies,
 or policy checks remain machine/blocker state rather than Inbox noise. The
 detail pane reuses the standard PR badge and GitHub-link conventions and
 directs the operator to GitHub for the supported human action.
-The stalled-execution explanation applies only while the PR is still a draft:
-an older failed run cannot override a later ready PR and its current policy
-assessment. For manual-merge projects, the guidance states explicitly that
+Draft execution failures are technical-recovery work, not merge decisions, and
+therefore never enter this lane. Their owner and release condition remain in
+the technical-recovery projection; an explicit `paid-hold-review` remains an
+independent merge-approval request. For manual-merge projects, the guidance states explicitly that
 an approval does not clear the Inbox item; the operator must merge or close
 the PR on GitHub after review.
 Candidate PRs preload their parent issue alongside their project, so building
 the lane stays constant in database queries as its entry count grows.
+
+When a terminal `create_pr` run has already published an open draft PR,
+failure finalization parks the source issue in `manual_review`. That existing
+lane is the technical-recovery projection: selected detail and API responses
+identify the draft PR and recorded head, retain the sanitized stop reason,
+state that review readiness requires a successful recovery run and verified
+current head, and link to the failed run where the operator can inspect or
+retry it. After a retry queues, the same projection retains the terminal stop
+evidence and links to the active replacement run until recovery finishes.
+Parking the source prevents ordinary failed-issue admission from
+starting a competing PR attempt. It also coordinates the source and PR
+projections: the source owns execution recovery while only an explicit
+`paid-hold-review` can independently put the draft PR in `merge_approval`.
+When the PR becomes ready or closes, resolve matching source holds through the parent link
+and same-project failed/retried `create_pr` runs. A missing parent link
+does not preserve a completed recovery hold. Clear only the matching recovery
+reason; retain unrelated holds, PR decisions, and failed-run history. Read the
+current endpoint under the PR row lock, then lock source issues in primary-key
+order before clearing a hold. Failure finalization locks/reloads its source
+before deciding state, so a newer independent hold wins. Ownership requires an
+exact canonical reason from a same-project terminal/retried producer, including
+sanitization and truncation; matching prose prefixes do not authorize cleanup.
 
 ### `escalated_pr`
 

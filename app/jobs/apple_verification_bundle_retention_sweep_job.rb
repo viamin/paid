@@ -3,7 +3,7 @@
 # Deletes Apple verification bundles and VMs after their retention deadlines.
 # @spec APPLE-TRANSFER-006
 class AppleVerificationBundleRetentionSweepJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_1_hour
 
   def perform
     AppleVerification::Bundles::RetentionSweep.call

@@ -2,6 +2,7 @@
 
 require "rails_helper"
 
+# @spec MANUAL-RUN-RETRY-010
 RSpec.describe GithubTokens::AutoResumeProjects do
   let(:account) { create(:account) }
   let(:github_token) { create(:github_token, account: account) }
@@ -50,6 +51,27 @@ RSpec.describe GithubTokens::AutoResumeProjects do
         result = described_class.call(github_token: github_token)
 
         expect(result).to eq([ project.id ])
+      end
+
+      it "re-arms an eligible manual issue recovery after resuming" do
+        issue = create(:issue, project:, paid_state: "failed", github_state: "open")
+        run = create(:agent_run, :failed, project:, issue:, goal: "create_pr", trigger_type: "manual", auto_pick: false)
+        policy = AgentRuns::ManualIssueCreatePrRetryPolicy.new
+
+        expect { policy.schedule(run) }.not_to have_enqueued_job(RetryFailedManualIssueCreatePrJob)
+
+        expect {
+          described_class.call(github_token: github_token)
+        }.to have_enqueued_job(RetryFailedManualIssueCreatePrJob).with(run.id, 1)
+      end
+
+      it "does not re-arm an unrelated historical failure" do
+        issue = create(:issue, project:, paid_state: "failed", github_state: "open")
+        create(:agent_run, :failed, project:, issue:, goal: "create_pr", trigger_type: "manual", auto_pick: false)
+
+        expect {
+          described_class.call(github_token: github_token)
+        }.not_to have_enqueued_job(RetryFailedManualIssueCreatePrJob)
       end
 
       it "logs the auto-resume event" do

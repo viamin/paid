@@ -10,6 +10,9 @@ RSpec.describe Containers::Provision, ".reconnect", :no_db do
       project: project,
       container_host: "remote",
       persisted?: true,
+      status: "completed",
+      container_retained?: false,
+      container_id: container_id,
       log!: nil
     )
   end
@@ -49,6 +52,7 @@ RSpec.describe Containers::Provision, ".reconnect", :no_db do
   before do
     container_pool_entry_class.claimed_scope = claimed_scope
     stub_const("ContainerPoolEntry", container_pool_entry_class)
+    allow(agent_run).to receive(:with_lock).and_yield
     allow(AgentRuns::UserSettingsResolver).to receive(:call).and_return(nil)
     allow(Containers).to receive(:backend_for).with("remote").and_return(remote_backend)
   end

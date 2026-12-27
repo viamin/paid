@@ -3,7 +3,7 @@
 class PoolReplenishmentJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   # Backstop against container provisioning blocking indefinitely on the Docker
   # daemon while replenishing pools across projects. Guarantees the job fails

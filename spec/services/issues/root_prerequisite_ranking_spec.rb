@@ -416,7 +416,7 @@ RSpec.describe Issues::RootPrerequisiteRanking do
     queries = []
     subscriber = lambda do |*args|
       payload = ActiveSupport::Notifications::Event.new(*args).payload
-      queries << payload[:sql] if payload[:name] != "SCHEMA" && payload[:sql].start_with?("SELECT")
+      queries << payload[:sql] if payload[:name] != "SCHEMA" && payload[:sql].start_with?("SELECT", "WITH")
     end
 
     result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do

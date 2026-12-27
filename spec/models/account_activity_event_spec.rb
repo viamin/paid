@@ -3,6 +3,48 @@
 require "rails_helper"
 
 RSpec.describe AccountActivityEvent do
+  describe "repair-intent audit evidence" do
+    let(:project) { create(:project) }
+
+    # @spec ISSUE-REOPEN-REVIEW-006
+    it "prevents removing scope evidence or deleting its audit record" do
+      scope = { "version" => 1, "digest" => "0" * 64 }
+      event = described_class.create!(account: project.account, action: "issue.updated",
+        metadata: { "reopen_review" => "scanner_publication", "reopen_review_scope" => scope })
+
+      expect { event.update!(metadata: {}) }.to raise_error(ActiveRecord::ReadOnlyRecord)
+      expect { event.destroy! }.to raise_error(ActiveRecord::ReadOnlyRecord)
+      expect(event.reload.metadata).to include("reopen_review_scope" => scope)
+    end
+
+    # @spec ISSUE-REOPEN-REVIEW-006
+    it "does not change ordinary audit records with legacy non-object metadata" do
+      event = described_class.create!(account: project.account, action: "issue.updated", metadata: [ "legacy" ])
+
+      expect { event.update!(metadata: { "note" => "ordinary update" }) }.not_to raise_error
+      expect(event.reload.metadata).to eq("note" => "ordinary update")
+    end
+  end
+
+  describe "source-closure recovery request taxonomy" do
+    # @spec PARTIAL-CLOSEOUT-065
+    it "registers the accepted-request audit action as a run event" do
+      expect(described_class::ACTION_CATEGORIES).to include(
+        "agent_run.source_closure_recovery_requested" => "run"
+      )
+    end
+  end
+
+  describe "dependabot enablement audit taxonomy" do
+    # @spec DEPENDABOT-COVERAGE-002
+    it "registers the enablement outcomes as project events" do
+      expect(described_class::ACTION_CATEGORIES).to include(
+        "project.dependabot_alerts_enabled" => "project",
+        "project.dependabot_alerts_enablement_failed" => "project"
+      )
+    end
+  end
+
   describe "posture-selection audit immutability" do
     let(:account) { create(:account) }
     let(:event) do

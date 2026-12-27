@@ -25,6 +25,8 @@ RSpec.describe AcceptanceAuditRetryJob do
     it "waits 30 minutes for the first retry and 60 minutes for the second" do
       expect(described_class.retry_delay(2)).to eq(30.minutes)
       expect(described_class.retry_delay(3)).to eq(60.minutes)
+      expect(described_class.retry_delay(5)).to eq(60.minutes)
+      expect(described_class.retry_delay(2_147_483_647)).to eq(60.minutes)
     end
   end
 

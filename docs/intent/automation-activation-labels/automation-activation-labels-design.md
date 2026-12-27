@@ -75,6 +75,34 @@ The activation resolver is mechanical and shared:
    re-armed by an activation label. That setting deliberately has no activation
    label of its own.
 
+## Paused pull requests
+
+A pull request's own synchronized `paused` state excludes it from automatic PR
+scanning and defers its unclaimed automatic repair runs at dequeue. Deferral
+preserves the queued run and its age; removing the pause lets that run proceed.
+A paused source issue does not pause its separate pull request. Explicit manual
+requests, already-queued reviews, and work owned by an executing workflow retain
+their authority. Pause does not cancel admitted work.
+Automatic authorization includes inherited manual queue priority and automatic
+follow-up metadata. Confirmation copy and column metadata describe this contract.
+Existing phase revocation, trust, tenant, and merge guards still apply.
+
+## Source-issue closeout routing
+
+Activation authorizes an automatic entry point; it does not authorize duplicate
+implementation after terminal delivery. Before label-triggered source-issue
+coding or ordinary context analysis that prepares implementation, terminal
+merged-PR and no-code evidence uses the existing auto-pick eligibility decision,
+including its current partial-closeout exceptions.
+The same check runs again at dequeue for automatic source-issue coding even
+when the request was not created by the auto-pick scanner. Terminal checks read
+the persisted issue state rather than a cached association; automatic authority
+is determined independently of inherited queue priority. Existing-PR repairs,
+explicit manual authority and scoped continuation requests retain their own
+admission paths. A completed implementation with unknown acceptance remains
+eligible only for the existing bounded report-only acceptance audit, not a new
+coding request solely because an activation label remains present.
+
 ## Catchall behavior
 
 `paid-in-full` applies to issues and activates the issue-to-PR path:

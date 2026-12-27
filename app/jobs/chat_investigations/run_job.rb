@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ChatInvestigations::RunJob < ApplicationJob
-  queue_as :low_priority
+queue_as :within_5_minutes
 
   # Experiments may provision a container and seed its workspace. Keep that
   # external I/O away from the interactive chat queue and bound a stuck run.

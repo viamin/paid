@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 class RemediationDecisionOutcomeJob < ApplicationJob
-  # @spec RUN-OBSTACLE-005
-  queue_as :maintenance
+# @spec RUN-OBSTACLE-005
+queue_as :within_5_minutes
 
   def perform
     TenantContext.with_system_access do

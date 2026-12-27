@@ -15,6 +15,16 @@ RSpec.describe PullRequests::ReviewSurface, :no_db do
       def worktree_path; end
       def base_commit_sha; end
       def result_commit_sha; end
+      def agent_run_logs; end
+    end
+  end
+  let(:agent_run_logs_class) do
+    Class.new do
+      def where(...); end
+      def order(...); end
+      def limit(...); end
+      def pluck(...); end
+      def pick(...); end
     end
   end
   let(:project) { instance_double(project_class, lid_mode: nil) }
@@ -188,6 +198,31 @@ RSpec.describe PullRequests::ReviewSurface, :no_db do
       body = described_class.call(body: "## Summary\n\nTest PR", agent_run: agent_run)
 
       expect(body).to eq("## Summary\n\nTest PR")
+    end
+  end
+
+  context "when replacing the LID report before another section" do
+    let(:project) { instance_double(project_class, lid_mode: "full") }
+    let(:changed_files_output) { "" }
+    let(:agent_run_logs) { instance_double(agent_run_logs_class) }
+
+    before do
+      allow(agent_run).to receive(:agent_run_logs).and_return(agent_run_logs)
+      allow(agent_run_logs).to receive_messages(
+        where: agent_run_logs,
+        order: agent_run_logs,
+        limit: agent_run_logs,
+        pluck: [],
+        pick: nil
+      )
+    end
+
+    it "preserves the separator before the following section" do # @spec FOCUSED-RUN-008
+      existing_body = "## LID Phase Report\n\n- Mode: old\n\n## Delivery closeout\n\n- Delivery: Current"
+
+      body = described_class.call(body: existing_body, agent_run: agent_run)
+
+      expect(body).to include("- Coherence check: Not found in captured agent output.\n\n## Delivery closeout")
     end
   end
 end

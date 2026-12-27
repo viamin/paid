@@ -5,21 +5,21 @@ require "docker-api"
 module Containers
   # docker-api's exec stdin path omits the HTTP upgrade headers. Docker can
   # return before the command completes, leaving its exit status unavailable.
-  # Input is length-framed; EOF-driven commands cannot use this transport.
+  # Input must be framed or interactive; EOF-driven commands cannot use this transport.
   # @spec LLM-ROUTING-006 LLM-ROUTING-013
   class DockerExecWithStdin
-    def self.call(container:, command:, stdin:, wait:, deadline: nil, **options, &block)
+    def self.call(container:, command:, stdin:, wait:, deadline: nil, tty: false, **options, &block)
       absolute_deadline = deadline && monotonic_now + deadline
       execution = with_deadline(container, absolute_deadline) do
-        Docker::Exec.create(exec_config(container, command, options), container.connection)
+        Docker::Exec.create(exec_config(container, command, options.merge("Tty" => tty)), container.connection)
       end
       messages = Docker::Messages.new
       with_deadline(container, absolute_deadline) do |remaining|
         container.connection.post("/exec/#{execution.id}/start", nil,
-          body: { Tty: false, Detach: false }.to_json,
+          body: { Tty: tty, Detach: false }.to_json,
           headers: { "Connection" => "Upgrade", "Upgrade" => "tcp" },
           expects: [ 101 ], read_timeout: [ wait, remaining ].compact.min,
-          hijack_block: stream_input(stdin, messages, deadline: absolute_deadline, &block))
+          hijack_block: stream_input(stdin, messages, deadline: absolute_deadline, tty: tty, &block))
       end
       exit_code = with_deadline(container, absolute_deadline) { execution.json["ExitCode"] }
       [ messages.stdout_messages, messages.stderr_messages, exit_code ]
@@ -79,8 +79,8 @@ module Containers
     end
     private_class_method :monotonic_now
 
-    def self.stream_input(stdin, messages, deadline: nil, &block)
-      attach = Docker::Util.attach_for(block, messages, false)
+    def self.stream_input(stdin, messages, deadline: nil, tty: false, &block)
+      attach = Docker::Util.attach_for(block, messages, tty)
       lambda do |socket|
         # The materializer reads a declared byte count. Half-closing this
         # socket makes Docker end the attached stream before a quiet command
@@ -92,6 +92,7 @@ module Containers
           nil
         ensure
           socket.close if deadline_expired?(deadline)
+          writer.kill if writer.alive?
           writer.join
           writer.value
         end

@@ -80,6 +80,8 @@ RSpec.describe FeatureIntents::RespondToDecision do
 
     with_committed_connection do
       clear_committed_settlements(account_id)
+      # Migration specs can leave stale prepared plans on pooled connections.
+      ActiveRecord::Base.connection.clear_cache!
       # Projects go first so resolved decisions (resolved_by FK to users) are
       # cascaded away before Account's teardown deletes its users.
       Project.where(account_id:).find_each(&:destroy!)

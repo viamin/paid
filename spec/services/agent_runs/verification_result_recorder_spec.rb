@@ -82,6 +82,222 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
     FileUtils.rm_rf(repo_path)
   end
 
+  context "with a container workspace" do # @spec LIVE-PREVIEW-010 LIVE-PREVIEW-013
+    let(:environment) { instance_double(Containers::Provision) }
+
+    before do
+      FileUtils.mkdir_p(File.join(remote_path, "tmp"))
+      allow(environment).to receive(:execute) do |command, **_options|
+        mapped = command.dup
+        mapped[4] = remote_path
+        stdout, stderr, status = Open3.capture3(*mapped)
+        Containers::Provision::Result.new(success: status.success?, data: { stdout: stdout, stderr: stderr, exit_code: status.exitstatus })
+      end
+    end
+
+    after { FileUtils.remove_entry(remote_path) }
+
+    def remote_path
+      File.join(repo_path, "container-workspace")
+    end
+
+    def record_remote
+      described_class.call(agent_run: agent_run, repo_path: repo_path, execution_environment: environment)
+    end
+
+    def remote_receipt(content)
+      File.write(File.join(remote_path, AgentRuns::VerificationPrompt::RESULT_PATH), content)
+    end
+
+    def commit_remote_input
+      File.write(File.join(remote_path, "sample.txt"), "container input\n")
+      [ [ "init", "--quiet" ], [ "add", "sample.txt" ],
+        [ "-c", "user.email=test@example.test", "-c", "user.name=Test", "commit", "--quiet", "-m", "Fixture" ] ].each do |arguments|
+        _output, error, status = Open3.capture3("git", "-C", remote_path, *arguments)
+        raise error unless status.success?
+      end
+      Open3.capture3("git", "-C", remote_path, "rev-parse", "HEAD").first.strip
+    end
+
+    it "persists and cleans up the container receipt without reading or removing a host receipt" do
+      File.write(result_path, '{"status":"passed","summary":"Host decoy"}')
+      remote_receipt('{"status":"skipped","summary":"Browser unavailable"}')
+      File.write(File.join(remote_path, AgentRuns::VerificationPrompt::APP_LOG_PATH), "remote boot\n")
+
+      result = record_remote
+
+      expect(result).to include("status" => "skipped", "summary" => "Browser unavailable", "app_log_tail" => "remote boot\n")
+      expect(agent_run.reload.verification_result).to include("status" => "skipped")
+      expect(File).to exist(result_path)
+      expect(File).not_to exist(File.join(remote_path, AgentRuns::VerificationPrompt::RESULT_PATH))
+      expect(result.dig("evidence", "runtime_configuration")).to include("state" => "unavailable")
+    end
+
+    it "reports unavailable transport rather than using a same-named host receipt" do
+      File.write(result_path, '{"status":"passed"}')
+      remote_receipt('{"status":"skipped"}')
+      allow(environment).to receive(:execute).and_raise(IOError, "connection unavailable")
+
+      expect(record_remote).to include("status" => "not_run", "reason" => "verification_result_unavailable")
+      expect(File).to exist(File.join(remote_path, AgentRuns::VerificationPrompt::RESULT_PATH))
+    end
+
+    it "keeps the receipt available for retry when persistence fails" do
+      remote_receipt('{"status":"skipped"}')
+      allow(agent_run).to receive(:update!).and_raise(ActiveRecord::RecordNotSaved, "write failed")
+
+      expect { record_remote }.to raise_error(ActiveRecord::RecordNotSaved)
+      expect(File).to exist(File.join(remote_path, AgentRuns::VerificationPrompt::RESULT_PATH))
+    end
+
+    it "cleans transient logs and PID files when there is no result to persist" do
+      transient_paths = AgentRuns::VerificationPrompt::TRANSIENT_PATHS - [ AgentRuns::VerificationPrompt::RESULT_PATH ]
+      transient_paths.each { |path| File.write(File.join(remote_path, path), "temporary data") }
+
+      result = described_class.call(agent_run: agent_run, repo_path: repo_path,
+        execution_environment: environment, record_missing: false)
+
+      expect(result).to be_nil
+      transient_paths.each { |path| expect(File).not_to exist(File.join(remote_path, path)) }
+      expect(agent_run.reload.verification_result).to eq({})
+    end
+
+    it "cleans transient files when a failed persistence has no receipt to preserve" do
+      transient_paths = AgentRuns::VerificationPrompt::TRANSIENT_PATHS - [ AgentRuns::VerificationPrompt::RESULT_PATH ]
+      transient_paths.each { |path| File.write(File.join(remote_path, path), "temporary data") }
+      allow(agent_run).to receive(:update!).and_raise(ActiveRecord::RecordNotSaved, "write failed")
+
+      expect {
+        described_class.call(agent_run: agent_run, repo_path: repo_path, execution_environment: environment,
+          fallback_result: { "status" => "skipped" }, record_missing: false)
+      }.to raise_error(ActiveRecord::RecordNotSaved)
+      transient_paths.each { |path| expect(File).not_to exist(File.join(remote_path, path)) }
+    end
+
+    it "rejects malformed, oversized and symlinked receipts" do
+      remote_receipt('{"status":')
+      expect(record_remote).to include("status" => "failed", "reason" => "invalid_verification_result_json")
+
+      remote_receipt("x" * (AgentRuns::VerificationWorkspace::MAX_BYTES + 1))
+      expect(record_remote).to include("status" => "failed", "reason" => "verification_result_too_large")
+
+      File.symlink(result_path, File.join(remote_path, AgentRuns::VerificationPrompt::RESULT_PATH))
+      expect(record_remote).to include("status" => "failed", "reason" => "verification_result_inaccessible")
+    end
+
+    it "binds repository input validation to the container's commit and content" do
+      revision = commit_remote_input
+      payload = JSON.generate(status: "passed", acceptance_criteria: [
+        { id: "AC-remote", status: "passed", verification: {
+          kind: "unit_or_service_test", rationale: "Inspected the committed input.", inputs: [
+            { type: "repository_file", path: "sample.txt", revision: revision, digest: Digest::SHA256.hexdigest("container input\n") }
+          ]
+        } }
+      ])
+      remote_receipt(payload)
+
+      result = record_remote
+
+      expect(result.dig("evidence", "tested_commit")).to eq(revision)
+      expect(result.dig("evidence", "coverage").first["state"]).to eq("unverified")
+      receipt = result.dig("evidence", "coverage").first["input_receipt"]
+      expect(receipt).to include("state" => "verified", "references" => [ hash_including("state" => "verified", "revision" => revision) ])
+
+      remote_receipt(payload)
+      allow(environment).to receive(:execute).with(array_including("digest"), timeout: 15, stream: false)
+        .and_return(Containers::Provision::Result.failure(error: "transport unavailable"))
+
+      unavailable = record_remote.dig("evidence", "coverage").first.fetch("input_receipt")
+      expect(unavailable).to include("state" => "unavailable")
+      expect(unavailable.fetch("references").first).to include("verdict_reason" => "repository_input_not_observed")
+    end
+
+    it "rejects a receipt explicitly naming a different run" do
+      remote_receipt(JSON.generate(agent_run_id: agent_run.id + 1, status: "passed"))
+
+      expect(record_remote).to include("status" => "failed", "reason" => "verification_result_run_mismatch")
+    end
+
+    it "contradicts a container receipt citing a path absent at the reviewed revision" do
+      revision = commit_remote_input
+      remote_receipt(JSON.generate(status: "passed", acceptance_criteria: [
+        { id: "AC-remote", status: "passed", verification: {
+          kind: "unit_or_service_test", rationale: "Inspected the cited input.", inputs: [
+            { type: "repository_file", path: "missing.txt", revision: revision, digest: "0" * 64 }
+          ]
+        } }
+      ]))
+
+      receipt = record_remote.dig("evidence", "coverage").first.fetch("input_receipt")
+
+      expect(receipt).to include("state" => "contradicted")
+      expect(receipt.fetch("references").first).to include("verdict_reason" => "path_missing_or_inaccessible")
+    end
+
+    it "retains receipt identity on post-push fallback without binding a new legacy receipt" do
+      remote_receipt(JSON.generate(agent_run_id: agent_run.id, status: "skipped"))
+      first = record_remote
+      rebound = described_class.call(agent_run: agent_run, repo_path: repo_path,
+        execution_environment: environment, fallback_result: first, record_missing: false)
+
+      expect(rebound.dig("evidence", "receipt_run_id")).to eq(agent_run.id)
+      expect(rebound.dig("evidence", "limitations")).not_to include("verification_receipt_run_identity_unavailable")
+
+      remote_receipt('{"status":"skipped"}')
+      expect(record_remote.dig("evidence", "limitations")).to include("verification_receipt_run_identity_unavailable")
+    end
+
+    it "preserves retained artifact evidence when post-push workspace transport is unavailable" do
+      revision = commit_remote_input
+      storage = instance_double(ArtifactStorage, upload_io: "https://artifacts.test/verification.log")
+      allow(ArtifactStorage).to receive_messages(configured?: true, new: storage)
+      remote_receipt(JSON.generate(artifact_receipt_payload(path: AgentRuns::VerificationPrompt::APP_LOG_PATH)))
+      File.write(File.join(remote_path, AgentRuns::VerificationPrompt::APP_LOG_PATH), "request completed\n")
+      first = record_remote
+      retained = first.dig("evidence", "observed_artifacts").sole
+      allow(environment).to receive(:execute).and_raise(IOError, "connection unavailable")
+
+      rebound = described_class.call(agent_run: agent_run, repo_path: repo_path,
+        execution_environment: environment, fallback_result: first, record_missing: false,
+        result_commit: "b" * 40)
+
+      expect(retained).to include("state" => "retained", "tested_commit" => revision, "storage_key" => be_present)
+      expect(rebound.dig("evidence", "observed_artifacts")).to eq([ retained ])
+      expect(input_receipt_for(rebound)).to include("state" => "stale")
+    end
+
+    it "does not attribute an unrelated fallback to an earlier bound receipt" do
+      remote_receipt(JSON.generate(agent_run_id: agent_run.id, status: "skipped"))
+      record_remote
+
+      result = described_class.call(agent_run: agent_run, repo_path: repo_path, execution_environment: environment,
+        fallback_result: { "status" => "skipped", "summary" => "Different setup failure" }, record_missing: false)
+
+      expect(result.dig("evidence", "receipt_run_id")).to be_nil
+      expect(result.dig("evidence", "limitations")).to include("verification_receipt_run_identity_unavailable")
+    end
+
+    it "bounds and redacts report prose before persistence" do
+      secret = "AKIAIOSFODNN7EXAMPLE"
+      remote_receipt(JSON.generate(agent_run_id: agent_run.id, status: "passed",
+        summary: "#{secret} " + "x" * 3000, details: secret,
+        browser_steps: [ secret ], start_command: "echo #{secret}"))
+
+      result = record_remote
+
+      expect(result.to_json).not_to include(secret)
+      expect(result.fetch("summary").bytesize).to be <= described_class::MAX_INPUT_EXCERPT_BYTES
+      expect(agent_run.reload.verification_result.to_json).not_to include(secret)
+    end
+
+    it "does not claim current freshness when the container revision cannot be observed" do
+      agent_run.update!(result_commit_sha: "a" * 40)
+      remote_receipt('{"status":"skipped"}')
+
+      expect(record_remote.dig("evidence", "freshness")).to include("state" => "unbound", "reason" => "workspace_revision_unavailable")
+    end
+  end
+
   def expect_criterion_coverage(result)
     expect(result.dig("evidence", "coverage")).to include(
       hash_including(
@@ -226,6 +442,18 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       "browser_steps" => [ "Opened settings", "Saved the form" ],
       "app_log_tail" => "line 1\nline 2\n", "app_log_truncated" => false
     )
+    expect(File).not_to exist(result_path)
+    expect(File).not_to exist(log_path)
+  end
+
+  it "removes transient files when the run records no evidence" do
+    review_run = create(:agent_run, :existing_pr, project: project, goal: "review")
+    File.write(result_path, JSON.generate(status: "passed"))
+    File.write(log_path, "boot\n")
+
+    described_class.call(agent_run: review_run, repo_path:)
+
+    expect(review_run.reload.verification_result).to eq({})
     expect(File).not_to exist(result_path)
     expect(File).not_to exist(log_path)
   end
@@ -629,6 +857,20 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
     )
   end
 
+  it "preserves retained artifact observations across repeated post-push recording" do # @spec LIVE-PREVIEW-010
+    retain_app_log(artifact_receipt_payload(path: AgentRuns::VerificationPrompt::APP_LOG_PATH))
+    result = described_class.call(agent_run: agent_run, repo_path: repo_path, result_commit: "a" * 40)
+
+    2.times do
+      result = described_class.call(agent_run: agent_run, repo_path: repo_path,
+        fallback_result: result, record_missing: false, result_commit: "b" * 40)
+
+      expect(result.dig("evidence", "observed_artifacts"))
+        .to include(hash_including("state" => "retained", "tested_commit" => "a" * 40))
+      expect(input_receipt_for(result)).to include("state" => "stale")
+    end
+  end
+
   # @spec LIVE-PREVIEW-010
   it "rejects forged, missing, and repository-escaping reported artifact paths" do
     outside_path = File.join(Dir.tmpdir, "outside-verification-artifact.txt")
@@ -654,8 +896,10 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
   it "retains a bounded recorder-owned app log artifact with run-owned provenance" do
     storage = instance_double(ArtifactStorage, upload_io: "https://artifacts.test/verification.log")
     allow(ArtifactStorage).to receive_messages(configured?: true, new: storage)
+    uploaded = nil
+    allow(storage).to receive(:upload_io) { |io:, **_options| uploaded = io.read }
     File.write(result_path, JSON.generate(status: "failed", reason: "browser_assertion_failed"))
-    File.write(log_path, "failed browser assertion\n")
+    File.write(log_path, "failed browser assertion AKIAIOSFODNN7EXAMPLE\n")
 
     described_class.call(agent_run:, repo_path:)
 
@@ -667,6 +911,8 @@ RSpec.describe AgentRuns::VerificationResultRecorder do
       "agent_run_id" => agent_run.id
     )
     expect(artifact["storage_key"]).to include("verification/#{agent_run.id}")
+    expect(uploaded).not_to include("AKIAIOSFODNN7EXAMPLE")
+    expect(uploaded).to include("[REDACTED")
   end
 
   # @spec LIVE-PREVIEW-010

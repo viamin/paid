@@ -11,7 +11,7 @@ module Issues
   # requeue the issue.
   # @spec AUTO-PICK-QUEUE-012
   class AssessPartialCompletionJob < ApplicationJob
-    queue_as :low_priority
+queue_as :within_5_minutes
 
     # PartialCompletionAssessment::TIMEOUT (30s) plus headroom for a
     # verbose prompt, markdown fencing, or transient harness retries.

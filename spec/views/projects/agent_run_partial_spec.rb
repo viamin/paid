@@ -37,7 +37,7 @@ RSpec.describe "projects/_agent_run", :no_db, type: :view do
 
   before do
     allow(view).to receive(:dom_id).with(agent_run).and_return("agent_run_123")
-    allow(view).to receive(:agent_run_status_badge).with(agent_run.status).and_return('<span>Completed</span>'.html_safe)
+    allow(view).to receive(:agent_run_status_badge).with(agent_run.status, run: agent_run).and_return('<span>Completed</span>'.html_safe)
     allow(view).to receive(:agent_run_priority_badge).with(agent_run).and_return('<span>2 - P1</span>'.html_safe)
     allow(view).to receive(:agent_run_goal_text).with(agent_run).and_return("Code Review")
     allow(view).to receive(:agent_run_context).with(agent_run).and_return({ type: :text, label: "PR #87", classes: "text-gray-700" })

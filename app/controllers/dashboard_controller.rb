@@ -4,6 +4,10 @@ class DashboardController < ApplicationController
   include AgentRunCancellable
 
   before_action :authenticate_user!
+  before_action :redirect_direct_tile_request,
+    only: %i[metrics performance decision_metrics eligibility_breakdown queue_preview recent_activity
+             runner_health queue_health github_health auth_health knowledge_stats pr_cycle_time],
+    unless: :turbo_frame_request?
   before_action :set_live_agent_run, only: :cancel_run
 
   # @spec OPERATOR-INBOX-002E
@@ -180,6 +184,11 @@ class DashboardController < ApplicationController
   end
 
   private
+
+  # @spec DASHBOARD-FRAME-CACHE-009
+  def redirect_direct_tile_request
+    redirect_to dashboard_path(params.permit(:time_range, :status, :goal))
+  end
 
   def load_eligibility_diagnosis
     breakdowns = Dashboard::EligibilityBreakdown.call(user: current_user)

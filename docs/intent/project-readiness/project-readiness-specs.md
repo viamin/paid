@@ -90,7 +90,9 @@ prefix: PROJECT-READINESS
   entry visible for a new explicit trigger, including its failure reason and
   a link to the run details. A successful Inbox trigger SHALL open the queued
   run's detail page; a refused trigger SHALL return to the Inbox with its
-  admission reason.
+  admission reason. An active `repository_profile_unavailable` gap SHALL refuse
+  bootstrap at the shared admission boundary for both HTTP and MCP callers,
+  even alongside known gaps, without creating an agent run or queue dispatch.
   It SHALL re-evaluate only after GitHub reports that the bootstrap PR merged,
   so the next snapshot is target-branch evidence.
   *Code:* `Projects::Readiness::Bootstrap`, `Projects::AgentRunsController`,
@@ -176,3 +178,21 @@ prefix: PROJECT-READINESS
   *Test:* `spec/services/agent_runs/verification_result_recorder_spec.rb`,
   `spec/services/inbox/latest_verification_setup_observation_spec.rb`,
   `spec/services/inbox/queue_spec.rb`, `spec/services/projects/readiness/record_spec.rb`.
+
+- [x] **PROJECT-READINESS-014** — When readiness evaluates a checkout, it
+  SHALL detect and persist the repository profile from that same checkout
+  before recording TDD gaps, and a profile whose repository-describing fields
+  changed SHALL queue a new evaluation when an enabled capability can produce a
+  gap, while a scan-metadata-only refresh — or a profile change on a project
+  with no readiness-requiring capability — SHALL NOT. A checkout/profile read
+  failure SHALL remain unavailable
+  evidence and SHALL NOT persist missing-test gaps. When readable checkout
+  metadata supplies no supported test ecosystem, readiness SHALL record one
+  actionable unavailable-detection gap rather than blank ecosystem or path
+  evidence; the authorized Inbox list and count SHALL agree on that gap.
+  *Code:* `EvaluateProjectReadinessJob`, `Project`,
+  `Projects::RepoProfile`, `Projects::Readiness::Rules::Tdd`,
+  `Projects::Readiness::Detectors::LanguageCommands`.
+  *Test:* `spec/jobs/evaluate_project_readiness_job_spec.rb`,
+  `spec/models/project_spec.rb`, `spec/services/projects/readiness_spec.rb`,
+  `spec/services/inbox/count_spec.rb`.

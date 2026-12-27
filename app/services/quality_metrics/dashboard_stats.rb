@@ -185,7 +185,7 @@ module QualityMetrics
     def mutation_testing_enabled?
       @mutation_testing_enabled ||= PreCommitRequirement
         .resolve(project: project, user: project.effective_owner)
-        .any? { |requirement| requirement.enabled? && requirement.check_type == "mutation_test" }
+        .any? { |requirement| requirement.enabled? && requirement.run_before_commit? && requirement.check_type == "mutation_test" }
     end
 
     def mutation_sweep_metrics

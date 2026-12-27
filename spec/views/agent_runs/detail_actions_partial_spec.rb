@@ -17,6 +17,10 @@ RSpec.describe "agent_runs/_detail_actions", :no_db, type: :view do
 
       def auth_provider = nil
 
+      def container_host_selection = {}
+
+      def selected_runner_only? = false
+
       def waiting_recovery? = status == "waiting_recovery"
 
       def automatic? = trigger_type == "automatic"
@@ -62,17 +66,15 @@ RSpec.describe "agent_runs/_detail_actions", :no_db, type: :view do
     expect(runner_values).to include("claude")
   end
 
-  # @spec PARTIAL-CLOSEOUT-045
-  it "pre-renders the recovery action with a live status visibility hook" do
+  # @spec PARTIAL-CLOSEOUT-072
+  it "does not offer a recovery action without bounded recovery diagnostics" do
     agent_run.status = "waiting_recovery"
     allow(view).to receive(:retry_source_closure_project_agent_run_path).and_return("/projects/1/agent_runs/123/retry_source_closure")
 
     render partial: "agent_runs/detail_actions", locals: { agent_run:, show_retry: true }
 
     fragment = Nokogiri::HTML.fragment(rendered)
-    action = fragment.at_css("[data-when-waiting-recovery]")
-    expect(action).to be_present
-    expect(action).not_to have_attribute("hidden")
+    expect(fragment.at_css("[data-when-waiting-recovery]")).to be_nil
   end
 
   it "does not offer reassessment for a manual conflict-repair run" do # @spec AUTO-MERGE-011

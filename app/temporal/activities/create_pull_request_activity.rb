@@ -15,8 +15,10 @@ module Activities
 
         client = pull_request_client(project)
         expected_head_sha = input[:expected_head_sha]
-        if input.key?(:expected_head_sha) && !branch_at_revision?(client, project, agent_run, expected_head_sha)
-          return { agent_run_id: agent_run_id, revision_mismatch: true }
+        revision = nil
+        if input.key?(:expected_head_sha)
+          revision = branch_revision(client, project, agent_run, expected_head_sha)
+          return revision if revision[:revision_mismatch]
         end
 
         # Pre-run guard: verify the branch exists on GitHub and check for
@@ -143,24 +145,56 @@ module Activities
           )
         end
 
-        { agent_run_id: agent_run_id, pull_request_url: pr.html_url, pull_request_number: pr.number }
+        { agent_run_id: agent_run_id, pull_request_url: pr.html_url, pull_request_number: pr.number }.merge(revision || {})
       end
     end
 
     private
 
-    def branch_at_revision?(client, project, agent_run, expected_head_sha)
+    # @spec PARTIAL-CLOSEOUT-073
+    def branch_revision(client, project, agent_run, expected_head_sha)
       remote_head_sha = client.ref(project.full_name, "heads/#{agent_run.branch_name}").object.sha.to_s
-      return true if ActiveSupport::SecurityUtils.secure_compare(remote_head_sha, expected_head_sha.to_s)
+      if ActiveSupport::SecurityUtils.secure_compare(remote_head_sha, expected_head_sha.to_s)
+        return record_verified_revision(agent_run, expected_head_sha, remote_head_sha)
+      end
 
       logger.warn(
         message: "agent_execution.source_closure_revision_mismatch",
         agent_run_id: agent_run.id,
         branch: agent_run.branch_name
       )
-      false
+      revision_result(agent_run.id, expected_head_sha, remote_head_sha, "moved")
     rescue GithubClient::NotFoundError
-      false
+      revision_result(agent_run.id, expected_head_sha, nil, "missing")
+    rescue GithubClient::Error, Faraday::Error => e
+      # A provider or transport failure is neither drift nor success: it is
+      # retained as an unavailable comparison and raised for the normal retry.
+      logger.warn(
+        message: "agent_execution.source_closure_revision_unavailable",
+        agent_run_id: agent_run.id,
+        branch: agent_run.branch_name,
+        error_class: e.class.name
+      )
+      record_revision_observation(agent_run, expected_head_sha:, observed_head_sha: nil, comparison: "unavailable")
+      raise
+    end
+
+    def record_verified_revision(agent_run, expected_head_sha, remote_head_sha)
+      record_revision_observation(agent_run, expected_head_sha:, observed_head_sha: remote_head_sha,
+        comparison: "verified")
+      revision_result(agent_run.id, expected_head_sha, remote_head_sha, "verified")
+    end
+
+    def record_revision_observation(agent_run, expected_head_sha:, observed_head_sha:, comparison:)
+      PartialCloseouts::SourceClosureRecovery.record_revision_observation!(
+        agent_run:,
+        revision_observation: { expected_head_sha:, observed_head_sha:, comparison: }
+      )
+    end
+
+    def revision_result(agent_run_id, expected_head_sha, observed_head_sha, comparison)
+      { agent_run_id:, revision_mismatch: comparison != "verified", expected_head_sha:, observed_head_sha:,
+        revision_comparison: comparison }
     end
 
     # @spec FEATURE-APPROVAL-015 — wire the PR opened by this run to the
@@ -545,7 +579,9 @@ module Activities
       if project.upstream_pr_target?
         sync_upstream_pull_request_record(agent_run_id, client, project, pr.number)
       else
-        best_effort(agent_run_id, context: "sync_created_pull_request") { sync_pull_request_record(client, project, pr.number) }
+        best_effort(agent_run_id, context: "sync_created_pull_request") do
+          sync_pull_request_record(client, project, pr.number, sync_implementation_priority: false)
+        end
       end
       best_effort(agent_run_id, context: "publish_tdd_test_revision") do
         publish_tdd_test_revision(agent_run, pr.number) if agent_run.tdd_test_writing_phase? && pr_action != "reused"
@@ -1338,12 +1374,13 @@ module Activities
     end
 
     # @spec UPSTREAM-PR-004
-    def sync_pull_request_record(client, project, pr_number)
+    def sync_pull_request_record(client, project, pr_number, sync_implementation_priority: true)
       github_issue = client.issue(pull_request_repository(project), pr_number)
       Issues::UpsertFromGithub.call(
         project: project,
         github_issue: github_issue,
-        source: project.upstream_pr_target? ? Issue::UPSTREAM_PULL_REQUEST_SOURCE : Issue::GITHUB_SOURCE
+        source: project.upstream_pr_target? ? Issue::UPSTREAM_PULL_REQUEST_SOURCE : Issue::GITHUB_SOURCE,
+        sync_implementation_priority: sync_implementation_priority
       )
     rescue GithubClient::ApiError, GithubClient::AuthenticationError, GithubClient::NotFoundError => e
       raise_upstream_permission_error!(project, e)
@@ -1358,7 +1395,7 @@ module Activities
     # to retry the sync. Treat it as best-effort instead: the local Issue row
     # is healed on a later run via reconcile_missing_source_pull_requests!.
     def sync_upstream_pull_request_record(agent_run_id, client, project, pr_number)
-      sync_pull_request_record(client, project, pr_number)
+      sync_pull_request_record(client, project, pr_number, sync_implementation_priority: false)
     rescue Temporalio::Error::ApplicationError
       raise
     rescue StandardError => e
@@ -1376,7 +1413,11 @@ module Activities
       return unless pull_request
 
       pull_request.with_lock do
-        pull_request.update!(labels: (pull_request.labels + labels).uniq)
+        merged_labels = (pull_request.labels + labels).uniq
+        inherited_priority = project.priority_labels_among(labels).first
+        attributes = { labels: merged_labels }
+        attributes[:inherited_priority_label] = inherited_priority if inherited_priority
+        pull_request.update!(attributes)
       end
     end
 

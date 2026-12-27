@@ -58,7 +58,7 @@ RSpec.describe DevelopmentMemoryMonitoring do
     expect(matching_group.call("ruby bin/temporal_worker --mode=invalid")).to eq("paid-temporal-workers")
     expect(matching_group.call("ruby bin/temporal_worker_helper")).to be_nil
     procfile = File.read(File.join(root, "Procfile.dev"))
-    expect(procfile).to include("bin/temporal_worker --mode=poll", "bin/temporal_worker --mode=agent")
+    expect(procfile).to include("bin/dev-temporal-worker --mode=poll", "bin/dev-temporal-worker --mode=agent")
   end
 
   # @spec OBSERVABILITY-007

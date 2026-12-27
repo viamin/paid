@@ -67,12 +67,39 @@ RSpec.describe "Docker host management", system_driver: :rack_test, type: :syste
   it "shows the generic remote Linux setup guide path" do
     visit setup_docker_host_path(docker_host)
 
-    expect(page).to have_content("Remote Docker Setup")
+    expect(page).to have_content(/Remote Docker Setup/i)
     expect(page).to have_content("Generic remote Linux")
     expect(page).to have_content("Docker TLS connectivity test")
     expect(find_field("Docker save load", type: "textarea").value).to include("docker save paid-agent:latest")
     command_ids = all("textarea[id^='setup-command-']").map { |field| field[:id] }
     expect(command_ids).to eq(command_ids.uniq)
+  end
+
+  # @spec CONTAINER-RUNTIME-057
+  it "keeps the inventory and setup within a phone viewport", system_driver: :paid_cuprite do
+    page.driver.resize(390, 844)
+    [ docker_hosts_path, setup_docker_host_path(docker_host) ].each do |path|
+      visit path
+      expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")).to be(true)
+    end
+    expect(page).to have_css('[role="region"][aria-label="Setup step status"][tabindex="0"]')
+  end
+
+  # @spec CONTAINER-RUNTIME-057
+  it "displays the one-time generated key after a real browser submission", system_driver: :paid_cuprite do
+    visit setup_docker_host_path(docker_host)
+    fill_in "Server certificate name", with: "runner.example.test"
+    fill_in "Server DNS names and IP addresses (comma-separated)", with: "runner.example.test"
+    click_button "Generate server material"
+
+    expect(page).to have_content("One-time server private key")
+    expect(page).to have_content("Copy the private key now")
+    click_link "Back to host"
+    expect(page).to have_current_path(docker_host_path(docker_host))
+    page.go_back
+    expect(page.has_no_css?("#generated-server-private-key")).to be(true)
+    visit setup_docker_host_path(docker_host)
+    expect(page).not_to have_content("One-time server private key")
   end
 
   it "shows QNAP / NAS specific setup guidance" do

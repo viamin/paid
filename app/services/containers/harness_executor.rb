@@ -12,7 +12,7 @@ module Containers
       @agent_run = agent_run
     end
 
-    def execute(command, timeout: nil, env: {}, preparation: nil, **)
+    def execute(command, timeout: nil, env: {}, preparation: nil, stdin_data: nil, **)
       unset_vars, set_vars = partition_env(env)
       effective_command = inject_kilocode_auto_flags(wrapped_command(command, unset_vars))
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -22,7 +22,8 @@ module Containers
         timeout: timeout,
         stream: false,
         env: set_vars,
-        preparation: preparation
+        preparation: preparation,
+        **(stdin_data.nil? ? {} : { stdin_data: stdin_data })
       )
       duration = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
 

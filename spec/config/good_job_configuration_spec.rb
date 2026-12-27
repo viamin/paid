@@ -67,8 +67,8 @@ RSpec.describe GoodJob, :no_db do # @spec RAILS-CONTROL-PLANE-003
   end
 
   describe "max_threads" do
-    it "defaults to 12" do
-      expect(Paid::GoodJobConfig.max_threads).to eq(12)
+    it "defaults to seven bounded execution threads" do
+      expect(Paid::GoodJobConfig.max_threads).to eq(7)
     end
   end
 
@@ -85,13 +85,13 @@ RSpec.describe GoodJob, :no_db do # @spec RAILS-CONTROL-PLANE-003
   end
 
   describe "queue configuration" do
-    it "defines per-queue thread caps with default first" do
+    it "defines isolated latency pools with interactive work first" do
       queues = Paid::GoodJobConfig.queues
       queue_entries = queues.split(";")
 
-      expect(queue_entries.first).to start_with("default:")
+      expect(queue_entries.first).to start_with("within_5_seconds:")
       expect(queue_entries.map { |e| e.split(":").first }).to eq(
-        %w[default maintenance metrics knowledge low_priority shadow_evaluation]
+        %w[within_5_seconds within_30_seconds,default,metrics within_5_minutes,maintenance,knowledge within_1_hour,low_priority shadow_evaluation]
       )
     end
 

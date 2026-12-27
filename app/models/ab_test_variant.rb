@@ -3,10 +3,12 @@
 class AbTestVariant < ApplicationRecord
   belongs_to :ab_test
   belongs_to :prompt_version
+  belongs_to :repair_prompt_version, class_name: "PromptVersion", optional: true
 
   has_many :ab_test_assignments, dependent: :destroy
 
   validates :sample_count, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+  validate :paired_versions
   validate :prompt_version_belongs_to_same_prompt
   validate :ab_test_variant_count_within_limit, on: :create
 
@@ -23,6 +25,26 @@ class AbTestVariant < ApplicationRecord
   end
 
   private
+
+  def paired_versions
+    return unless ab_test&.issue_cohort?
+
+    if new_record? && !ab_test.draft?
+      errors.add(:base, "variants must be configured before experiment start")
+    end
+
+    expected = Prompt.resolve("coding.pr_review_rebase", project: ab_test.prompt.project)
+    unless repair_prompt_version && repair_prompt_version.prompt_id == expected&.id
+      errors.add(:repair_prompt_version, "must belong to the project’s effective repair prompt")
+    end
+    [ prompt_version, repair_prompt_version ].compact.each do |version|
+      errors.add(:base, "paired versions must be activatable") unless version.activatable?
+    end
+    if persisted? && (ab_test.status != "draft" || ab_test.ab_test_cohorts.exists?) &&
+        (will_save_change_to_prompt_version_id? || will_save_change_to_repair_prompt_version_id? || will_save_change_to_ab_test_id? || will_save_change_to_is_control?)
+      errors.add(:base, "paired versions are frozen after experiment start")
+    end
+  end
 
   def prompt_version_belongs_to_same_prompt
     return if prompt_version.nil? || ab_test.nil?

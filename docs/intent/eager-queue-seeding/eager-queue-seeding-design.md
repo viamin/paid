@@ -368,7 +368,7 @@ the merge itself or from aggregate result counts.
 ## Idempotent PR/issue link repair (#4052)
 
 `Issues::ReconcilePullRequestSource.candidate_source_issues` exposes the same
-evidence-matching `sources` lookup `#call` uses, without writing, so the
+run-first evidence ranking `#call` uses, without writing, so the
 `issues:repair_pull_request_source_links` rake task can report and backfill
 missing `parent_issue_id` links for PRs that synced before their originating
 run's evidence was reconciled (e.g. a PR that stayed open past

@@ -11,7 +11,7 @@ module Capacity
         cutoff = now - window_seconds.to_i.seconds
 
         TenantContext.with_system_access do
-          AgentRun.left_outer_joins(:project)
+          runs = AgentRun.left_outer_joins(:project)
             .where(provisioning_started_at: cutoff..)
             .pluck(Arel.sql("projects.account_id"), :project_id, :provisioning_started_at)
             .map do |account_id, project_id, started_at|
@@ -21,6 +21,15 @@ module Capacity
                 started_at: started_at.in_time_zone
               }
             end
+          # Read starts and pending permits together so a transition cannot disappear between queries.
+          scope = ReviewDependencyBuild.where(started_at: cutoff..).where("receipt->>'attempt_consumed' IS DISTINCT FROM 'false'").or(
+            ReviewDependencyBuild.where(status: "queued")
+          ).or(ReviewDependencyBuild.where(status: "running").where("receipt->>'attempt_consumed' = 'false'"))
+          builds = scope.pluck(:account_id, :project_id, :started_at, :status, Arel.sql("receipt->>'attempt_consumed'")).map do |account_id, project_id, started_at, status, consumed|
+            pending = status == "queued" || (status == "running" && consumed == "false")
+            { account_id: account_id, project_id: project_id }.merge(pending ? { reserved_at: now } : { started_at: started_at.in_time_zone })
+          end
+          runs + builds
         end
       end
     end
@@ -62,7 +71,7 @@ module Capacity
     end
 
     def next_available_at_for(starts)
-      starts.min_by { |entry| entry[:started_at] }&.fetch(:started_at)&.+(window_seconds)
+      starts.map { |entry| (entry[:started_at] || entry.fetch(:reserved_at)) + window_seconds }.min
     end
   end
 end

@@ -42,9 +42,7 @@ module ClaudeCredentials
         end
         return nil if raw.blank?
 
-        Time.parse(raw.to_s)
-      rescue ArgumentError
-        nil
+        Secret.parse_expiry(raw)
       end
 
       def subscription_type
@@ -90,6 +88,21 @@ module ClaudeCredentials
           "scopes_present" => scopes.any?
         }
       end
+    end
+
+    # @spec SUBSCRIPTION-RUNNER-AUTH-010
+    def self.parse_expiry(value)
+      return nil if value.blank?
+
+      case value
+      when Time then value
+      when Numeric
+        # Native Claude expiry is milliseconds; retain second-based imports.
+        Time.at(value.abs >= 100_000_000_000 ? value / 1000.0 : value)
+      when String then Time.parse(value)
+      end
+    rescue ArgumentError, RangeError
+      nil
     end
 
     def self.parse(secret)

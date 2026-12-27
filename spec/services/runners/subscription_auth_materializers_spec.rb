@@ -14,8 +14,8 @@ RSpec.describe Runners::SubscriptionAuthMaterializers, :no_db do
       expect(materializer.requires_host_paths?).to be(false)
     end
 
-    it "marks Codex as a native-file materializer that is not yet remote-safe (#2962)" do
-      %w[codex opencode omp].each do |runner_key|
+    it "keeps OpenCode and OMP native-file materializers local-only" do
+      %w[opencode omp].each do |runner_key|
         materializer = described_class.for_runner(runner_key)
 
         expect(materializer.remote_safe?).to be(false)
@@ -25,8 +25,8 @@ RSpec.describe Runners::SubscriptionAuthMaterializers, :no_db do
       end
     end
 
-    it "marks Gemini and Copilot as remote-safe native-file materializers (#2964)" do
-      %w[gemini copilot].each do |runner_key|
+    it "marks Codex, Gemini and Copilot as remote-safe native-file materializers" do
+      %w[codex gemini copilot].each do |runner_key|
         materializer = described_class.for_runner(runner_key)
 
         expect(materializer.remote_safe?).to be(true)
@@ -43,9 +43,9 @@ RSpec.describe Runners::SubscriptionAuthMaterializers, :no_db do
   end
 
   describe ".remote_safe?" do
-    it "is true for Claude, Gemini, and Copilot today" do
+    it "is true for qualified managed providers" do
       expect(described_class.remote_safe?("claude")).to be(true)
-      expect(described_class.remote_safe?("codex")).to be(false)
+      expect(described_class.remote_safe?("codex")).to be(true)
       expect(described_class.remote_safe?("opencode")).to be(false)
       expect(described_class.remote_safe?("omp")).to be(false)
       expect(described_class.remote_safe?("gemini")).to be(true)

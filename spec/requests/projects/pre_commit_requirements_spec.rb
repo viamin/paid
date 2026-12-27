@@ -8,10 +8,45 @@ RSpec.describe "Projects::PreCommitRequirements" do
   let(:github_token) { create(:github_token, account: account) }
   let(:project) { create(:project, account: account, github_token: github_token) }
 
+  describe "acceptance-only recipes" do
+    before do
+      user.add_role(:admin, account)
+      sign_in user
+    end
+
+    # @spec QUALITY-LOOPS-010
+    it "persists the authorized execution choice and exposes it to the same caller" do
+      post project_pre_commit_requirements_path(project), params: { pre_commit_requirement: {
+        name: "focused acceptance", command: "bin/acceptance", check_type: "test_suite", run_before_commit: false
+      } }
+      requirement = project.pre_commit_requirements.find_by!(name: "focused acceptance")
+
+      get project_pre_commit_requirement_path(project, requirement, format: :json)
+
+      expect(response.parsed_body.fetch("run_before_commit")).to be(false)
+      get project_pre_commit_requirements_path(project)
+      expect(response.body).to include("Run before commits")
+    end
+  end
+
   describe "reviewed native execution limits" do
     before do
       user.add_role(:admin, account)
       sign_in user
+    end
+
+    # @spec QUALITY-LOOPS-010
+    it "shows the execution choice and status on the dedicated mutation and Warden forms" do
+      create(:pre_commit_requirement, :mutation_test, project:, account:, run_before_commit: false)
+      create(:pre_commit_requirement, project:, account:, name: "warden_scan", check_type: "security_scan", run_before_commit: false)
+
+      get project_pre_commit_requirements_path(project)
+      document = Nokogiri::HTML(response.body)
+      toggles = [ document.at_css("#mutation_test_run_before_commit"), document.at_css("#warden_scan_run_before_commit") ]
+
+      expect(toggles).to all(be_present)
+      expect(toggles.map { |toggle| toggle["checked"] }).to eq([ nil, nil ])
+      expect(document.text.scan("Acceptance and requested checks only").size).to eq(2)
     end
 
     # @spec PARTIAL-CLOSEOUT-059
@@ -111,6 +146,17 @@ RSpec.describe "Projects::PreCommitRequirements" do
       it "renders the index page" do
         get project_pre_commit_requirements_path(project)
         expect(response).to have_http_status(:ok)
+      end
+
+      # @spec QUALITY-LOOPS-010
+      it "shows acceptance-only status for specialized recipes without offering edits" do
+        create(:pre_commit_requirement, :mutation_test, project:, account:, run_before_commit: false)
+        create(:pre_commit_requirement, project:, account:, name: "warden_scan", check_type: "security_scan", run_before_commit: false)
+
+        get project_pre_commit_requirements_path(project)
+
+        expect(Nokogiri::HTML(response.body).text.scan("Acceptance and requested checks only").size).to eq(2)
+        expect(response.body).not_to include("Save Mutation Testing", "Save Security Scan")
       end
 
       it "does not render management controls" do

@@ -159,6 +159,15 @@ RSpec.describe PromptVersion do
   end
 
   describe "#render" do
+    it "transforms only the trusted template before interpolating variable content" do # @spec QUALITY-LOOPS-013
+      legacy = "Run the test suite and fix any failures:"
+      version = build(:prompt_version, template: "#{legacy} {{body}}")
+      body = "#{legacy}\n\n# Rules — you MUST follow these\n\n- Preserve quoted input\n"
+      result = version.render(body: body, &PromptAssembly::Sections::SafetyRules.method(:normalize_task_template))
+
+      expect(result).to eq("Run only affected tests using a scoped form of this runner: #{body}")
+    end
+
     it "interpolates variables into the template" do
       version = build(:prompt_version, template: "Fix **{{title}}** (\#{{number}})\n\n{{body}}")
 

@@ -6,31 +6,27 @@ require Rails.root.join("db/migrate/20260507195716_create_strategies_and_strateg
 RSpec.describe CreateStrategiesAndStrategyVersions, :aggregate_failures do
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
+  let(:migration) { described_class.new(described_class.name, 20260507195716) }
   let(:connection) { ActiveRecord::Base.connection }
 
   around do |example|
-    strategies_table_existed = connection.table_exists?(:strategies)
-    strategy_versions_table_existed = connection.table_exists?(:strategy_versions)
+    connection.transaction(requires_new: true) do
+      connection.drop_table :strategy_versions, force: :cascade, if_exists: true
+      connection.drop_table :strategies, force: :cascade, if_exists: true
+      Strategy.reset_column_information
+      StrategyVersion.reset_column_information
 
-    migration.down if strategy_versions_table_existed || strategies_table_existed
-    Strategy.reset_column_information
-    StrategyVersion.reset_column_information
-
-    example.run
-  ensure
-    migration.down if connection.table_exists?(:strategy_versions) || connection.table_exists?(:strategies)
-
-    if strategies_table_existed || strategy_versions_table_existed
-      migration.up
+      example.run
+      raise ActiveRecord::Rollback
     end
-
+  ensure
     Strategy.reset_column_information
     StrategyVersion.reset_column_information
   end
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   it "creates strategy tables with scoped uniqueness, promotion safety, and foreign keys" do
-    migration.up
+    migration.migrate(:up)
 
     expect(connection.table_exists?(:strategies)).to be(true)
     expect(connection.table_exists?(:strategy_versions)).to be(true)

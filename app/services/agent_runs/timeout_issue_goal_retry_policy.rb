@@ -36,6 +36,14 @@ module AgentRuns
     def duplicate_claim_conflict?(error) = active_run_conflict?(error)
     def conflict_reason(_error) = :existing_active_run
 
+    # Share EnqueueEligible's issue lock so its cross-goal owner check and
+    # this retry's successor admission cannot both observe an unowned issue.
+    def with_claim_lock(agent_run)
+      return yield unless agent_run.issue
+
+      agent_run.issue.with_lock { yield }
+    end
+
     def build_successor!(original, retry_number)
       operation_key = original.create_issue_operation_key || "agent-run:#{original.id}"
       original.update!(external_metadata: original.external_metadata.merge(
@@ -60,6 +68,7 @@ module AgentRuns
 
     def handle_ineligible!(agent_run, assessment, decision_point:)
       return unless assessment.reason == :existing_active_run
+      return unless assessment.existing_run.goal == agent_run.goal
 
       mark_existing_run_retry!(agent_run, assessment.existing_run, assessment.attempt, decision_point)
       RetryableAttempts::RetryAttempt::Result.new(:existing_active_run, assessment.reason, agent_run, assessment.existing_run)
@@ -69,8 +78,12 @@ module AgentRuns
       existing_run = existing_active_run_for(agent_run)
       raise error unless existing_run
 
-      mark_existing_run_retry!(agent_run, existing_run, retry_number, decision_point)
-      RetryableAttempts::RetryAttempt::Result.new(:existing_active_run, :existing_active_run, agent_run, existing_run)
+      assessment = Assessment.new(false, :existing_active_run, retry_number, existing_run)
+      handled = handle_ineligible!(agent_run, assessment, decision_point:)
+      return handled if handled
+
+      record_skip!(agent_run, reason: assessment.reason, decision_point:, retry_number:)
+      RetryableAttempts::RetryAttempt::Result.new(:skipped, assessment.reason, agent_run, nil)
     end
 
     private
@@ -99,10 +112,9 @@ module AgentRuns
     end
 
     def existing_active_run_for(agent_run)
-      scope = AgentRun.where(project_id: agent_run.project_id, goal: agent_run.goal, status: AgentRun::UNFINISHED_STATUSES)
+      scope = AgentRun.where(project_id: agent_run.project_id, status: AgentRun::DEDUP_BLOCKING_STATUSES)
         .where.not(id: agent_run.id)
-      existing_run = scope.find_by(issue_id: agent_run.issue_id) if agent_run.issue_id.present?
-      return existing_run if existing_run
+      return scope.find_by(issue_id: agent_run.issue_id) if agent_run.issue_id.present?
 
       scope.find_by(source_pull_request_number: agent_run.source_pull_request_number) if agent_run.source_pull_request_number.present?
     end

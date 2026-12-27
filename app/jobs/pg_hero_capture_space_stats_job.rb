@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class PgHeroCaptureSpaceStatsJob < ApplicationJob
-  queue_as :metrics
+queue_as :within_5_minutes
   self.perform_timeout = 30
 
   # @spec RAILS-CONTROL-PLANE-021

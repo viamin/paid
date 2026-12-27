@@ -4,7 +4,8 @@ require "rails_helper"
 
 RSpec.describe PullRequests::DependenciesResolved do
   let(:project) { create(:project, owner: "owner", repo: "repo") }
-  let(:issue) { create(:issue, :pull_request, project: project, body: body) }
+  let(:issue) { create(:issue, :pull_request, project: project, body: declaration_body) }
+  let(:declaration_body) { bounded_dependency_fixture(body) }
   let(:logger) { instance_double(Logger, warn: nil) }
   let(:collector) { instance_double(Automation::Signals::PullRequestCollector) }
 
@@ -40,6 +41,45 @@ RSpec.describe PullRequests::DependenciesResolved do
     end
   end
 
+  context "when an existing blocker has no migrated body section" do
+    let(:body) { "Depends on #41" }
+    let(:declaration_body) { body }
+
+    # @spec DEPENDENCY-DECLARATIONS-014
+    it "keeps the persisted dependency blocking merge" do
+      target = create(:issue, project:)
+      create(:issue_dependency, issue:, depends_on_issue: target)
+
+      expect(collector).not_to receive(:dependency_resolved?)
+      expect(call).to be(false)
+    end
+  end
+
+  context "when the bounded declaration is malformed" do
+    let(:body) { "<!-- paid:dependencies:start -->\n- Acceptance of #41" }
+    let(:declaration_body) { body }
+
+    # @spec DEPENDENCY-DECLARATIONS-014
+    it "refuses merge instead of accepting a valid prefix" do
+      expect(collector).not_to receive(:dependency_resolved?)
+      expect(call).to be(false)
+      expect(logger).to have_received(:warn).with(hash_including(message: "pr_review.dependency_check_failed"))
+    end
+  end
+
+  context "when the project uses a configured dependency heading" do
+    let(:body) { "## Blockers\n- Requires #41" }
+
+    # @spec DEPENDENCY-DECLARATIONS-005 DEPENDENCY-DECLARATIONS-013
+    it "keeps an unresolved custom-section prerequisite blocking merge" do
+      create(:project_convention_override, project:, key: "issue_dependency_format",
+        value: { "depends_on_prefix" => "Requires", "blocked_by_prefix" => "Awaits", "heading" => "## Blockers" })
+      expect(collector).to receive(:dependency_resolved?).with(number: 41).and_return(false)
+
+      expect(call).to be(false)
+    end
+  end
+
   context "when a dependency section contains an implementation inventory" do
     let(:body) do
       <<~BODY
@@ -60,7 +100,7 @@ RSpec.describe PullRequests::DependenciesResolved do
   end
 
   context "when a dependency-section bullet describes the source issue's prerequisites" do
-    let(:issue) { create(:issue, :pull_request, project: project, github_number: 4981, body: body) }
+    let(:issue) { create(:issue, :pull_request, project: project, github_number: 4981, body: declaration_body) }
     let(:body) do
       <<~BODY
         ## Rollout / dependency
@@ -84,7 +124,7 @@ RSpec.describe PullRequests::DependenciesResolved do
   end
 
   context "when the PR body describes #4707's comma-attributed external prerequisite" do
-    let(:issue) { create(:issue, :pull_request, project: project, github_number: 5236, body: body) }
+    let(:issue) { create(:issue, :pull_request, project: project, github_number: 5236, body: declaration_body) }
     let(:body) do
       "This setup/save correction does not prove request-level privacy enforcement: the separate verified configuration-loss gap remains #4707, blocked by viamin/agent-harness#557."
     end
@@ -108,7 +148,7 @@ RSpec.describe PullRequests::DependenciesResolved do
   end
 
   context "when the declaration names the current pull request" do
-    let(:issue) { create(:issue, :pull_request, project: project, github_number: 4824, body: "PR #4824 is blocked by #41") }
+    let(:issue) { create(:issue, :pull_request, project: project, github_number: 4824, body: ProjectConventions::IssueDependencies.block(lines: [ "Acceptance of #41" ])) }
 
     it "checks the dependency" do
       expect(collector).to receive(:dependency_resolved?).with(number: 41).and_return(false)
@@ -154,7 +194,7 @@ RSpec.describe PullRequests::DependenciesResolved do
     it "matches tracked source identities case-insensitively" do
       tracked_project(owner: "Viamin", repo: "Agent-Harness")
       resolve_external(result: true)
-      issue.update!(body: "Depends on VIAMIN/AGENT-HARNESS#563")
+      issue.update!(body: bounded_dependency_fixture("Depends on VIAMIN/AGENT-HARNESS#563"))
 
       expect(call).to be(true)
     end

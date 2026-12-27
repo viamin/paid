@@ -13,6 +13,10 @@ set -euo pipefail
 if [ "${SKIP_FILE_COUNT_CHECK:-0}" != "1" ]; then
   MAX_FILES="${PRE_COMMIT_MAX_FILES:-100}"
   file_count=$(git diff --cached --name-only | wc -l)
+  # @spec REPO-SECRET-SCAN-005
+  if [ "$file_count" -gt "$MAX_FILES" ]; then
+    file_count=$(ruby bin/staged-file-count "$MAX_FILES")
+  fi
   if [ "$file_count" -gt "$MAX_FILES" ]; then
     echo ""
     echo "╔══════════════════════════════════════════════════════════════╗"

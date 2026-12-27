@@ -187,10 +187,6 @@ module Containers
         "Image" => options[:image],
         "name" => container_name,
         "User" => options[:user],
-        "ReadonlyRootfs" => true,
-        "CapDrop" => [ "ALL" ],
-        "CapAdd" => [ "NET_RAW" ],
-        "SecurityOpt" => [ "no-new-privileges:true" ],
         "HostConfig" => host_config(workspace_volume, state_volume),
         "Env" => environment_variables,
         "WorkingDir" => options[:workspace_mount],
@@ -212,6 +208,10 @@ module Containers
       }
 
       {
+        "ReadonlyRootfs" => true,
+        "CapDrop" => [ "ALL" ],
+        "CapAdd" => [ "NET_RAW" ],
+        "SecurityOpt" => [ "no-new-privileges:true" ],
         "Memory" => options[:memory_bytes],
         "MemorySwap" => options[:memory_bytes],
         "CpuPeriod" => 100_000,
@@ -264,11 +264,12 @@ module Containers
 
       dirs = [ options[:workspace_mount] ] + STATE_VOLUME_DIRS
       cmd_args = [ "chown", "-R", "#{options[:user]}:#{options[:user]}" ] + dirs
-      Containers.backend.exec_in_container(@container, cmd_args, user: "root")
+      Containers::ExecTrustedSetup.call(container: @container, command: cmd_args, backend: Containers.backend)
     end
 
     def initialize_state_directories!
-      Containers.backend.exec_in_container(@container, [ "mkdir", "-p", *STATE_VOLUME_DIRS ], user: "root")
+      Containers::ExecTrustedSetup.call(container: @container,
+        command: [ "mkdir", "-p", *STATE_VOLUME_DIRS ], backend: Containers.backend)
     end
 
     # Seeds the workspace volume by cloning the project's git repository.

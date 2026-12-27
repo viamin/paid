@@ -2,37 +2,31 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20261024055249_create_layered_verification_contracts")
-require Rails.root.join("db/migrate/20261027090001_add_cause_signature_to_layered_verification_check_results")
-require Rails.root.join("db/migrate/20261027090002_add_canonical_source_path_to_layered_verification_obligations")
 
 RSpec.describe CreateLayeredVerificationContracts, :aggregate_failures do
   # @spec LAYERED-VERIFY-004 @spec LAYERED-VERIFY-006
   # @spec LAYERED-VERIFY-007 @spec LAYERED-VERIFY-008
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
+  let(:migration) { described_class.new("CreateLayeredVerificationContracts", 20261024055249) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    tables_existed = layered_verification_tables.to_h { |table| [ table, connection.table_exists?(table) ] }
-    finding_foreign_key_existed = detach_finding_foreign_key!
+    connection.transaction(requires_new: true) do
+      detach_finding_foreign_key!
+      teardown_layered_verification_tables!
+      clear_schema_metadata!
 
-    teardown_layered_verification_tables!
-    clear_schema_metadata!
-
-    example.run
-  ensure
-    teardown_layered_verification_tables!
-
-    if tables_existed.any? { |_table, existed| existed }
-      restore_current_schema!
+      example.run
+      raise ActiveRecord::Rollback
     end
-    restore_finding_foreign_key! if finding_foreign_key_existed
+  ensure
     clear_schema_metadata!
   end
 
   it "creates the layered verification contract tables with tenant RLS" do
-    migration.up
+    migration.migrate(:up)
 
     layered_verification_tables.each { |table| expect(connection.data_source_exists?(table)).to be(true) }
     expect_schema
@@ -41,9 +35,9 @@ RSpec.describe CreateLayeredVerificationContracts, :aggregate_failures do
   end
 
   it "rolls back cleanly" do
-    migration.up
+    migration.migrate(:up)
 
-    expect { migration.down }.not_to raise_error
+    expect { migration.migrate(:down) }.not_to raise_error
     layered_verification_tables.each { |table| expect(connection.data_source_exists?(table)).to be(false) }
   end
 
@@ -70,26 +64,11 @@ RSpec.describe CreateLayeredVerificationContracts, :aggregate_failures do
     layered_verification_tables.reverse_each { |table| connection.drop_table(table, if_exists: true) }
   end
 
-  def restore_current_schema!
-    migration.up
-    AddCauseSignatureToLayeredVerificationCheckResults.new.change
-    AddCanonicalSourcePathToLayeredVerificationObligations.new.change
-  end
-
   def detach_finding_foreign_key!
     return false unless connection.foreign_key_exists?(:layered_verification_findings, :layered_verification_obligations)
 
     connection.remove_foreign_key(:layered_verification_findings, :layered_verification_obligations)
     true
-  end
-
-  def restore_finding_foreign_key!
-    connection.add_foreign_key(
-      :layered_verification_findings,
-      :layered_verification_obligations,
-      column: :obligation_id,
-      on_delete: :cascade
-    )
   end
 
   def expect_schema

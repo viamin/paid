@@ -52,6 +52,15 @@ module Activities
         return { triggered: false, reason: "not_self_repo" }
       end
 
+      if ENV["PAID_EXECUTOR_REVISION"].present?
+        logger.info(
+          message: "dev_update.skipped_pinned_executor",
+          project_id: project.id,
+          pr_number: pr_number
+        )
+        return { triggered: false, reason: "pinned_recovery_executor" }
+      end
+
       changed_files = fetch_changed_files(project, pr_number)
       return { triggered: false, reason: "no_changed_files" } if changed_files.empty?
 
@@ -112,7 +121,8 @@ module Activities
     end
 
     def trigger_update(mode:, project_id:, pr_number:, changed_files:, restart_trigger_files:)
-      script = File.expand_path("../../../bin/dev-update", __dir__)
+      workspace = ENV.fetch("PAID_DEV_UPDATE_WORKSPACE", Rails.root.to_s)
+      script = File.join(workspace, "bin/dev-update")
       flag = mode == "full" ? "--full" : "--lightweight"
       log_path = Rails.root.join("log", "dev-update", "dev-update.log")
       log_path.dirname.mkpath
@@ -121,6 +131,10 @@ module Activities
       # is not the parent — setsid creates a new session.
       pid = Process.spawn(
         {
+          "WORKER_READINESS_FILE" => nil,
+          "PAID_WORKER_STANDBY" => nil,
+          "TEMPORAL_WORKER_MODE" => nil,
+          "TEMPORAL_PROMETHEUS_BIND_ADDRESS" => nil,
           "BUNDLE_BIN_PATH" => nil,
           "BUNDLE_GEMFILE" => nil,
           "BUNDLER_SETUP" => nil,

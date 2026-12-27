@@ -104,10 +104,19 @@ RSpec.configure do |config|
     # against the global queue (e.g. expect(...).not_to include(SomeJob)) flake
     # under random seeds where a prior spec left jobs behind. Clear both arrays
     # after every example so no spec can pollute another.
-    adapter = ApplicationJob.queue_adapter
-    if adapter.respond_to?(:enqueued_jobs)
-      adapter.enqueued_jobs.clear
-      adapter.performed_jobs.clear
+    # Job classes can cache an adapter override, so reset the shared dispatcher
+    # before the next example checks its test-adapter deliveries. Clear the
+    # adapter the dispatcher held as well: a group hook that swapped the shared
+    # adapter leaves its deliveries on the adapter it replaced.
+    # @spec TEST-SUITE-064
+    adapter = ActiveJob::Base.queue_adapter
+    dispatcher_adapter = ProcessRunQueueJob.queue_adapter
+    ProcessRunQueueJob.queue_adapter = adapter
+    [ adapter, dispatcher_adapter ].uniq.each do |queue_adapter|
+      next unless queue_adapter.respond_to?(:enqueued_jobs)
+
+      queue_adapter.enqueued_jobs.clear
+      queue_adapter.performed_jobs.clear
     end
   end
 
@@ -130,6 +139,13 @@ RSpec.configure do |config|
   end
 
   config.around do |example|
+    # A group hook can restore the shared queue adapter after this suite's
+    # per-example cleanup ran, which leaves the dispatcher pinned to the adapter
+    # it replaced. Align the dispatcher with the shared adapter before the
+    # example runs, and before any group hook installs its own adapter override.
+    # @spec TEST-SUITE-064
+    QueueDispatcherAdapter.align!
+
     run_example = proc do
       if database_available && !example.metadata[:tenant_isolation] && !example.metadata[:no_db]
         TenantContext.with_system_access { example.run }

@@ -11,6 +11,19 @@
 - **Implementation tree**: [Human-centered Inbox delivery plan](human-centered-inbox-implementation.md)
 - **Related Issues**: [#4309](https://github.com/viamin/paid/issues/4309) (shared umbrella), [#4323](https://github.com/viamin/paid/issues/4323) (RDR-070 closeout), and [#4573](https://github.com/viamin/paid/issues/4573) (assessment-corpus final-acceptance dependency)
 
+## 2026-12-17 Owner amendment: optional human feedback
+
+Paid is an autonomous software factory. Human feedback may improve its outcomes
+but is not a required input to factory operation, delivery or this RDR's
+closeout. Independent blinded reference judgments and their optional evaluation
+remain available for an operator who elects them; #4662's mandatory collection
+requirement is withdrawn. Absence of those judgments is not an unmet delivery
+criterion. Preserve historical audit reports and label provenance, report
+human-dependent measurements as unmeasured, and retain the provisional status
+of the 80/80 thresholds. No human validation is fabricated by this amendment.
+Automatable corpus execution and the remaining technical acceptance claims
+continue to require their own evidence.
+
 ## Implementation Status
 
 The facet/evidence, assessment, adaptive-clarification, explicit-preference,

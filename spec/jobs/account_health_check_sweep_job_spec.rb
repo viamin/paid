@@ -27,7 +27,7 @@ RSpec.describe AccountHealthCheckSweepJob do
     it "runs on the maintenance queue with a single-flight concurrency key" do
       config = described_class.good_job_concurrency_config
 
-      expect(described_class.queue_name).to eq("maintenance")
+      expect(described_class.queue_name).to eq("within_5_minutes")
       expect(config[:total_limit]).to eq(1)
       expect(config[:enqueue_limit]).to eq(1)
       expect(config[:key]).to eq("account_health_sweep")

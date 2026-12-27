@@ -36,7 +36,7 @@ RSpec.describe Knowledge::EmbeddingRunner, :no_db do
 
       config = runner.send(:container_config)
 
-      expect(config["CapAdd"]).to eq([ "NET_RAW" ])
+      expect(config.dig("HostConfig", "CapAdd")).to eq([ "NET_RAW" ])
       expect(config.dig("HostConfig", "Binds")).to be_nil
       expect(config.dig("HostConfig", "Tmpfs", "/paid-input")).to include("mode=1777")
       expect(config.dig("HostConfig", "NetworkMode")).to eq(NetworkPolicy::NETWORK_NAME)

@@ -10,7 +10,7 @@
 class LegacyPartialCloseoutReconciliationSweepJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   # An operator/rake `ReconcileLegacy` call for the same account holds the
   # advisory lock for the duration of a batch, not forever — retrying soon

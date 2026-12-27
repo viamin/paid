@@ -46,6 +46,15 @@ The missing product surface is the shared model RDR-046 describes:
 - multi-language test/lint command selection beyond Ruby defaults
 - runtime/image resolution for non-Ruby project combinations
 
+### Local agent validation
+
+Language test commands identify test runners, not permission to execute a whole
+suite. Agents scope them to affected tests or a repository-supported local TIA
+selection. No full-suite fallback is allowed in agent runs; report unavailable
+selection and leave full verification to CI. Generated hooks retain lint,
+mutation and TDD guards without automatic language-wide test execution. See
+QUALITY-LOOPS-013.
+
 ### Verification command resolution
 
 Prompt and hook verification commands resolve from a persisted project's
@@ -67,6 +76,25 @@ is retained only for lightweight callers that predate the persisted `Project`
 language contract and therefore cannot expose `detected_language`; it does not
 apply to persisted projects, including projects with an empty profile and no
 detected language. See POLYGLOT-TEST-003 and POLYGLOT-TEST-012.
+
+### Database verification capability
+
+Database-dependent verification is derived from the run's existing service
+plan and its provisioning evidence, not from its implementation language. A
+persisted service declaration with `type: database` is provisioned evidence;
+it authorizes database connection guidance only after setup has completed. A
+configured database service without a matching successful declaration is
+unavailable for that run. Before setup, the configured plan is reported as
+configured rather than available. A run with no planned external database is
+unknown to this capability: SQLite and other repository-local backends retain
+their normal test and preparation commands, while a project with no database is
+not instructed to provision one. The prompt's database setup line follows the
+same capability states — empty for unknown, a pending-configuration notice for
+configured — so repository-local backends are never told a database is
+unavailable. Prompt and quality-hook consumers share this capability
+state, and unavailable checks are persisted as `not_executed` with the
+concrete service limitation. No capability state includes a connection URL or
+credentials.
 
 ## Agent Image Resolution
 
@@ -165,8 +193,9 @@ instead (POLYGLOT-TEST-006).
   become a prune candidate.
 - **Stale-image cleanup:** `AgentComboImageCleanupJob` (daily GoodJob cron)
   removes combo tags that no active project resolves to and no running
-  container uses, once their `built-at` label is older than 30 days. The base
-  image is never pruned (POLYGLOT-TEST-010).
+  container uses, once their `built-at` label is older than seven days. This
+  bounds disk use while allowing a week of reuse for rebuildable images. The
+  base image is never pruned (POLYGLOT-TEST-010).
 
 ## What this is not
 

@@ -53,6 +53,7 @@ RSpec.describe Activities::RebaseBranchActivity do
 
         expect(result[:rebase_succeeded]).to be true
         expect(result[:branch_changed]).to be true
+        expect(agent_run.agent_run_phases.find_by!(phase_key: "rebase_branch").metadata).to include("branch_changed" => true)
         expect(result[:base_branch]).to eq("main")
         expect(result[:agent_run_id]).to eq(agent_run.id)
       end

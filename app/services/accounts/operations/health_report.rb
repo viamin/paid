@@ -32,7 +32,9 @@ module Accounts
               depth: depth.depth,
               status: depth.status,
               threshold_warning: depth.threshold_warning,
-              threshold_critical: depth.threshold_critical
+              threshold_critical: depth.threshold_critical,
+              latency_seconds: depth.latency_seconds,
+              target_latency_seconds: depth.target_latency_seconds
             }
           },
           runner_health: ::Dashboard::RunnerHealth.call(account: account).then { |stats|

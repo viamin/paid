@@ -87,8 +87,9 @@ module Paid
           [ [ index, scheduler[:queues] || scheduler["queues"] ], scheduler ]
         end.to_h
         @progress_windows.keep_if { |key, _window| waiting.key?(key) }
-        stalled = waiting.map { |key, scheduler| progress_stalled?(key, scheduler, now) }.any?
-        result(stalled ? :stalled_queue_progress : :healthy, snapshot, now)
+        stalled = waiting.find { |key, scheduler| progress_stalled?(key, scheduler, now) }
+        reason = stalled && unowned_occupied_threads?(stalled.last) ? :stalled_unowned_queue_progress : :stalled_queue_progress
+        result(stalled ? reason : :healthy, snapshot, now)
       end
 
       def observe_missing_process(snapshot, now)
@@ -105,7 +106,14 @@ module Paid
 
       def waiting_with_available_thread?(scheduler)
         runnable_jobs = scheduler[:runnable_jobs] || scheduler["runnable_jobs"] || 0
-        runnable_jobs.positive? && available_threads(scheduler).positive?
+        runnable_jobs.positive? && (available_threads(scheduler).positive? || unowned_occupied_threads?(scheduler))
+      end
+
+      def unowned_occupied_threads?(scheduler)
+        active_threads = scheduler[:active_threads] || scheduler["active_threads"] || 0
+        active_executions = scheduler[:active_executions] || scheduler["active_executions"] || 0
+
+        active_threads.positive? && available_threads(scheduler).zero? && active_executions.zero?
       end
 
       def progress_stalled?(key, scheduler, now)
@@ -150,11 +158,30 @@ module Paid
     # Starts one graceful recovery without touching GoodJob job ownership. The
     # GoodJob shutdown path remains responsible for draining or retaining locks.
     class RecoveryCoordinator
-      def initialize(readiness:, shutdown:)
+      def initialize(readiness:, shutdown:, confirmation_window: 0)
         @readiness = readiness
         @shutdown = shutdown
+        @confirmation_window = confirmation_window
+        @degraded_since = nil
         @mutex = Mutex.new
         @started = false
+      end
+
+      # @spec RAILS-CONTROL-PLANE-041
+      def observe(health, now: Process.clock_gettime(Process::CLOCK_MONOTONIC))
+        return false if @started
+
+        if health.healthy?
+          @readiness.mark_ready! if @degraded_since
+          @degraded_since = nil
+          return false
+        end
+
+        @readiness.mark_not_ready! unless @degraded_since
+        @degraded_since ||= now
+        return false if now - @degraded_since < @confirmation_window
+
+        recover
       end
 
       def recover
@@ -184,6 +211,13 @@ module Paid
       def initialize
         @mutex = Mutex.new
         @started = false
+      end
+
+      # @spec RAILS-CONTROL-PLANE-032
+      def install_signal_handlers
+        %w[INT TERM].each do |signal|
+          Signal.trap(signal) { Thread.new { yield(trigger, signal) } }
+        end
       end
 
       # @return [Symbol] :graceful on the first trigger, :force_exit after that.

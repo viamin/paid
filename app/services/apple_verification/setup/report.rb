@@ -80,10 +80,14 @@ module AppleVerification
           lines << ""
           lines << "Preflight observed: `#{action[:detail]}`."
           lines << ""
-          lines << "Commands:"
-          lines << "```bash"
-          action[:commands].each { |command| lines << command }
-          lines << "```"
+          if action[:commands].empty?
+            lines << "No local command is available for this action; follow the expected proof below."
+          else
+            lines << "Commands:"
+            lines << "```bash"
+            action[:commands].each { |command| lines << command }
+            lines << "```"
+          end
           lines << ""
           lines << "Expected proof: #{action[:proof]}."
           lines << ""

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ChatSessions::ResolveToolCallJob < ApplicationJob
-  queue_as :default
+queue_as :within_5_seconds
 
   discard_on ActiveRecord::RecordNotFound do |job, error|
     chat_session_id = job.arguments.first&.dig(:chat_session_id)

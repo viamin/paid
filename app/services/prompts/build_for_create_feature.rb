@@ -120,9 +120,15 @@ module Prompts
          issue must depend on the implementation chain and follow
          `docs/rdrs/closeout-checklist.md`. Each issue body must:
          - Reference the RDR by number (`Part of RDR-0XX`)
-         - Link to its parent and child issues via body text using the
-           existing convention (`Depends on #N` or `Blocked by #N` inline, or
-           a `## Dependencies` section for multiple links)
+         - Keep parent/child and related-work links outside the dependency block.
+         - Put actual prerequisites in one `## Dependencies` section bounded by
+           `<!-- paid:dependencies:start -->` and `<!-- paid:dependencies:end -->`.
+           Use list items `Implementation of #N` for a consumed implementation
+           contract, `Acceptance of #N` for a required accepted outcome, or
+           `Deployment of #N` for an operating prerequisite. Qualified
+           `owner/repo#N` references are supported. Name the required capability
+           after an em dash. Never treat a merged draft or partial PR as proof
+           of a satisfied milestone. Put discovery history outside the bounds.
          Be parseable by `Issues::ParseDependencies`. File issues via the
          existing cross-repo issue-filing path.
       7. **Emit open decisions**: If the brief or your research left material
@@ -198,13 +204,17 @@ module Prompts
       @feature_flags_pattern = feature_flags_pattern
     end
 
-    def build
-      Prompts::Render.call(
+    def build # @spec DEPENDENCY-DECLARATIONS-016
+      rendered = Prompts::Render.call(
         slug: PROMPT_SLUG,
         project: nil,
         variables: variables,
         fallback: -> { fallback_prompt }
       )
+      guidance = ProjectConventions::InjectIntoPrompt::DEPENDENCY_GUIDANCE
+      return rendered if rendered.rstrip.end_with?(guidance.rstrip)
+
+      "#{rendered.rstrip}\n\n#{guidance}"
     end
 
     private

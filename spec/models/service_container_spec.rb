@@ -3,6 +3,87 @@
 require "rails_helper"
 
 RSpec.describe ServiceContainer do
+  # @spec CONTAINER-RUNTIME-058
+  describe "host-scoped runtimes" do
+    it "retains an active consumer after the project link is removed" do
+      source = create(:service_container)
+      project = create(:project, account: source.account)
+      project.service_containers << source
+      runtime = create(:service_container, account: source.account,
+        source_service_container_id: source.id, runtime_host: "remote")
+      create(:agent_run, :running, project: project, service_container_ids: [ runtime.id ])
+      project.project_service_containers.destroy_all
+
+      expect(runtime.capacity_inflight_agent_run_count).to eq(1)
+    end
+
+    it "offers configured services without their host runtimes" do
+      source = create(:service_container)
+      create(:service_container, account: source.account,
+        source_service_container_id: source.id, runtime_host: "remote")
+
+      expect(described_class.configured_services.where(account: source.account)).to eq([ source ])
+    end
+
+    it "rejects a runtime source from another account" do
+      source = create(:service_container)
+      runtime = build(:service_container, source_service_container_id: source.id, runtime_host: "remote")
+
+      expect(runtime).to be_invalid
+      expect(runtime.errors[:source_service_container]).to include("must belong to the same account")
+    end
+
+    it "enforces the source account boundary in PostgreSQL" do
+      source = create(:service_container)
+      runtime = build(:service_container, source_service_container_id: source.id, runtime_host: "remote")
+
+      expect do
+        described_class.transaction(requires_new: true) { runtime.save!(validate: false) }
+      end.to raise_error(ActiveRecord::InvalidForeignKey)
+    end
+
+    it "enforces one runtime per source and host in PostgreSQL" do
+      source = create(:service_container)
+      attributes = { account: source.account, source_service_container_id: source.id, runtime_host: "remote" }
+      create(:service_container, **attributes)
+
+      expect do
+        described_class.transaction(requires_new: true) { create(:service_container, **attributes) }
+      end.to raise_error(ActiveRecord::RecordNotUnique)
+    end
+
+    it "counts consumers through the source project's service configuration" do
+      source = create(:service_container)
+      project = create(:project, account: source.account)
+      project.service_containers << source
+      runtime = create(:service_container, account: source.account,
+        source_service_container_id: source.id, runtime_host: "remote")
+      create(:agent_run, :running, project: project, service_container_ids: [ runtime.id ])
+
+      expect(runtime.capacity_inflight_agent_run_count).to eq(1)
+    end
+
+    it "preserves the source while runtime records reference it" do
+      source = create(:service_container)
+      create(:service_container, account: source.account,
+        source_service_container_id: source.id, runtime_host: "remote")
+
+      expect(source.destroy).to be(false)
+      expect(source.errors[:base]).to be_present
+    end
+
+    # @spec CONTAINER-RUNTIME-058
+    it "removes dependent runtimes before configured services during account collection teardown" do
+      source = create(:service_container)
+      runtime = create(:service_container, account: source.account,
+        source_service_container_id: source.id, runtime_host: "remote")
+
+      source.account.service_containers.destroy_all
+
+      expect(described_class.where(id: [ source.id, runtime.id ])).to be_empty
+    end
+  end
+
   describe "associations" do
     it { is_expected.to have_many(:project_service_containers).dependent(:destroy) }
     it { is_expected.to have_many(:projects).through(:project_service_containers) }
@@ -78,6 +159,13 @@ RSpec.describe ServiceContainer do
   end
 
   describe "#docker_host" do
+    # @spec CONTAINER-RUNTIME-004
+    it "retains host identity for a stopped host-scoped runtime" do
+      service_container = build(:service_container, runtime_host: "hetzner-trial", container_host: nil)
+
+      expect(service_container.docker_host).to eq("hetzner-trial")
+    end
+
     it "returns the persisted host when present" do
       service_container = build(:service_container, container_host: "elguapo")
 

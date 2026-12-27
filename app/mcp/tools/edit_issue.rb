@@ -100,7 +100,7 @@ module Tools
 
       return validate_reopen!(client:, repo:, issue_number:, reopen_review_confirmed:, reopen_reason:) if state == "open"
 
-      issue = project.issues.find_by(github_number: issue_number)
+      issue = Issue.find_by(project_id: project.id, github_number: issue_number)
       return unless state == "closed" && issue&.reopen_review_pending?
 
       raise ArgumentError, "Cannot close this issue while its reopen review is pending"

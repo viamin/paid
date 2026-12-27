@@ -99,6 +99,7 @@ module Activities
       issue.clear_issue_analysis_backoff!
       parsed = parse_response!(agent_run, response)
       parsed = enforce_cap_override(issue, cycle_state, parsed)
+      parsed = require_incident_repair_target(issue, parsed)
       parsed = apply_body_integrity_flag(issue, parsed)
       persist_verdict!(issue, parsed)
 
@@ -126,6 +127,17 @@ module Activities
         reasoning: parsed[:reasoning],
         missing_context_areas: parsed[:missing_context_areas]
       }
+    end
+
+    # @spec EXCEPTION-NOTIFY-005
+    def require_incident_repair_target(issue, parsed)
+      return parsed unless ExceptionHandler::RepairTarget.pending?(issue)
+
+      parsed.merge(
+        sufficient_context: false,
+        reasoning: "A trusted repair acceptance target is required before implementation.",
+        missing_context_areas: (Array(parsed[:missing_context_areas]) + [ "incident repair acceptance target" ]).uniq
+      )
     end
 
     # @spec UNIFIED-WORK-ITEMS-005

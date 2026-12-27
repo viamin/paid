@@ -13,28 +13,17 @@ RSpec.describe Activities::CreateAgentRunActivity do
   let(:claude_runner) { project.created_by.runners.find_by!(runner_key: "claude") }
   let(:codex_runner) { create(:runner, user: project.created_by, runner_key: "codex") }
 
-  def create_service_environment_prompt(slug, template)
-    Prompt.find_by(slug: slug)&.destroy!
-    create(:prompt, :global, slug: slug).tap do |prompt|
-      prompt.create_version!(template: template)
-    end
-  end
-
-  def create_service_environment_prompts
-    [
-      create_service_environment_prompt(
-        Prompts::ServiceContainerSections::RUBY_DB_SETUP_SLUG,
-        "Custom Ruby DB setup guidance."
-      ),
-      create_service_environment_prompt(
-        Prompts::ServiceContainerSections::AVAILABLE_SERVICES_INTRO_SLUG,
-        "Custom services intro."
-      ),
-      create_service_environment_prompt(
-        Prompts::ServiceContainerSections::SCHEMA_WORKFLOW_RUBY_SLUG,
-        "Custom schema workflow."
-      )
-    ]
+  # Persists the provisioning evidence (run container list plus a successful
+  # database service declaration) that the capability contract requires before
+  # database-dependent guidance or test commands are unlocked.
+  def provision_database_service(agent_run, database_container)
+    agent_run.update!(service_container_ids: [ database_container.id ])
+    agent_run.record_service_declarations!(
+      [ ExecutionRunners::ServiceDeclaration.new(
+        name: "postgres", image: database_container.image, port: database_container.port, env: {}, type: :database
+      ) ],
+      container_ids: [ database_container.id ]
+    )
   end
 
   def create_execution_policy(rules)
@@ -43,18 +32,6 @@ RSpec.describe Activities::CreateAgentRunActivity do
       policy_type: "execution", policy_key: "agent_execution").tap do |policy|
       policy.current_version.update!(rules: rules)
     end
-  end
-
-  def expected_service_environment_prompt_blocks(prompts)
-    prompts.map { |prompt|
-      {
-        "slug" => prompt.slug,
-        "prompt_id" => prompt.id,
-        "prompt_version_id" => prompt.current_version.id,
-        "version_number" => prompt.current_version.version,
-        "source" => "versioned"
-      }
-    }
   end
 
   before do
@@ -189,6 +166,54 @@ RSpec.describe Activities::CreateAgentRunActivity do
       expect(agent_run.configuration_bundle).to be_present
     end
 
+    # @spec CONTAINER-RUNTIME-073
+    it "records selected child placement without claiming resource ownership" do
+      create(:docker_host, account: project.account, identifier: "remote")
+      result = activity.execute(project_id: project.id, issue_id: issue.id,
+        workflow_id: "selected-host-child", runner_id: codex_runner.id, container_host: "remote", plan_docs: [ { name: "plan.md" } ])
+      run = AgentRun.find(result.fetch(:agent_run_id))
+
+      expect(run.container_host).to be_nil
+      expect(run.external_metadata).to include(
+        "planned_container_host" => "remote", "plan_docs" => [ { "name" => "plan.md" } ]
+      )
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "preserves actual resource ownership and planned metadata when creation is retried" do
+      create(:docker_host, account: project.account, identifier: "remote")
+      input = { project_id: project.id, issue_id: issue.id,
+        workflow_id: "selected-host-retry", runner_id: codex_runner.id, container_host: "remote" }
+      first = activity.execute(input)
+      run = AgentRun.find(first.fetch(:agent_run_id))
+      run.update!(container_id: "owned-container", container_host: "remote",
+        external_metadata: run.external_metadata.merge("trace" => "retained"))
+
+      second = activity.execute(input.merge(container_host: "other"))
+
+      expect(second.fetch(:agent_run_id)).to eq(run.id)
+      expect(run.reload).to have_attributes(container_id: "owned-container", container_host: "remote")
+      expect(run.external_metadata).to include("planned_container_host" => "remote", "trace" => "retained")
+    end
+
+    # @spec CONTAINER-RUNTIME-073
+    it "rejects an inherited remote host incompatible with the actual child runner before recording a run" do
+      create(:docker_host, account: project.account, identifier: "remote")
+      claude_runner.update!(auth_type: "subscription")
+      before_ids = project.agent_runs.pluck(:id)
+
+      expect {
+        activity.execute(project_id: project.id, issue_id: issue.id, runner_id: claude_runner.id,
+          workflow_id: "incompatible-host-child", container_host: "remote")
+      }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+        expect(error.type).to eq("InvalidDockerHostSelection")
+        expect(error.non_retryable).to be(true)
+      }
+
+      expect(project.agent_runs.pluck(:id)).to eq(before_ids)
+      expect(issue.reload.paid_state).to eq("new")
+    end
+
     it "reuses the AgentRun when retried with the same workflow_id" do
       base_input = { project_id: project.id, issue_id: issue.id, workflow_id: "wf-idempotent-123" }
 
@@ -314,6 +339,39 @@ RSpec.describe Activities::CreateAgentRunActivity do
       )
     end
 
+    %w[test_writing test_fixing refactor].each do |phase|
+      it "preserves the #{phase} phase and runner when resuming a queued run" do # @spec TEMPORAL-ORCHESTRATION-019
+        project.update!(tdd_mode: "non_strict")
+        queued_run = create(:agent_run, :queued, :automatic,
+          project: project, issue: issue, tdd_phase: phase)
+
+        result = activity.execute(agent_run_id: queued_run.id)
+
+        expect(result).to include(
+          agent_run_id: queued_run.id,
+          tdd_phase: phase,
+          runner_id: queued_run.reload.runner_id,
+          paused: false
+        )
+      end
+    end
+
+    it "does not introduce a new audit deadline for fresh startup" do # @spec TEMPORAL-ORCHESTRATION-019
+      result = activity.execute(project_id: project.id, goal: "layered_verification_audit")
+
+      expect(result).not_to have_key(:audit_timeout_seconds)
+    end
+
+    it "preserves the configured audit deadline on queued startup" do # @spec TEMPORAL-ORCHESTRATION-019
+      queued_run = create(:agent_run, :queued, :automatic,
+        project: project, goal: "layered_verification_audit",
+        external_metadata: { "layered_verification" => { "budget" => { "max_minutes" => 3 } } })
+
+      result = activity.execute(agent_run_id: queued_run.id)
+
+      expect(result[:audit_timeout_seconds]).to eq(180)
+    end
+
     it "builds the lid_planning prompt on resume when plan_docs are in external_metadata" do
       queued_run = create(:agent_run, :queued, :automatic,
         project: project,
@@ -397,7 +455,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
 
     # @spec TEMPORAL-ORCHESTRATION-019
     it "resumes the original queued run after a partial setup failure" do
-      queued_run = create(:agent_run, :queued, :automatic, project: project, issue: issue)
+      queued_run = create(:agent_run, :queued, :automatic, project: project, issue: issue, tdd_phase: "refactor")
       marketplace_calls = 0
       allow(activity).to receive(:attach_marketplace_entries_for_resume).and_wrap_original do |original, **arguments|
         marketplace_calls += 1
@@ -412,7 +470,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
 
       result = activity.execute(agent_run_id: queued_run.id)
 
-      expect(result[:agent_run_id]).to eq(queued_run.id)
+      expect(result).to include(agent_run_id: queued_run.id, tdd_phase: "refactor", runner_id: queued_run.reload.runner_id)
       expect(queued_run.reload).to have_attributes(status: "queued", temporal_workflow_id: queued_run.temporal_workflow_id)
       expect(queued_run.configuration_bundle).to be_present
     end
@@ -733,6 +791,23 @@ RSpec.describe Activities::CreateAgentRunActivity do
         "runner_id" => codex_runner.id,
         "agent_type" => "codex"
       )
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "preserves the admitted runner when an automatic run is selected-only" do
+      codex_runner = create(:runner, user: project.created_by, runner_key: "codex")
+      queued_run = create(:agent_run, :queued, project: project, issue: issue,
+        runner: claude_runner, agent_type: "claude_code", trigger_type: "automatic",
+        goal: "review", source_pull_request_number: 42,
+        external_metadata: { "runner_selection_mode" => "selected_only" })
+      project.created_by.settings.update!(default_agent_runners_by_goal: { "review" => codex_runner.routing_key })
+
+      result = activity.execute(agent_run_id: queued_run.id)
+
+      expect(queued_run.reload.runner_id).to eq(claude_runner.id)
+      expect(result[:agent_run_id]).to eq(queued_run.id)
+      expect(queued_run.agent_type).to eq("claude_code")
+      expect(queued_run).to be_selected_runner_only
     end
 
     # @spec TEMPORAL-ORCHESTRATION-009
@@ -1288,15 +1363,31 @@ RSpec.describe Activities::CreateAgentRunActivity do
       end
 
       # @spec POLYGLOT-TEST-011
-      it "omits database-dependent tests when the run has no services" do
+      # @spec POLYGLOT-TEST-014
+      it "keeps database-dependent tests when the run plans no external database service" do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
         prompt_text = agent_run.prompt_for_issue
         expect(prompt_text).to include(issue.title)
         expect(prompt_text).to include(issue.github_number.to_s)
-        expect(prompt_text).to include('Test: echo "No test command configured"')
+        expect(prompt_text).to include("Test: bundle exec rspec")
         expect(prompt_text).to include("Lint: bundle exec rubocop")
+        expect(prompt_text).not_to include("No test command configured")
+      end
+
+      # @spec POLYGLOT-TEST-014
+      it "omits database-dependent tests when a planned database service was not provisioned" do
+        database_container = create(:service_container, :running, account: project.account, image: "postgres:16")
+        create(:project_service_container, project: project, service_container: database_container)
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id)
+
+        agent_run = AgentRun.find(result[:agent_run_id])
+        prompt_text = agent_run.prompt_for_issue
+        expect(prompt_text).to include('Test: echo "No test command configured"')
+        expect(prompt_text).to include("Environment Constraints")
+        expect(prompt_text).not_to include("DATABASE_URL")
       end
 
       # @spec POLYGLOT-TEST-003
@@ -1308,7 +1399,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
-        agent_run.update!(service_container_ids: [ database_container.id ])
+        provision_database_service(agent_run, database_container)
         prompt_text = agent_run.prompt_for_issue
         expect(prompt_text).to include("Test: bundle exec rspec, then mix test")
         expect(prompt_text).to include("Lint: bundle exec rubocop, then mix credo --strict")
@@ -1411,14 +1502,14 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(exposure.style_guide_version).to eq(guide.current_version)
       end
 
-      it "assembles service environment guidance for configured database containers" do
+      it "assembles service environment guidance for provisioned database services" do
         database_container = create(:service_container, :running, account: project.account)
         project.service_containers << database_container
 
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
-        agent_run.update!(service_container_ids: [ database_container.id ])
+        provision_database_service(agent_run, database_container)
         prompt_text = agent_run.prompt_for_issue
         expect(prompt_text).to include("Available Services")
         expect(prompt_text).to include("Database Schema Workflow")
@@ -1426,16 +1517,15 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(prompt_text).not_to include("Environment Constraints")
       end
 
-      it "records rendered service environment prompt versions in phase metadata" do
+      it "records no versioned service environment prompt blocks before provisioning" do
         project.service_containers << create(:service_container, :running, account: project.account)
-        prompts = create_service_environment_prompts
 
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
         phase = agent_run.agent_run_phases.find_by!(phase_key: "create_agent_run")
 
-        expect(phase.metadata["service_environment_prompt_blocks"]).to eq(expected_service_environment_prompt_blocks(prompts))
+        expect(phase.metadata["service_environment_prompt_blocks"]).to eq([])
       end
 
       it "separates assembled sections from a template without a trailing newline" do
@@ -1446,7 +1536,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
         result = activity.execute(project_id: project.id, issue_id: issue.id)
 
         agent_run = AgentRun.find(result[:agent_run_id])
-        agent_run.update!(service_container_ids: [ database_container.id ])
+        provision_database_service(agent_run, database_container)
         expect(agent_run.prompt_for_issue).to include("Work on #{issue.title}\n\n# Criterion-Level Verification")
         expect(agent_run.prompt_for_issue).to include("# Available Services")
       end

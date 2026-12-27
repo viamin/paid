@@ -6,7 +6,7 @@ module IntentConformance
 
     class TransientReviewError < StandardError; end
 
-    queue_as :low_priority
+queue_as :within_5_minutes
     self.perform_timeout = 2.minutes
     good_job_control_concurrency_with(total_limit: 2, enqueue_limit: 8,
       key: -> { self.class.concurrency_key_for(arguments.first) })

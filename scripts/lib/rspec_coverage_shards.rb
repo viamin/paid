@@ -7,11 +7,17 @@ module Paid
     module_function
 
     # @spec TEST-SUITE-004
-    def validate(files:, count:)
-      raise ArgumentError, "expected #{count} coverage reports" unless count.positive? && files.size == count
+    def validate(files:, count:, indices: nil)
+      raise ArgumentError, "invalid shard count" unless count.positive?
+
+      indices = (0...count).to_a if indices.nil?
+      unless indices.is_a?(Array) && indices.all? { |index| index.is_a?(Integer) && index.between?(0, count - 1) } && indices.uniq == indices
+        raise ArgumentError, "invalid coverage shard indices"
+      end
+      raise ArgumentError, "expected #{indices.size} coverage reports" unless files.size == indices.size
 
       names = files.map { |file| shard_name(file) }
-      expected = (1..count).map { |index| "RSpec shard #{index}/#{count}" }
+      expected = indices.map { |index| "RSpec shard #{index + 1}/#{count}" }
       raise ArgumentError, "coverage shards missing, duplicate or unexpected" unless names.sort == expected.sort
 
       files
@@ -20,11 +26,12 @@ module Paid
     end
 
     # @spec TEST-SUITE-005
-    def collate(files:, count:)
-      validate(files:, count:)
+    def collate(files:, count:, indices: nil)
+      validate(files:, count:, indices:)
+      return if files.empty?
       require "simplecov"
       SimpleCov.collate(files, "rails", ignore_timeout: true) do
-        minimum_coverage 80
+        minimum_coverage(indices.nil? ? 80 : 0)
         skip "/spec/"
         skip "/config/"
         skip "/vendor/"

@@ -35,7 +35,7 @@ module TechnicalPrerequisites
       return failure(admission_error) if admission_error
       # Enqueued after the run is committed: the job claims the run by id, and
       # a job that starts before the commit would not find it.
-      TechnicalPrerequisiteValidationJob.perform_later(run.id) if created
+      ProcessRunQueueJob.perform_later if created
       message = created ? "Prerequisite validation queued." : "Equivalent performance measurement already exists; opening it."
       Result.new(status: :queued, agent_run: run, message:)
     end

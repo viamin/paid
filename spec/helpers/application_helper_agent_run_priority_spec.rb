@@ -27,5 +27,16 @@ RSpec.describe ApplicationHelper, :db do
 
       expect(badge).to include("bg-gray-100")
     end
+
+    it "renders dependency bottlenecks with their own style" do # @spec QUEUE-TIER-004 QUEUE-TIER-011
+      run = create(:agent_run, :queued, :automatic,
+        goal: "create_pr", auto_pick: true,
+        dependency_bottleneck_priority_requested_at: Time.current)
+
+      badge = helper.agent_run_priority_badge(run)
+
+      expect(badge).to include("bg-cyan-100")
+      expect(badge).to include("3 - Dependency bottleneck")
+    end
   end
 end

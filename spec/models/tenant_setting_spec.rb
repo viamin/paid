@@ -109,6 +109,74 @@ RSpec.describe TenantSetting do
   end
 
   describe "defaults" do
+    # @spec CONTAINER-RUNTIME-089
+    it "normalizes an API host preference without losing other runner settings" do
+      account = create(:account)
+      create(:docker_host, account: account, identifier: "remote")
+      setting = create(:tenant_setting, account: account,
+        runner_preferences: { "model_preferences" => { "claude" => "sonnet" } })
+
+      allow(Containers.host_registry).to receive(:host).with("remote").and_return(Object.new)
+
+      setting.update!(api_runner_docker_host_identifier: " remote ")
+
+      expect(setting.reload.api_runner_docker_host_identifier).to eq("remote")
+      expect(setting.runner_preferences.dig("model_preferences", "claude")).to eq("sonnet")
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "rejects disabled and foreign API hosts" do
+      account = create(:account)
+      create(:docker_host, account: account, identifier: "disabled", enabled: false)
+      create(:docker_host, identifier: "foreign")
+      setting = build(:tenant_setting, account: account)
+
+      allow(Containers.host_registry).to receive(:host).and_return(Object.new)
+
+      %w[disabled foreign missing].each do |identifier|
+        setting.api_runner_docker_host_identifier = identifier
+
+        expect(setting).not_to be_valid
+        expect(setting.errors[:api_runner_docker_host_identifier]).to include("must reference an enabled Docker host")
+      end
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "rejects an enabled account host absent from the runtime registry" do
+      account = create(:account)
+      create(:docker_host, account: account, identifier: "record-only")
+      setting = build(:tenant_setting, account: account, api_runner_docker_host_identifier: "record-only")
+
+      allow(Containers.host_registry).to receive(:host).with("record-only").and_return(nil)
+
+      expect(setting).not_to be_valid
+      expect(setting.errors[:api_runner_docker_host_identifier]).to include("must reference a configured runtime host")
+    end
+
+    it "reports malformed runner preferences as a validation error" do
+      setting = build(:tenant_setting, account: create(:account), runner_preferences: "oops")
+
+      expect { setting.valid? }.not_to raise_error
+      expect(setting.errors[:runner_preferences]).to include("must be a JSON object")
+    end
+
+    # @spec CONTAINER-RUNTIME-089
+    it "clears the API preference when its host is disabled without losing other preferences" do
+      account = create(:account)
+      host = create(:docker_host, account: account, identifier: "remote")
+
+      allow(Containers.host_registry).to receive(:host).with("remote").and_return(Object.new)
+
+      setting = create(:tenant_setting, account: account,
+        api_runner_docker_host_identifier: "remote",
+        runner_preferences: { "model_preferences" => { "claude" => "sonnet" } })
+
+      host.disable!
+
+      expect(setting.reload.api_runner_docker_host_identifier).to be_nil
+      expect(setting.runner_preferences.dig("model_preferences", "claude")).to eq("sonnet")
+    end
+
     it "has sensible defaults" do
       setting = described_class.new(account: create(:account))
       expect(setting.max_concurrent_runs).to eq(10)
@@ -331,18 +399,23 @@ RSpec.describe TenantSetting do
       expect(setting).to be_valid
     end
 
+    it "accepts numeric latency queue names" do # @spec RAILS-CONTROL-PLANE-046
+      setting = build(:tenant_setting, worker_settings: { "good_job_queues" => "within_5_seconds:1;within_30_seconds:2" })
+      expect(setting).to be_valid
+    end
+
     it "serves the platform-required queue for a stored allocation that predates it" do
       setting = build(:tenant_setting, worker_settings: { "good_job_queues" => "default:3;maintenance:2" })
 
       expect(setting.effective_worker_settings["good_job_queues"])
-        .to eq("default:3;maintenance:2;shadow_evaluation:1")
+        .to eq("within_30_seconds:2;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
 
     it "persists the platform-required queue when a stored allocation predates it" do
       setting = create(:tenant_setting, worker_settings: { "good_job_queues" => "default:3;maintenance:2" })
 
       expect(setting.reload.worker_settings["good_job_queues"])
-        .to eq("default:3;maintenance:2;shadow_evaluation:1")
+        .to eq("within_30_seconds:2;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
 
     it "normalizes integer values from string input" do
@@ -455,6 +528,33 @@ RSpec.describe TenantSetting do
   end
 
   describe ".resolve_worker_setting" do
+    # @spec RAILS-CONTROL-PLANE-051
+    it "reads shared startup settings under RLS and restores the unscoped caller" do
+      account = Account.order(:id).first || create(:account)
+      create(:tenant_setting, account: account, worker_settings: { "good_job_max_threads" => 7 })
+
+      TenantContext.with(nil) do
+        expect(described_class.resolve_worker_setting("good_job_max_threads",
+          env_key: "GOOD_JOB_MAX_THREADS", env: { "GOOD_JOB_MAX_THREADS" => "6" }, default: 7)).to eq(7)
+        expect(Current.account).to be_nil
+        expect(TenantContext.bypass_enabled?).to be(false)
+      end
+    end
+
+    # @spec RAILS-CONTROL-PLANE-051
+    it "keeps tenant-specific settings instead of selecting the bootstrap account" do
+      first = create(:account)
+      second = create(:account)
+      create(:tenant_setting, account: first, worker_settings: { "good_job_max_threads" => 7 })
+      create(:tenant_setting, account: second, worker_settings: { "good_job_max_threads" => 9 })
+
+      TenantContext.with(second) do
+        expect(described_class.resolve_worker_setting("good_job_max_threads",
+          env_key: "GOOD_JOB_MAX_THREADS", env: {}, default: 7)).to eq(9)
+        expect(Current.account).to eq(second)
+      end
+    end
+
     it "returns ENV value when no DB setting exists" do
       result = described_class.resolve_worker_setting(
         "temporal_workflow_slots",
@@ -497,7 +597,7 @@ RSpec.describe TenantSetting do
         env: { "GOOD_JOB_QUEUES" => "default:5;maintenance:3" },
         default: "default:3;maintenance:2"
       )
-      expect(result).to eq("default:5;maintenance:3;shadow_evaluation:1")
+      expect(result).to eq("within_30_seconds:4;within_5_minutes:3;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
 
     it "serves the platform-required queue when the stored allocation predates it" do
@@ -514,7 +614,7 @@ RSpec.describe TenantSetting do
         )
       end
 
-      expect(result).to eq("default:3;maintenance:2;shadow_evaluation:1")
+      expect(result).to eq("within_30_seconds:2;within_5_minutes:2;within_5_seconds:1;within_1_hour:1;shadow_evaluation:1")
     end
   end
 end

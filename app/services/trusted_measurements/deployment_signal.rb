@@ -2,6 +2,7 @@
 
 require "digest"
 require "open3"
+require "json"
 
 module TrustedMeasurements
   # The identity of the revision Paid believes is currently deployed and
@@ -61,6 +62,36 @@ module TrustedMeasurements
       output if status.success?
     end
     private_class_method :git_output
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012 TRUSTED-MEASUREMENTS-008
+    def self.for_workers(deployment_revision:, root: Rails.root, environment: Rails.env)
+      return deployment_revision unless environment.to_s == "development"
+
+      root = File.realpath(root)
+      path = File.join(root, "tmp/dev-worker-generations/current.json")
+      return deployment_revision unless File.exist?(path) || File.symlink?(path)
+
+      state = File.open(path, File::RDONLY | File::NOFOLLOW) do |file|
+        info = file.stat
+        return unless info.file? && info.uid == Process.uid && (info.mode & 0o077).zero? && info.size <= 65_536
+
+        JSON.parse(file.read(65_537))
+      end
+      return unless state.is_a?(Hash)
+      return deployment_revision if !state.key?("local_snapshot") || state["local_snapshot"] == false
+      return unless state["local_snapshot"] == true
+      return unless state["phase"] == "active" && state.dig("snapshot", "primary_deployment_revision") == deployment_revision
+      return unless current(root:, environment:) == deployment_revision
+      return unless state["target"].to_s.match?(/\A[0-9a-f]{40}\z/) && state["generation"].to_s.match?(/\A[0-9a-f]{32}\z/)
+
+      source = File.join(root, "tmp/dev-worker-generations", state["generation"], "source")
+      return unless state["source"] == source && File.realpath(source) == source
+
+      expected = "development:#{state['target']}:#{Digest::SHA256.hexdigest('')}"
+      expected if current(root: source, environment:) == expected
+    rescue JSON::ParserError, KeyError, TypeError, SystemCallError
+      nil
+    end
 
     def self.update_from_git_diff(digest, root)
       Open3.popen2(GIT_ENVIRONMENT, "git", "-C", root.to_s, "diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD",

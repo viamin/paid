@@ -31,7 +31,7 @@ module CycleAnalyses
       apply_removal(changes.first)
     rescue KeyError, ActiveRecord::RecordNotFound => error
       needs_operator_action("Cycle repair evidence is incomplete: #{error.message}.")
-    rescue GithubClient::Error => error
+    rescue GithubClient::Error, Issues::DependencyBlock::Invalid => error
       needs_operator_action("GitHub rejected the dependency repair: #{error.message}.")
     end
 
@@ -111,7 +111,7 @@ module CycleAnalyses
       return needs_operator_action("The selected declaration is missing or ambiguous in the live issue comments.") unless original_comment
 
       original_body = original_comment.body.to_s
-      planned_body, diagnostic = remove_unique_reference(original_body, issue:, target:)
+      planned_body, diagnostic = remove_unique_reference(original_body, issue:, target:, comment: true)
       return needs_operator_action("The selected declaration is #{diagnostic} in the live issue comment.") unless planned_body
 
       live_body = client.issue(issue.project.full_name, issue.github_number).body.to_s
@@ -120,7 +120,7 @@ module CycleAnalyses
       return needs_operator_action("The selected declaration changed and is missing or ambiguous in the live issue comments.") unless live_comment
 
       if live_comment.body.to_s != original_body
-        planned_body, diagnostic = remove_unique_reference(live_comment.body.to_s, issue:, target:)
+        planned_body, diagnostic = remove_unique_reference(live_comment.body.to_s, issue:, target:, comment: true)
         return needs_operator_action("The selected declaration changed and is #{diagnostic} in the live issue comment.") unless planned_body
       end
       return needs_operator_action("The selected comment cannot be updated safely.") unless live_comment.respond_to?(:id) && live_comment.id.present?
@@ -142,63 +142,17 @@ module CycleAnalyses
       matches.one? ? matches.first : nil
     end
 
-    def remove_unique_reference(body, issue:, target:)
-      reference = issue.project_id == target.project_id ? "##{target.github_number}" : external_reference(target)
-      lines = body.lines
-      matches = declaration_matches(lines, reference)
-      return [ nil, "missing" ] if matches.empty?
-      return [ nil, "ambiguous" ] unless matches.one?
-
-      index = matches.first
-      line = lines[index]
-      replacement = line.sub(reference, "").gsub(/[ \t]{2,}/, " ").sub(/[ \t]+\z/, "")
-      lines[index] = replacement.strip == "-" ? "" : replacement
-      [ lines.join, nil ]
-    end
-
-    def declaration_matches(lines, reference)
-      in_dependency_section = false
-      in_child_section = false
-      in_fence = false
-      in_list_item = false
-      lines.each_index.select do |index|
-        line = lines[index]
-        if line.match?(Issues::ParseDependencies::FENCED_CODE_BLOCK_PATTERN)
-          in_fence = !in_fence
-          next false
-        end
-        next false if in_fence
-
-        if (heading = line.match(Issues::ParseDependencies::MARKDOWN_HEADING_PATTERN))
-          title = heading[1]
-          in_dependency_section = title.match?(Issues::ParseDependencies::DEPENDENCY_HEADING_PATTERN)
-          in_child_section = title.match?(Issues::ParseDependencies::CHILD_LISTING_HEADING_PATTERN)
-          in_list_item = false
-          next false
-        end
-
-        if line.match?(Issues::ParseDependencies::LIST_ITEM_PATTERN)
-          in_list_item = in_dependency_section
-        elsif line.strip.present? && !line.match?(Issues::ParseDependencies::CONTINUATION_LINE_PATTERN)
-          in_list_item = false
-        end
-        next false if in_child_section
-
-        dependency_line?(line, reference, in_dependency_section, in_list_item)
-      end
-    end
-
-    def dependency_line?(line, reference, in_dependency_section, in_list_item)
-      return false unless line.match?(/(?:^|\s)#{Regexp.escape(reference)}(?:\b|\s|,|$)/i)
-      return true if in_dependency_section && in_list_item
-
-      line.match?(/\b(?:depends?\s+on|blocked?\s+by)\b/i)
+    def remove_unique_reference(body, issue:, target:, comment: false)
+      references = [ external_reference(target) ]
+      references << "##{target.github_number}" if issue.project_id == target.project_id
+      ProjectConventions::IssueDependencies.remove_dependency(body:, references:, comment:)
     end
 
     def graph_matches?(body, comments:, edge:, issue:, replacement: nil)
       comments = replaced_comments(comments, replacement)
       local_refs, cross_refs = Issues::ParseDependencies.extract(
-        body: body, comments: comments, current_issue_number: issue.github_number
+        body: body, comments: comments, current_issue_number: issue.github_number,
+        dependency_heading: ProjectConventions::IssueDependencies.heading(project: issue.project)
       )
       target = Issue.find(edge.fetch("to_issue_id"))
       return false if reference_present?(local_refs, cross_refs, issue:, target:)

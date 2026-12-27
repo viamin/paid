@@ -1,0 +1,7 @@
+<div>
+  <div class="flex items-center gap-x-3">
+    <%= form.check_box :run_before_commit, id: field_id, class: "h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600" %>
+    <%= form.label :run_before_commit, "Run before commits", for: field_id, class: "text-sm font-medium leading-6 text-gray-900" %>
+  </div>
+  <p class="mt-1 text-xs text-gray-500">Turn this off for acceptance-only checks. A reviewed acceptance mapping is still required.</p>
+</div>

@@ -11,7 +11,7 @@
 # areas may remain unmapped until they are converted. See docs/intent/README.md.
 
 schema_version: 2
-last_updated: 2026-11-25
+last_updated: 2026-12-06
 
 # Taxonomy groups mapped segments by domain cluster. Purely organizational.
 taxonomy:
@@ -52,6 +52,23 @@ taxonomy:
 # The design tree of nodes. Leaf nodes are arrow segments (own EARS + an arrow
 # doc); intermediate nodes (sub-HLDs) group children.
 arrows:
+  execution-admission:
+    title: Central Execution Admission
+    path: docs/intent/execution-admission/execution-admission-design.md
+    specs: docs/intent/execution-admission/execution-admission-specs.md
+    parent: PAID
+    taxonomy: runtime
+    status: MAPPED
+    sampled: 2026-12-06
+    next: "#6274 owns the remaining full-inventory migration and conformance; #6152 retains delivered image-adapter history, #6155 owns review-image waiting, and #5520 owns pending acceptance/maintenance. All eleven EARS claims remain unchecked; accepted RDR-084 does not enable rollout."
+  dashboard-live-stats:
+    title: Dashboard Live Statistics
+    path: docs/intent/dashboard-live-stats/dashboard-live-stats-design.md
+    specs: docs/intent/dashboard-live-stats/dashboard-live-stats-specs.md
+    parent: PAID
+    taxonomy: operations
+    status: OK
+    audited: 2026-11-28
   pr-branch-publish-integrity:
     title: PR Branch Publish Integrity
     path: docs/intent/pr-branch-publish-integrity/pr-branch-publish-integrity-design.md
@@ -677,7 +694,7 @@ arrows:
     parent: PAID
     taxonomy: intelligence
     status: MAPPED
-    next: "Draft RDR-082: owner review and LID handoff before implementation; no runtime policy change."
+    next: "Final RDR-082 and its LLD/EARS define an unimplemented delivery contract; each implementation issue must cite the applicable OUTCOME-FEEDBACK claims and its concrete preceding issue dependencies before separately admitted, default-off delivery."
   delivery-telemetry:
     title: Human-led Delivery Telemetry
     path: docs/intent/delivery-telemetry/delivery-telemetry-design.md

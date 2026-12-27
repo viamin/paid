@@ -7,12 +7,20 @@ RSpec.describe SourceClosureRecoveryJob do
   let(:client) { instance_double(Temporalio::Client) }
   let(:account) { create(:account) }
   let(:operator) { create(:user, :member, account:) }
-  let(:project) { create(:project, account:, created_by: operator, auto_pick_enabled: true) }
+  let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account:, created_by: operator, auto_pick_enabled: true) }
   let(:run) { create(:agent_run, project:, status: "running", branch_name: "paid/4886", result_commit_sha: "a" * 40) }
+  let(:moved_revision_observation) do
+    { expected_head_sha: "a" * 40, observed_head_sha: "b" * 40, comparison: "moved" }
+  end
 
   before do
     PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "timeout", attempts: 3)
     allow(Paid).to receive(:temporal_client).and_return(client)
+  end
+
+  def park_moved_revision
+    PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "branch_mismatch", attempts: 3,
+      auto_retry: false, revision_observation: moved_revision_observation)
   end
 
   # @spec PARTIAL-CLOSEOUT-045
@@ -97,6 +105,32 @@ RSpec.describe SourceClosureRecoveryJob do
   end
 
   # @spec PARTIAL-CLOSEOUT-061
+  it "claims a resumed recovery using its persisted retry marker" do
+    run.update!(reconciliation: { "source_closure_recovery" => {
+      "stop_reason" => "automatic_recovery_budget_exhausted", "failure_category" => "timeout", "recovery_attempt" => 3
+    } })
+    project.update!(source_closure_automatic_max_attempts: 20)
+    allow(client).to receive(:start_workflow)
+    handle = instance_double(Temporalio::Client::WorkflowHandle)
+    allow(client).to receive(:workflow_handle).with("source-closure-recovery-#{run.id}-3").and_return(handle)
+    allow(handle).to receive(:describe).and_raise(
+      Temporalio::Error::RPCError.new("missing", code: Temporalio::Error::RPCError::Code::NOT_FOUND, raw_grpc_status: nil)
+    )
+
+    PartialCloseouts::SourceClosureRecovery.resume_automatic!(agent_run: run)
+    retry_marker = run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")
+    described_class.perform_now(run.id, expected_retry_at: retry_marker)
+
+    expect(client).to have_received(:start_workflow).with(
+      Workflows::SourceClosureRecoveryWorkflow,
+      hash_including(agent_run_id: run.id, recovery_attempt: 4),
+      id: "source-closure-recovery-#{run.id}-4", task_queue: Paid.agent_task_queue,
+      execution_timeout: Workflows::SourceClosureRecoveryWorkflow::EXECUTION_TIMEOUT
+    )
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")).to be_nil
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
   it "stops delayed duplicate jobs for a legacy exhausted lineage before starting recovery" do
     run.update!(reconciliation: { "source_closure_recovery" => { "recovery_attempt" => 40 } })
     PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "timeout", attempts: 3)
@@ -131,5 +165,45 @@ RSpec.describe SourceClosureRecoveryJob do
     )
     expect(run.reload.reconciliation.dig("source_closure_recovery", "operator_recovery_attempt")).to eq(1)
     expect(run.reload.reconciliation.dig("source_closure_recovery", "automatic_recovery_attempt")).to eq(0)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "binds an authorized moved-head recovery to the observed revision" do
+    park_moved_revision
+    allow(client).to receive(:start_workflow)
+    described_class.perform_now(run.id, operator_id: operator.id)
+
+    expect(client).to have_received(:start_workflow).with(
+      Workflows::SourceClosureRecoveryWorkflow,
+      hash_including(commit_sha: "b" * 40, publication_commit_sha: "b" * 40, operator_authorized: true),
+      id: "source-closure-recovery-#{run.id}-1", task_queue: Paid.agent_task_queue,
+      execution_timeout: Workflows::SourceClosureRecoveryWorkflow::EXECUTION_TIMEOUT
+    )
+    recovery = run.reload.reconciliation.fetch("source_closure_recovery")
+    expect(recovery).to include("commit_sha" => "a" * 40, "publication_commit_sha" => "b" * 40)
+    expect(recovery.fetch("revision_disposition")).to include(
+      "action" => "continue_observed",
+      "revision" => "b" * 40,
+      "authorized_by_id" => operator.id
+    )
+  end
+
+  # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "does not let a duplicate recovery replace the claimed revision" do
+    park_moved_revision
+    allow(client).to receive(:start_workflow)
+    handle = instance_double(Temporalio::Client::WorkflowHandle)
+    description = instance_double(
+      Temporalio::Client::WorkflowExecution::Description,
+      status: Temporalio::Client::WorkflowExecutionStatus::RUNNING
+    )
+    allow(client).to receive(:workflow_handle).and_return(handle)
+    allow(handle).to receive(:describe).and_return(description)
+
+    described_class.perform_now(run.id, operator_id: operator.id)
+    described_class.perform_now(run.id, operator_id: operator.id)
+
+    expect(client).to have_received(:start_workflow).once
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "publication_commit_sha")).to eq("b" * 40)
   end
 end

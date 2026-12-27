@@ -1,4 +1,8 @@
 <% content_for :title, "Setup #{@docker_host.display_name}" %>
+<% if flash[:setup_feedback_target].present? %>
+  <% content_for :inline_notice, true %>
+  <% content_for :inline_alert, true %>
+<% end %>
 
 <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
   <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -17,14 +21,14 @@
   </div>
 
   <div class="mt-8 grid gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]">
-    <div class="space-y-8">
+    <div class="min-w-0 space-y-8">
       <section class="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
         <div>
           <h2 class="text-xl font-semibold text-gray-900">Step status</h2>
           <p class="mt-1 text-sm text-gray-600">`Automated` means Paid can perform the action. `Verified` means Paid checked the outcome. `Manual` means operator work is still required.</p>
         </div>
 
-        <div class="mt-6 overflow-hidden rounded-2xl border border-gray-200">
+        <div class="mt-6 overflow-x-auto rounded-2xl border border-gray-200" role="region" aria-label="Setup step status" tabindex="0">
           <table class="min-w-full divide-y divide-gray-200 text-sm">
             <thead class="bg-gray-50">
               <tr>
@@ -73,43 +77,43 @@
             <label for="setup_profile" class="block text-sm font-medium text-gray-700">Guide profile</label>
             <%= select_tag :setup_profile,
               options_for_select(DockerHosts::SetupGuide::PROFILES.map { |value, label| [label, value] }, @setup_guide.profile),
-              class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+              class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
           </div>
 
           <div>
             <%= form.label :display_name, "Host name", class: "block text-sm font-medium text-gray-700" %>
-            <%= form.text_field :display_name, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+            <%= form.text_field :display_name, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
           </div>
 
           <div>
             <label class="block text-sm font-medium text-gray-700">Stable identifier</label>
-            <input value="<%= @docker_host.identifier %>" disabled class="mt-1 block w-full rounded-xl border-gray-300 bg-gray-50 text-sm shadow-sm">
+            <input value="<%= @docker_host.identifier %>" disabled class="mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 bg-gray-50 text-sm shadow-sm">
           </div>
 
           <div>
             <%= form.label :manual_concurrency_limit, "Host concurrency limit", class: "block text-sm font-medium text-gray-700" %>
-            <%= form.number_field :manual_concurrency_limit, min: 1, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+            <%= form.number_field :manual_concurrency_limit, min: 1, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
           </div>
 
           <div class="md:col-span-2">
             <%= form.label :endpoint, "Docker host / TLS endpoint", class: "block text-sm font-medium text-gray-700" %>
-            <%= form.text_field :endpoint, placeholder: "tcp://docker.example.com:2376", class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+            <%= form.text_field :endpoint, placeholder: "tcp://docker.example.com:2376", class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
           </div>
 
           <div class="md:col-span-2">
             <%= form.label :callback_url, "Paid callback / proxy URL", class: "block text-sm font-medium text-gray-700" %>
-            <%= form.text_field :callback_url, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+            <%= form.text_field :callback_url, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700">Restricted agent network</label>
-            <input value="<%= NetworkPolicy::NETWORK_NAME %>" disabled class="mt-1 block w-full rounded-xl border-gray-300 bg-gray-50 text-sm shadow-sm">
+            <label for="restricted_agent_network" class="block text-sm font-medium text-gray-700">Restricted agent network</label>
+            <input id="restricted_agent_network" value="<%= NetworkPolicy::NETWORK_NAME %>" disabled class="mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 bg-gray-50 text-sm shadow-sm">
             <p class="mt-1 text-xs text-gray-500">Restricted/proxy runs on remote hosts always use <%= NetworkPolicy::NETWORK_NAME %>.</p>
           </div>
 
           <div>
             <%= form.label :image_tag, "Agent image", class: "block text-sm font-medium text-gray-700" %>
-            <%= form.text_field :image_tag, class: "mt-1 block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+            <%= form.text_field :image_tag, class: "mt-1 block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
           </div>
 
           <div class="md:col-span-2 flex justify-end">
@@ -126,9 +130,11 @@
             <p class="mt-1 text-sm text-gray-600">Creates a CA, client certificate, and client private key locally, then stores them encrypted on the Docker host record so Paid can also mint a matching server certificate later.</p>
             <%= form_with url: setup_helper_docker_host_path(@docker_host), method: :post, class: "mt-4 space-y-3" do |form| %>
               <%= hidden_field_tag :helper_action, "generate_client_bundle" %>
-              <%= text_field_tag :client_common_name, nil, placeholder: "#{@docker_host.identifier}-paid-client", class: "block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+              <%= label_tag :client_common_name, "Client certificate name (optional)", class: "block text-sm font-medium text-gray-700" %>
+              <%= text_field_tag :client_common_name, nil, placeholder: "#{@docker_host.identifier}-paid-client", class: "block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
               <%= form.submit "Generate client TLS bundle", class: "rounded-full bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-600" %>
             <% end %>
+            <%= render "setup_feedback", target: "setup-client-feedback" %>
           </div>
 
           <div class="rounded-2xl border border-gray-200 p-4">
@@ -136,26 +142,39 @@
             <p class="mt-1 text-sm text-gray-600">Use this when you already have CA, client certificate, and private key PEM material. Add the CA private key too if you want Paid to generate a matching server certificate.</p>
             <%= form_with url: setup_helper_docker_host_path(@docker_host), method: :post, class: "mt-4 space-y-3" do %>
               <%= hidden_field_tag :helper_action, "upload_client_bundle" %>
-              <%= text_area_tag :client_ca_pem, nil, rows: 5, placeholder: "-----BEGIN CERTIFICATE-----", class: "block w-full rounded-xl border-gray-300 font-mono text-xs shadow-sm" %>
-              <%= text_area_tag :client_ca_key_pem, nil, rows: 5, placeholder: "-----BEGIN PRIVATE KEY-----", class: "block w-full rounded-xl border-gray-300 font-mono text-xs shadow-sm" %>
-              <%= text_area_tag :client_certificate_pem, nil, rows: 5, placeholder: "-----BEGIN CERTIFICATE-----", class: "block w-full rounded-xl border-gray-300 font-mono text-xs shadow-sm" %>
-              <%= text_area_tag :client_private_key_pem, nil, rows: 5, placeholder: "-----BEGIN PRIVATE KEY-----", class: "block w-full rounded-xl border-gray-300 font-mono text-xs shadow-sm" %>
+              <%= label_tag :client_ca_pem, "CA certificate (ca.pem)", class: "block text-sm font-medium text-gray-700" %>
+              <%= text_area_tag :client_ca_pem, nil, rows: 5, placeholder: "-----BEGIN CERTIFICATE-----", class: "block w-full rounded-xl border-gray-300 px-3 py-2 font-mono text-xs shadow-sm" %>
+              <%= label_tag :client_ca_key_pem, "CA private key (optional, ca-key.pem)", class: "block text-sm font-medium text-gray-700" %>
+              <p id="client-ca-key-help" class="text-sm text-gray-600">Only needed to generate server certificates in Paid. Leave empty when using an existing server certificate.</p>
+              <%= text_area_tag :client_ca_key_pem, nil, rows: 5, placeholder: "Paste the complete PEM private key", aria: { describedby: "client-ca-key-help" }, class: "block w-full rounded-xl border-gray-300 px-3 py-2 font-mono text-xs shadow-sm" %>
+              <%= label_tag :client_certificate_pem, "Client certificate (client-cert.pem)", class: "block text-sm font-medium text-gray-700" %>
+              <%= text_area_tag :client_certificate_pem, nil, rows: 5, placeholder: "-----BEGIN CERTIFICATE-----", class: "block w-full rounded-xl border-gray-300 px-3 py-2 font-mono text-xs shadow-sm" %>
+              <%= label_tag :client_private_key_pem, "Client private key (client-key.pem)", class: "block text-sm font-medium text-gray-700" %>
+              <%= text_area_tag :client_private_key_pem, nil, rows: 5, placeholder: "Paste the complete PEM private key", class: "block w-full rounded-xl border-gray-300 px-3 py-2 font-mono text-xs shadow-sm" %>
               <%= submit_tag "Store uploaded client bundle", class: "rounded-full border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50" %>
             <% end %>
+            <%= render "setup_feedback", target: "setup-upload-feedback" %>
           </div>
         </div>
 
         <div class="mt-6 rounded-2xl border border-gray-200 p-4">
           <h3 class="text-base font-semibold text-gray-900">Generate server material</h3>
           <p class="mt-1 text-sm text-gray-600">Create a CSR for an external CA, or generate a server certificate signed by the stored client CA so it chains to the same trust root Paid uses for mTLS. Installation on the remote daemon is still manual.</p>
-          <%= form_with url: setup_helper_docker_host_path(@docker_host), method: :post, class: "mt-4 grid gap-3 md:grid-cols-3" do %>
+          <%= form_with url: setup_helper_docker_host_path(@docker_host), method: :post, data: { turbo: false }, class: "mt-4 grid gap-3 md:grid-cols-3" do %>
             <%= hidden_field_tag :helper_action, "generate_server_material" %>
-            <%= text_field_tag :server_common_name, nil, placeholder: "docker.example.com", class: "block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
-            <%= text_field_tag :server_sans, nil, placeholder: "docker.example.com, 100.113.201.1", class: "block w-full rounded-xl border-gray-300 text-sm shadow-sm md:col-span-2" %>
             <div>
+              <%= label_tag :server_common_name, "Server certificate name", class: "mb-1 block text-sm font-medium text-gray-700" %>
+              <%= text_field_tag :server_common_name, nil, placeholder: "docker.example.com", class: "block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
+            </div>
+            <div class="md:col-span-2">
+              <%= label_tag :server_sans, "Server DNS names and IP addresses (comma-separated)", class: "mb-1 block text-sm font-medium text-gray-700" %>
+              <%= text_field_tag :server_sans, nil, placeholder: "docker.example.com, 100.113.201.1", class: "block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
+            </div>
+            <div>
+              <%= label_tag :server_mode, "Certificate generation mode", class: "mb-1 block text-sm font-medium text-gray-700" %>
               <%= select_tag :server_mode,
                 options_for_select([["Generate CSR", "csr"], ["Generate cert signed by stored client CA", "ca_signed"]], "csr"),
-                class: "block w-full rounded-xl border-gray-300 text-sm shadow-sm" %>
+                class: "block w-full rounded-xl border-gray-300 px-3 py-2 text-sm shadow-sm" %>
             </div>
             <div class="md:col-span-2">
               <%= submit_tag "Generate server material", class: "rounded-full bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-600" %>
@@ -164,6 +183,7 @@
           <div class="mt-3">
             <%= button_to "Mark server install complete", setup_helper_docker_host_path(@docker_host, helper_action: "mark_manual_step", step_key: "server_certificate_install"), method: :post, class: "rounded-full border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50" %>
           </div>
+          <%= render "setup_feedback", target: "setup-server-feedback" %>
         </div>
       </section>
 
@@ -177,6 +197,7 @@
           <%= button_to "Test callback reachability", setup_helper_docker_host_path(@docker_host, helper_action: "test_callback", callback_url: @docker_host.callback_url), method: :post, class: "rounded-full border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50" %>
           <%= button_to "Dry-run disposable container", setup_helper_docker_host_path(@docker_host, helper_action: "dry_run"), method: :post, class: "rounded-full border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50" %>
         </div>
+        <%= render "setup_feedback", target: "setup-verification-feedback" %>
 
         <%= form_with url: setup_helper_docker_host_path(@docker_host), method: :post, class: "mt-6 flex flex-wrap items-center gap-3" do %>
           <%= hidden_field_tag :helper_action, "create_network" %>
@@ -198,7 +219,7 @@
       </section>
     </div>
 
-    <div class="space-y-8">
+    <div class="min-w-0 space-y-8">
       <section class="rounded-3xl border border-sky-200 bg-sky-50 p-6 shadow-sm">
         <h2 class="text-xl font-semibold text-gray-900">Manual work that stays manual</h2>
         <ul class="mt-4 space-y-2 text-sm text-gray-700">
@@ -214,7 +235,7 @@
           <% @setup_command_snippets.each do |label, command| %>
             <div>
               <label for="setup-command-<%= label.dasherize %>" class="text-sm font-medium text-gray-900"><%= label.humanize %></label>
-              <textarea id="setup-command-<%= label.dasherize %>" readonly rows="5" class="mt-2 block w-full rounded-2xl border-gray-300 bg-gray-50 font-mono text-xs text-gray-700 shadow-sm"><%= command %></textarea>
+              <textarea id="setup-command-<%= label.dasherize %>" readonly rows="5" class="mt-2 block w-full rounded-2xl border-gray-300 bg-gray-50 px-3 py-2 font-mono text-xs text-gray-700 shadow-sm"><%= command %></textarea>
             </div>
           <% end %>
         </div>
@@ -227,13 +248,13 @@
             <% if @docker_host.server_certificate_pem.present? %>
               <div>
                 <div class="text-sm font-medium text-gray-900">Server certificate</div>
-                <textarea readonly rows="6" class="mt-2 block w-full rounded-2xl border-gray-300 bg-gray-50 font-mono text-xs shadow-sm"><%= @docker_host.server_certificate_pem %></textarea>
+                <textarea readonly rows="6" class="mt-2 block w-full rounded-2xl border-gray-300 bg-gray-50 px-3 py-2 font-mono text-xs shadow-sm"><%= @docker_host.server_certificate_pem %></textarea>
               </div>
             <% end %>
             <% if @docker_host.server_csr_pem.present? %>
               <div>
                 <div class="text-sm font-medium text-gray-900">Server CSR</div>
-                <textarea readonly rows="6" class="mt-2 block w-full rounded-2xl border-gray-300 bg-gray-50 font-mono text-xs shadow-sm"><%= @docker_host.server_csr_pem %></textarea>
+                <textarea readonly rows="6" class="mt-2 block w-full rounded-2xl border-gray-300 bg-gray-50 px-3 py-2 font-mono text-xs shadow-sm"><%= @docker_host.server_csr_pem %></textarea>
               </div>
             <% end %>
           </div>
@@ -241,10 +262,11 @@
       <% end %>
 
       <% if @generated_server_private_key_pem.present? %>
-        <section class="rounded-3xl border border-amber-200 bg-amber-50 p-6 shadow-sm">
+        <section data-turbo-temporary class="rounded-3xl border border-amber-200 bg-amber-50 p-6 shadow-sm">
           <h2 class="text-xl font-semibold text-gray-900">One-time server private key</h2>
           <p class="mt-2 text-sm text-gray-700">Copy this key now and install it on the remote daemon host. Paid will not show it again on later visits; regenerate the server material if you lose it.</p>
-          <textarea readonly rows="6" class="mt-4 block w-full rounded-2xl border-amber-300 bg-white font-mono text-xs shadow-sm"><%= @generated_server_private_key_pem %></textarea>
+          <label for="generated-server-private-key" class="mt-4 block text-sm font-medium text-gray-900">Server private key (copy now)</label>
+          <textarea id="generated-server-private-key" readonly autofocus rows="6" class="mt-2 block w-full rounded-2xl border-amber-300 bg-white px-3 py-2 font-mono text-xs shadow-sm"><%= @generated_server_private_key_pem %></textarea>
         </section>
       <% end %>
     </div>

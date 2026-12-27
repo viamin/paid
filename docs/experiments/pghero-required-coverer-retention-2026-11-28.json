@@ -1,0 +1,79 @@
+{
+  "captured_at": "2026-11-28T15:24:12.237165+00:00",
+  "rows": [
+    {
+      "finding": "primary/unused_index/public/idx_knowledge_chunks_project_status_artifact_sequence",
+      "retained_index": "idx_knowledge_chunks_project_status_artifact_sequence",
+      "definition": "CREATE INDEX idx_knowledge_chunks_project_status_artifact_sequence ON public.knowledge_chunks USING btree (project_id, status, knowledge_artifact_id, sequence)",
+      "required_by": [
+        {
+          "finding": "primary/duplicate_index/public/index_knowledge_chunks_on_project_id",
+          "removed_index": "index_knowledge_chunks_on_project_id",
+          "pr": 5746,
+          "head": "79d06c9efd3983a935933185a0a10436be85def9",
+          "pull_request_url": "https://github.com/viamin/paid/pull/5746"
+        },
+        {
+          "finding": "primary/duplicate_index/public/index_knowledge_chunks_on_project_id_and_status",
+          "removed_index": "index_knowledge_chunks_on_project_id_and_status",
+          "pr": 5746,
+          "head": "79d06c9efd3983a935933185a0a10436be85def9",
+          "pull_request_url": "https://github.com/viamin/paid/pull/5746"
+        }
+      ],
+      "after_combined_replay": "valid definition unchanged",
+      "disposition": "retain as required coverer under current repair contracts; reassess only with proven retained replacement or changed workload contract"
+    },
+    {
+      "finding": "primary/unused_index/public/idx_knowledge_audit_events_on_project_created_at_id",
+      "retained_index": "idx_knowledge_audit_events_on_project_created_at_id",
+      "definition": "CREATE INDEX idx_knowledge_audit_events_on_project_created_at_id ON public.knowledge_audit_events USING btree (project_id, created_at DESC, id DESC)",
+      "required_by": [
+        {
+          "finding": "primary/duplicate_index/public/index_knowledge_audit_events_on_project_id",
+          "removed_index": "index_knowledge_audit_events_on_project_id",
+          "pr": 5745,
+          "head": "95e5b4cbdcba4a2827cca9766432084f8fc77029",
+          "pull_request_url": "https://github.com/viamin/paid/pull/5745"
+        }
+      ],
+      "after_combined_replay": "valid definition unchanged",
+      "disposition": "retain as required coverer under current repair contracts; reassess only with proven retained replacement or changed workload contract"
+    },
+    {
+      "finding": "primary/unused_index/public/idx_knowledge_artifacts_on_project_type_scope_id_ctype_status",
+      "retained_index": "idx_knowledge_artifacts_on_project_type_scope_id_ctype_status",
+      "definition": "CREATE INDEX idx_knowledge_artifacts_on_project_type_scope_id_ctype_status ON public.knowledge_artifacts USING btree (project_id, artifact_type, scope_path, identifier, collector_type, status)",
+      "required_by": [
+        {
+          "finding": "primary/duplicate_index/public/index_knowledge_artifacts_on_project_id",
+          "removed_index": "index_knowledge_artifacts_on_project_id",
+          "pr": 5744,
+          "head": "2cf474c1406ec8c09fefcc282eae0518fd5fe940",
+          "pull_request_url": "https://github.com/viamin/paid/pull/5744"
+        }
+      ],
+      "after_combined_replay": "valid definition unchanged",
+      "disposition": "retain as required coverer under current repair contracts; reassess only with proven retained replacement or changed workload contract"
+    },
+    {
+      "finding": "primary/unused_index/public/index_service_container_metrics_on_container_and_recorded",
+      "retained_index": "index_service_container_metrics_on_container_and_recorded",
+      "definition": "CREATE INDEX index_service_container_metrics_on_container_and_recorded ON public.service_container_metrics USING btree (service_container_id, recorded_at)",
+      "required_by": [
+        {
+          "finding": "primary/duplicate_index/public/index_service_container_metrics_on_service_container_id",
+          "removed_index": "index_service_container_metrics_on_service_container_id",
+          "pr": 5876,
+          "head": "3b6dea4fe55f70ad11735de9af63811c3275fe51",
+          "pull_request_url": "https://github.com/viamin/paid/pull/5876"
+        }
+      ],
+      "after_combined_replay": "valid definition unchanged",
+      "disposition": "retain as required coverer under current repair contracts; reassess only with proven retained replacement or changed workload contract"
+    }
+  ],
+  "count": 4,
+  "covered_prefix_targets": 5,
+  "evidence": "Operating catalog plus actual immutable migration sources;169-migration private replay preserves these exact definitions after removing five redundant prefixes. No operating migration or unused-observation closure."
+}

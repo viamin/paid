@@ -4,7 +4,7 @@ module ProjectConventions
   class OpenHookGuardrailPullRequestJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
-    queue_as :default
+queue_as :within_5_minutes
     discard_on ActiveRecord::RecordNotFound
 
     good_job_control_concurrency_with(

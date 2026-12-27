@@ -2,33 +2,27 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20260509101016_create_coordination_policies")
-require Rails.root.join("db/migrate/20260704043457_add_idempotency_key_to_evolution_tables")
 RSpec.describe CreateCoordinationPolicies, :aggregate_failures do
   self.use_transactional_tests = false
 
-  let(:migration) { described_class.new }
-  let(:idempotency_migration) { AddIdempotencyKeyToEvolutionTables.new }
+  let(:migration) { described_class.new("CreateCoordinationPolicies", 20260509101016) }
   let(:connection) { ActiveRecord::Base.connection }
 
+  # @spec POSTGRESQL-PERSISTENCE-014
   around do |example|
-    policies_table_existed = connection.table_exists?(:coordination_policies)
-    versions_table_existed = connection.table_exists?(:coordination_policy_versions)
-    idempotency_key_existed = connection.column_exists?(:coordination_policy_versions, :idempotency_key)
+    connection.transaction(requires_new: true) do
+      migration.migrate(:down) if connection.table_exists?(:coordination_policies) || connection.table_exists?(:coordination_policy_versions)
+      clear_schema_metadata!(connection)
 
-    migration.down if policies_table_existed || versions_table_existed
-    clear_schema_metadata!(connection)
-
-    example.run
+      example.run
+      raise ActiveRecord::Rollback
+    end
   ensure
-    migration.down if connection.table_exists?(:coordination_policies) || connection.table_exists?(:coordination_policy_versions)
-
-    migration.up if policies_table_existed || versions_table_existed
-    idempotency_migration.up if idempotency_key_existed
     clear_schema_metadata!(connection)
   end
 
   it "creates the policy catalog and version tables with indexes, comments, and tenant RLS" do
-    migration.up
+    migration.migrate(:up)
 
     expect(table_exists_in_test_schema?("coordination_policies")).to be(true)
     expect(table_exists_in_test_schema?("coordination_policy_versions")).to be(true)
@@ -41,12 +35,12 @@ RSpec.describe CreateCoordinationPolicies, :aggregate_failures do
   end
 
   it "allows rollback to continue when one policy table was already dropped" do
-    migration.up
+    migration.migrate(:up)
     connection.remove_reference(:coordination_policies, :current_version, index: true)
     connection.drop_table(:coordination_policy_versions)
     clear_schema_metadata!(connection)
 
-    expect { migration.down }.not_to raise_error
+    expect { migration.migrate(:down) }.not_to raise_error
     expect(table_exists_in_test_schema?("coordination_policies")).to be(false)
   end
 

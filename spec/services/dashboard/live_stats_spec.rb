@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-RSpec.describe Dashboard::LiveStats do
+RSpec.describe Dashboard::LiveStats do # @spec DASHBOARD-LIVE-STATS-001 DASHBOARD-LIVE-STATS-003
   around do |example|
     original_store = Rails.cache
     Rails.cache = ActiveSupport::Cache::MemoryStore.new
@@ -35,6 +35,16 @@ RSpec.describe Dashboard::LiveStats do
         completed_today: 1,
         failed_today: 1
       )
+    end
+
+    # @spec DASHBOARD-LIVE-STATS-004
+    it "counts waiting checks only in the queue for their own account" do
+      create(:agent_run, :synthetic, project: project, goal: "closeout_verification", created_at: 2.days.ago)
+      create(:agent_run, :synthetic, project: project, goal: "technical_prerequisite_validation")
+      create(:agent_run, :synthetic, project: project, goal: "create_pr", external_metadata: { "preview_session" => true })
+      create(:agent_run, :synthetic, project: create(:project, account: create(:account)), goal: "closeout_verification")
+
+      expect(described_class.call(account: account)).to include(queued_runs: 2, active_runs: 0, active_create_pr_runs: 0)
     end
 
     # @spec LIVE-PREVIEW-003

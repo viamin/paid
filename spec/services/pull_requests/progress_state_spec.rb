@@ -59,6 +59,7 @@ RSpec.describe PullRequests::ProgressState, :no_db do
 
   let(:run_class) do
     Struct.new(
+      :id,
       :goal,
       :status,
       :trigger_type,
@@ -68,9 +69,11 @@ RSpec.describe PullRequests::ProgressState, :no_db do
       :completed_at,
       :review_posted_at,
       :base_commit_sha,
+      :expected_remote_head_sha,
       :result_commit_sha,
       :operational_failure_flag,
       :provider_unavailable_flag,
+      :external_metadata,
       keyword_init: true
     ) do
       def finished?
@@ -92,8 +95,10 @@ RSpec.describe PullRequests::ProgressState, :no_db do
 
   def build_run(goal:, status:, at:, review_posted_at: nil, operational_failure: false,
     provider_unavailable: false,
-    base_commit_sha: nil, result_commit_sha: nil, started_at: nil, trigger_type: "automatic")
+    base_commit_sha: nil, expected_remote_head_sha: nil, result_commit_sha: nil,
+    external_metadata: nil, started_at: nil, trigger_type: "automatic", id: 99)
     run_class.new(
+      id: id,
       goal: goal,
       status: status,
       trigger_type: trigger_type,
@@ -103,9 +108,11 @@ RSpec.describe PullRequests::ProgressState, :no_db do
       completed_at: at,
       review_posted_at: review_posted_at,
       base_commit_sha: base_commit_sha,
+      expected_remote_head_sha: expected_remote_head_sha,
       result_commit_sha: result_commit_sha,
       operational_failure_flag: operational_failure,
-      provider_unavailable_flag: provider_unavailable
+      provider_unavailable_flag: provider_unavailable,
+      external_metadata: external_metadata
     )
   end
 
@@ -273,6 +280,107 @@ RSpec.describe PullRequests::ProgressState, :no_db do
 
     expect(result.consecutive_unsuccessful_automatic_runs).to eq(1)
     expect(result.last_meaningful_progress_at).to eq(now - 5.minutes)
+  end
+
+  it "preserves ordinary review progress when exact-head provenance is not required" do
+    now = Time.zone.parse("2026-05-15 12:00:00")
+    runs = [ build_run(goal: "review", status: "completed", at: now - 5.minutes) ]
+
+    result = described_class.call(
+      project: project,
+      issue: issue,
+      runs: runs,
+      current_head_sha: "current-head"
+    )
+
+    expect(result.consecutive_unsuccessful_automatic_runs).to eq(0)
+    expect(result.last_meaningful_progress_at).to eq(now - 5.minutes)
+  end
+
+  # @spec PR-ESCALATION-032
+  it "does not treat a review for an old head as recovery for the current head" do
+    now = Time.zone.parse("2026-05-15 12:00:00")
+    runs = [
+      build_run(goal: "review", status: "completed", at: now - 5.minutes, expected_remote_head_sha: "old-head"),
+      build_run(goal: "create_pr", status: "failed", at: now - 10.minutes)
+    ]
+
+    result = described_class.call(
+      project: project,
+      issue: issue,
+      runs: runs,
+      current_head_sha: "current-head",
+      current_head_updated_at: now - 15.minutes,
+      require_current_head_review: true
+    )
+
+    expect(result.consecutive_unsuccessful_automatic_runs).to eq(2)
+    expect(result.last_meaningful_progress_at).to be_nil
+  end
+
+  # @spec PR-ESCALATION-032
+  it "does not substitute a completed create_pr for required current-head review provenance" do
+    now = Time.zone.parse("2026-05-15 12:00:00")
+    runs = [
+      build_run(goal: "create_pr", status: "completed", at: now - 5.minutes,
+        result_commit_sha: "current-head")
+    ]
+
+    result = described_class.call(
+      project: project,
+      issue: issue,
+      runs: runs,
+      current_head_sha: "current-head",
+      current_head_updated_at: now - 15.minutes,
+      require_current_head_review: true
+    )
+
+    expect(result.consecutive_unsuccessful_automatic_runs).to eq(1)
+    expect(result.last_meaningful_progress_at).to be_nil
+  end
+
+  # @spec PR-ESCALATION-032
+  it "returns the review run that established current-head recovery" do
+    now = Time.zone.parse("2026-05-15 12:00:00")
+    runs = [
+      build_run(goal: "review", status: "completed", at: now - 5.minutes,
+        base_commit_sha: "merge-base", expected_remote_head_sha: "current-head"),
+      build_run(goal: "create_pr", status: "failed", at: now - 10.minutes)
+    ]
+
+    result = described_class.call(
+      project: project,
+      issue: issue,
+      runs: runs,
+      current_head_sha: "current-head",
+      current_head_updated_at: now - 15.minutes,
+      require_current_head_review: true
+    )
+
+    expect(result.consecutive_unsuccessful_automatic_runs).to eq(0)
+    expect(result.last_meaningful_progress_at).to eq(now - 5.minutes)
+    expect(result.last_meaningful_progress_run_id).to eq(99)
+    expect(result.last_meaningful_progress_run_completed_at).to eq(now - 5.minutes)
+  end
+
+  it "uses persisted pre-run head provenance for older review runs" do
+    now = Time.zone.parse("2026-05-15 12:00:00")
+    runs = [
+      build_run(goal: "review", status: "completed", at: now - 5.minutes,
+        external_metadata: { "pre_run_head_sha" => "current-head" }),
+      build_run(goal: "create_pr", status: "failed", at: now - 10.minutes)
+    ]
+
+    result = described_class.call(
+      project: project,
+      issue: issue,
+      runs: runs,
+      current_head_sha: "current-head",
+      current_head_updated_at: now - 15.minutes,
+      require_current_head_review: true
+    )
+
+    expect(result.consecutive_unsuccessful_automatic_runs).to eq(0)
   end
 
   it "resets the unified streak after a successful manual review run" do

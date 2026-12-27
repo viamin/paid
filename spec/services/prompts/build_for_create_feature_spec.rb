@@ -97,7 +97,7 @@ RSpec.describe Prompts::BuildForCreateFeature do
       expect(prompt).to include("epic issue")
       expect(prompt).to include("final RDR closeout/validation issue")
       expect(prompt).to include("docs/rdrs/closeout-checklist.md")
-      expect(prompt).to include("Depends on")
+      expect(prompt).to include("paid:dependencies:start", "Implementation of", "Acceptance of")
       expect(prompt).to include("Part of RDR-0XX")
     end
 
@@ -347,6 +347,8 @@ RSpec.describe Prompts::BuildForCreateFeature do
         feature_brief: result.split(": ", 2).last.split("\n").first
       )).or include("DB prompt for Paid")
       expect(result).to include("DB prompt for Paid")
+      # @spec DEPENDENCY-DECLARATIONS-016
+      expect(result).to include("paid:dependencies:start", "Implementation of", "Acceptance of")
     end
   end
 

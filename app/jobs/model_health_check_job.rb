@@ -16,7 +16,7 @@
 class ModelHealthCheckJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   good_job_control_concurrency_with(
     total_limit: 1,

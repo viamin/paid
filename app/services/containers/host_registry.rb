@@ -12,12 +12,16 @@ module Containers
     HostDefinition = Data.define(:identifier, :backend, :max_concurrent_runs, :fallback_enabled)
 
     class Registry
-      attr_reader :default_host, :fallback_policy, :hosts
+      attr_reader :default_host, :fallback_policy, :hosts, :api_key_default_host
 
-      def initialize(default_host:, fallback_policy:, hosts:)
+      def initialize(default_host:, fallback_policy:, hosts:, api_key_default_host: nil)
         @default_host = default_host
         @fallback_policy = fallback_policy
         @hosts = hosts
+        @api_key_default_host = api_key_default_host.to_s.strip.presence
+        if @api_key_default_host && !host(@api_key_default_host)
+          raise ArgumentError, "API_RUNNER_CONTAINER_HOST must name a configured host"
+        end
       end
 
       def host(identifier)
@@ -67,6 +71,7 @@ module Containers
       Registry.new(
         default_host: default_host,
         fallback_policy: fallback_policy,
+        api_key_default_host: env["API_RUNNER_CONTAINER_HOST"],
         hosts: host_entries
       )
     end
@@ -85,6 +90,7 @@ module Containers
       Registry.new(
         default_host: active_backend.identifier,
         fallback_policy: FALLBACK_DISABLED,
+        api_key_default_host: env["API_RUNNER_CONTAINER_HOST"],
         hosts: [
           HostDefinition.new(
             identifier: active_backend.identifier,

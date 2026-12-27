@@ -190,8 +190,12 @@ module FeatureIntents
       )
       client.update_issue(feature_intent.project.full_name, completion_issue.github_number, body: updated_body) if updated_body != body
       verified = client.issue(feature_intent.project.full_name, completion_issue.github_number).body.to_s
-      line = ProjectConventions::IssueDependencies.depends_on_line(project: feature_intent.project, github_number: issue.github_number)
-      raise GithubClient::Error, "completion dependency was not read back" unless verified.match?(/\b#{Regexp.escape(line)}\b/)
+      local, cross = Issues::ParseDependencies.extract(body: verified)
+      qualified = feature_intent.project.issue_target_repository.downcase
+      present = local.key?(issue.github_number) || cross.keys.any? do |owner, repo, number|
+        "#{owner}/#{repo}" == qualified && number == issue.github_number
+      end
+      raise GithubClient::Error, "completion dependency was not read back" unless present
 
       completion_issue.update!(body: verified)
       persist_dependency!(issue)

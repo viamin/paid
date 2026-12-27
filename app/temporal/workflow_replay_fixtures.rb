@@ -142,6 +142,8 @@ module WorkflowReplayFixtures
         "CreateEvolutionAbTestActivity" => ->(_input) { { ab_test_id: 42, status: :created, generation: 1 } },
         "CreateEvolutionStrategyExperimentActivity" => ->(_input) { { strategy_experiment_id: 202, status: :created } },
         "CreateEvolutionVariantsActivity" => ->(_input) { { variant_version_ids: [ 100, 101 ], variant_count: 2 } },
+        "CreateStyleGuideAbTestActivity" => ->(_input) { { style_guide_ab_test_id: 303 } },
+        "CreateStyleGuideVariantsActivity" => ->(_input) { { variant_version_ids: [ 201, 202 ] } },
         "CreatePullRequestActivity" => lambda { |_input|
           @pull_request_number += 1
           {
@@ -211,6 +213,7 @@ module WorkflowReplayFixtures
         "GenerateCoordinationPolicyCandidatesActivity" => ->(_input) { { mutations: [ { policy: { "parallel_execution" => { "max_batch_size" => 2 } } } ] } },
         "GenerateMutationsActivity" => ->(_input) { { mutations: PROMPT_MUTATIONS } },
         "GenerateStrategyMutationsActivity" => ->(_input) { { mutations: [ STRATEGY_MUTATION ] } },
+        "GenerateStyleGuideMutationsActivity" => ->(_input) { { mutations: [ { section: "Testing", content: "Prefer focused tests." } ] } },
         "GetPollIntervalActivity" => ->(_input) { { poll_interval_seconds: 60 } },
         "LoadFeatureFlagsActivity" => ->(_input) { { flags: {}, project_missing: false } },
         "LogDecompositionDecisionActivity" => ->(_input) { { decomposition_decision_id: 1 } },
@@ -312,6 +315,12 @@ module WorkflowReplayFixtures
             total_samples: 50
           }
         end,
+        "SampleStyleGuideRunsActivity" => ->(_input) do
+          {
+            evolution_candidates: [ { style_guide_version_id: 12, avg_score: 0.55 } ],
+            quality_metrics: [ { composite_score: 0.55 } ]
+          }
+        end,
         "ScanPaidPrsActivity" => ->(_input) { { automation_results: [] } },
         "UpdateIssueWithPrActivity" => ->(_input) { {} },
         "UpdatePlanningLabelsActivity" => ->(_input) { { success: true } }
@@ -361,6 +370,10 @@ module WorkflowReplayFixtures
     "Workflows::StrategyEvolutionWorkflow" => Scenario.new(
       workflow_class: Workflows::StrategyEvolutionWorkflow,
       input: { account_id: 9, strategy_type: "review_settings" }
+    ),
+    "Workflows::StyleGuideEvolutionWorkflow" => Scenario.new(
+      workflow_class: Workflows::StyleGuideEvolutionWorkflow,
+      input: { style_guide_id: 4, project_id: 2 }
     )
   }.freeze
 

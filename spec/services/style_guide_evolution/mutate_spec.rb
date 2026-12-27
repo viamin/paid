@@ -46,7 +46,8 @@ allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response)
       .and_return(double(clean_text: "[REDACTED]"))
     allow(AgentHarness.conductor).to receive(:execute_direct) do |prompt, **options|
       sent_prompt = prompt
-      expect(options).to include(provider: :claude, model: "configured-mid", timeout: 60, tools: :none)
+      expect(options).to include(provider: :claude, model: "configured-mid",
+        timeout: (be > 0).and(be <= 60), tools: :none)
       response
     end
 

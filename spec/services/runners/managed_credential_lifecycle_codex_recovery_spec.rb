@@ -13,24 +13,8 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
     let(:paths) { [] }
     let(:exchanges) { [] }
     let(:credential) do
-      Struct.new(:token, :expires_at, :metadata, :revoked_at, :saves, keyword_init: true) do
-        def with_lock
-          yield
-        end
-
-        def reload = self
-        def id = 5280
-        def revoked? = revoked_at.present?
-        def active? = !revoked? && (expires_at.nil? || expires_at > Time.current)
-
-        def assign_attributes(attributes)
-          attributes.each { |key, value| public_send("#{key}=", value) }
-        end
-
-        def save!
-          self.saves += 1
-        end
-      end.new(token: original, expires_at: 1.minute.ago, metadata: {}, saves: 0)
+      create(:runner_credential, runner_key: "codex", token: original,
+        expires_at: 1.minute.ago, metadata: {})
     end
     let(:authentication) do
       Module.new do
@@ -74,6 +58,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
     end
 
     before do
+      allow(credential).to receive(:save!).and_call_original
       stub_const("AgentHarness::Authentication", authentication)
       allow(authentication).to receive(:credential_metadata) do |_provider, credential_path:|
         paths << credential_path
@@ -91,7 +76,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
       expect(described_class.exchange_refresh_token!(credential, runner_key: "codex")).to be(true)
       expect(JSON.parse(credential.token)).to eq(rotated)
       expect(credential.expires_at).to be > Time.current
-      expect(credential.saves).to eq(1)
+      expect(credential).to have_received(:save!).once
       expect(exchanges.fetch(0)).to include(provider: :codex, native: original, mode: 0o600,
         generation: Digest::SHA256.hexdigest(original), account_id: account_id)
       expect(exchanges.fetch(0).fetch(:timeout)).to be_between(1, 60)
@@ -136,7 +121,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
         expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }
           .to raise_error(described_class::InvalidRefreshResponse)
         expect(credential.token).to eq(original)
-        expect(credential.saves).to eq(0)
+        expect(credential).not_to have_received(:save!)
         expect_private_stores_removed
       end
     end
@@ -167,20 +152,20 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
       end
       expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }
         .to raise_error(described_class::InvalidRefreshResponse)
-      expect(credential.saves).to eq(0)
+      expect(credential).not_to have_received(:save!)
       expect_private_stores_removed
     end
 
     it "preserves a newer canonical generation instead of overwriting it" do
       newer = JSON.generate(native_auth(expiry: 2.hours.from_now, refresh: "newer-generation"))
       allow(authentication).to receive(:exchange_refresh_token) do |_provider, credential_path:, **|
-        credential.token = newer
+        RunnerCredential.find(credential.id).update!(token: newer)
         write_result(credential_path)
       end
       expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }
         .to raise_error(described_class::InvalidRefreshResponse)
       expect(credential.token).to eq(newer)
-      expect(credential.saves).to eq(0)
+      expect(credential).not_to have_received(:save!)
       expect_private_stores_removed
     end
 
@@ -189,7 +174,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
       expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }
         .to raise_error(AgentHarness::AuthenticationError)
       expect(credential.token).to eq(original)
-      expect(credential.saves).to eq(0)
+      expect(credential).not_to have_received(:save!)
       expect_private_stores_removed
     end
 
@@ -197,7 +182,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do
       allow(authentication).to receive(:exchange_refresh_token).and_raise(Timeout::Error)
       expect { described_class.exchange_refresh_token!(credential, runner_key: "codex") }.to raise_error(Timeout::Error)
       expect(credential.token).to eq(original)
-      expect(credential.saves).to eq(0)
+      expect(credential).not_to have_received(:save!)
       expect_private_stores_removed
     end
   end

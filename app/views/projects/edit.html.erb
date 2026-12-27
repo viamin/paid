@@ -102,6 +102,20 @@
         <% end %>
       </div>
 
+      <%# Standalone submit targets for the member-action buttons rendered
+          inside the settings form below. HTML forbids nested forms, and a
+          formaction override would serialize that form's hidden _method=patch
+          field and per-form CSRF token, so the POST-only member routes would
+          404 as PATCH and the token check would fail anyway. The buttons
+          reference these forms via the form= attribute (honored by browsers,
+          Turbo, and Capybara's rack_test driver). %>
+      <%= form_with url: refresh_code_scanning_availability_project_path(@project), method: :post, id: "code-scanning-refresh-form", class: "hidden" do %>
+        <%# Submit target only; Rails emits the per-form token input. %>
+      <% end %>
+      <%= form_with url: enable_dependabot_alerts_project_path(@project), method: :post, id: "dependabot-enable-form", class: "hidden" do %>
+        <%# Submit target only; Rails emits the per-form token input. %>
+      <% end %>
+
       <%= form_with model: @project, url: project_path(@project), method: :patch, class: "mt-6",
         data: { controller: "project-settings-form", action: "keydown->project-settings-form#submitOnEnter" } do |form| %>
         <% if @project.errors.any? %>
@@ -536,6 +550,26 @@
             <p class="mt-1 text-xs text-gray-500">Per-issue per-provider retry cap. After a provider fails this many times for one issue it is skipped and remaining providers are tried; leave blank to use the account default (<%= @project.account&.tenant_setting&.effective_agent_settings&.dig("max_issue_runner_failures") || Issue::DEFAULT_MAX_RUNNER_FAILURES %>).</p>
           </div>
 
+          <%# @spec PARTIAL-CLOSEOUT-CONFIG-002 %>
+          <div id="acceptance-audit-attempts">
+            <%= form.label :acceptance_audit_max_attempts, "Acceptance audit attempts", class: "block text-sm font-medium leading-6 text-gray-900" %>
+            <div class="mt-2">
+              <%= form.number_field :acceptance_audit_max_attempts, min: 1, max: 2_147_483_647, step: 1, placeholder: Project::DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS, class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
+            </div>
+            <p class="mt-1 text-xs text-gray-500">Total acceptance audit attempts per issue and delivery revision, including the first audit and manual attempts. Leave blank for the default (<%= Project::DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS %>). Raising the limit permits eligible retries; lowering it preserves queued and running audits. Attempt history is retained.</p>
+          </div>
+
+          <%# @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061 %>
+          <% { source_closure_automatic_max_attempts: "Automatic source-closure recovery attempts", source_closure_operator_max_attempts: "Operator source-closure recovery attempts" }.each do |attribute, label| %>
+            <div>
+              <%= form.label attribute, label, class: "block text-sm font-medium leading-6 text-gray-900" %>
+              <div class="mt-2">
+                <%= form.number_field attribute, min: 1, max: 2_147_483_647, step: 1, placeholder: Project::DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS, class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
+              </div>
+              <p class="mt-1 text-xs text-gray-500">Recovery claims per original run, separate from acceptance audits. Leave blank for five. Raising the limit permits further eligible recovery requests without resetting history; it does not itself queue a retry. Lowering it does not cancel work already claimed. Trust, pause and hard cost-budget guards still apply.</p>
+            </div>
+          <% end %>
+
           <%# Review Settings Section %>
           <% rs = @project.effective_review_settings %>
           <fieldset id="review-settings" class="space-y-4 rounded-md border border-gray-200 p-4 <%= "opacity-50 pointer-events-none" if @project.upstream_disabled?(:review_settings) %>" data-project-settings-form-target="prTargetGatedField" data-attribute="review_settings">
@@ -572,6 +606,30 @@
                 <label for="project_review_settings_address_all_bot_reviews" class="ml-3 block text-sm font-medium leading-6 text-gray-900">Address All Bot Reviews</label>
               </div>
               <p class="mt-1 ml-7 text-xs text-gray-500">Detect and address reviews from all bot accounts (e.g. Codex, Claude, Copilot), not just the configured review type. Human reviews follow existing configured behavior.</p>
+            </div>
+
+            <%# @spec MAIN-CI-007 %>
+            <% main_ci_recovery = rs["main_ci_recovery"] || {} %>
+            <div class="space-y-3 rounded-md border border-gray-100 bg-gray-50 p-3">
+              <div class="flex items-center">
+                <input type="hidden" name="project[review_settings][main_ci_recovery][enabled]" value="0">
+                <input type="checkbox" name="project[review_settings][main_ci_recovery][enabled]" value="1" id="project_main_ci_recovery_enabled"
+                  <% if main_ci_recovery["enabled"] %>checked<% end %>
+                  class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600">
+                <label for="project_main_ci_recovery_enabled" class="ml-3 block text-sm font-medium leading-6 text-gray-900">Enable failed main CI recovery</label>
+              </div>
+              <p class="ml-7 text-xs text-gray-500">Records failed required main verification and blocks ordinary automatic merges until current main is fully green. Configure only workflows that run complete verification for both main and recovery pull requests.</p>
+              <div>
+                <label for="project_main_ci_recovery_required_workflows" class="block text-xs font-medium text-gray-600">Required workflow paths (one per line)</label>
+                <textarea name="project[review_settings][main_ci_recovery][required_workflows_text]" id="project_main_ci_recovery_required_workflows" rows="3" autocomplete="off"
+                  class="mt-1 block w-full rounded-md border-0 px-2 py-1 text-sm text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600"><%= Array(main_ci_recovery["required_workflows"]).join("\n") %></textarea>
+              </div>
+              <div>
+                <label for="project_main_ci_recovery_executor_revision" class="block text-xs font-medium text-gray-600">Known-good executor revision</label>
+                <input type="text" name="project[review_settings][main_ci_recovery][executor_revision]" id="project_main_ci_recovery_executor_revision"
+                  value="<%= main_ci_recovery["executor_revision"] %>" pattern="[0-9a-f]{40}" minlength="40" maxlength="40" autocomplete="off"
+                  class="mt-1 block w-full rounded-md border-0 px-2 py-1 text-sm text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600">
+              </div>
             </div>
 
             <div id="review-methods" class="space-y-4 border-t border-gray-200 pt-4">
@@ -968,7 +1026,9 @@
               </p>
               <% if @project.code_scanning_unavailable? %>
                 <p class="mt-1 ml-7 text-xs text-amber-700"><%= @project.code_scanning_scan_error_reason.presence || "GitHub code scanning is unavailable for this repository." %></p>
-                <%= form.button "Refresh code-scanning availability", formaction: refresh_code_scanning_availability_project_path(@project), formmethod: :post, class: "mt-2 ml-7 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
+                <%# Submits the standalone form above via the form= attribute;
+                    see the comment there for why this cannot use formaction. %>
+                <%= form.button "Refresh code-scanning availability", form: "code-scanning-refresh-form", class: "mt-2 ml-7 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
               <% end %>
             </div>
 
@@ -995,6 +1055,19 @@
                       <span class="block text-xs text-gray-500"><%= description %></span>
                     </span>
                   </label>
+                <% end %>
+              </div>
+              <%# @spec DEPENDABOT-COVERAGE-002 %>
+              <div class="mt-3 ml-7 text-xs text-gray-500">
+                <p>Enabling Dependabot alerts also enables GitHub's dependency graph. Automatic security update pull requests are a separate GitHub setting.</p>
+                <% if @dependabot_ingestion_notification&.metadata&.fetch("reason", nil) == "disabled_repository_configuration" %>
+                  <p class="mt-1 text-amber-700">Dependabot alerts are disabled for <code><%= @project.full_name %></code>.</p>
+                  <%# Submits the standalone form above via the form= attribute;
+                      see the comment there for why this cannot use formaction. %>
+                  <%= form.button "Enable Dependabot alerts", form: "dependabot-enable-form", class: "mt-2 rounded bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white" %>
+                <% elsif @dependabot_ingestion_notification.present? %>
+                  <p class="mt-1 text-amber-700">Paid cannot read Dependabot alerts. Grant the project GitHub App or fallback token the required access, then retry.</p>
+                  <%= link_to "Open GitHub security settings", @project.github_security_settings_url, class: "mt-1 inline-block text-indigo-600 underline", target: "_blank", rel: "noopener" %>
                 <% end %>
               </div>
             </div>

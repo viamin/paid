@@ -54,7 +54,7 @@ RSpec.describe "Link prerequisite from the partial closeout pane" do # @spec PAR
     expect(IssueDependency.count).to eq(0)
   end
 
-  it "appends the dependency wording on GitHub and links the prerequisite locally without a sync" do
+  it "appends a bounded acceptance declaration on GitHub and links the prerequisite locally without a sync" do
     sign_in user
 
     expect {
@@ -63,8 +63,8 @@ RSpec.describe "Link prerequisite from the partial closeout pane" do # @spec PAR
     }.to change { issue.reload.issue_dependencies.count }.by(1)
 
     expect(github_client).to have_received(:update_issue)
-      .with(project.full_name, issue.github_number, body: a_string_including("Depends on #41"))
-    expect(issue.reload.body).to include("Depends on #41")
+      .with(project.full_name, issue.github_number, body: a_string_including("Acceptance of #41"))
+    expect(issue.reload.body).to include("<!-- paid:dependencies:start -->", "Acceptance of #41")
     expect(issue.issue_dependencies.last.depends_on_issue_id).to eq(prerequisite.id)
     expect(account.account_activity_events.where(action: "issue.prerequisite_linked")).to exist
     expect(response).to redirect_to(inbox_path(kind: :partial_closeout))
@@ -117,9 +117,15 @@ RSpec.describe "Link prerequisite from the partial closeout pane" do # @spec PAR
     expect(issue.issue_dependencies).to be_empty
   end
 
-  it "is idempotent when the wording is already on the issue" do
+  it "is idempotent when the bounded declaration is already on the issue" do
     sign_in user
-    remote_issue.body = "## Dependencies\n- Depends on #41"
+    remote_issue.body = <<~BODY
+      ## Dependencies
+
+      <!-- paid:dependencies:start -->
+      - Acceptance of #41
+      <!-- paid:dependencies:end -->
+    BODY
 
     expect {
       post link_prerequisite_project_agent_runs_path(project), params: { issue_id: issue.id, depends_on: "#41" }

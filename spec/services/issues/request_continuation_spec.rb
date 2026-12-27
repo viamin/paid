@@ -31,7 +31,14 @@ RSpec.describe Issues::RequestContinuation do # @spec PARTIAL-CLOSEOUT-003 @spec
   def record_acceptance_audit(criteria:, gaps: [])
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
       pull_request_url: nil, pull_request_number: nil)
+    inventory = criteria.map do |criterion|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:,
+        intent_revision: PartialCloseouts::Assessment.intent_revision_for(issue), criterion: criterion.fetch("criterion")),
+        "criterion" => criterion.fetch("criterion") }
+    end
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, {
+      "criterion_inventory" => inventory,
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => criteria, "gaps" => gaps
     }) })
   end

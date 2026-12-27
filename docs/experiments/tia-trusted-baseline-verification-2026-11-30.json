@@ -1,0 +1,125 @@
+{
+  "verified_at": "2026-11-30T21:50:57Z",
+  "verifier": "independent local archive audit at ce3e6640f with project validation code",
+  "environment": "agent container, Ruby 3.4.13, frozen locked dependencies, temporal group excluded",
+  "repository": "viamin/paid",
+  "source_sha": "ce3e6640f7c42191e51e52e71b965eca26626fe2",
+  "source_matches_head": true,
+  "recipe": "1285e164efab18e5aec29df04edfb5aba1a12c3d08aa44269416bcf4df5ff859",
+  "recipe_matches_head": true,
+  "collection_id": "46502638842:2",
+  "verified_runs": [
+    {
+      "id": 46502638842,
+      "run_attempt": 2,
+      "head_sha": "ce3e6640f7c42191e51e52e71b965eca26626fe2",
+      "path": ".github/workflows/ci.yml",
+      "event": "push",
+      "head_branch": "main",
+      "conclusion": "success"
+    },
+    {
+      "id": 46502638809,
+      "run_attempt": 1,
+      "head_sha": "ce3e6640f7c42191e51e52e71b965eca26626fe2",
+      "path": ".github/workflows/system_tests.yml",
+      "event": "push",
+      "head_branch": "main",
+      "conclusion": "success"
+    }
+  ],
+  "publisher": {
+    "id": 46512014211,
+    "run_attempt": 1
+  },
+  "artifact": {
+    "id": 15422293256,
+    "name": "rspec-impact-baseline",
+    "size_bytes": 521767,
+    "sha256": "5b32af5bf04f3be3ee74d6c9c4cc85b722443f4dee9969acb13c711f7c4b17d3",
+    "provider_digest_matches": true,
+    "expires_at": "2026-12-07T21:00:59Z"
+  },
+  "map_digests_match_manifest": true,
+  "expected_spec_files": 2447,
+  "shards": [
+    {
+      "shard_index": 0,
+      "executed_spec_files": 487,
+      "passed_examples": 6445,
+      "tools": {
+        "ruby": "3.4.13",
+        "rspec": "3.13.7",
+        "crystalball": "0.7.0"
+      },
+      "collected_at": "2026-11-30T20:56:54.447875Z",
+      "sha256": "2f86e564ac915d839049f087b82a44ee4aa76c27985a1e83032ea5824de7c386",
+      "digest_matches_manifest": true
+    },
+    {
+      "shard_index": 1,
+      "executed_spec_files": 490,
+      "passed_examples": 6279,
+      "tools": {
+        "ruby": "3.4.13",
+        "rspec": "3.13.7",
+        "crystalball": "0.7.0"
+      },
+      "collected_at": "2026-11-30T20:54:40.223587Z",
+      "sha256": "8699799fe2110f54e34b106db1a4ff909ffbfa4cb96cc0c5865d4c7572c3530f",
+      "digest_matches_manifest": true
+    },
+    {
+      "shard_index": 2,
+      "executed_spec_files": 490,
+      "passed_examples": 6855,
+      "tools": {
+        "ruby": "3.4.13",
+        "rspec": "3.13.7",
+        "crystalball": "0.7.0"
+      },
+      "collected_at": "2026-11-30T20:59:22.733562Z",
+      "sha256": "9f33cf666c655a113ff30bf8e2634de1401d823d26f25e166d28663cc3a1760e",
+      "digest_matches_manifest": true
+    },
+    {
+      "shard_index": 3,
+      "executed_spec_files": 490,
+      "passed_examples": 6313,
+      "tools": {
+        "ruby": "3.4.13",
+        "rspec": "3.13.7",
+        "crystalball": "0.7.0"
+      },
+      "collected_at": "2026-11-30T20:56:15.531165Z",
+      "sha256": "4684b1fc139afab0b8270133a0f323a5656532b63d341d9b9a9121dc28a3b902",
+      "digest_matches_manifest": true
+    },
+    {
+      "shard_index": 4,
+      "executed_spec_files": 490,
+      "passed_examples": 6410,
+      "tools": {
+        "ruby": "3.4.13",
+        "rspec": "3.13.7",
+        "crystalball": "0.7.0"
+      },
+      "collected_at": "2026-11-30T20:56:14.131756Z",
+      "sha256": "edb599036927861af041f8ebf9a4c8077cefcd756d55adb9369ddde38eaca315",
+      "digest_matches_manifest": true
+    }
+  ],
+  "executed_files_total": 2447,
+  "executed_disjoint": true,
+  "dependency_file_entries": 2447,
+  "vendored_dependency_entries": [],
+  "tool_identity_matches_local": {
+    "ruby": true,
+    "rspec": true,
+    "crystalball": true
+  },
+  "limitations": [
+    "Live revalidation of the producing workflows, publisher discovery and the consumer download path are exercised separately in the paired shadow-plan measurement receipts.",
+    "Map validation uses the project's own Crystalball::CI::MapArtifact reader with the trusted inventory; it does not re-execute the suite."
+  ]
+}

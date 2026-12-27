@@ -45,8 +45,11 @@ class ServiceContainersController < ApplicationController
 
   def destroy
     authorize @service_container
-    @service_container.destroy!
-    redirect_to service_containers_path, notice: "Service container was successfully deleted."
+    if @service_container.destroy
+      redirect_to service_containers_path, notice: "Service container was successfully deleted."
+    else
+      redirect_to @service_container, alert: @service_container.errors.full_messages.to_sentence
+    end
   end
 
   private

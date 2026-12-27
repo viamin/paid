@@ -72,7 +72,7 @@ RSpec.describe ExecutionControlParkCleanupJob, type: :job do
 
       described_class.perform_now(agent_run.id, nil, "container-123")
 
-      expect(container).to have_received(:stop).with(timeout: 0)
+      expect(container).to have_received(:stop).with("timeout" => 0)
       expect(container).to have_received(:delete).with(force: true, v: true)
       expect(volume).to have_received(:remove)
       expect(agent_run.reload.container_id).to be_nil
@@ -87,6 +87,9 @@ RSpec.describe ExecutionControlParkCleanupJob, type: :job do
       # new container while this job's teardown of the OLD container was
       # still pending/retrying.
       agent_run.update!(status: "queued", paused_at: nil, container_id: "new-container-456")
+      replacement_entry = create(:container_pool_entry, :claimed,
+        project: agent_run.project, agent_run: agent_run, container_id: "new-container-456")
+      replacement_resource = ExecutionResource.track_environment!(agent_run: agent_run)
 
       container = double(id: "container-123")
       volume = double
@@ -102,6 +105,8 @@ RSpec.describe ExecutionControlParkCleanupJob, type: :job do
 
       expect(container).to have_received(:delete)
       expect(agent_run.reload.container_id).to eq("new-container-456")
+      expect(replacement_entry.reload.status).to eq("claimed")
+      expect(replacement_resource.reload).to be_active
     end
 
     it "reconstructs the runner handle for runner-backed runs so cleanup takes the runner path" do

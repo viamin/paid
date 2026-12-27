@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ChatSessions::ResumeRateLimitedJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_seconds
 
   discard_on ActiveRecord::RecordNotFound
 

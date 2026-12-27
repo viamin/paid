@@ -100,6 +100,18 @@
         The agent-run-actions Stimulus controller observes the detail target
         for status changes and hides/shows buttons client-side. %>
     <div data-agent-run-actions-target="actions">
+      <% if @agent_run.queued? %>
+        <% queue_explanation = @agent_run.queue_admission_explanation %>
+        <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">
+          Queue priority: <%= queue_explanation[:queue_priority] %>. Waiting <%= distance_of_time_in_words(queue_explanation[:queue_age_seconds]) %>.
+          <% if queue_explanation[:admission][:state] == "denied" %>
+            Latest scheduler admission was denied: <%= queue_explanation[:admission][:reason].to_s.humanize %>.
+          <% else %>
+            Scheduler admission has not been observed yet.
+          <% end %>
+        </p>
+      <% end %>
+
       <%# @spec QUEUE-TIER-010 %>
       <% if @first_implementation_priority_available %>
         <div class="mt-3 flex justify-end">
@@ -121,6 +133,35 @@
             retry_docker_host_options: @retry_docker_host_options %>
     </div>
   </div>
+
+  <%# @spec TIME-LIMIT-RECOVERY-001 TIME-LIMIT-RECOVERY-005 TIME-LIMIT-RECOVERY-007 %>
+  <% if @agent_run.issue && @agent_run.guardrail_violation_type == "time_limit" && @agent_run.finished? %>
+    <% time_limit_recovery_grants = @agent_run.issue.time_limit_recovery_grants.order(created_at: :desc).load %>
+    <% time_limit_recovery_remaining = time_limit_recovery_grants.any?(&:granted?) ? 0 : 1 %>
+    <div class="mt-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-900/30">
+      <p class="font-semibold">Time-limit recovery allowance: <%= time_limit_recovery_remaining %> of 1 remaining</p>
+      <% if time_limit_recovery_grants.any? %>
+        <ul class="mt-1 list-disc pl-5 text-xs text-gray-700 dark:text-gray-300">
+          <% time_limit_recovery_grants.each do |grant| %>
+            <li>
+              <% if grant.granted? %>
+                Granted by <%= grant.granted_by.email %> at <%= grant.created_at %> — successor run #<%= grant.successor_agent_run_id %>
+              <% else %>
+                Refused (<%= grant.reason.to_s.humanize %>) for <%= grant.granted_by.email %> at <%= grant.created_at %>
+              <% end %>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+      <% if policy(@agent_run).grant_time_limit_recovery? && time_limit_recovery_remaining.positive? %>
+        <%= button_to "Grant one fresh attempt",
+              grant_time_limit_recovery_project_agent_run_path(@project, @agent_run),
+              method: :post,
+              form: { data: { turbo_confirm: "Authorize exactly one fresh attempt for this issue after its time-limit stop? The system verifies no recoverable work exists before creating it." } },
+              class: "mt-2 inline-flex items-center rounded-md bg-amber-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-amber-500" %>
+      <% end %>
+    </div>
+  <% end %>
 
   <% if @session_summary %>
     <%= render "projects/agent_runs/session_summary", project: @project, agent_run: @agent_run, session_summary: @session_summary %>

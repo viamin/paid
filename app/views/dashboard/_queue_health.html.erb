@@ -17,6 +17,7 @@
                 <th scope="col" class="py-2 pl-4 pr-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500 sm:pl-0">Queue</th>
                 <th scope="col" class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500">Type</th>
                 <th scope="col" class="px-3 py-2 text-right text-xs font-medium uppercase tracking-wide text-gray-500">Depth</th>
+                <th scope="col" class="px-3 py-2 text-right text-xs font-medium uppercase tracking-wide text-gray-500">Oldest wait / Target</th>
                 <th scope="col" class="px-3 py-2 text-right text-xs font-medium uppercase tracking-wide text-gray-500">Status</th>
               </tr>
             </thead>
@@ -26,6 +27,13 @@
                   <td class="whitespace-nowrap py-2 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-0"><%= queue.name %></td>
                   <td class="whitespace-nowrap px-3 py-2 text-sm text-gray-500"><%= queue.type.to_s.tr("_", " ").titleize %></td>
                   <td class="whitespace-nowrap px-3 py-2 text-sm text-right text-gray-900"><%= queue.depth %></td>
+                  <td class="whitespace-nowrap px-3 py-2 text-sm text-right text-gray-900">
+                    <% if queue.target_latency_seconds %>
+                      <%= queue.latency_seconds %>s / <%= queue.target_latency_seconds %>s
+                    <% else %>
+                      —
+                    <% end %>
+                  </td>
                   <td class="whitespace-nowrap px-3 py-2 text-sm text-right">
                     <% case queue.status %>
                     <% when :ok %>

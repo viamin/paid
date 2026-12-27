@@ -173,7 +173,8 @@ module Automation
             pr_number: signals.pr_number,
             owner_reviewer_login: signals.owner_reviewer_login,
             reason: reason,
-            reason_key: signals.escalation_reason_key
+            reason_key: signals.escalation_reason_key,
+            current_head_sha: signals.current_head_sha
           )
         ])
       end

@@ -68,6 +68,7 @@ module AppleVerification
 
       def initialize(shell: Shell.new, profile_id: nil, account_id: nil,
         approved_image_digests: [],
+        deployment_declaration: nil,
         host_url: ENV["APPLE_VERIFICATION_HOST_URL"].to_s,
         host_token: ENV["APPLE_VERIFICATION_HOST_TOKEN"].to_s,
         min_disk_gib: DEFAULT_MIN_DISK_GIB,
@@ -79,6 +80,7 @@ module AppleVerification
         @profile_id = profile_id
         @account_id = account_id
         @approved_image_digests = Array(approved_image_digests).map(&:to_s)
+        @deployment_declaration = deployment_declaration
         @host_url = host_url
         @host_token = host_token
         @min_disk_gib = min_disk_gib
@@ -95,6 +97,7 @@ module AppleVerification
       private
 
       attr_reader :shell, :profile_id, :account_id, :approved_image_digests,
+        :deployment_declaration,
         :host_url, :host_token, :min_disk_gib, :min_memory_percent,
         :max_active_vms, :min_guest_disk_gib, :tart_major
 
@@ -107,17 +110,12 @@ module AppleVerification
           :check_xcode_toolchain,
           :check_simulator_runtimes,
           :check_guest_gui_account,
+          :check_guest_executor_deployment,
           :check_host_service_authentication,
           :check_proxy_enforcement,
           :check_capacity
         ]
       end
-
-      Result::IDS = %i[
-        virtualization_permission tart_binary softnet approved_image
-        xcode_toolchain simulator_runtimes guest_gui_account
-        host_service_authentication proxy_enforcement capacity
-      ].freeze
 
       def check_virtualization_permission
         result = shell.run("sysctl", "-n", "kern.hv_vmm_present")
@@ -229,11 +227,42 @@ module AppleVerification
         end
       end
 
+      # @spec APPLE-SETUP-009
+      def check_guest_executor_deployment
+        return deployment_gap("no reviewed deployment declaration is configured") unless deployment_declaration
+        unless approved_image_digests.map(&:downcase).include?(deployment_declaration.image_digest.downcase)
+          return deployment_gap("deployment declaration image is not an approved immutable image")
+        end
+
+        readiness = host_readiness
+        return deployment_gap("host service did not return deployment readiness") unless readiness
+        return deployment_gap("host service is not admitting work") unless readiness["admission"] == "accepting"
+        return deployment_gap("host service deployment facts do not match the reviewed declaration") unless readiness["deployment"] == deployment_declaration.readiness
+
+        pass(:guest_executor_deployment,
+          "host service admits work for #{readiness.dig('deployment', 'image_digest')} with guest executor #{readiness.dig('deployment', 'guest_executor_version')} (GuestProtocol v#{AppleVerification::GuestProtocol::VERSION})")
+      rescue StandardError => error
+        deployment_gap("guest-executor deployment could not be inspected: #{error.class.name}: #{error.message}")
+      end
+
+      def deployment_gap(detail)
+        gap(:guest_executor_deployment, detail,
+          "Do not register or enable this worker. Install the reviewed service-manager package with a matching declaration, publish immutable image facts, and re-run preflight.")
+      end
+
+      def host_readiness
+        return if host_url.blank? || host_token.blank?
+
+        AppleVerification::HostClient.new(endpoint: host_url).call(
+          version: AppleVerification::HostService::API_VERSION, operation: "readiness", payload: {}, token: host_token
+        )
+      end
+
       def check_host_service_authentication
         if host_url.blank? || host_token.blank?
           return gap(:host_service_authentication,
             "APPLE_VERIFICATION_HOST_URL or APPLE_VERIFICATION_HOST_TOKEN is not set",
-            "Register the host service as a launchd daemon, export APPLE_VERIFICATION_HOST_URL (https://macos-worker.internal/lifecycle) and APPLE_VERIFICATION_HOST_TOKEN (the bearer token from /etc/paid/host-token), then re-run preflight.")
+            "Supply the reviewed service-manager package and its secret references, export APPLE_VERIFICATION_HOST_URL (https://macos-worker.internal/lifecycle) and APPLE_VERIFICATION_HOST_TOKEN from that secret store, then re-run preflight.")
         end
 
         client = AppleVerification::HostClient.new(endpoint: host_url)
@@ -245,11 +274,11 @@ module AppleVerification
         else
           gap(:host_service_authentication,
             "host service reachable but readiness payload missing capacity keys",
-            "Confirm the host service version is #{AppleVerification::HostService::API_VERSION} and the launchd daemon is running: launchctl print system/com.paid.macos-host.")
+            "Confirm the host service version is #{AppleVerification::HostService::API_VERSION} and the reviewed service-manager package is running, then re-run preflight.")
         end
       rescue AppleVerification::HostService::AuthenticationError
         gap(:host_service_authentication, "host service rejected the configured bearer token",
-          "Rotate the bearer token: bin/paid host-service rotate-token, then export the new APPLE_VERIFICATION_HOST_TOKEN on every web and job process and re-run preflight.")
+          "Rotate the credential by replacing its secret reference in the reviewed service-manager package, then export the new APPLE_VERIFICATION_HOST_TOKEN on every web and job process and re-run preflight.")
       rescue StandardError => error
         gap(:host_service_authentication, "host service unreachable: #{error.class.name}: #{error.message}",
           "Confirm the host service is reachable from the control plane: curl -H 'Authorization: Bearer ***' #{host_url} with operation=readiness, then re-run preflight.")
@@ -303,7 +332,7 @@ module AppleVerification
         vms_result =
           if active > max_active_vms
             gap(:capacity, "#{active} active Apple VMs > operator maximum #{max_active_vms}",
-              "Destroy the surplus VMs: bin/paid apple-worker reconcile --destroy-orphans, then re-run preflight.")
+              "Use only a deployed ownership-aware reconciler to destroy Paid-owned terminal VMs, then re-run preflight.")
           else
             pass(:capacity, "#{active} active Apple VM(s) ≤ #{max_active_vms}")
           end

@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "open3"
+require "rbconfig"
+require "timeout"
 require_relative "../../../lib/paid/good_job_worker"
 
 RSpec.describe Paid::GoodJobWorker do
@@ -30,10 +33,23 @@ RSpec.describe Paid::GoodJobWorker do
 
     it "does not mistake a legitimately long-running fully occupied worker for stalled progress" do
       monitor = described_class.new(now: -> { now }, progress_timeout: 30)
-      occupied = snapshot.merge(process: process.merge(schedulers: [ { active_threads: 1, available_threads: 0 } ]), runnable_jobs: 1)
+      occupied = snapshot.merge(process: process.merge(schedulers: [ { active_threads: 1, available_threads: 0,
+        runnable_jobs: 1, active_executions: 1 } ]), runnable_jobs: 1)
 
       expect(monitor.observe(occupied)).to be_healthy
       expect(monitor.observe(occupied, now: now + 60)).to be_healthy
+    end
+
+    it "degrades boundedly when an occupied pool has waiting work but no active execution owner" do
+      monitor = described_class.new(now: -> { now }, progress_timeout: 30)
+      unowned = snapshot.merge(process: process.merge(schedulers: [ { active_threads: 1, available_threads: 0,
+        runnable_jobs: 1, active_executions: 0 } ]), runnable_jobs: 1)
+
+      expect(monitor.observe(unowned)).to be_healthy
+      expect(monitor.observe(unowned, now: now + 31)).to have_attributes(
+        degraded?: true,
+        reason: :stalled_unowned_queue_progress
+      )
     end
 
     it "degrades boundedly when runnable work waits with an available scheduler thread" do
@@ -63,7 +79,8 @@ RSpec.describe Paid::GoodJobWorker do
 
     it "keeps mixed scheduler pools healthy when only an occupied pool has waiting work" do
       monitor = described_class.new(now: -> { now }, progress_timeout: 30)
-      occupied = { queues: "shadow_evaluation", active_threads: 1, available_threads: 0, runnable_jobs: 1 }
+      occupied = { queues: "shadow_evaluation", active_threads: 1, available_threads: 0,
+        runnable_jobs: 1, active_executions: 1 }
       mixed = snapshot.merge(process: process.merge(schedulers: [ occupied, process[:schedulers].first ]), runnable_jobs: 1)
 
       expect(monitor.observe(mixed)).to be_healthy
@@ -122,6 +139,58 @@ RSpec.describe Paid::GoodJobWorker do
     end
   end
 
+  # @spec RAILS-CONTROL-PLANE-041
+  describe "confirmed GoodJob recovery" do
+    let(:events) { [] }
+    let(:readiness) do
+      recorded_events = events
+      Object.new.tap do |object|
+        object.define_singleton_method(:mark_not_ready!) { recorded_events << :not_ready }
+        object.define_singleton_method(:mark_ready!) { recorded_events << :ready }
+      end
+    end
+    let(:coordinator) do
+      Paid::GoodJobWorker::RecoveryCoordinator.new(readiness:, confirmation_window: 30,
+        shutdown: -> { events << :shutdown })
+    end
+    let(:degraded) { Paid::GoodJobWorker::HealthMonitor::Result.new(status: :degraded,
+      reason: :stale_process_heartbeat, observed_at: Time.now, runnable_jobs: 1) }
+    let(:healthy) { degraded.with(status: :healthy, reason: :healthy) }
+
+    it "withdraws readiness immediately but waits for sustained degradation" do
+      expect(coordinator.observe(degraded, now: 0)).to be(false)
+      expect(events).to eq([ :not_ready ])
+      expect(coordinator.observe(degraded, now: 29)).to be(false)
+      expect(coordinator.observe(degraded, now: 30)).to be(true)
+      expect(coordinator.observe(degraded, now: 90)).to be(false)
+      expect(events.count(:shutdown)).to eq(1)
+    end
+
+    it "restores readiness on actual recovery and resets confirmation" do
+      coordinator.observe(degraded, now: 0)
+      coordinator.observe(healthy, now: 29)
+      expect(events).to eq(%i[not_ready ready])
+      expect(coordinator.observe(degraded, now: 31)).to be(false)
+      expect(coordinator.observe(degraded, now: 60)).to be(false)
+      expect(events).not_to include(:shutdown)
+    end
+
+    it "retains immediate recovery when no confirmation window is configured" do
+      immediate = Paid::GoodJobWorker::RecoveryCoordinator.new(readiness:,
+        shutdown: -> { events << :shutdown })
+
+      expect(immediate.observe(degraded, now: 0)).to be(true)
+      expect(events.last).to eq(:shutdown)
+    end
+
+    it "never restores readiness after starting a shutdown" do
+      coordinator.observe(degraded, now: 0)
+      coordinator.observe(degraded, now: 30)
+      coordinator.observe(healthy, now: 31)
+      expect(events).not_to include(:ready)
+    end
+  end
+
   describe ".min_required_db_pool" do
     it "adds the capsule overhead to the configured thread count" do
       expect(described_class.min_required_db_pool(max_threads: 11)).to eq(11 + described_class::DB_POOL_OVERHEAD)
@@ -157,6 +226,36 @@ RSpec.describe Paid::GoodJobWorker do
   end
 
   describe Paid::GoodJobWorker::ShutdownCoordinator do
+    let(:signal_worker_source) do
+      <<~RUBY
+        require #{File.expand_path("../../../lib/paid/good_job_worker", __dir__).inspect}
+        coordinator = Paid::GoodJobWorker::ShutdownCoordinator.new
+        coordinator.install_signal_handlers do |action, signal|
+          Mutex.new.synchronize { puts "\#{action}:\#{signal}"; $stdout.flush }
+        end
+        puts "ready"
+        $stdout.flush
+        STDIN.read
+      RUBY
+    end
+
+    it "dispatches signals outside trap context" do # @spec RAILS-CONTROL-PLANE-032
+      Open3.popen3(RbConfig.ruby, "-e", signal_worker_source) do |stdin, stdout, stderr, waiter|
+        Timeout.timeout(5) do
+          expect(stdout.gets).to eq("ready\n")
+          Process.kill("TERM", waiter.pid)
+          expect(stdout.gets).to eq("graceful:TERM\n")
+          Process.kill("INT", waiter.pid)
+          expect(stdout.gets).to eq("force_exit:INT\n")
+          stdin.close
+          expect(waiter.value.success?).to be(true), stderr.read
+        end
+      ensure
+        stdin.close unless stdin.closed?
+        Process.kill("KILL", waiter.pid) if waiter.alive?
+      end
+    end
+
     it "requests graceful shutdown on the first trigger" do
       coordinator = described_class.new
 

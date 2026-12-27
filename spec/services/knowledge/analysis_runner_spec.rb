@@ -289,9 +289,9 @@ RSpec.describe Knowledge::AnalysisRunner, :no_db do # @spec KNOWLEDGE-CREDENTIAL
       runner.with_container { |r| r.call_llm("test", provider: "claude") }
 
       expect(backend).to have_received(:create_container) do |config|
-        expect(config["ReadonlyRootfs"]).to be true
-        expect(config["CapDrop"]).to eq([ "ALL" ])
-        expect(config["SecurityOpt"]).to eq([ "no-new-privileges:true" ])
+        expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
+        expect(config.dig("HostConfig", "CapDrop")).to eq([ "ALL" ])
+        expect(config.dig("HostConfig", "SecurityOpt")).to eq([ "no-new-privileges:true" ])
         expect(config["User"]).to eq("agent")
         expect(config["Labels"]["paid.resource"]).to eq("analysis_container")
         expect(config["Labels"]["paid.knowledge_run_id"]).to eq("99")

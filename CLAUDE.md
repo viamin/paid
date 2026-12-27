@@ -42,12 +42,14 @@ another copy here.
   LLM: use `Prompts::BuildForIssue.fetch_trusted_comments` for issues and
   `Prompts::BuildForPr.select_trusted_comments` for PRs. Never bypass the
   project's GitHub-user allowlist or `issue.trusted?` gate.
-- Keep auto-pick dependencies explicit (`Depends on #123` or `Blocked by
-  owner/repo#123`) for the current issue or PR; cross-project dependencies are
-  text-driven, and unresolved external dependencies remain blocked. Put related
-  work in a separate sentence: `#4707, blocked by owner/repo#557` describes
-  #4707's prerequisite, while `Blocked by owner/repo#557` declares the current
-  item's prerequisite.
+- Declare auto-pick prerequisites only inside one HTML-comment-bounded
+  dependency block: `<!-- paid:dependencies:start -->` through
+  `<!-- paid:dependencies:end -->`. Use list items `Implementation of #123`,
+  `Acceptance of #123`, or `Deployment of owner/repo#123` for the actual required
+  milestone. Keep parent/child links, discovery history and related work outside
+  the block. Comments that intentionally change dependencies use the same bounds
+  and existing trusted-author policy. A merged partial PR or proposed design does
+  not establish implementation, acceptance or operating adoption.
 
 ### Git and verification
 

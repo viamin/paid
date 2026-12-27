@@ -10,10 +10,11 @@ module Issues
 
     def self.call(...) = new(...).call
 
-    def initialize(issue:, actor:, origin: :operator)
+    def initialize(issue:, actor:, origin: :operator, retry_of: nil)
       @issue = issue
       @actor = actor
       @origin = origin
+      @retry_of = retry_of
     end
 
     def call
@@ -23,7 +24,8 @@ module Issues
         origin:,
         reason: REASON,
         goal: "analyze_issue",
-        continuation_mode: "acceptance_audit"
+        continuation_mode: "acceptance_audit",
+        retry_of: @retry_of
       )
     end
 

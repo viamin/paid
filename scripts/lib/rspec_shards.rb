@@ -4,6 +4,11 @@ module Paid
   module RspecShards
     module_function
 
+    def eligible?(path)
+      path.start_with?("spec/") && path.end_with?("_spec.rb") &&
+        !path.start_with?("spec/system/", "spec/performance/")
+    end
+
     # @spec TEST-SUITE-001
     def partition(root:, count:)
       raise ArgumentError, "shard count must be positive" unless count.positive?
@@ -11,7 +16,7 @@ module Paid
       shards = Array.new(count) { [] }
       sizes = Array.new(count, 0)
       files = Dir.glob("spec/**/*_spec.rb", base: root)
-        .reject { |path| path.start_with?("spec/system/", "spec/performance/") }
+        .select { |path| eligible?(path) }
         .sort_by { |path| [ -File.size(File.join(root, path)), path ] }
       files.each do |path|
         index = sizes.each_index.min_by { |i| [ sizes[i], i ] }

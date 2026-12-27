@@ -42,6 +42,13 @@ module Projects
         raise NotImplementedError
       end
 
+      # Whether a detector has enough repository metadata to make a missing
+      # test claim. A detector without coverage must not turn unknown evidence
+      # into a missing directory or command.
+      def test_evidence_available?
+        true
+      end
+
       private
 
       attr_reader :project, :repo_path

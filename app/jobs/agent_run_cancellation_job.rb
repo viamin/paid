@@ -4,7 +4,7 @@ require "docker-api"
 require "temporalio/error"
 
 class AgentRunCancellationJob < ApplicationJob
-  queue_as :default
+queue_as :within_30_seconds
 
   retry_on Temporalio::Error::RPCError, wait: :polynomially_longer, attempts: 5
   retry_on Docker::Error::DockerError, wait: :polynomially_longer, attempts: 3

@@ -2,16 +2,16 @@
 
 module Reviews
   module Verification
-    # Find → Verify → Synthesize orchestrator (#3898). Pins the PR head, runs
+    # Find → Verify → Synthesize orchestrator (#3898). Pins the comparison, runs
     # the three staged LLM sessions against that head, then asks
     # +PostTrackedReview+ to post one review through the paid-code-reviewer
     # bot identity. Each stage is delegated to its own service object so
     # prompts, error classes, and token accounting stay separate; this class
     # owns only the cross-stage mechanics:
     #
-    # - pin the PR head SHA before finding, re-check immediately before
-    #   posting, retry once against the new head if it moved, and fail the
-    #   run if it moves again (REVIEW-VERIFY-007);
+    # - pin the head and comparison merge base before finding, re-check before
+    #   posting, retry once if either moves, and fail if they move again
+    #   (REVIEW-VERIFY-007);
     # - group confirmed candidates by (path, claim_key) into one deduplicated
     #   finding per claim (REVIEW-VERIFY-005);
     # - replace the synthesis body with the clean-review contract when no
@@ -64,10 +64,15 @@ module Reviews
         loop do
           attempt += 1
           @attempt = attempt
-          run_attempt!
+          begin
+            run_attempt!
+            stable = comparison_stable?
+          rescue GithubClient::ComparisonMovedError
+            stable = false
+          end
 
-          break if head_stable?
-          raise HeadMovedError, "head moved before posting on attempt #{attempt}" if attempt >= MAX_ATTEMPTS
+          break if stable
+          raise HeadMovedError, "comparison refs moved before posting on attempt #{attempt}" if attempt >= MAX_ATTEMPTS
         end
 
         post_review
@@ -77,8 +82,8 @@ module Reviews
       private
 
       def run_attempt!
-        # Reset attempt-scoped state so a re-run against a moved head does
-        # not publish comments anchored to the prior head's changed lines,
+        # Reset attempt-scoped state so a changed comparison does
+        # not publish comments anchored to the prior comparison's changed lines,
         # and does not report verdicts/findings the discarded attempt left
         # behind. Tokens, LLM call counts, models, and per-stage latency
         # stay cumulative: the cost of a discarded attempt is part of the
@@ -86,9 +91,11 @@ module Reviews
         @verdicts_summary = { confirmed: 0, plausible: 0, refuted: 0 }
 
         pr = pull_request
-        @head_sha = pr.head.sha
+        @base_sha, @head_sha = current_refs.values_at(:base, :head)
 
-        files = fetch_files
+        comparison = fetch_comparison
+        files = comparison[:files]
+        @merge_base_sha = comparison[:merge_base_sha]
         changed_lines = ChangedLines.from_files(files)
         candidates = run_find(files, pr)
         verdicts = run_verify(candidates, files)
@@ -102,12 +109,26 @@ module Reviews
         @github_client.pull_request(@project.full_name, @agent_run.source_pull_request_number)
       end
 
-      def fetch_files
-        @github_client.detailed_pull_request_files(@project.full_name, @agent_run.source_pull_request_number)
+      def fetch_comparison
+        @github_client.detailed_pull_request_comparison(@project.full_name, @agent_run.source_pull_request_number,
+          base_sha: @base_sha, head_sha: @head_sha)
       end
 
-      def head_stable?
-        pull_request.head.sha == @head_sha
+      def comparison_stable?
+        refs = current_refs
+        return false unless refs[:head] == @head_sha
+
+        evidence = @github_client.detailed_compare_evidence(@project.full_name, refs[:base], refs[:head])
+        evidence[:merge_base_sha] == @merge_base_sha && current_refs == refs
+      end
+
+      def current_refs
+        refs = @github_client.pull_request_ref_oids(@project.full_name, @agent_run.source_pull_request_number, named_base: true)
+        if refs.values_at(:base, :head).any?(&:blank?)
+          raise GithubClient::IncompleteComparisonError, "Current PR refs are unavailable"
+        end
+
+        refs
       end
 
       def run_find(files, pr)

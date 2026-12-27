@@ -5,15 +5,18 @@ require "json"
 
 module FeatureIntents
   # Uses the harness for the semantic judgment left after deterministic
-  # traceability checks. The cache key includes both the artifact and candidate
-  # revisions, so a daily sweep never repeats an unchanged completed assessment.
+  # traceability checks. The cache key binds validation and artifact/candidate
+  # revisions, so a daily sweep reuses only validated completed assessments.
   # Unavailable or malformed responses are deliberately retried on the next sweep.
   # @spec DESIGN-RECONCILIATION-001
   class AssessDesignArtifactCandidates
     TIMEOUT = 45
     CANDIDATES_PER_ASSESSMENT = 50
-    Result = Data.define(:identity, :evidence) do
+    CACHE_VERSION = 2
+    Result = Data.define(:identity, :evidence, :complete) do
       def covered? = identity.present?
+
+      def complete? = complete
     end
 
     PROMPT = <<~PROMPT
@@ -44,8 +47,8 @@ module FeatureIntents
     end
 
     def call
-      return Result.new(identity: nil, evidence: "No open synchronized issue candidates were available") if issues.empty?
-      return Result.new(identity: nil, evidence: "Artifact content was unavailable for semantic assessment") if artifact[:body].blank?
+      return no_match("No open synchronized issue candidates were available") if issues.empty?
+      return unavailable("Artifact content was unavailable for semantic assessment") if artifact[:body].blank?
 
       cached_result || assess
     end
@@ -58,14 +61,16 @@ module FeatureIntents
       payload = Rails.cache.read(cache_key)
       return unless payload
 
-      Result.new(identity: payload["identity"], evidence: payload.fetch("evidence"))
+      return unless payload.key?("complete")
+
+      Result.new(identity: payload["identity"], evidence: payload.fetch("evidence"), complete: payload.fetch("complete"))
     end
 
     def assess
       last_result = nil
       candidate_batches.each do |candidates|
-        result, completed = assess_candidates(candidates)
-        return result unless completed
+        result = assess_candidates(candidates)
+        return result unless result.complete?
         return cache(result) if result.covered?
 
         last_result = result
@@ -76,44 +81,54 @@ module FeatureIntents
 
     def assess_candidates(candidates)
       response = Llm::Request.call(prompt: prompt(candidates), project: project, timeout: TIMEOUT)
-      return [ no_match("Semantic assessment did not complete"), false ] unless response.success?
+      return unavailable("Semantic assessment did not complete") unless response.success?
 
       payload = response_payload(response.output)
-      return [ no_match("Semantic assessment returned an invalid response"), false ] unless payload
+      return unavailable("Semantic assessment returned an invalid response") unless payload
 
-      [ result_for(payload, candidates), true ]
+      result_for(payload, candidates)
     rescue AgentHarness::Error => e
       Rails.logger.warn(message: "feature_intents.design_artifact_assessment_failed", project_id: project.id,
         artifact_path: artifact[:path], error_class: e.class.name, error: e.message)
-      [ no_match("Semantic assessment was unavailable"), false ]
+      unavailable("Semantic assessment was unavailable")
     end
 
     def result_for(payload, candidates)
       identity = payload["issue_identity"].presence
       return no_match(payload["explanation"]) unless identity
-      return no_match("Semantic assessment returned an unknown candidate") unless candidate_identities(candidates).include?(identity)
+      return unavailable("Semantic assessment returned an unknown candidate") unless candidate_identities(candidates).include?(identity)
 
-      Result.new(identity:, evidence: payload["explanation"].to_s.truncate(200))
+      Result.new(identity:, evidence: payload["explanation"].to_s.truncate(200), complete: true)
     end
 
     def response_payload(output)
       payload = JSON.parse(output.to_s)
-      payload if payload.is_a?(Hash)
+      return unless payload.is_a?(Hash) && payload.key?("issue_identity")
+
+      identity = payload["issue_identity"]
+      return unless identity.nil? || (identity.is_a?(String) && identity.present?)
+
+      explanation = payload["explanation"]
+      payload if explanation.is_a?(String) && explanation.present?
     rescue JSON::ParserError
       nil
     end
 
     def no_match(evidence)
-      Result.new(identity: nil, evidence: evidence.to_s.presence || "No semantic candidate covered the artifact")
+      Result.new(identity: nil, evidence: evidence.to_s.presence || "No semantic candidate covered the artifact", complete: true)
+    end
+
+    def unavailable(evidence)
+      Result.new(identity: nil, evidence: evidence, complete: false)
     end
 
     def cache(result)
-      Rails.cache.write(cache_key, { "identity" => result.identity, "evidence" => result.evidence })
+      Rails.cache.write(cache_key, { "identity" => result.identity, "evidence" => result.evidence, "complete" => result.complete? })
       result
     end
 
     def cache_key
-      [ "design-artifact-semantic-assessment", project.id, artifact[:path], artifact[:revision], Digest::SHA256.hexdigest(candidate_revisions) ].join(":")
+      [ "design-artifact-semantic-assessment", CACHE_VERSION, project.id, artifact[:path], artifact[:revision], Digest::SHA256.hexdigest(candidate_revisions) ].join(":")
     end
 
     def candidate_revisions

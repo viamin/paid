@@ -3,7 +3,7 @@
 class KnowledgeAuditRetentionJob < ApplicationJob
   RETENTION_PERIOD = 90.days
 
-  queue_as :maintenance
+queue_as :within_1_hour
 
   def perform
     scope = KnowledgeAuditEvent.where("created_at < ?", RETENTION_PERIOD.ago)

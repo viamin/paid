@@ -17,10 +17,13 @@ macOS runner or agent environment.
 
 `AppleVerificationImage` is the operator-visible registry of published guest
 images. An image records its immutable digest, macOS and Xcode versions/builds,
+pinned XcodeGen version,
 installed SDKs and Simulator runtimes, executor version, resource envelope,
 network capability, GUI-account posture, and smoke-test result. These facts are
 immutable after publication; correcting or rebuilding an image creates another
-record with another digest.
+record with another digest. Images published before XcodeGen support may retain
+their original toolchain facts while moving through deprecation, retirement, or
+revocation; they cannot back an XcodeGen-capable worker profile.
 
 An image begins as `candidate`. `promote!` permits `candidate -> active` only
 after a passing smoke test. Operators can deprecate an active image only with a
@@ -52,6 +55,16 @@ configuration from turning the trusted executor into a remote shell.
 The executor may invoke Xcode or Simulator tools for an allowed operation; any
 repository build phase, test target, XCUITest, script, or helper launched by
 those tools is untrusted project code and runs only in the VM.
+
+`generate_xcode_project` is the planned project-generation operation. Its
+payload is the literal repository-root `project.yml`; the guest will invoke the
+image-pinned `xcodegen` tool only after source materialization and before package
+resolution, build, test, or capture. The control plane may prepare and validate
+the corresponding workflow configuration, but the current protocol vocabulary
+does not admit the operation. Admission requires a coordinated protocol and
+guest-executor implementation, dispatch coverage, and revision-bound live
+acceptance evidence. This prevents a prepared profile from reaching an
+executor that cannot run the operation.
 
 Capture operations declare their platform and capture target. iOS/iPadOS use a
 Simulator screen; macOS uses an application window. Structured results identify
@@ -95,3 +108,4 @@ provider-specific build artifact.
 | --- | --- | --- |
 | Keep Apple images separate from OCI `AgentImage` records | A VM image is identified and provisioned differently from a container image, and has Apple-specific toolchain and GUI posture facts. | Add nullable Apple fields to `AgentImage`, which would blur Docker scheduling with VM lifecycle. |
 | Validate a closed operation vocabulary before execution | The guest must offer deterministic verification, not shell access. | Accept command strings and attempt to filter them, which cannot preserve the trust boundary. |
+| Generate only from literal `project.yml` with image-declared `xcodegen` | It binds generation to the approved revision and immutable guest capability without granting repository-defined setup execution. | Accept an arbitrary generator path or setup command, which would weaken source containment and the executor trust boundary. |

@@ -64,7 +64,7 @@ module Projects
       tdd_strict_activation: { color: "0052cc", description: "Activates strict TDD for this issue when the project setting is off.", kind: :activation },
       tdd_auto_activation: { color: "0052cc", description: "Activates non-strict TDD for this issue when the project setting is off.", kind: :activation },
       recommend_close: { color: "fbca04", description: "Paid's run did not confirm this issue is complete — human review needed", kind: :status },
-      paused: { color: "5319e7", description: "Pauses Paid automation on this issue; remove to resume.", kind: :control },
+      paused: { color: "5319e7", description: "Pauses automation for this issue/PR. For auto-pick exclusion only, use tracking. Remove to resume.", kind: :control },
       escalated: { color: "b60205", description: "Applied by Paid to pause automation for human review; remove to resume.", kind: :control },
       dismiss_escalation: { color: "c2e0c6", description: "Alternate escalation-dismissed marker; cleared automatically by Paid.", kind: :status },
       skip_auto_merge: { color: "e99695", description: "Blocks Paid from automatically merging this pull request.", kind: :control },

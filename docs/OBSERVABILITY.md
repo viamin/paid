@@ -521,7 +521,7 @@ volumes:
 Bring the stack up as an overlay on top of the normal development environment:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.observability.yml --profile observability up -d
+bin/dev-compose -f docker-compose.observability.yml --profile observability up -d
 ```
 
 Notes:

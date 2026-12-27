@@ -25,8 +25,9 @@
   project to Ruby commands. The command map SHALL cover the full RDR-046 target
   matrix (Ruby, JavaScript, TypeScript, Python, Go, Rust, Elixir, Swift);
   polyglot repos SHALL resolve one command per test language, with prompts
-  listing each command and the pre-commit hook running each in its own
-  availability-checked block.
+  listing each runner for focused validation and the pre-commit hook running
+  each lint command in its own availability-checked block. Full-suite test
+  commands SHALL NOT be installed as automatic hooks (QUALITY-LOOPS-013).
   *Code:* `app/services/prompts/language_commands.rb`,
   `app/services/containers/quality_hooks.rb`,
   `app/services/containers/git_operations.rb`,
@@ -119,7 +120,7 @@
 
 - [x] **POLYGLOT-TEST-010** — The system SHALL periodically prune combo image
   tags that no active project resolves to and no running container uses, once
-  they have been unreferenced past a retention window (30 days). The base
+  their `built-at` label is older than seven days. The base
   image, and any other `paid-agent:` tag the builder did not produce, SHALL
   never be pruned by this job.
   *Code:* `app/jobs/agent_combo_image_cleanup_job.rb`,
@@ -167,4 +168,28 @@
   *Code:* `app/services/prompts/language_commands.rb`,
   `app/services/containers/quality_hooks.rb`.
   *Test:* `spec/services/prompts/language_commands_spec.rb`,
+  `spec/services/containers/quality_hooks_spec.rb`.
+
+- [x] **POLYGLOT-TEST-013** — When structural readiness imports a repository
+  profile for Elixir or Ruby/JavaScript from a readable checkout, it SHALL use
+  that profile before evaluating test-directory and command prerequisites;
+  unknown metadata SHALL remain explicit unavailable detection coverage rather
+  than a false missing-test conclusion.
+  *Code:* `EvaluateProjectReadinessJob`, `Projects::DetectRepoProfile`.
+  *Test:* `spec/jobs/evaluate_project_readiness_job_spec.rb`.
+
+- [x] **POLYGLOT-TEST-014** — When prompts or quality hooks determine whether
+  database-dependent verification can run, they SHALL derive that result from
+  the run's configured service plan and persisted successful service
+  declarations, not from a Ruby or Elixir language inference. A planned service
+  before setup SHALL be reported as configured; a matching successful database
+  declaration SHALL be reported as provisioned; a planned service without that
+  evidence after setup SHALL be unavailable; and a run with no planned external
+  database SHALL remain unknown and keep repository-local backends such as
+  SQLite eligible for verification. Prompts SHALL not expose connection
+  credentials. Unavailable checks SHALL use the existing `not_executed`
+  metadata path with a concrete provisioning limitation.
+  *Code:* `app/services/prompts/service_container_sections.rb`,
+  `app/services/containers/quality_hooks.rb`.
+  *Test:* `spec/services/prompts/service_container_sections_spec.rb`,
   `spec/services/containers/quality_hooks_spec.rb`.

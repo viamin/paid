@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class EmbedChunksJob < ApplicationJob
-  queue_as :knowledge
+queue_as :within_5_minutes
 
   retry_on Knowledge::Embeddings::EmbeddingError, wait: :polynomially_longer, attempts: 5
   retry_on QdrantClient::ConnectionError, wait: :polynomially_longer, attempts: 5

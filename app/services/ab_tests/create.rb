@@ -36,19 +36,23 @@ module AbTests
           control_version_id: prompt.current_version_id,
           min_samples_per_variant: options.fetch(:min_samples_per_variant, 30),
           confidence_threshold: options.fetch(:confidence_threshold, 0.95),
-          idempotency_key: options[:idempotency_key]
+          idempotency_key: options[:idempotency_key],
+          assignment_unit: options.fetch(:assignment_unit, "agent_run"),
+          observation_window_days: options.fetch(:observation_window_days, 14)
         )
 
         test.ab_test_variants.create!(
           prompt_version: prompt.current_version,
-          is_control: true
+          is_control: true,
+          repair_prompt_version_id: repair_version_for(test, prompt.current_version_id)
         )
 
         variant_version_ids.each do |version_id|
           version = prompt.prompt_versions.find(version_id)
           test.ab_test_variants.create!(
             prompt_version: version,
-            is_control: false
+            is_control: false,
+            repair_prompt_version_id: repair_version_for(test, version.id)
           )
         end
 
@@ -57,6 +61,13 @@ module AbTests
     end
 
     private
+
+    def repair_version_for(test, version_id)
+      return unless test.issue_cohort?
+
+      value = options.fetch(:repair_prompt_version_ids, {}).stringify_keys[version_id.to_s]
+      Integer(value.to_s, exception: false) || raise(ArgumentError, "Choose a valid repair version for each implementation version")
+    end
 
     def validate!
       raise ArgumentError, "prompt must have a current version" unless prompt.current_version_id

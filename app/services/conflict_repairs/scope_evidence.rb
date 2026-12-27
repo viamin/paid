@@ -95,11 +95,12 @@ module ConflictRepairs
 
     def candidate_entry(path, patch_share)
       file = result_files_by_path[path]
-      result_segment, used = patch_segment("result-range patch", file, patch_share)
       base_file = base_files_by_path[path]
-      base_segment, = base_file ?
-        patch_segment("base-import patch", base_file, patch_share - used) :
-        [ "base-import patch: path not present in the base-import comparison", 0 ]
+      result_budget, base_budget = patch_budgets(file, base_file, patch_share)
+      result_segment = patch_segment("result-range patch", file, result_budget)
+      base_segment = base_file ?
+        patch_segment("base-import patch", base_file, base_budget) :
+        "base-import patch: path not present in the base-import comparison"
       <<~ENTRY
         #{path} [#{marker_for(path)}]
         status: #{status_line(file)}#{rename_note(file)}
@@ -108,16 +109,24 @@ module ConflictRepairs
       ENTRY
     end
 
+    def patch_budgets(result_file, base_file, budget)
+      result_length = file_value(result_file, :patch).to_s.length
+      base_length = base_file ? file_value(base_file, :patch).to_s.length : 0
+      result_budget = [ result_length, budget / 2 ].min
+      base_budget = [ base_length, budget - result_budget ].min
+      [ [ result_length, budget - base_budget ].min, base_budget ]
+    end
+
     def patch_segment(label, file, budget)
       patch = file_value(file, :patch).to_s
-      return [ "#{label}: #{NO_PATCH_NOTE}", 0 ] if patch.blank?
-      return [ "#{label}: omitted from this bounded entry (entry budget exhausted)", 0 ] if budget.to_i <= 0
+      return "#{label}: #{NO_PATCH_NOTE}" if patch.blank?
+      return "#{label}: omitted from this bounded entry (entry budget exhausted)" if budget.to_i <= 0
 
       excerpt = patch[0, budget]
       if excerpt.length < patch.length
-        [ "#{label} (excerpt: first #{excerpt.length} of #{patch.length} characters):\n#{excerpt}\n[excerpt ends]", excerpt.length ]
+        "#{label} (excerpt: first #{excerpt.length} of #{patch.length} characters):\n#{excerpt}\n[excerpt ends]"
       else
-        [ "#{label}:\n#{patch}", patch.length ]
+        "#{label}:\n#{patch}"
       end
     end
 
@@ -126,7 +135,7 @@ module ConflictRepairs
 
       @candidate_patch_share = if evidence_fits?(MAX_PATCH_CHARS)
         MAX_PATCH_CHARS
-      elsif patch_evidence_required? && evidence_fits?(MIN_PATCH_CHARS)
+      elsif patch_evidence_required? && evidence_fits?(minimum_patch_share)
         largest_fitting_patch_share
       elsif !patch_evidence_required? && evidence_fits?(0)
         0
@@ -138,7 +147,7 @@ module ConflictRepairs
     end
 
     def first_unfitting_patch_share
-      (MIN_PATCH_CHARS..MAX_PATCH_CHARS).bsearch do |patch_share|
+      (minimum_patch_share..MAX_PATCH_CHARS).bsearch do |patch_share|
         !evidence_fits?(patch_share)
       end
     end
@@ -151,13 +160,17 @@ module ConflictRepairs
       patch_share = first_unfitting_patch_share - 1
       return patch_share if evidence_fits?(patch_share)
 
-      patch_share.downto(MIN_PATCH_CHARS).find { |share| evidence_fits?(share) }
+      patch_share.downto(minimum_patch_share).find { |share| evidence_fits?(share) }
+    end
+
+    def minimum_patch_share
+      @minimum_patch_share ||= candidate_paths.map do |path|
+        files_for_path(path).sum { |file| [ file_value(file, :patch).to_s.length, MIN_PATCH_CHARS ].min }
+      end.max || 0
     end
 
     def patch_evidence_required?
-      candidate_paths.any? do |path|
-        files_for_path(path).any? { |file| file_value(file, :patch).present? }
-      end
+      minimum_patch_share.positive?
     end
 
     def files_for_path(path)

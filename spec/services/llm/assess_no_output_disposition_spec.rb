@@ -90,6 +90,32 @@ RSpec.describe Llm::AssessNoOutputDisposition do
     expect(described_class.call(agent_run:, diagnostic_output: "Verified linked PR evidence.").fetch("disposition")).to eq("recommend_close")
   end
 
+  # @spec NO-OUTPUT-ISSUE-012
+  it "accepts a technical block only with its concrete prerequisite and release condition" do
+    allow(response).to receive(:output).and_return({
+      disposition: "blocked", rationale: "An upstream fix has not shipped.",
+      next_action: "Wait for the upstream release.",
+      blocker: { kind: "external_prerequisite", prerequisite: "Temporal upstream fix #1234 is unreleased.",
+        release_condition: "The upstream release containing #1234 is available." }
+    }.to_json)
+
+    expect(described_class.call(agent_run:, diagnostic_output: "Upstream fix #1234 is unreleased."))
+      .to include("disposition" => "blocked", "blocker" => include("kind" => "external_prerequisite"))
+  end
+
+  # @spec NO-OUTPUT-ISSUE-012
+  it "accepts an existing-owner block without converting it to a product question" do
+    allow(response).to receive(:output).and_return({
+      disposition: "blocked", rationale: "The named owner is already delivering this work.",
+      next_action: "Wait for the owner's linked work to resolve.",
+      blocker: { kind: "existing_owner", prerequisite: "Issue #5967 is the active owner.",
+        release_condition: "Issue #5967 reaches its recorded terminal outcome." }
+    }.to_json)
+
+    expect(described_class.call(agent_run:, diagnostic_output: "Owner #5967 remains active.").fetch("blocker"))
+      .to include("kind" => "existing_owner")
+  end
+
   # @spec NO-OUTPUT-ISSUE-010
   it "accepts continuation only when existing policy authority was supplied" do
     allow(response).to receive(:output).and_return({

@@ -4,7 +4,7 @@
   <div class="overflow-hidden rounded-lg bg-white shadow">
     <div class="px-6 py-5">
       <h1 class="text-xl font-semibold text-gray-900"><%= @flow_definition.title %></h1>
-      <p class="mt-1 text-sm text-gray-500">Session status: <span class="font-medium text-gray-900"><%= @claude_login_session.status.humanize %></span></p>
+      <p class="mt-1 text-sm text-gray-500">Session status: <span class="font-medium text-gray-900"><%= @claude_login_session.expired? ? "Expired" : @claude_login_session.status.humanize %></span></p>
 
       <% if flash[:alert].present? %>
         <div class="mt-4 rounded-md bg-red-50 p-4 text-sm text-red-700"><%= flash[:alert] %></div>
@@ -14,11 +14,20 @@
         <div class="mt-4 rounded-md bg-green-50 p-4 text-sm text-green-700"><%= flash[:notice] %></div>
       <% end %>
 
-      <% if @claude_login_session.awaiting_code? || @claude_login_session.authorizing? %>
-        <div class="mt-6 rounded-md border border-gray-200 bg-gray-50 p-4">
-          <h2 class="text-sm font-semibold text-gray-900">1. Open the Claude OAuth URL</h2>
-          <p class="mt-2 break-all rounded bg-white p-3 font-mono text-xs text-gray-700 ring-1 ring-inset ring-gray-200"><%= @claude_login_session.oauth_url %></p>
-          <p class="mt-2 text-xs text-gray-500">Use your own browser to finish the Claude consent flow, then paste the returned code below.</p>
+      <% if @claude_login_session.expired? %>
+        <div role="alert" class="mt-6 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          This login session expired. Start a new login to continue.
+        </div>
+      <% elsif @claude_login_session.awaiting_code? %>
+        <div data-controller="clipboard" class="mt-6 rounded-md border border-gray-200 bg-gray-50 p-4">
+          <h2 class="text-sm font-semibold text-gray-900">1. Sign in to Claude</h2>
+          <div class="mt-3 flex flex-wrap items-center gap-3">
+            <%= link_to "Open Claude sign-in", @claude_login_session.oauth_url, target: "_blank", rel: "noopener noreferrer", data: { claude_sign_in: true, turbo: false }, class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
+            <button type="button" data-action="clipboard#copy" class="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50">Copy URL</button>
+          </div>
+          <p data-clipboard-target="status" role="status" aria-live="polite" class="mt-2 text-sm text-gray-600"></p>
+          <p data-clipboard-target="source" class="mt-2 break-all rounded bg-white p-3 font-mono text-xs text-gray-700 ring-1 ring-inset ring-gray-200"><%= @claude_login_session.oauth_url %></p>
+          <p class="mt-2 text-xs text-gray-500">Finish signing in in the new tab, then return here and paste the code below.</p>
         </div>
 
         <div class="mt-6">
@@ -35,13 +44,16 @@
             </div>
           <% end %>
         </div>
-      <% elsif @claude_login_session.starting? %>
-        <div class="mt-6 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
-          Starting the isolated Claude login session. Refresh this page if the OAuth URL does not appear within a few seconds.
+      <% elsif @claude_login_session.authorizing? %>
+        <div data-controller="login-status" data-login-status-url-value="<%= claude_login_session_path(@claude_login_session.external_id) %>" role="status" aria-live="polite" class="mt-6 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
+          <h2 class="font-semibold">Confirming your Claude login</h2>
+          <p class="mt-2">Your code was received. This page will continue automatically when your credential is saved.</p>
+          <%= link_to "Refresh Status", claude_login_session_path(@claude_login_session.external_id), class: "mt-3 inline-block font-semibold underline" %>
         </div>
-      <% elsif @claude_login_session.completed? %>
-        <div class="mt-6 rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-800">
-          Captured and stored the <%= Runner.display_name_for(@claude_login_session.target_runner_key) %> credential as <strong><%= @claude_login_session.credential_name %></strong>.
+      <% elsif @claude_login_session.starting? %>
+        <div data-controller="login-status" data-login-status-url-value="<%= claude_login_session_path(@claude_login_session.external_id) %>" role="status" aria-live="polite" class="mt-6 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
+          Starting your secure login session. This page will continue automatically when sign-in is ready.
+          <%= link_to "Refresh Status", claude_login_session_path(@claude_login_session.external_id), class: "mt-3 inline-block font-semibold underline" %>
         </div>
       <% else %>
         <div class="mt-6 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
@@ -49,7 +61,10 @@
         </div>
       <% end %>
 
-      <div class="mt-6 flex items-center gap-3">
+      <div class="mt-6 flex flex-wrap items-center gap-3">
+        <% if @claude_login_session.failed? || @claude_login_session.expired? %>
+          <%= link_to "Start a new login", new_claude_login_session_path(target_runner_key: @flow_definition.runner_key, return_to: @return_to_path), class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
+        <% end %>
         <%= link_to "Back to Credentials", integration_credentials_path(category: "llm_provider", service_key: @flow_definition.manage_service_key), class: "text-sm font-semibold text-gray-900 hover:text-gray-700" %>
         <% if @return_to_path.present? %>
           <%= link_to "Return to Previous Page", safe_return_path_or(@return_to_path, integration_credentials_path(category: "llm_provider", service_key: @flow_definition.manage_service_key)), class: "text-sm font-semibold text-gray-900 hover:text-gray-700" %>

@@ -25,6 +25,7 @@ ENV["PAID_SKIP_DATABASE_RUNTIME_ROLE_GUARD"] = "true"
 
 require_relative "../../config/environment"
 require "fileutils"
+require "paid/temporal_data_converter"
 require "temporalio/testing"
 require "temporalio/worker"
 
@@ -43,7 +44,9 @@ module Script
       def call
         FileUtils.mkdir_p(FIXTURE_DIR)
 
-        Temporalio::Testing::WorkflowEnvironment.start_time_skipping do |environment|
+        Temporalio::Testing::WorkflowEnvironment.start_time_skipping(
+          data_converter: Paid::TemporalDataConverter.new
+        ) do |environment|
           worker = Temporalio::Worker.new(
             client: environment.client,
             task_queue: TASK_QUEUE,

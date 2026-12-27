@@ -50,6 +50,8 @@
             </div>
 
             <div>
+              <%= render "projects/pre_commit_requirements/execution_scope_fields", form: f, field_id: "mutation_test_run_before_commit" %>
+              <%= render "projects/pre_commit_requirements/execution_scope", requirement: @mutation_requirement %>
               <%= f.label :command, "Command", for: "mutation_test_command", class: "block text-sm font-medium leading-6 text-gray-900" %>
               <div class="mt-1">
                 <%= f.text_field :command, id: "mutation_test_command", value: @mutation_requirement.command.presence || PreCommitRequirement::MUTATION_TEST_DEFAULT_COMMAND, required: true, autocomplete: "off", class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
@@ -93,6 +95,7 @@
               <% end %>
               <span class="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700"><%= @mutation_requirement.failure_behavior %></span>
             </div>
+            <%= render "projects/pre_commit_requirements/execution_scope", requirement: @mutation_requirement %>
             <code class="block rounded bg-gray-50 px-3 py-2 text-sm text-gray-700"><%= @mutation_requirement.command %></code>
           </div>
         <% else %>
@@ -133,6 +136,8 @@
             </div>
 
             <div>
+              <%= render "projects/pre_commit_requirements/execution_scope_fields", form: f, field_id: "warden_scan_run_before_commit" %>
+              <%= render "projects/pre_commit_requirements/execution_scope", requirement: @warden_requirement %>
               <%= f.label :command, "Command", for: "warden_scan_command", class: "block text-sm font-medium leading-6 text-gray-900" %>
               <div class="mt-1">
                 <%= f.text_field :command, id: "warden_scan_command", value: @warden_requirement.command.presence || PreCommitRequirement::WARDEN_DEFAULT_COMMAND, required: true, autocomplete: "off", class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6" %>
@@ -176,6 +181,7 @@
               <% end %>
               <span class="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700"><%= @warden_requirement.failure_behavior %></span>
             </div>
+            <%= render "projects/pre_commit_requirements/execution_scope", requirement: @warden_requirement %>
             <code class="block rounded bg-gray-50 px-3 py-2 text-sm text-gray-700"><%= @warden_requirement.command %></code>
           </div>
         <% else %>

@@ -11,6 +11,7 @@ module Activities
       return result(agent_run) if agent_run.finished?
 
       track_phase(agent_run_id: agent_run_id, phase_key: "mark_agent_run_complete", phase_group: "post", agent_run: agent_run, metadata: { reason: reason }) do
+        ReviewThreads::FollowupAssessment.prepare_pending!(agent_run) if reason == "no_changes"
         completed = if agent_run.goal == "create_pr"
           agent_run.complete_no_output!(reason: reason)
         else

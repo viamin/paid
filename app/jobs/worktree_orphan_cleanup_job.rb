@@ -9,7 +9,7 @@
 #
 # Scheduled via GoodJob cron.
 class WorktreeOrphanCleanupJob < ApplicationJob
-  queue_as :maintenance
+queue_as :within_5_minutes
 
   def perform
     cleanup_orphaned_worktrees

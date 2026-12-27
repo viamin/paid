@@ -21,7 +21,8 @@ RSpec.describe TechnicalPrerequisites::StartValidation do
     expect(results.map { |result| result.agent_run.id }.uniq).to contain_exactly(results.first.agent_run.id)
     expect(project.agent_runs.where(goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL).count).to eq(1)
     jobs = ActiveJob::Base.queue_adapter.enqueued_jobs
-    expect(jobs.count { |job| job[:job] == TechnicalPrerequisiteValidationJob }).to eq(1)
+    expect(jobs.count { |job| job[:job] == ProcessRunQueueJob }).to eq(1)
+    expect(jobs.none? { |job| job[:job] == TechnicalPrerequisiteValidationJob }).to be(true)
   ensure
     project&.account&.destroy!
   end

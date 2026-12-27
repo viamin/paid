@@ -58,10 +58,13 @@ class ExecutionResource < ApplicationRecord # @spec CONTAINER-RUNTIME-032
     resource
   end
 
-  def self.schedule_cleanup_for!(agent_run:)
+  def self.schedule_cleanup_for!(agent_run:, identifier: nil)
     return unless safe_agent_run_id(agent_run).present?
 
-    resource = environments.find_by(agent_run: agent_run) || track_environment!(agent_run:)
+    resource = environments.find_by(agent_run: agent_run)
+    return if identifier.present? && resource.present? && resource.identifier != identifier
+
+    resource ||= track_environment!(agent_run:, identifier: identifier)
     return unless resource
     return resource if resource.cleaned?
 
@@ -75,10 +78,12 @@ class ExecutionResource < ApplicationRecord # @spec CONTAINER-RUNTIME-032
     environments.find_by(agent_run: agent_run)&.record_cleanup_failure!(error:)
   end
 
-  def self.mark_cleaned_for!(agent_run:)
+  def self.mark_cleaned_for!(agent_run:, identifier: nil)
     return unless safe_agent_run_id(agent_run).present?
 
-    environments.find_by(agent_run: agent_run)&.mark_cleaned!
+    scope = environments.where(agent_run: agent_run)
+    scope = scope.where(identifier: identifier) if identifier.present?
+    scope.first&.mark_cleaned!
   end
 
   def self.cleanup_retry_delay(attempt)

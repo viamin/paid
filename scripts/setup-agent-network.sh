@@ -55,7 +55,7 @@ echo "Setting up iptables rules for agent network '${NETWORK_NAME}'..."
 # Verify network exists
 if ! docker network inspect "${NETWORK_NAME}" > /dev/null 2>&1; then
     echo "ERROR: Docker network '${NETWORK_NAME}' does not exist."
-    echo "Create it with: docker compose up (or docker network create --internal ${NETWORK_NAME})"
+    echo "Create it with: bin/dev-compose up (or docker network create --internal ${NETWORK_NAME})"
     exit 1
 fi
 

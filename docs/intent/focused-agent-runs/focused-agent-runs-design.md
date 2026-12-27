@@ -61,6 +61,38 @@ resolved focus flows through the workflow into the created agent run.
   classes, with an explicit instruction to ignore the fix-forward directive
   for them so the agent neither regresses nor silently fixes them.
 
+## Linked CI and review repairs
+
+The project opt-in `paired_pr_repairs` allows one repair to address a
+trusted inline finding and a failing CI diagnostic at the same file and
+line. The scanner keeps the primary focus. Prompt preparation checks the
+admitted head, the current PR head, the original review commit and the
+completed check's head. One unambiguous match makes both inputs available
+to the coding agent. It must verify the shared cause before editing and
+report separate review and CI evidence. A location match alone proves
+neither causation nor resolution.
+
+The shared-cause rule applies even when a custom template omits priorities.
+Technical acceptance follow-ups keep their own scope. When a pilot CI
+repair excludes review feedback, the prompt hands no threads to assessment.
+Deferred CI summaries use check status alone. Only a CI repair needs the
+workflow configuration, and pairing uses the existing bounded log excerpt.
+Only a complete, unambiguous diagnostic in the redacted check output can
+qualify. Assessment must match the captured trusted thread version and the
+run's resulting head, or the admitted head for a no-change run. Paired CI
+repairs use the same bounded review recovery as review repairs.
+GitHub can clear a comment's current line when a repair replaces that line.
+For a paired assessment, the original line may restore the captured location
+when it matches the recorded finding and the entire trusted version still
+matches. Resolution continues to verify the current thread and head.
+
+The pilot covers automatic CI and review repairs with one trusted thread
+and one failing check. Conflicts, recovery runs, unrelated review findings,
+missing evidence and stale revisions keep their usual scope. CI output
+remains quarantined. The preparation phase records the paired inputs for
+comparison with subsequent CI results and thread assessments. Each gate
+retains its own evidence and remaining work is eligible for ordinary scans.
+
 ## Review-thread closure evidence
 
 The review-feedback prompt captures trusted unresolved thread identities so a
@@ -93,6 +125,53 @@ a fresh review. A genuine top-level-only
 finding remains actionable, as does any review whose comment data cannot be
 fetched. Changed files are not closure evidence; partial or unrelated changes
 continue to require an open thread or a fresh reviewer disposition.
+
+## Existing-PR no-change presentation
+
+An existing-PR coding run can finish without a Git diff after producing an
+agent answer, attempting an external follow-up, or reaching an unavailable or
+inconclusive verification boundary. The persisted `no_output`/`no_changes`
+lifecycle records Git change detection; it is not a claim that the agent had
+no answer or that follow-up verification did not run.
+
+Run detail, list, and authorized API projections derive a compact outcome only
+for existing-PR `no_changes` runs. The projection reports no Git changes,
+whether a main-agent attempt preserved output, and the existing
+review-thread assessment/receipt state. Recorded output follows the run's
+observable-work rule — successful and timed-out main runner commands preserve
+their output in the attempt record — while `no_output` rows with no main-agent
+attempt remain unknown. Absence of an assessment is displayed
+as not run; unrecognized structured state remains unknown. The projection
+never examines agent prose and does not persist a new disposition. The
+recorded status label stays in the run-list badge; the no-change fact is
+appended beside it rather than replacing it.
+
+This is presentation evidence only. It does not alter run status, admission,
+retry, holds, budgets, thread closure, review readiness, or source closure.
+
+## Empty repair reconciliation
+
+An existing implementation PR can become empty when a valid corrective
+follow-up removes its remaining source change. Completion reads the current
+named base and head before and after the immutable comparison. Missing,
+truncated, or moved evidence is not an empty diff. When the range is empty and
+there is no competing active PR owner, Paid records either `already_represented`
+when the existing agent-harness source-closure assessment still authorizes the
+source acceptance, or `withdrawn` when it does not. Neither outcome completes
+the source issue or weakens review, CI, MainCI, intent, allowance, or technical
+gates. The latter remains actionable on the existing PR; it is not a request to
+create a replacement PR.
+
+The completion boundary publishes this evidence through the existing PR body:
+it replaces delivery and technical-outcome claims, normalizes the source
+association to `Closes` only when source acceptance is already represented,
+and gives the applicable next action. It re-checks ownership immediately before
+recording that outcome. A withdrawn outcome records a head-bound technical
+merge blocker owned by the source issue, with completion of the missing source
+acceptance as its release condition. Labels retain their existing authoritative
+lifecycle. When a later fresh named-base comparison is non-empty, the
+completion boundary releases that withdrawn blocker through the observed-head
+resolution path, so continued repair on the same PR can proceed.
 
 ## Focus-scoped quality scoring
 
@@ -134,6 +213,33 @@ phase lookup in the existing project/PR history query; it neither loads all
 phases nor rewrites run timestamps. Other focuses consume nothing. All other cutoff
 consumers (review threads, changes requested, review-bot status, CI, policy
 and budget gates) keep using completed runs only.
+
+### Explicit operator acceptance reports
+
+An authorized project operator may use `record_operator_acceptance_report` to
+record a trusted PR conversation comment as acceptance evidence rather than a
+coding request. The recorder fetches the comment and current provider head,
+then writes the existing account activity audit event with the project/PR,
+authorized actor, comment identity and body digest, exact head revision,
+environment, results, and unrun capabilities. It creates no `AgentRun`, does
+not alter comment watermarks, counters, budgets, or active owners, and is
+idempotent for the same comment body and revision. The fetched head scopes the
+report-only purpose; recording does not certify which revision was tested or
+satisfy separate CI, review or operating-acceptance requirements. An unavailable current head
+defers recording before an audit receipt is created.
+
+The scanner suppresses only an exact current receipt: same PR, comment ID and
+body digest, and current head revision. A mismatched receipt, changed comment, stale head,
+untrusted comment, Paid status comment, or later neighboring actionable comment
+therefore remains distinct and follows ordinary trusted-comment admission.
+Without verified revision data, recording and automatic conversation admission
+defer without acknowledging the comments.
+Purpose is selected by the explicit authorized operation, never inferred from
+keywords or prose. Existing account activity UI/API/MCP audit readers expose
+the receipt and its provenance. Prepared PR prompts carry matching reports as
+quarantined acceptance evidence, separate from actionable conversation
+instructions; a later genuine request still follows normal queue and prompt
+preparation, with ordinary duplicate admission protection.
 
 ## Standalone review-feedback routing
 
@@ -227,3 +333,98 @@ cap. Both scanner and execution admission consult the same deadline.
 Expiry restores enforcement against retained usage; per-run execution limits,
 draft review limits, review retry limits and operational failure breakers
 remain authoritative throughout.
+
+## No-change review reconciliation
+
+Comparison evidence first includes complete patches when they fit the existing
+aggregate budget. Otherwise every file retains metadata and a marked minimum
+excerpt; remaining bytes go first to files named by captured review findings.
+Unused budget is available to the remaining files rather than imposing a fixed
+4 KB prefix on every patch. Omitted code cannot authorize a resolution.
+
+Prompt preparation records captured thread versions. No-change completion marks
+that scope pending before publishing its terminal status. Assessment persists a
+bounded outcome, reason, observed head and exact thread versions on the run;
+provider messages and response bodies are excluded. Pending, inconclusive,
+invalid and unavailable assessments leave review threads open.
+
+A clean bot review with an open thread supplies only thread feedback.
+The scanner checks the captured thread versions before escalating at a draft
+or ready follow-up limit. A parked assessment consumes no additional round.
+An independent finding or an eligible recovery still faces the configured limit.
+
+The scanner offers one focused checkout-based recovery after an inconclusive
+assessment with no supported resolution. Normal queue admission records the
+recovery against the PR head and exact trusted thread versions. Prompt
+preparation rechecks that scope before coding. Verification can supplement
+the diff with a bounded source excerpt at the same commit. Further
+thread-only work for that scope waits for an explicit retry or changed
+feedback. A new head alone does not release an inconclusive scope (pending and
+unavailable assessments stay head-scoped, so a push can retry them): the thread
+versions include
+each comment's current anchor, so a push that touches the commented code moves
+or outdates the anchor and changes the scope, while a push elsewhere (a CI fix,
+other feedback) leaves it identical. Re-admitting on every unrelated push
+repeated the same inconclusive run once per head. Recovery stays bound to the
+head it was assessed on. Pending and unavailable assessments retain their
+existing stop. Recovery spends normal allowances and creates no merge authorization.
+Independent CI, conflict, conversation and review-request work remains eligible.
+Resolution still checks current head and thread versions before GitHub writes.
+Activity and scanner behavior changes without changing workflow command order.
+
+A marker-bearing clean `paid-code-reviewer` verdict on the current head
+supersedes that reviewer’s older unresolved threads for scanner admission. This
+is intentionally a scanner projection, not a GitHub thread mutation: the
+threads remain visible until an explicitly authorized resolution flow closes
+them. A stale verdict, unavailable head identity, or a thread authored by
+another reviewer remains blocking.
+
+### Bounded assessment recovery
+
+When the primary runner cannot verify feedback, the assessment can use the
+owner's fallback order only when at least one fallback is usable under the
+request's availability, privacy-policy, and credential gates. With an eligible
+alternative, each runner gets at most half the shared budget. Selected-only
+runs and runs with no eligible fallback retain the full single-runner budget.
+
+One assessment activity may make at most two text requests sharing the existing
+120-second request budget including cleanup. Each request receives only the
+remaining time; the first request retains its existing allowance.
+Pass the precise remaining duration, including fractional seconds, so clock
+sampling cannot truncate the first request or discard a final partial second.
+Only unsuccessful responses without a permanent failure signal and transient
+harness failures may retry. Typed authentication, configuration, rate-limit,
+billing and quota signals do not retry; unknown unsuccessful responses remain
+explicitly unknown and receive at most one retry. Cancellation propagates. Invalid or
+inconclusive semantic results do not retry and cannot authorize resolution.
+
+Persist each request's bounded category, exit code and allowlisted routing
+trace with the head/thread-bound assessment. Exclude raw errors, prompts,
+responses, credentials and unknown trace fields. A successful retry retains the
+prior failure evidence. Recovery uses the existing LLM policy and activity;
+it creates no coding run, changes no workflow commands and does not renew a
+historical run's budget. Exhaustion retains the existing technical stop.
+
+## Reconciliation outcome display
+
+Run lists and details retain the recorded execution status while showing the
+separate review reconciliation outcome. List queries project the review assessment
+separately while excluding the full external metadata and execution payloads.
+Only no-change existing-PR coding runs extract that JSON; active, queued and
+other terminal runs leave it unloaded.
+A successful assessment authorizes a
+resolution; only a receipt from the GitHub resolution activity confirms that
+this run resolved a thread. Receipts retain confirmed thread IDs, failed count,
+observed head and recording time without storing comments or rationales. Repeated
+resolution calls retain previously confirmed IDs for the same head.
+
+Pending, unavailable, inconclusive and authorized-but-unconfirmed outcomes remain
+distinct. These historical outcomes neither claim current PR readiness nor grant
+review, test or merge credit. The authorized agent inspection tool exposes the
+same summary without changing status, retry budgets or scanner admission.
+
+Resolution checks raw GitHub versions before mutation, then projects the captured
+threads through the existing trusted-comment filter for the local receipt. The
+receipt must still match the current authorized assessment at the same head. Raw
+and trusted digests are not interchangeable; untrusted replies never reach the
+assessment prompt or renew coding eligibility.

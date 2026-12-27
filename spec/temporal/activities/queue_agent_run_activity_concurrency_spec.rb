@@ -13,11 +13,14 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
   around do |example|
     original_adapter = ActiveJob::Base.queue_adapter
+    original_dispatcher_adapter = ProcessRunQueueJob._test_adapter
     ActiveJob::Base.queue_adapter = :test
+    ProcessRunQueueJob.enable_test_adapter(ActiveJob::Base.queue_adapter)
     example.run
   ensure
     clear_enqueued_jobs
     clear_performed_jobs
+    ProcessRunQueueJob.enable_test_adapter(original_dispatcher_adapter)
     ActiveJob::Base.queue_adapter = original_adapter
   end
 
@@ -25,7 +28,8 @@ RSpec.describe Activities::QueueAgentRunActivity do
     project.account.destroy!
   end
 
-  it "recovers the winning insert and merges draft tracking after rolling back the loser" do
+  # @spec TEMPORAL-ORCHESTRATION-022
+  it "merges draft tracking and re-dispatches the winning queued run after recovering the loser" do
     winner, loser = race_admissions
 
     expect(winner).to include(queued: true)
@@ -34,7 +38,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
     expect(project.agent_runs.sole).to have_attributes(
       count_toward_draft_review_round: true, expected_draft_review_count: 5
     )
-    expect(enqueued_jobs.count { |job| job[:job] == ProcessRunQueueJob }).to eq(1)
+    expect(enqueued_jobs.count { |job| job[:job] == ProcessRunQueueJob }).to eq(2)
   end
 
   it "refuses an automatic insertion that waited for phase rollout rollback" do

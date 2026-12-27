@@ -75,6 +75,11 @@ module Containers
     attr_reader :additional_capabilities, :agent_run, :registry, :compatibility_requirements_error
 
     def requested_host_and_source
+      if !AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal) &&
+          agent_run.container_id.present? && agent_run.container_host.present?
+        return [ agent_run.container_host, "existing" ]
+      end
+
       selection = agent_run.container_host_selection
 
       explicit_host = selection["explicit_host"].presence
@@ -83,11 +88,21 @@ module Containers
       preferred_host = selection["preferred_host"].presence
       return [ preferred_host, "preferred" ] if preferred_host
 
-      [ registry.default_host, "default" ]
+      # @spec CONTAINER-RUNTIME-089
+      api_host = api_runner_default_host
+      source = api_host.present? && !AgentRun::LIGHTWEIGHT_GOALS.include?(agent_run.goal) ? "api_default" : "default"
+      [ api_host.presence || registry.default_host, source ]
+    end
+
+    def api_runner_default_host
+      return if AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal)
+      return unless agent_run.runner&.api_key?
+
+      Containers::ApiRunnerHost.for(project: agent_run.project, registry: registry)
     end
 
     def selection_fallback_policy(selection_source)
-      return HostRegistry::FALLBACK_DISABLED if selection_source == "explicit"
+      return HostRegistry::FALLBACK_DISABLED if %w[explicit existing api_default].include?(selection_source)
 
       selection = agent_run.container_host_selection
       selection["fallback"].presence || registry.fallback_policy
@@ -150,6 +165,10 @@ module Containers
     def backend_compatibility_for(host, requirements:)
       host_definition = registry.host(host)
       return { compatible: false, error: "Host #{host} is not configured" } unless host_definition
+      if AgentRun::TEXT_ONLY_GOALS.include?(agent_run.goal) &&
+          host_definition.backend.identifier != registry.host(registry.default_host).backend.identifier
+        return { compatible: false, error: "Isolated text execution uses the default backend #{registry.default_host}" }
+      end
 
       compatibility = Containers::Provision.compatibility_for(
         agent_run: agent_run,

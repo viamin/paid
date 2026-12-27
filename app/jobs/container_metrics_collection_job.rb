@@ -10,7 +10,7 @@
 class ContainerMetricsCollectionJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  queue_as :metrics
+queue_as :within_30_seconds
 
   COLLECTION_INTERVAL = 30.seconds
   MAX_BACKOFF_INTERVAL = 5.minutes

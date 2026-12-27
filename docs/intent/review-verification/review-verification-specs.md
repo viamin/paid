@@ -85,18 +85,28 @@
   *Tests:* `spec/services/reviews/verification/post_tracked_review_spec.rb`,
   `spec/services/reviews/verification/pipeline_spec.rb`.
 
-## Head SHA pinning
+## Comparison pinning
 
 - [x] **REVIEW-VERIFY-007** — The pipeline SHALL pin the PR head SHA before
-  finding candidates, fetch verification code context at that SHA, and
-  re-check the head immediately before posting. If the head changed since
-  pinning, the pipeline SHALL restart once against the new head instead of
-  publishing stale line comments; if the head changes again, the run SHALL
+  finding candidates, obtain a complete immutable comparison against the current
+  named base branch, fetch verification code context at that SHA, and
+  pin the merge base returned with that comparison, and re-check the head and
+  current comparison merge base immediately before posting using uncached reads
+  regardless of cached REST metadata. If the head or merge base changed since
+  pinning, including during comparison retrieval, the pipeline SHALL restart
+  once against the new pair instead of
+    publishing stale line comments; if the head or merge base changes again, the run SHALL
   fail without posting. The posted review payload SHALL carry `commit_id` =
-  the pinned SHA.
+  the pinned SHA. Missing refs and incomplete or oversized comparisons SHALL
+  fail without posting a clean review. The container-review prompt SHALL use
+  the same head/merge-base stability rule; an unrelated named-base advance
+  SHALL NOT consume its one restart.
   *Code:* `app/services/reviews/verification/pipeline.rb`,
-  `app/services/reviews/verification/post_tracked_review.rb`.
-  *Tests:* `spec/services/reviews/verification/pipeline_spec.rb`.
+  `app/services/reviews/verification/post_tracked_review.rb`,
+  `app/services/github_client.rb`.
+  *Tests:* `spec/services/prompts/goal_review_pull_request_spec.rb`,
+  `spec/services/reviews/verification/pipeline_spec.rb`,
+  `spec/services/github_client_spec.rb`.
 
 - [x] **REVIEW-VERIFY-008** — Every inline comment SHALL reference a valid
   changed line (right side) of the pinned head for a file changed in the PR.

@@ -23,6 +23,11 @@ module Projects
       swift
     ].freeze
 
+    # Records when detection ran, not what the repository contains. Refreshed
+    # on every detection run, so these fields must not count as a profile
+    # change for readiness requeue decisions.
+    SCAN_METADATA_KEYS = [ "detected_at" ].freeze
+
     class << self
       def normalize(profile, primary_language: nil, screenshot_framework: nil)
         stored = profile.is_a?(Hash) ? profile.deep_stringify_keys : {}
@@ -76,7 +81,20 @@ module Projects
         normalize_languages(languages).select { |language| DEFAULT_TEST_LANGUAGES.include?(language) }
       end
 
+      # Whether two persisted profiles differ in fields that describe the
+      # repository, ignoring scan metadata that every detection run refreshes.
+      # @spec PROJECT-READINESS-014
+      def relevant_change?(previous, current)
+        comparable(previous) != comparable(current)
+      end
+
       private
+
+      def comparable(profile)
+        return {} unless profile.is_a?(Hash)
+
+        profile.deep_stringify_keys.except(*SCAN_METADATA_KEYS)
+      end
 
       def fallback_languages(primary_language)
         language = normalize_language(primary_language)

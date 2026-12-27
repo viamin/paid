@@ -15,7 +15,8 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       create_pull_request: pr_response,
       issue: issue_response,
       ref: instance_double(Sawyer::Resource),
-      compare_changed_files: []
+      compare_changed_files: [],
+      pull_request_closing_issue_references: []
     )
     allow(github_client).to receive(:add_labels_to_issue)
     allow(github_client).to receive(:update_pull_request)
@@ -103,6 +104,27 @@ allow(GithubClient).to receive(:new).and_return(github_client)
   end
 
   describe "#execute" do
+    # @spec PARTIAL-CLOSEOUT-073
+    it "publishes only when the recovery branch still has the expected head" do
+      remote_ref = OpenStruct.new(object: OpenStruct.new(sha: "a" * 40))
+      allow(github_client).to receive(:ref).and_return(remote_ref)
+
+      result = activity.execute(agent_run_id: agent_run.id, expected_head_sha: "a" * 40)
+
+      expect(result).to include(
+        pull_request_number: 42,
+        expected_head_sha: "a" * 40,
+        observed_head_sha: "a" * 40,
+        revision_comparison: "verified"
+      )
+      expect(agent_run.reload.reconciliation.dig("source_closure_recovery", "revision_observation")).to eq(
+        "expected_head_sha" => "a" * 40,
+        "observed_head_sha" => "a" * 40,
+        "comparison" => "verified"
+      )
+      expect(github_client).to have_received(:create_pull_request)
+    end
+
     # @spec PARTIAL-CLOSEOUT-045
     it "refuses to publish when the recovery branch was force-pushed" do
       remote_ref = OpenStruct.new(object: OpenStruct.new(sha: "b" * 40))
@@ -110,7 +132,13 @@ allow(GithubClient).to receive(:new).and_return(github_client)
 
       result = activity.execute(agent_run_id: agent_run.id, expected_head_sha: "a" * 40)
 
-      expect(result).to include(agent_run_id: agent_run.id, revision_mismatch: true)
+      expect(result).to include(
+        agent_run_id: agent_run.id,
+        revision_mismatch: true,
+        expected_head_sha: "a" * 40,
+        observed_head_sha: "b" * 40,
+        revision_comparison: "moved"
+      )
       expect(github_client).not_to have_received(:pull_requests)
       expect(github_client).not_to have_received(:create_pull_request)
     end
@@ -123,6 +151,36 @@ allow(GithubClient).to receive(:new).and_return(github_client)
       result = activity.execute(agent_run_id: agent_run.id, expected_head_sha: nil)
 
       expect(result).to include(revision_mismatch: true)
+      expect(github_client).not_to have_received(:create_pull_request)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-073
+    it "records a missing recovery branch separately from a moved revision" do
+      allow(github_client).to receive(:ref).and_raise(GithubClient::NotFoundError)
+
+      result = activity.execute(agent_run_id: agent_run.id, expected_head_sha: "a" * 40)
+
+      expect(result).to include(
+        agent_run_id: agent_run.id,
+        revision_mismatch: true,
+        expected_head_sha: "a" * 40,
+        observed_head_sha: nil,
+        revision_comparison: "missing"
+      )
+      expect(github_client).not_to have_received(:create_pull_request)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-073
+    it "retains an unavailable comparison and raises when the provider cannot answer" do
+      allow(github_client).to receive(:ref).and_raise(GithubClient::ApiError.new("provider unavailable", status: 500))
+
+      expect { activity.execute(agent_run_id: agent_run.id, expected_head_sha: "a" * 40) }
+        .to raise_error(GithubClient::ApiError)
+      expect(agent_run.reload.reconciliation.dig("source_closure_recovery", "revision_observation")).to eq(
+        "expected_head_sha" => "a" * 40,
+        "observed_head_sha" => nil,
+        "comparison" => "unavailable"
+      )
       expect(github_client).not_to have_received(:create_pull_request)
     end
 
@@ -1808,7 +1866,7 @@ allow(GithubClient).to receive(:new).and_return(github_client)
           hash_including(
             provider: :claude,
             model: "configured-mid",
-            timeout: Llm::GeneratePrDescription::TIMEOUT
+            timeout: (be > 0).and(be <= Llm::GeneratePrDescription::TIMEOUT)
           )
         )
       end

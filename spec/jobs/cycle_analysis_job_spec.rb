@@ -33,7 +33,7 @@ RSpec.describe CycleAnalysisJob do
     stub_comments
     stub_live_issues(run)
     stub_request(:get, "https://api.github.com/repos/#{source.project.full_name}/issues/#{source.github_number}")
-      .to_return(status: 200, body: { body: "Depends on ##{target.github_number}\n" }.to_json,
+      .to_return(status: 200, body: { body: dependency_declaration(target.github_number) }.to_json,
         headers: { "Content-Type" => "application/json" })
     stub_cancelling_patch(run)
 
@@ -144,7 +144,7 @@ RSpec.describe CycleAnalysisJob do
     stub_comments
     stub_live_issues(run)
     stub_request(:get, "https://api.github.com/repos/#{source.project.full_name}/issues/#{source.github_number}")
-      .to_return(status: 200, body: { body: "Depends on ##{target.github_number}\n" }.to_json,
+      .to_return(status: 200, body: { body: dependency_declaration(target.github_number) }.to_json,
         headers: { "Content-Type" => "application/json" })
     stub_request(:patch, "https://api.github.com/repos/#{source.project.full_name}/issues/#{source.github_number}")
       .to_return(status: 200, body: "{}", headers: { "Content-Type" => "application/json" })
@@ -169,7 +169,7 @@ RSpec.describe CycleAnalysisJob do
     stub_comments
     stub_live_issues(run)
     stub_request(:get, "https://api.github.com/repos/#{source.project.full_name}/issues/#{source.github_number}")
-      .to_return(status: 200, body: { body: "Depends on ##{target.github_number}\n" }.to_json,
+      .to_return(status: 200, body: { body: dependency_declaration(target.github_number) }.to_json,
         headers: { "Content-Type" => "application/json" })
     stub_request(:patch, "https://api.github.com/repos/#{source.project.full_name}/issues/#{source.github_number}")
       .to_return(status: 422, body: { message: "Validation Failed" }.to_json,
@@ -197,6 +197,14 @@ RSpec.describe CycleAnalysisJob do
         acyclic: true
       } ]
     }
+  end
+
+  def dependency_declaration(number)
+    <<~BODY
+      <!-- paid:dependencies:start -->
+      - Acceptance of ##{number}
+      <!-- paid:dependencies:end -->
+    BODY
   end
 
   def ambiguous_recommendation(run)

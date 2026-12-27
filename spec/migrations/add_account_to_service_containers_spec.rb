@@ -53,6 +53,8 @@ RSpec.describe AddAccountToServiceContainers, :aggregate_failures do
 
   before do
     truncate_migration_test_data
+    # Cleanup can enqueue deferred user references before policy DDL.
+    ActiveRecord::Base.connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
     if tenant_policy_count.positive?
       tighten_orchestration_decisions_strategy_version_tenant_check_migration.down if orchestration_decisions_have_strategy_version_reference?
@@ -80,6 +82,8 @@ RSpec.describe AddAccountToServiceContainers, :aggregate_failures do
 
   after do
     truncate_migration_test_data
+    # Flush deferred reference checks before restoring policies with ALTER TABLE.
+    ActiveRecord::Base.connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
     restore_service_container_account_reference unless service_containers_have_account_reference?
     restore_tenant_schema!

@@ -23,6 +23,21 @@ RSpec.describe Automation::ReviewMethods::CiAction do
     described_class.new(method: config.method_for(:ci_action), config: config, signals: signals)
   end
 
+  # @spec STAGED-CI-002
+  it "reports deferred draft reviews as not applicable and does not dispatch them" do
+    settings = Automation::Configuration::ReviewSettings.from_hash(
+      "enabled" => true,
+      "ci_stages" => { "ready_checks" => [ "Ready CI" ], "deferred_checks" => [ "fuzz" ] },
+      "methods" => { "ci_action" => { "enabled" => true, "action_name" => "fuzz" } }
+    )
+    config = Automation::Configuration::AutoReview.new(review_settings: settings)
+    signals = Automation::Strategies::AutoReview::Signals.from_scan(draft: true, phase: "draft", triggers: [ { type: "ci_action_pending", dispatch_required: true } ])
+    plugin = described_class.new(method: config.method_for(:ci_action), config: config, signals: signals)
+    expect(plugin.evaluate).to be_not_applicable
+    expect(plugin.evaluate.message).to include("deferred")
+    expect(plugin.decision).to be_nil
+  end
+
   it "identifies as :ci" do
     expect(build_plugin(config: build_config).kind).to eq(:ci)
   end

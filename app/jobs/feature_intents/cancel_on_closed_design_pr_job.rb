@@ -19,7 +19,7 @@ module FeatureIntents
   # converges to the same final state without duplicating close events.
   # @spec FEATURE-APPROVAL-017
   class CancelOnClosedDesignPrJob < ApplicationJob
-    queue_as :default
+queue_as :within_30_seconds
 
     discard_on ActiveRecord::RecordNotFound
 

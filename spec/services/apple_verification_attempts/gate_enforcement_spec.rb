@@ -147,7 +147,7 @@ RSpec.describe AppleVerificationAttempts::GateEnforcement do
       end
     end
 
-    %w[project_configuration compile_or_link test_assertion launch_or_ui_flow required_capture network_policy unsupported_capability].each do |classification|
+    %w[project_configuration project_generation compile_or_link test_assertion launch_or_ui_flow required_capture network_policy unsupported_capability].each do |classification|
       it "blocks when a required check failed with #{classification}" do
         revision = approved_required_revision
         attempt_for(revision, agent_run:, status: "failed", failure_classification: classification)

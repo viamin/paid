@@ -26,36 +26,50 @@ module CostBudgets
       @agent_run = agent_run
     end
 
-    def self.call(project, agent_run: nil)
-      new(project, agent_run: agent_run).call
+    def self.call(project, agent_run: nil, read_only: false)
+      new(project, agent_run: agent_run).call(read_only:)
     end
 
-    def call
+    # `read_only` evaluates the same guard without rolling a period over or
+    # consuming the threshold-alert marker, so a read-only surface can report
+    # the disposition without mutating budgets.
+    def call(read_only: false)
       return allowed_result unless project.cost_budgets.exists?
 
-      rollover_expired_periods
+      rollover_expired_periods unless read_only
+      result = evaluate_budgets(read_only:)
+      send_alerts_if_needed if result[:allowed] && !read_only
+      result
+    end
 
+    private
+
+    # Daily/monthly hard_stop budgets are compared through the shared counter;
+    # the effective limit includes the grace buffer. A read-only evaluation
+    # compares the usage that applies to the budget's current period.
+    def evaluate_budgets(read_only:)
       if agent_run
         per_run_exceeded = check_per_run_budget
         return blocked_result(per_run_exceeded, actual_usage_cents: @per_run_cost) if per_run_exceeded
       end
 
-      # Check daily/monthly hard_stop budgets via the shared counter.
-      # Use effective_limit_cents (includes grace buffer) for enforcement.
-      exceeded = project.cost_budgets
-        .hard_stop
-        .where(budget_type: %w[daily monthly])
-        .where("current_usage_cents >= ROUND(limit_cents * (100 + grace_buffer_percent) / 100.0)")
-        .order(Arel.sql(PRIORITY_ORDER_SQL))
-        .first
-      return blocked_result(exceeded) if exceeded
+      period_budgets.each do |budget|
+        usage = read_only ? budget.current_period_usage_cents : budget.current_usage_cents
+        next unless usage >= budget.effective_limit_cents
 
-      send_alerts_if_needed
+        return blocked_result(budget, actual_usage_cents: usage)
+      end
 
       allowed_result
     end
 
-    private
+    def period_budgets
+      project.cost_budgets
+        .hard_stop
+        .where(budget_type: %w[daily monthly])
+        .order(Arel.sql(PRIORITY_ORDER_SQL))
+        .to_a
+    end
 
     def allowed_result
       { allowed: true }

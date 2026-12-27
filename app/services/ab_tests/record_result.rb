@@ -28,6 +28,8 @@ module AbTests
     end
 
     def record
+      return if ab_test.issue_cohort?
+
       Experiments::VariantScoreAggregator::ScoreValidations.validate!(quality_score)
 
       score_recorded = ActiveRecord::Base.transaction { claim_assignment_and_record }

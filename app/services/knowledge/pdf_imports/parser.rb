@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "pdf/reader"
+require "hexapdf"
 
 module Knowledge
   module PdfImports
@@ -17,28 +17,23 @@ module Knowledge
 
       def call
         io = source_io
-        reader = PDF::Reader.new(io)
-        pages = reader.pages.map.with_index(1) do |page, page_number|
-          text = normalize_text(page.text)
+        document = HexaPDF::Document.new(io: io)
+        pages = document.pages.each_with_index.filter_map do |page, page_index|
+          text = normalize_text(page.extract_text)
           next if text.blank?
 
-          { number: page_number, text: text }
-        end.compact
+          { number: page_index + 1, text: text }
+        end
 
         raise ImportError, "The PDF did not contain extractable text." if pages.empty?
 
         ParsedDocument.new(
-          title: normalized_title(reader),
-          page_count: reader.page_count,
+          title: normalized_title(document),
+          page_count: document.pages.count,
           pages: pages,
           source_name: source_name
         )
-      rescue PDF::Reader::MalformedPDFError, PDF::Reader::EncryptedPDFError,
-        PDF::Reader::UnsupportedFeatureError => e
-        raise ImportError, "Could not read PDF: #{e.message}"
-      rescue ArgumentError => e
-        raise unless pdf_reader_error?(e)
-
+      rescue HexaPDF::Error => e
         raise ImportError, "Could not read PDF: #{e.message}"
       ensure
         io&.rewind if io.respond_to?(:rewind)
@@ -58,8 +53,8 @@ module Knowledge
         file.respond_to?(:original_filename) ? file.original_filename.to_s : "document.pdf"
       end
 
-      def normalized_title(reader)
-        raw_title = reader.info&.[](:Title) || reader.info&.[]("Title")
+      def normalized_title(document)
+        raw_title = document.metadata.title
         raw_title.to_s.strip.presence || File.basename(source_name, ".*").tr("_-", " ").squish.titleize
       end
 
@@ -71,10 +66,6 @@ module Knowledge
           .gsub(/[ \t]+/, " ")
           .gsub(/\n{3,}/, "\n\n")
           .strip
-      end
-
-      def pdf_reader_error?(error)
-        error.backtrace_locations&.first&.path&.include?("/pdf/reader")
       end
     end
   end

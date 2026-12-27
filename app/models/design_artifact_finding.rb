@@ -6,11 +6,9 @@
 class DesignArtifactFinding < ApplicationRecord
   STATES = %w[missing_tree partial_tree stale_metadata deferred unverifiable].freeze
   STATUSES = %w[open assigned deferred dismissed resolved].freeze
-  # One shared actionability contract (also reused by
-  # ReconcileDesignArtifacts::Result#actionable_findings): a finding whose
-  # state is informational records an intentional artifact status. It is kept
-  # for inspection but implies no concrete human action, so it never enters
-  # the Inbox lane, badge, filters, or supported API action listings.
+  NO_EXPLICIT_LINKS_EVIDENCE = "No explicit qualified issue links were found"
+  # Reconciliation and Inbox surfaces share this actionability contract.
+  # Informational artifact status remains inspectable without requesting action.
   # @spec OPERATOR-INBOX-020
   INFORMATIONAL_STATES = %w[deferred].freeze
 
@@ -48,6 +46,11 @@ class DesignArtifactFinding < ApplicationRecord
   def informational? = !self.class.actionable_state?(state)
 
   def unverifiable? = state == "unverifiable"
+
+  # @spec DESIGN-RECONCILIATION-001 OPERATOR-INBOX-020
+  def semantic_assessment_unavailable?
+    unverifiable? && evidence.include?(NO_EXPLICIT_LINKS_EVIDENCE)
+  end
 
   private
 

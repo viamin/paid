@@ -28,6 +28,17 @@ RSpec.describe Containers::HarnessExecutor do
       expect(result).to be_success
     end
 
+    # @spec AGENT-HARNESS-006
+    it "forwards explicit stdin rather than silently discarding it" do
+      result = Containers::Provision::Result.success(stdout: "OK", stderr: "", exit_code: 0)
+      allow(agent_run).to receive(:execute_in_execution_environment).and_return(result)
+
+      executor.execute(%w[codex exec -], stdin_data: "exact input")
+
+      expect(agent_run).to have_received(:execute_in_execution_environment).with(
+        %w[codex exec -], timeout: nil, stream: false, env: {}, preparation: nil, stdin_data: "exact input")
+    end
+
     it "translates nil env values to env -u wrapping" do
       container_result = Containers::Provision::Result.success(
         stdout: "", stderr: "", exit_code: 0

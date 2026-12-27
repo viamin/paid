@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "base64"
 require "shellwords"
 
 module Containers
@@ -18,6 +19,7 @@ module Containers
   #   git_ops.push_branch
   class GitOperations
     class Error < StandardError; end
+    class HookRefreshError < Error; end
     class CloneError < Error; end
     class PushError < Error; end
 
@@ -47,7 +49,8 @@ module Containers
     # Marker comment used as a grep guard so Temporal retries don't
     # duplicate the exclude block.  Defined once and referenced both
     # in CONTAINER_ARTIFACT_EXCLUDES and in install_artifact_excludes.
-    CONTAINER_ARTIFACT_EXCLUDES_MARKER = "# -- Container artifact excludes (added by Paid) --"
+    # Version changes refresh excludes in reused workspaces.
+    CONTAINER_ARTIFACT_EXCLUDES_MARKER = "# -- Container artifact excludes (added by Paid, v2) --"
 
     # Patterns appended to .git/info/exclude inside agent containers.
     # Prevents build/tool artifacts from being staged by `git add -A`
@@ -58,6 +61,8 @@ module Containers
     # developers on the host are also protected.
     CONTAINER_ARTIFACT_EXCLUDES = <<~PATTERNS.freeze
       #{CONTAINER_ARTIFACT_EXCLUDES_MARKER}
+      # Run-local verification evidence
+      #{AgentRuns::VerificationPrompt::TRANSIENT_PATHS.map { |path| "/#{path}" }.join("\n")}
       # Node corepack cache
       .corepack/
       # Yarn cache/offline mirror (created by yarn install)
@@ -351,6 +356,23 @@ module Containers
       base_commit_sha
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def apply_unified_patch(patch)
+      check = container_service.execute([ "git", "apply", "--check" ], timeout: DEFAULT_CLONE_TIMEOUT,
+        stream: false, stdin_data: patch)
+      unless check[:exit_code] == 0
+        raise Error, "Local snapshot patch does not apply to the pinned parent: #{error_with_stderr(check)}"
+      end
+
+      applied = container_service.execute([ "git", "apply" ], timeout: DEFAULT_CLONE_TIMEOUT,
+        stream: false, stdin_data: patch)
+      unless applied[:exit_code] == 0
+        raise Error, "Local snapshot patch could not be applied: #{error_with_stderr(applied)}"
+      end
+
+      true
+    end
+
     # Restores an already-established ephemeral clone to a clean pinned commit.
     # Performance commands may modify tracked files or create ignored caches,
     # so both forms of generated state must be removed between revisions.
@@ -402,19 +424,18 @@ module Containers
 
     # Installs a pre-commit git hook inside the container.
     #
-    # The pre-commit hook runs lint + tests so the agent gets immediate
-    # feedback and can fix issues before the commit succeeds. No pre-push
-    # hook is installed because the push is a system operation that runs
-    # after the agent has exited — the agent cannot fix push-time failures.
+    # The pre-commit hook runs the supplied checks so the agent gets immediate
+    # feedback before committing. No pre-push hook is installed because the
+    # system pushes only after the agent exits.
     #
     # Checks whether the command binary is on PATH before running (via
     # `command -v`); when the binary is missing the hook prints a warning
     # and exits successfully.
-    # Existing hooks (from Husky, Lefthook, etc.) are never overwritten.
+    # Repository-owned hooks (from Husky, Lefthook, etc.) are never overwritten.
     #
     # +lint_command+ and +test_command+ accept a single command string or an
     # array of command strings — the array form lets polyglot repos run each
-    # language's suite in its own availability-checked block.
+    # language's command in its own availability-checked block.
     #
     # @param lint_command [String, Array<String>] one or more lint commands
     # @param test_command [String, Array<String>] one or more test commands
@@ -429,6 +450,7 @@ module Containers
         agent_run_id: agent_run.id,
         error: e.message
       )
+      raise if e.is_a?(HookRefreshError)
     rescue StandardError => e
       # Unexpected failures: container gone, network error, etc.
       Rails.logger.error(
@@ -577,7 +599,7 @@ module Containers
     #
     # Uses --no-verify because this is a safety net that runs after the
     # agent has exited — the agent cannot fix hook failures at this point.
-    # The pre-commit hook already had its chance during agent execution.
+    # Staged artifact and lockfile guards still run before publication.
     #
     # @return [Boolean] true if a commit was created, false if working tree was clean
     def commit_uncommitted_changes
@@ -595,6 +617,19 @@ module Containers
       raise Error, "Failed to commit changes: #{error_with_stderr(commit_result)}" if commit_result.failure?
 
       true
+    end
+
+    # @spec CONTAINER-RUNTIME-085
+    def with_preserved_dependency_locks
+      before = dependency_lockfile_state
+      result = yield
+      after = dependency_lockfile_state
+      changed = (before.keys | after.keys).select { |path| before[path] != after[path] }
+      if changed.any?
+        raise Error, lockfile_validation_error(changed, reason: "verification-generated lockfile changes")
+      end
+
+      result
     end
 
     # Returns the current HEAD SHA from the container.
@@ -1225,19 +1260,22 @@ module Containers
     # Uses --diff-filter=d to exclude deletions — a commit that removes
     # previously tracked artifacts is a valid remediation and must not
     # be blocked by this guard.
+    # @spec CONTAINER-RUNTIME-085, CONTAINER-RUNTIME-087
     def validate_staged_files!
-      staged = execute_git("diff", "--cached", "--name-only", "--diff-filter=d")
-      raise Error, "Failed to list staged files for artifact validation: #{error_with_stderr(staged)}" if staged.failure?
-      return if staged[:stdout].blank?
-
-      files = staged[:stdout].lines.map(&:strip).reject(&:blank?)
+      files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
+      return if files.empty?
       file_limit = auto_commit_file_limit
+      counted_files = files
+      if files.size > file_limit && (parent = verified_merge_parent)
+        files = git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z")
+        counted_files = files & git_paths("diff", "--cached", "--name-only", "--diff-filter=d", "-z", parent, "--")
+      end
 
-      if files.size > file_limit
-        sample = files.first(20).join("\n  ")
+      if counted_files.size > file_limit
+        sample = counted_files.first(20).join("\n  ")
         raise Error,
-          "Auto-commit rejected: #{files.size} files staged (limit: #{file_limit}). " \
-          "This almost certainly includes unintended build artifacts. " \
+          "Auto-commit rejected: #{counted_files.size} files staged (limit: #{file_limit}). " \
+          "Review staged paths before retrying. " \
           "First 20 files:\n  #{sample}"
       end
 
@@ -1248,6 +1286,149 @@ module Containers
           "Auto-commit rejected: #{forbidden_files.size} forbidden artifact files detected. " \
           "These are build artifacts that must not be committed:\n  #{sample}"
       end
+
+      validate_staged_lockfiles!(files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) })
+    end
+
+    def merge_parent
+      merge = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'cat -- "$(git rev-parse --git-path MERGE_HEAD)"' ],
+        timeout: nil, stream: false)
+      return if merge.failure?
+
+      parent = normalize_output(merge[:stdout]).strip
+      parent if parent.match?(/\A[0-9a-f]{40}\z/)
+    end
+
+    def verified_merge_parent
+      parent = merge_parent
+      return unless parent
+
+      project = agent_run.project
+      client = project.client
+      return unless client
+
+      tip = if agent_run.source_pull_request_number.present?
+        branch = client.pull_request(project.full_name, agent_run.source_pull_request_number)&.[](:base)&.[](:ref)
+        return unless branch.is_a?(String) && branch.present?
+
+        client.ref(project.full_name, "heads/#{branch}")&.[](:object)&.[](:sha)
+      else
+        client.default_branch_head(project.full_name)&.[](:sha)
+      end
+      return unless tip.is_a?(String) && tip.match?(/\A[0-9a-f]{40}\z/)
+
+      if parent != tip
+        ancestry = client.compare(project.full_name, parent, tip)
+        return unless ancestry && %w[ahead identical].include?(ancestry[:status]) &&
+          ancestry[:merge_base_commit]&.[](:sha) == parent
+      end
+
+      parent if merge_parent == parent
+    rescue GithubClient::Error, Faraday::Error => error
+      Rails.logger.warn(message: "container_git.merge_evidence_unavailable",
+        agent_run_id: agent_run.id, error_class: error.class.name)
+      nil
+    end
+
+    # @spec CONTAINER-RUNTIME-085
+    def validate_staged_lockfiles!(files)
+      return if files.empty?
+
+      validation = <<~'RUBY'
+        begin
+          directory = File.dirname(ARGV.fetch(0))
+          manifest = File.basename(ARGV[0]) == "gems.locked" && File.file?(File.join(directory, "gems.rb")) ? "gems.rb" : "Gemfile"
+          ENV["BUNDLE_GEMFILE"] = File.expand_path(File.join(directory, manifest))
+          require "bundler"
+        rescue LoadError, StandardError
+          exit 2
+        end
+        begin
+          lock = Bundler.ui.silence { Bundler::LockfileParser.new($stdin.read) }
+          invalid = lock.specs.any? do |spec|
+            next false unless spec.source.is_a?(Bundler::Source::Rubygems)
+
+            store = spec.source.checksum_store
+            !store.missing?(spec) && store.to_lock(spec) == spec.lock_name
+          end
+          exit 65 if invalid
+        rescue Bundler::LockfileError, Bundler::ChecksumMismatchError
+          exit 65
+        rescue StandardError
+          exit 2
+        end
+      RUBY
+      script = <<~'BASH'
+        validator="$1"
+        shift
+        for path; do
+          if git cat-file blob ":0:$path" | ruby -e "$validator" -- "$path"; then
+            continue
+          else
+            statuses=("${PIPESTATUS[@]}")
+            printf '%s' "$path"
+            [[ "${statuses[0]}" == 0 ]] || exit 2
+            exit "${statuses[1]}"
+          fi
+        done
+      BASH
+      begin
+        result = container_service.execute(
+          [ "bash", "-o", "pipefail", "-c", script, "paid-staged-lockfiles", validation, *files ], timeout: 30, stream: false)
+      rescue StandardError => e
+        raise if temporal_cancellation?(e)
+
+        raise Error, lockfile_validation_error(files, reason: "unavailable lockfile metadata")
+      end
+      return if result.success?
+
+      affected = files.include?(result[:stdout]) ? [ result[:stdout] ] : files
+      # EX_DATAERR distinguishes invalid content from Ruby startup failures.
+      invalid = result[:exit_code] == 65 && files.include?(result[:stdout])
+      raise Error, lockfile_validation_error(affected, reason: invalid ? "invalid lockfile metadata" : "unavailable lockfile metadata")
+    end
+
+    def lockfile_validation_error(files, reason:)
+      paths = files.first(3).map { |path| path.dump.truncate(200) }.join(", ")
+      "Auto-commit rejected #{reason} for #{paths} (#{files.size} lockfiles). " \
+        "Repair intended changes with Bundler and commit them before verification; restore unavailable validation, then retry."
+    end
+
+    def dependency_lockfile_state
+      files = git_paths("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+        ":(glob)**/Gemfile.lock", ":(glob)**/gems.locked", timeout: 30)
+      files = files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) }.uniq.sort
+      return {} if files.empty?
+
+      script = <<~'BASH'
+        for path; do
+          if [ -f "$path" ]; then
+            git hash-object --no-filters -- "$path" || exit
+          else
+            printf '%s\n' missing
+          fi
+        done
+      BASH
+      result = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", script, "paid-dependency-lock-state", *files ], timeout: 30, stream: false)
+      hashes = result[:stdout].to_s.lines.map(&:chomp)
+      unless result.success? && hashes.size == files.size &&
+          hashes.all? { |hash| hash == "missing" || hash.match?(/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/) }
+        raise Error, lockfile_validation_error(files, reason: "unavailable lockfile state")
+      end
+
+      files.zip(hashes).to_h
+    rescue Error
+      raise
+    rescue StandardError => e
+      raise if temporal_cancellation?(e)
+
+      raise Error, "Unable to inspect dependency lockfiles; restore Git validation and retry"
+    end
+
+    def temporal_cancellation?(error)
+      defined?(Temporalio::Error::CanceledError) && error.is_a?(Temporalio::Error::CanceledError)
     end
 
     def auto_commit_file_limit
@@ -1255,7 +1436,8 @@ module Containers
     end
 
     def forbidden_artifact?(path)
-      FORBIDDEN_DIRECTORY_PREFIXES.any? { |pattern| artifact_path_match?(path, pattern) } ||
+      AgentRuns::VerificationPrompt::TRANSIENT_PATHS.include?(path) ||
+        FORBIDDEN_DIRECTORY_PREFIXES.any? { |pattern| artifact_path_match?(path, pattern) } ||
         FORBIDDEN_BINARY_EXTENSIONS.any? { |ext| path.end_with?(ext) } ||
         path.end_with?(".so") ||
         (File.basename(path) =~ VERSIONED_SO_PATTERN)
@@ -1267,28 +1449,36 @@ module Containers
       end
     end
 
-    def install_hook(hook_name, script)
+    def install_hook(hook_name, script) # @spec QUALITY-LOOPS-013
       hook_path = ".git/hooks/#{hook_name}"
+      temporary_path = "#{hook_path}.paid-tmp"
 
-      # Don't overwrite existing hooks (e.g. from Husky or Lefthook)
       check = container_service.execute("test -f #{hook_path}", timeout: nil, stream: false)
       if check.success?
-        Rails.logger.info(
-          message: "container_git.hook_exists",
-          agent_run_id: agent_run.id,
-          hook: hook_name
-        )
-        return
+        owned = container_service.execute("grep -q '^# #{HOOK_INSTALLED_MARKER}' #{hook_path}", timeout: nil, stream: false)
+        unless owned.success?
+          Rails.logger.info(message: "container_git.hook_exists", agent_run_id: agent_run.id, hook: hook_name)
+          return
+        end
       end
 
+      # Replace only Paid-owned hooks, keeping the old hook until the new one
+      # is complete and executable. Repository-owned hooks remain untouched.
       write_result = container_service.execute(
-        "cat > #{hook_path} << 'HOOKEOF'\n#{script}\nHOOKEOF",
+        "cat > #{temporary_path} << 'HOOKEOF'\n#{script}\nHOOKEOF",
         timeout: nil, stream: false
       )
       raise Error, "Failed to write #{hook_name} hook: #{write_result.error}" if write_result.failure?
 
-      chmod_result = container_service.execute("chmod +x #{hook_path}", timeout: nil, stream: false)
+      chmod_result = container_service.execute("chmod +x #{temporary_path}", timeout: nil, stream: false)
       raise Error, "Failed to chmod #{hook_name} hook: #{chmod_result.error}" if chmod_result.failure?
+
+      move_result = container_service.execute("mv #{temporary_path} #{hook_path}", timeout: nil, stream: false)
+      raise Error, "Failed to replace #{hook_name} hook: #{move_result.error}" if move_result.failure?
+    rescue StandardError => e
+      raise HookRefreshError, "Cannot refresh Paid-owned #{hook_name} hook: #{e.message}" if owned&.success?
+
+      raise
     end
 
     # Returns true when any provider owned by the project owner has a
@@ -1442,9 +1632,7 @@ module Containers
 
       <<~SHELL
         #!/bin/sh
-        # #{HOOK_INSTALLED_MARKER} — enforce lint + tests before commit
-        # All quality checks run here so the agent gets immediate feedback
-        # and can fix issues before the commit succeeds.
+        # #{HOOK_INSTALLED_MARKER} — enforce configured checks before commit
 
         #{pre_commit_guard}
         #{lint_section(lint_commands)}
@@ -1560,6 +1748,25 @@ module Containers
           fi
         fi
       SHELL
+    end
+
+    def git_paths(*args, timeout: nil)
+      # Execution output removes NUL bytes, so encode Git's path delimiters in transit.
+      result = container_service.execute(
+        [ "bash", "-o", "pipefail", "-c", 'git "$@" | base64', "paid-git-paths", *args ],
+        timeout: timeout, stream: false)
+      raise Error, "Unable to list Git paths; restore Git validation and retry" unless result.success? && result[:stdout].is_a?(String)
+
+      paths = Base64.strict_decode64(result[:stdout].delete("\r\n"))
+      return [] if paths.empty?
+
+      unless paths.end_with?("\0") && paths.split("\0", -1)[0...-1].none?(&:empty?)
+        raise Error, "Incomplete Git path list; restore Git validation and retry"
+      end
+
+      paths.split("\0")
+    rescue ArgumentError
+      raise Error, "Invalid Git path encoding; restore Git validation and retry"
     end
 
     def execute_git(*args, timeout: nil)

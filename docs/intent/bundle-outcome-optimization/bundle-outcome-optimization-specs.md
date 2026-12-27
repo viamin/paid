@@ -14,3 +14,10 @@
   objective/quality/success values together with uncertainty for the queried
   bundle definition.
   *Code:* `ConfigurationBundles::SurrogateOutcomeModel`.
+
+- [x] **BUNDLE-OPT-003** — Runtime snapshots referencing a project-scoped prompt
+  SHALL retain the run’s project scope and use project-scoped version numbering.
+  Snapshots using inherited prompts SHALL retain account scope, and a snapshot
+  SHALL NOT accept a prompt version from another project or account.
+  *Code:* `ConfigurationBundles::AssignToRun`, `ConfigurationBundle`.
+  *Tests:* `spec/services/configuration_bundles/assign_to_run_spec.rb`.

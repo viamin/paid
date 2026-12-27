@@ -10,6 +10,12 @@ prefix: REVIEW-VERIFY
 > Find → Verify → Synthesize review pipeline piloted for the `paid_agent`
 > review method (#3898).
 
+Container review uses the same comparison identity as the verified-review pipeline:
+the admitted head and the merge base of the freshly fetched named base. A base
+advance that leaves that identity unchanged does not consume the one permitted
+restart. Missing refs or a changed head/merge base still fail closed after the
+existing restart budget.
+
 ## Purpose
 
 Today one containerized review run both *identifies* findings and *posts* the
@@ -32,6 +38,14 @@ All LLM calls go through `agent_harness` (`AgentHarness.send_message`,
 `tools: :none`) — never direct provider HTTP calls.
 
 ## Stage 1 — Find (`Reviews::Verification::FindCandidates`)
+
+Existing ref consumers retain the recorded PR base identity. Review comparisons
+explicitly request the named branch tip, without changing that default.
+
+The pipeline resolves the current named base and admitted head, then retrieves
+their immutable comparison. Missing refs, a moved head, or an incomplete file
+list cannot become a clean review. A head move during retrieval uses the same
+single retry as a head move before posting; an oversized comparison fails closed.
 
 Fetches the PR metadata, the PR title/body (untrusted data), and the changed
 files with patches from the GitHub API (bounded: max 100 files, max 3,000
@@ -96,19 +110,26 @@ and returns the review body plus one comment body per group, each citing its
 
 Duplicate claims therefore yield exactly one comment: they share a group.
 
-## Head SHA pinning
+## Comparison pinning
 
-The pipeline pins the PR head SHA when it fetches the diff. File content for
+The pipeline pins the PR head SHA from an uncached ref lookup when it fetches
+the diff and retains the merge base returned with that immutable comparison.
+Cached REST metadata supplies only the title and body. File content for
 verification is fetched at that SHA. Final comment anchors are validated
 against the changed-line ranges parsed from that head's patches
 (`Reviews::Verification::ChangedLines`). Immediately before posting, the head
-is re-fetched:
+and current comparison merge base are re-fetched through uncached reads:
+
+The final comparison request is bracketed by uncached ref reads. Both observed
+ref pairs must agree, so movement during that request discards its evidence.
+An unrelated named-base advance completed before those reads remains valid
+when the head and comparison merge base still match the reviewed comparison.
 
 - unchanged → post, with `commit_id` = pinned SHA so GitHub itself anchors the
   comments to that commit;
-- changed → restart the whole pipeline once against the new head (never post
-  stale line comments);
-- changed again → fail the run (`ReviewHeadMoved`, non-retryable). The
+- the head or merge base changed → restart the whole pipeline once against the
+  new comparison (never post stale line comments);
+- either changes again → fail the run (`ReviewHeadMoved`, non-retryable). The
   existing `review_goal_retry` machinery re-queues the review; no review is
   posted against a head the pipeline never examined.
 

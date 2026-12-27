@@ -25,7 +25,7 @@ module Projects
         end
 
         def ecosystem
-          @ecosystem ||= Prompts::LanguageCommands.detected_language(project)
+          @ecosystem ||= Prompts::LanguageCommands.test_languages(project).first
         end
 
         def test_directory_candidates
@@ -37,6 +37,10 @@ module Projects
 
         def test_directory?
           test_directory_candidates.any? { |dir| Dir.exist?(File.join(repo_path, dir)) }
+        end
+
+        def test_evidence_available?
+          ecosystem.present? && test_directory_candidates.present?
         end
 
         def test_command_configured?

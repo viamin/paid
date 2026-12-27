@@ -4,14 +4,26 @@ module PartialCloseouts
   # Rechecks the current authority to spend a source-closure recovery attempt.
   # @spec PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060
   class SourceClosureRecoveryAdmission
-    Result = Data.define(:allowed, :reason)
+    Result = Data.define(:allowed, :reason) do
+      def allowed? = allowed
+    end
 
     def self.call(...) = new(...).call
 
-    def initialize(agent_run:, operator: nil, operator_claim: false)
+    # Inspection counterpart of `.call`: it evaluates the same guards without
+    # the cost guard's period rollover and threshold-alert housekeeping, so a
+    # read-only surface can report the disposition without mutating budgets.
+    def self.read_only(agent_run:, operator: nil, operator_claim: false)
+      new(agent_run:, operator:, operator_claim:, read_only: true).call
+    end
+
+    def self.denied(reason) = Result.new(allowed: false, reason:)
+
+    def initialize(agent_run:, operator: nil, operator_claim: false, read_only: false)
       @agent_run = agent_run
       @operator = operator
       @operator_claim = operator_claim
+      @read_only = read_only
     end
 
     def call
@@ -27,11 +39,11 @@ module PartialCloseouts
 
     private
 
-    attr_reader :agent_run, :operator
+    attr_reader :agent_run, :operator, :read_only
 
     def project = @project ||= agent_run.project.reload
     def issue = @issue ||= agent_run.issue&.reload
-    def budget = @budget ||= CostBudgets::Check.call(project, agent_run:)
+    def budget = @budget ||= CostBudgets::Check.call(project, agent_run:, read_only:)
 
     def withdrawn_phase_policy = AgentRuns::RecheckIssueEligibility.withdrawn_phase_policy(agent_run)
 
@@ -48,7 +60,7 @@ module PartialCloseouts
     def reason_prefix = automatic_claim? ? "automatic" : "operator"
 
     def cost_budget_reason
-      automatic_claim? ? "automatic_recovery_budget_exhausted" : "operator_recovery_cost_budget_exhausted"
+      "#{reason_prefix}_recovery_cost_budget_exhausted"
     end
 
     def paused?
@@ -56,6 +68,6 @@ module PartialCloseouts
         project.account.scheduler_paused? || issue&.paused?
     end
 
-    def denied(reason) = Result.new(allowed: false, reason:)
+    def denied(reason) = self.class.denied(reason)
   end
 end

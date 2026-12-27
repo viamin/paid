@@ -295,6 +295,34 @@ RSpec.describe Dashboard::Stats do
       end
     end
 
+    context "with both performance sections" do
+      let(:sections) { described_class::PERFORMANCE_SECTIONS }
+
+      # @spec DASHBOARD-STATS-001
+      it "shares one aggregate while preserving weighted outcome totals across goals" do
+        create(:agent_run, :completed, project: project, goal: "create_pr",
+          cost_cents: 101, duration_seconds: 1)
+        create(:agent_run, :completed, project: project, goal: "review", source_pull_request_number: 123,
+          cost_cents: 200, duration_seconds: 5)
+        create(:agent_run, project: project, goal: "review", source_pull_request_number: 123, status: "failed",
+          cost_cents: 50, duration_seconds: nil)
+        queries = []
+        subscriber = lambda do |event|
+          sql = event.payload[:sql]
+          queries << sql if sql.match?(/SELECT.*SUM\(cost_cents\).*GROUP BY/im)
+        end
+
+        result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { stats }
+
+        expect(result[:performance_by_outcome]["completed"]).to include(
+          run_count: 2, total_cost_cents: 301, avg_cost_cents: 151, avg_duration_seconds: 3)
+        expect(result[:performance_by_outcome]["other"]).to include(
+          run_count: 1, total_cost_cents: 50, avg_duration_seconds: 0)
+        expect(result[:performance_by_goal]["review"][:run_count]).to eq(2)
+        expect(queries.size).to eq(1)
+      end
+    end
+
     context "with time_range filter" do
       before do
         create(:agent_run, :completed, project: project, created_at: 2.days.ago, cost_cents: 100)

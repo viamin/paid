@@ -10,19 +10,35 @@ module Knowledge
     class ChurnHotspotCollector < BaseCollector
       COLLECTOR_TIMEOUT = 120 # seconds
       GIT_LOG_FORMAT = "--%h--%ad--%aN%n"
+      FILES_PER_PAGE = 500
 
       def collect
-        skip!("ruby-maat binary not found") unless maat_available?
+        ranked_entries.each_with_index.map { |entry, index| build_artifact(entry, index + 1) }
+      end
 
-        repo_path = resolve_repo_path
-        skip!("repository path not available") unless repo_path
+      # Every call recomputes the full ranking (cheap relative to storage:
+      # bounded by COLLECTOR_TIMEOUT per tool) so a single perform only ever
+      # stores a bounded page of files, keeping a huge repository's churn
+      # collection within the job's perform_timeout.
+      # @spec KNOWLEDGE-014
+      def collect_page(cursor: nil)
+        each_page(cursor: cursor)
+      end
 
-        revisions = run_revisions(repo_path)
-        complexity = run_complexity(repo_path)
+      # @spec KNOWLEDGE-014
+      def each_page(cursor: nil)
+        ranked = ranked_entries
+        # A cursor file missing from the freshly recomputed ranking (renamed,
+        # deleted, or re-sorted since the prior page) resumes from the start
+        # rather than skipping entries — store_artifact is idempotent, so a
+        # few re-stored files cost less than silently dropping one.
+        start_index = cursor ? (ranked.index { |entry| entry[:file] == cursor }&.+(1) || 0) : 0
+        page = ranked[start_index, FILES_PER_PAGE] || []
+        return [ [], nil ] if page.empty?
 
-        return [] if revisions.empty? && complexity.empty?
-
-        build_artifacts(revisions, complexity)
+        next_cursor = ranked[start_index + FILES_PER_PAGE] ? page.last[:file] : nil
+        artifacts = page.each_with_index.map { |entry, index| build_artifact(entry, start_index + index + 1) }
+        [ artifacts, next_cursor ]
       end
 
       def collector_type
@@ -202,17 +218,22 @@ module Knowledge
         []
       end
 
-      def build_artifacts(revisions, complexity_data)
+      def ranked_entries
+        skip!("ruby-maat binary not found") unless maat_available?
+
+        repo_path = resolve_repo_path
+        skip!("repository path not available") unless repo_path
+
+        revisions = run_revisions(repo_path)
+        complexity_data = run_complexity(repo_path)
+
+        return [] if revisions.empty? && complexity_data.empty?
+
         revision_map = build_revision_map(revisions)
         complexity_map = build_complexity_map(complexity_data)
 
         all_files = (revision_map.keys + complexity_map.keys).uniq
-        ranked = rank_files(all_files, revision_map, complexity_map)
-
-        ranked.each_with_index.map do |entry, index|
-          rank = index + 1
-          build_artifact(entry, rank)
-        end
+        rank_files(all_files, revision_map, complexity_map)
       end
 
       def build_revision_map(revisions)

@@ -3,6 +3,19 @@
 require "rails_helper"
 
 RSpec.describe Scaling::QueueAlert do
+  it "publishes latency evidence with seconds rather than a depth-only warning" do # @spec RAILS-CONTROL-PLANE-048
+    account = create(:account)
+    alert = Scaling::QueueMonitor::Alert.new(queue_name: "within_5_seconds", queue_type: :good_job,
+      depth: 1, threshold: 5, severity: :critical, latency_seconds: 12, target_latency_seconds: 5)
+
+    described_class.call(account: account, alerts: [ alert ])
+
+    notification = Notification.find_by!(account: account, source: "queue_monitor")
+    expect(notification.title).to include("Queue latency")
+    expect(notification.description).to include("12", "5", "seconds")
+    expect(notification.metadata).to include("latency_seconds" => 12, "target_latency_seconds" => 5)
+  end
+
   describe ".call" do
     let(:account) { create(:account) }
 

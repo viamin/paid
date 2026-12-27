@@ -11,6 +11,11 @@ prefix: PROMPT-ASSEMBLY
 
 ## Purpose
 
+Materialized PR follow-ups receive the required `TddBoundaries` section through
+`AgentRun#effective_prompt`, after either PR builder produces the task text.
+The PR builders do not duplicate this execution-time section. Phase guidance
+follows the persisted run, not the original tests-only PR body.
+
 Every agent prompt is built from inputs with radically different trust
 properties: issue and PR bodies, collaborator comments, review threads,
 repository-derived code/docs, knowledge-base content, marketplace entries, and
@@ -24,6 +29,13 @@ moves here so every prompt path receives only trusted instructions and
 quarantined evidence.
 
 ## Trust Model
+
+Coding safety sections include the authenticated GitHub proxy route, bounded
+request example and both run-scoped headers. This operational guidance remains
+present for ordinary, test-writing and database-unavailable runs, independently
+of stored task templates. Agents must report denied required operations as
+blockers without treating automatic tool denials as human feedback or exposing
+credentials to diagnose access.
 
 Three trust levels, decided once per input:
 
