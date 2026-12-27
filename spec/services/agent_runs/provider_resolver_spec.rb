@@ -27,13 +27,13 @@ RSpec.describe AgentRuns::ProviderResolver do
       member = create(:user, :member, account: account)
       project = create(:project, account: account, created_by: owner)
       api_key = create(:provider_api_key, user: member, api_service_type: "anthropic")
+      provider = create(:provider, :api_key, user: owner, provider_key: "claude", provider_api_key: api_key)
       create(:tenant_setting, account: account,
         provider_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
 
       provider_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      provider = Provider.find(provider_id)
-
       expect(agent_type).to eq("claude_code")
+      expect(provider_id).to eq(provider.id)
       expect(provider).to have_attributes(
         user: owner,
         provider_key: "claude",
@@ -72,6 +72,7 @@ RSpec.describe AgentRuns::ProviderResolver do
 
     it "ignores requested provider ids from another account" do
       project = create(:project)
+      default_provider = create(:provider, user: project.created_by, provider_key: "claude")
       other_owner = create(:user, :owner)
       other_provider = create(:provider, user: other_owner, provider_key: "codex")
 
@@ -82,7 +83,7 @@ RSpec.describe AgentRuns::ProviderResolver do
       )
 
       expect(provider_id).not_to eq(other_provider.id)
-      expect(Provider.find(provider_id)).to eq(project.created_by.providers.find_by!(provider_key: "claude"))
+      expect(Provider.find(provider_id)).to eq(default_provider)
       expect(agent_type).to eq("claude_code")
     end
 
@@ -91,13 +92,14 @@ RSpec.describe AgentRuns::ProviderResolver do
 
       project = create(:project)
       owner = project.created_by
+      claude_provider = create(:provider, user: owner, provider_key: "claude")
       cursor_provider = create(:provider, user: owner, provider_key: "cursor")
       owner.settings.update!(default_agent_provider: "cursor")
       cursor_provider.update!(enabled_for_agent_runs: false)
 
       provider_id, agent_type = described_class.call(project: project, goal: "create_pr")
 
-      expect(provider_id).to eq(owner.providers.find_by!(provider_key: "claude").id)
+      expect(provider_id).to eq(claude_provider.id)
       expect(agent_type).to eq("claude_code")
     end
 
@@ -105,12 +107,12 @@ RSpec.describe AgentRuns::ProviderResolver do
       project = create(:project)
       owner, settings = project.created_by, project.created_by.settings
       cursor_provider = create(:provider, user: owner, provider_key: "cursor")
-      codex_provider = create(:provider, user: owner, provider_key: "codex")
+      api_key = create(:provider_api_key, user: owner, api_service_type: "openai")
+      codex_provider = create(:provider, :api_key, user: owner, provider_key: "codex", provider_api_key: api_key)
       owner.settings.update!(default_agent_provider: "cursor", provider_selection_mode: "round_robin")
       allow(AgentRuns::UserSettingsResolver).to receive(:call).with(project: project, strict: false).and_return(settings)
       allow(settings).to receive(:select_automated_provider_identifier).with(goal: "create_pr").and_return(codex_provider.routing_key)
 
-      api_key = create(:provider_api_key, user: owner, api_service_type: "openai")
       create(:tenant_setting, account: project.account,
         provider_preferences: { "api_key_ids" => { "openai" => api_key.id } })
 
@@ -127,7 +129,8 @@ RSpec.describe AgentRuns::ProviderResolver do
       expect(provider_id).not_to eq(cursor_provider.id)
     end
 
-    it "keeps the configured provider family for tenant API-key selection when the automated provider is stale" do
+    # @spec RUNNER-PROVISIONING-002
+    it "does not provision a credential-derived provider when the automated provider is stale" do
       project = create(:project)
       owner = project.created_by
       settings = owner.settings
@@ -141,19 +144,14 @@ RSpec.describe AgentRuns::ProviderResolver do
       create(:tenant_setting, account: project.account,
         provider_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
 
-      provider_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      provider = Provider.find(provider_id)
+      result = nil
+      expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Provider, :count)
 
-      expect(agent_type).to eq("cursor")
-      expect(provider).to have_attributes(
-        user: owner,
-        provider_key: "cursor",
-        auth_type: "api_key",
-        provider_api_key: api_key
-      )
+      expect(result).to eq([ cursor_provider.id, "cursor" ])
     end
 
-    it "does not create a tenant API-key provider for a non-runnable configured provider key" do
+    # @spec RUNNER-PROVISIONING-002
+    it "does not replace an explicit non-runnable provider with a credential-derived provider" do
       allow(ProviderSupport).to receive(:container_executable_provider_keys).and_return(%w[claude])
       allow(ProviderSupport).to receive(:container_executable_provider_key?) do |key|
         key == "claude"
@@ -169,29 +167,22 @@ RSpec.describe AgentRuns::ProviderResolver do
       create(:tenant_setting, account: project.account,
         provider_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
 
-      provider_id, agent_type = described_class.call(project: project, goal: "create_pr")
+      result = nil
+      expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Provider, :count)
 
-      # Should not select the non-runnable cursor provider via tenant API key
-      expect(provider_id).not_to eq(stale_provider.id)
-      resolved_provider = Provider.find(provider_id)
-      expect(resolved_provider.provider_key).to eq("claude")
-      expect(agent_type).to eq("claude_code")
+      expect(result).to eq([ stale_provider.id, "cursor" ])
     end
 
-    it "materializes a Pi tenant API-key provider with matching provider config" do
-      project, owner, api_key = create_pi_tenant_key_setup
-      provider_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      provider = Provider.find(provider_id)
+    # @spec RUNNER-PROVISIONING-002
+    it "does not replace an explicit Pi runner with a credential-derived provider" do
+      project, owner, = create_pi_tenant_key_setup
+      provider = owner.providers.find_by!(provider_key: "pi")
 
-      expect(agent_type).to eq("pi")
-      expect(provider).to have_attributes(
-        user: owner,
-        provider_key: "pi",
-        auth_type: "api_key",
-        provider_api_key: api_key
-      )
-      expect(provider.pi_api_provider).to eq("deepseek")
-      expect(provider.pi_model_id).to eq("deepseek-chat")
+      result = nil
+      expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Provider, :count)
+
+      expect(result).to eq([ provider.id, "pi" ])
+      expect(provider.reload).to be_subscription
     end
 
     it "falls back to a nil provider id with the first runnable agent type when no owner providers are available" do
