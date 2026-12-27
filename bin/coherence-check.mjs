@@ -365,7 +365,7 @@ function parseDeclarationSites(content) {
   const lines = content.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const declaration = matchDeclaration(lines[i]);
-    if (declaration) sites.push({ id: declaration.id, line: i + 1, text: lines[i].trim() });
+    if (declaration) sites.push({ id: declaration.id, line: i + 1, text: lines[i] });
   }
   return sites;
 }

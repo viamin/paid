@@ -330,6 +330,24 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
         expect(stdout).to include("No collisions detected.")
       end
     end
+
+    it "does not treat whitespace-normalized declarations as adopted" do
+      target_claim = "- [x] **SEG-013** — Target claim."
+      head_claim = "#{target_claim}  "
+      build_repo("seg",
+        base: [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim." ],
+        feature: [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim.", "", head_claim ],
+        target: [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim.", "", target_claim ]) do |dir, base_sha|
+        stdout, _stderr, status = run_script(dir, {
+          "LID_TARGET_BRANCH" => "main",
+          "LID_BASE_SHA" => base_sha
+        })
+
+        expect(status.success?).to be(true)
+        expect(stdout).to include("Collisions (1)")
+        expect(stdout).to include("SEG-013")
+      end
+    end
   end
 
   describe "already-integrated branches" do
