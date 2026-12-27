@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -1044,10 +1044,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
     t.index ["issue_id", "status"], name: "idx_on_issue_id_status_9b22a66bc2"
   end
 
+  create_table "collector_container_leases", force: :cascade do |t|
+    t.bigint "collector_run_id", null: false, comment: "Collector lifecycle record that owned the container"
+    t.datetime "created_at", null: false
+    t.datetime "expires_at", null: false, comment: "Lease expiry after which the labeled container may be recovered"
+    t.string "host", null: false, comment: "Docker backend that owned the collector container"
+    t.string "token", null: false, comment: "Opaque owner token copied to the collector container label"
+    t.datetime "updated_at", null: false
+    t.index ["collector_run_id"], name: "index_collector_container_leases_on_collector_run_id"
+    t.index ["token"], name: "index_collector_container_leases_on_token", unique: true
+  end
+
   create_table "collector_runs", force: :cascade do |t|
     t.integer "artifacts_count", default: 0
     t.string "collector_type", limit: 100, null: false
     t.datetime "completed_at"
+    t.datetime "container_lease_expires_at", comment: "Bounded ownership lease expiry for a collector container"
+    t.string "container_lease_host", comment: "Docker backend that owns the collector container"
+    t.string "container_lease_token", comment: "Opaque owner token for a collector container"
     t.datetime "created_at", null: false
     t.integer "duration_ms"
     t.text "error_message"
@@ -1058,6 +1072,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
     t.string "status", limit: 50, default: "pending", null: false
     t.string "tool_version", limit: 100
     t.datetime "updated_at", null: false
+    t.index ["container_lease_token"], name: "index_collector_runs_on_container_lease_token", unique: true, where: "(container_lease_token IS NOT NULL)"
     t.index ["project_version_id", "collector_type"], name: "index_collector_runs_on_project_version_id_and_collector_type", unique: true
     t.index ["status"], name: "index_collector_runs_on_status"
   end
@@ -4246,7 +4261,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
     t.datetime "updated_at", null: false
     t.index ["issue_id"], name: "index_pull_request_implementation_links_on_issue_id"
     t.index ["pull_request_id", "issue_id"], name: "index_pr_implementation_links_on_pr_and_issue", unique: true
-    t.index ["pull_request_id"], name: "index_pull_request_implementation_links_on_pull_request_id"
   end
 
   create_table "quality_gate_events", comment: "Records each threshold breach and recovery observed by the quality gate system.", force: :cascade do |t|
@@ -5034,6 +5048,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
     t.check_constraint "queue_fairness_mode::text = ANY (ARRAY['fair_share'::character varying::text, 'strict_priority'::character varying::text])", name: "chk_queue_fairness_mode"
   end
 
+  create_table "time_limit_recovery_grants", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "agent_run_id", comment: "The time-limit-stopped run this decision inspected; absent when no stop exists yet."
+    t.datetime "created_at", null: false
+    t.jsonb "evidence", default: {}, null: false, comment: "Inspected workspace, commit, PR, ownership, and budget evidence at decision time."
+    t.bigint "granted_by_id", null: false
+    t.bigint "issue_id", null: false
+    t.bigint "project_id", null: false
+    t.string "reason", comment: "Refusal reason code; blank when granted."
+    t.string "status", null: false, comment: "granted or refused"
+    t.bigint "successor_agent_run_id", comment: "The fresh attempt created when status is granted."
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_time_limit_recovery_grants_on_account_id"
+    t.index ["agent_run_id"], name: "index_time_limit_recovery_grants_on_agent_run_id"
+    t.index ["granted_by_id"], name: "index_time_limit_recovery_grants_on_granted_by_id"
+    t.index ["issue_id", "status"], name: "index_time_limit_recovery_grants_on_issue_id_and_status"
+    t.index ["issue_id"], name: "index_time_limit_recovery_grants_one_per_issue", unique: true, where: "((status)::text = 'granted'::text)"
+    t.index ["project_id"], name: "index_time_limit_recovery_grants_on_project_id"
+    t.index ["successor_agent_run_id"], name: "index_time_limit_recovery_grants_on_successor_agent_run_id"
+  end
+
   create_table "token_usages", force: :cascade do |t|
     t.bigint "agent_run_id"
     t.bigint "chat_session_id"
@@ -5528,6 +5563,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
   add_foreign_key "clarifying_question_progresses", "users", column: "answered_by_id"
   add_foreign_key "code_scanning_remediation_attempts", "agent_runs"
   add_foreign_key "code_scanning_remediation_attempts", "issues"
+  add_foreign_key "collector_container_leases", "collector_runs"
   add_foreign_key "collector_runs", "project_versions"
   add_foreign_key "configuration_bundles", "accounts", on_delete: :cascade
   add_foreign_key "configuration_bundles", "llm_models", on_delete: :nullify
@@ -5966,6 +6002,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
   add_foreign_key "supervisor_incidents", "supervisor_snapshots"
   add_foreign_key "supervisor_snapshots", "accounts"
   add_foreign_key "tenant_settings", "accounts"
+  add_foreign_key "time_limit_recovery_grants", "accounts"
+  add_foreign_key "time_limit_recovery_grants", "agent_runs"
+  add_foreign_key "time_limit_recovery_grants", "agent_runs", column: "successor_agent_run_id"
+  add_foreign_key "time_limit_recovery_grants", "issues"
+  add_foreign_key "time_limit_recovery_grants", "projects"
+  add_foreign_key "time_limit_recovery_grants", "users", column: "granted_by_id"
   add_foreign_key "token_usages", "agent_runs", on_delete: :cascade
   add_foreign_key "token_usages", "chat_sessions", on_delete: :cascade
   add_foreign_key "token_usages", "knowledge_runs", on_delete: :cascade
@@ -8378,6 +8420,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
   execute <<~SQL
     ALTER TABLE "public"."tenant_settings" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."tenant_settings" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."time_limit_recovery_grants" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."time_limit_recovery_grants" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -11211,6 +11258,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_115647) do
 
   execute <<~SQL
     CREATE POLICY "tenant_isolation" ON "public"."tenant_settings"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."time_limit_recovery_grants"
       AS PERMISSIVE
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
