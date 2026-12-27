@@ -605,8 +605,9 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
         "enabled_action_class" => "bounded_implementation_choice",
         "lineage" => Automation::DelegatedActionAdmission.lineage_issue_ids(issue)
       }
-      create(:issue_continuation_request, issue:, project:, requested_by: create(:user, :viewer, account: project.account), evidence: {
+      create(:issue_continuation_request, issue:, project:, requested_by: project.effective_owner, evidence: {
         "continuation_mode" => "implementation",
+        "partial_closeout_gap_identity" => authority.fetch("gap_identity"),
         "partial_closeout_continuation_admission" => { "authority" => authority,
           "action_plan_evidence" => {
             "alternatives" => [ "ask for a new product decision", "implement the focused source-retained gap" ],
@@ -643,7 +644,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     end
 
     # @spec PARTIAL-CLOSEOUT-075
-    it "rechecks delegated implementation authority without relying on its requester" do
+    it "rechecks delegated implementation authority with the automatic requester's normal permission" do
       issue = create(:issue, project:, github_state: "open")
       merged_partial_pr(issue:, number: 74)
       enable_bounded_implementation_choice
@@ -672,7 +673,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("cancelled")
       expect(request.reload.status).to eq("superseded")
-      expect(request.closure_reason).to include("no longer has execution authority")
+      expect(request.closure_reason).to include("Delegated implementation authority is no longer current")
     end
 
     # @spec PARTIAL-CLOSEOUT-075
@@ -688,7 +689,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("cancelled")
       expect(request.reload.status).to eq("superseded")
-      expect(request.closure_reason).to include("no longer has execution authority")
+      expect(request.closure_reason).to include("Delegated implementation authority is no longer current")
     end
 
     # @spec PARTIAL-CLOSEOUT-075
@@ -704,7 +705,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("cancelled")
       expect(request.reload.status).to eq("superseded")
-      expect(request.closure_reason).to include("no longer has execution authority")
+      expect(request.closure_reason).to include("Delegated implementation authority is no longer current")
     end
 
     # @spec PARTIAL-CLOSEOUT-075

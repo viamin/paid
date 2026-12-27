@@ -873,8 +873,11 @@ the assessed gap plus its source and intent revisions; a prior request for that
 identity suppresses replay even after its run is terminal. The continuation
 still enters only through `Issues::RequestContinuation`, so its scoped lift,
 active-run, dependency, trust, budget, pause, scanner, feature/design-release,
-manual-review, and dequeue guards remain authoritative. Any changed revision,
-unsupported scope, or unavailable delegation remains a focused human decision.
+manual-review, and dequeue guards remain authoritative. At dequeue, a
+gap-identified delegated implementation continuation rechecks its captured
+admission independently of its historical requester's ordinary run permission.
+Any changed revision, unsupported scope, or unavailable delegation remains a
+focused human decision.
 
 Human prerequisites carry structured policy and evidence references with stable
 keys and revisions. The prerequisite publisher derives a durable identity from

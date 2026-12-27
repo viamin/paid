@@ -14,7 +14,9 @@
   authority, and Paid SHALL recheck, without
   writing another action-evaluation audit, the captured action, posture,
   enabled action class, policy signature, lineage, revisions, and the complete
-  gap identity at dequeue. A changed identity, authority withdrawal, explicit
+  gap identity at dequeue. A delegated implementation continuation carrying its
+  recorded gap identity SHALL require that captured admission even when its
+  historical requester independently has ordinary run permission. A changed identity, authority withdrawal, explicit
   hold, project opt-out, or unavailable action SHALL cancel and supersede the
   queued continuation. It SHALL preserve the normal scoped continuation
   admission and dequeue guards, retain the prior evidence and remaining-work
