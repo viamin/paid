@@ -165,6 +165,25 @@ RSpec.describe "Staged closeout adoption API" do
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "previews and amends only the failed-check allowance for legacy history" do
+    mapping, = one_shot_mapping_with_failed_run
+    path = "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment"
+
+    post "#{path}/preview", params: { retry_policy: { max_attempts: 2 } }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+    expect(response.parsed_body.fetch("preview"))
+      .to include("eligible" => true, "remaining_attempts" => 1, "remaining_renewals" => 0)
+
+    post path, params: { retry_policy: { max_attempts: 2 } }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+    expect(response.parsed_body.fetch("preview"))
+      .to include("eligible" => true, "remaining_attempts" => 1, "remaining_renewals" => 0)
+    expect(mapping.policy_amendments.sole.retry_policy).to eq("max_attempts" => 2)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
   it "rejects an invalid amendment allowance without an internal error" do
     mapping, = one_shot_mapping_with_failed_run
 

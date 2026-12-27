@@ -11,9 +11,13 @@ module StagedCloseoutAdoption
       # Remaining allowance after the generations and failures already spent.
       def summary
         { eligible:, reason:, retry_reason: retry_state&.reason,
-          remaining_attempts: retry_state && (retry_state.max_attempts - retry_state.failure_attempts),
-          remaining_renewals: retry_state && (retry_state.max_renewals - retry_state.renewals) }
+          remaining_attempts: retry_state && (retry_state.max_attempts - spent_attempts),
+          remaining_renewals: retry_state && ((retry_state.max_renewals || 0) - retry_state.renewals) }
       end
+
+      private
+
+      def spent_attempts = retry_state.max_renewals.nil? ? retry_state.attempts : retry_state.failure_attempts
     end
     Result = Data.define(:amendment, :preview)
     AMENDABLE_FIELDS = %w[max_attempts max_renewals retryable_outcomes].freeze

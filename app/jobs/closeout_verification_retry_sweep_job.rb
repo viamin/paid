@@ -33,7 +33,7 @@ queue_as :within_5_minutes
        AND retry_enrollments.project_id = agent_runs.project_id
        AND retry_enrollments.enabled = TRUE
     SQL
-      .where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: %w[queued completed failed])
+      .where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: %w[queued completed failed timeout])
       .where(projects: { active: true }, issues: { github_state: "open" })
       .where("retry_mappings.status = 'approved' AND retry_mappings.invalidated_at IS NULL")
       .where(<<~SQL.squish)
