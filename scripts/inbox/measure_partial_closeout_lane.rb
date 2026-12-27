@@ -15,7 +15,7 @@
 #
 #     RAILS_ENV=test \
 #       PRIMARY_DATABASE_URL=postgres://user:pass@host:5432/paid_measure \
-#       bin/rails runner script/inbox/measure_partial_closeout_lane.rb
+#       bin/rails runner scripts/inbox/measure_partial_closeout_lane.rb
 #
 # Each scenario owns a separate operator, so the operator sees exactly the
 # seeded projects. Everything is seeded inside a transaction that is rolled

@@ -774,7 +774,7 @@ decided.
 `Issues::StalledCloseouts` independently, so the lane evaluates live admission
 on the request path. Measured against a migrated database with tenant
 row-level-security policies enabled and a runtime role that does not bypass
-RLS (`script/inbox/measure_partial_closeout_lane.rb`; the recorded run is
+RLS (`scripts/inbox/measure_partial_closeout_lane.rb`; the recorded run is
 `docs/performance/partial-closeout-lane-2026-10-28.json`):
 
 | Projects with a stall | `eligible_scope` evaluations per measured path | SQL statements per measured path | SQL time per measured path |

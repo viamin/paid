@@ -91,7 +91,7 @@ loading, follows `bin/temporal_worker`'s route/activity/workflow boot order,
 confirms the coordination-policy and prompt-evolution namespaces are still
 pending autoloads after activities and before workflows load, and replays the
   coordination-policy, knowledge, prompt, strategy, and style-guide evolution
-  histories with the Paid converter (`script/temporal/replay_cold_worker.rb`).
+  histories with the Paid converter (`scripts/temporal/replay_cold_worker.rb`).
   Recovery coverage claims for evolution workflows require that cold check, not
   only the eager-loaded replay.
 
