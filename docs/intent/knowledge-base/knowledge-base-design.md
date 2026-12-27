@@ -165,15 +165,37 @@ marks the collection failed, reports the terminal exception, and re-raises it
 once that policy is exhausted. A one-off network stall during the fetch
 therefore recovers on retry instead of immediately failing the project.
 
+Each collector container is owned by a bounded lease on the persisted run of
+its first requested (or, for a full collection, first registered) collector, a
+row the collector runner itself transitions. When setup fails before that
+collector starts, the still-pending run is marked failed so the staleness
+detector re-collects the commit instead of treating it as in flight. Docker
+labels carry the collector-run id, opaque lease token, and backend identifier;
+the orphan janitor verifies all three under the collector-run lock.
+The runner renews the lease before container work and releases it through normal
+cleanup. Replacing an expired lease preserves its prior identity until the
+container bearing that identity has been removed, so a retry cannot make an
+abandoned predecessor unverifiable. A running container is recoverable only
+when its matching lease has expired. Mismatched ownership, and any running
+container without a resolvable owner, is retained with an actionable structured
+warning, never inferred abandoned from its age, tail process, or Docker state.
+A stopped container without a resolvable owner (created before lease labels,
+or whose run was destroyed with its project) has no lease to verify and is
+removed once older than the collector stale window. Workspace-volume retention
+remains governed by the existing collector-volume lifecycle and is not
+broadened by the container sweep. A
+lease-blocked provisioning retry waits long enough for the bounded lease to
+expire before its retry policy can report terminal collection failure.
+
 After a collector container is provisioned, Docker failures while streaming the
 host clone into the workspace volume and while performing workspace setup are
 classified as provisioning failures (`ProvisionError`) rather than the base
-container error. The raised error retains the underlying Docker error and, for
-workspace setup, the failed action. The collector jobs' bounded retry policy
-therefore covers transient failures before terminal failure marking. A
-missing host `tar` executable raises `Errno::ENOENT`, which remains the
-terminal base container error. This makes failures diagnosable without logging
-repository contents or environment values.
+container error. Workspace setup errors retain the failed action and underlying
+Docker error. The collector jobs' bounded retry policy therefore covers
+transient failures before terminal failure marking. A missing host `tar`
+executable raises `Errno::ENOENT`, which remains the terminal base container
+error. This makes failures diagnosable without logging repository contents or
+environment values.
 
 ### Derived vector indexing
 
