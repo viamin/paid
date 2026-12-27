@@ -542,7 +542,7 @@ class RunnersController < ApplicationController
   end
 
   def load_index_context
-    @runners = policy_scope(resource_model_class).ordered
+    @runners = policy_scope(resource_model_class).includes(:provider_api_key).ordered
     @free_model_runners = @runners.select(&:free_model_policy?)
     @runner_states = cached_runner_states
     @user_setting = current_user.settings

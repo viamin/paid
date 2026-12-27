@@ -118,12 +118,11 @@ class Runner < ApplicationRecord
   scope :subscription, -> { where(auth_type: "subscription") }
   scope :api_key, -> { where(auth_type: "api_key") }
   scope :rate_limit_fallback, -> { where(fallback_role: "rate_limit_fallback") }
-  # Excludes runners whose provider retired its direct API. Mirrors
-  # #retired_api_service_type: the selected key decides, and a key-less row
-  # falls back to its legacy config api_provider. The rows stay for historical
-  # runs and usage records but are never selected for new work. A join rather
-  # than a provider_api_keys subquery keeps every runner lookup out of
-  # provider_api_keys readiness query budgets (Knowledge::DashboardStats).
+  # Excludes runners whose provider retired its direct API (see
+  # #retired_api_service_type for the resolution rule). The rows stay for
+  # historical runs and usage records but are never selected for new work. A
+  # join rather than a provider_api_keys subquery keeps every runner lookup
+  # out of the provider_api_keys readiness query budget (Knowledge::DashboardStats).
   # @spec DIRECT-OUTBOUND-CATALOG-014
   scope :without_retired_providers, -> {
     left_joins(:provider_api_key).where(<<~SQL.squish, retired: RunnerSupport::RETIRED_API_SERVICE_TYPES.keys)
@@ -223,7 +222,6 @@ class Runner < ApplicationRecord
   # The retired service type this runner targets, if any (see
   # RunnerProviderCatalog::RETIRED_API_SERVICE_TYPES). The selected key
   # decides; a key-less row falls back to its legacy config api_provider.
-  # Keep in step with the without_retired_providers scope.
   def retired_api_service_type
     service_type = provider_api_key ? provider_api_key.api_service_type : direct_outbound_api_provider
     service_type if RunnerSupport.retired_api_service_type?(service_type)

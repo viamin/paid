@@ -198,6 +198,30 @@ RSpec.describe "Runners" do
         expect(response.body).to include("Chat")
       end
 
+      it "loads provider_api_key for every API-key runner in a single query" do
+        user.runners.create!(
+          runner_key: "codex",
+          auth_type: "api_key",
+          provider_api_key: create(:provider_api_key, user: user, api_service_type: "openai"),
+          enabled_for_agent_runs: true,
+          enabled_for_chat: false,
+          enabled_for_fallback: true
+        )
+        user.runners.create!(
+          runner_key: "opencode",
+          auth_type: "api_key",
+          provider_api_key: opencode_api_key,
+          config: { "opencode" => { "api_provider" => "openrouter", "model" => "moonshotai/kimi-k2-0905" } },
+          enabled_for_agent_runs: true,
+          enabled_for_chat: false,
+          enabled_for_fallback: true
+        )
+
+        queries = capture_queries { get runners_path }
+
+        expect(queries.count { |sql| sql.match?(/"provider_api_keys"\."id" IN/) }).to eq(1)
+      end
+
       # @spec RUNNER-USAGE-011
       it "does not offer runners disabled for agent runs in the fallback order list" do
         allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor codex])
