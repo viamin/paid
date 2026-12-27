@@ -4403,6 +4403,42 @@ RSpec.describe Activities::RunAgentActivity do
       end
     end
 
+    context "when Claude preflight authentication expires" do
+      let(:auth_failure) do
+        envelope = { type: "result", is_error: true, result: "OAuth session expired" }.to_json
+        Containers::Provision::Result.failure(error: "exit 1", stdout: envelope, stderr: "", exit_code: 1)
+      end
+
+      before do
+        agent_run.update!(agent_type: "claude_code")
+        allow(activity).to receive(:run_runner_preflight!).and_call_original
+        allow(activity).to receive(:run_harness_preflight!)
+        allow(git_ops).to receive_messages(head_sha: "sha123", commit_uncommitted_changes: false, has_changes_since?: false)
+        allow(container_service).to receive(:container_running?).and_return(true)
+      end
+
+      # @spec RUNNER-FALLBACK-006
+      it "records the expired attempt and runs the eligible fallback" do
+        user.runners.find_or_create_by!(runner_key: "cursor")
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "cursor" ])
+        allow(container_service).to receive(:execute).and_return(auth_failure, exec_success, exec_success)
+
+        expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "cursor")
+        expect(agent_run.reload.runners_attempted.first).to include("error_type" => "auth_expired")
+        expect(agent_run).not_to be_auth_expired
+      end
+
+      # @spec RUNNER-FALLBACK-006
+      it "ends the run when there is no eligible fallback" do
+        allow(container_service).to receive(:execute).and_return(auth_failure)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
+        expect(agent_run.reload).to be_auth_expired
+        expect(agent_run.error_message).to eq("OAuth session expired")
+      end
+    end
+
     context "when codex auth has expired" do
       let(:agent_run) do
         create(:agent_run, :with_git_context,
@@ -6970,6 +7006,24 @@ RSpec.describe Activities::RunAgentActivity do
           %w[claude_code cursor copilot]
         )
         expect(agent_run.final_runner).to be_nil
+      end
+
+      # @spec RUNNER-FALLBACK-003
+      it "preserves OpenCode activity without treating split tool output as a quota error" do
+        allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[opencode])
+        agent_run.update!(agent_type: "opencode", runner: create_opencode_provider_for(user))
+        user.settings.update!(fallback_enabled: false)
+        event = { type: "tool_use", part: { state: { output: "HTTP 429 Too Many Requests" } } }.to_json
+        split = event.index("HTTP")
+        allow(container_service).to receive(:execute) do
+          agent_run.log!("stdout", event[...split])
+          agent_run.log!("stdout", event[split..])
+          raise Containers::Provision::IdleTimeoutError, "No output received"
+        end
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
+        expect(agent_run.reload.runners_attempted.first).to include("error_type" => "timeout", "output_chars" => event.length)
       end
 
       it "reclassifies timeout output that contains quota errors as rate limited" do

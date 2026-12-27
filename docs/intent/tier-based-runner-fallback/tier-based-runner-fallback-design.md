@@ -252,13 +252,16 @@ a container; unchanged live-container retry and execution budgets still apply.
 
 The smoke preflight checks authentication on both exit paths before shortening
 diagnostics. Claude can report an authentication error in a result envelope
-with a success subtype and a nonzero exit. Use the harness classification and
-the result message so the operator can reconnect the subscription.
+with a success subtype and a nonzero exit. Record the sanitized result and
+try an eligible fallback before ending the run for expired authentication.
+An authentication failure during main execution remains terminal because the
+agent may already have changed the workspace.
 
 Only the executing runner's abort patterns apply. A matching pattern stops a
 stalled CLI, but quota backoff requires separate rate-limit evidence. OpenCode
 JSONL tool output and assistant text can quote errors from the workspace.
-Exclude those events from classification on completion and timeout.
+Reassemble split stdout events before classification. Keep stderr separate
+and measure output before filtering so retries still see prior activity.
 
 OpenCode can spend a long time inside a tool without emitting output or
 updating its configured heartbeat file. Treat its heartbeat as coarse and

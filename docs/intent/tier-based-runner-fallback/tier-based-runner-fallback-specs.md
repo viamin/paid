@@ -64,7 +64,8 @@
   SHALL NOT mark the runner rate-limited. The system SHALL use the executing
   runner's abort patterns and require quota or rate-limit evidence even for a
   pattern abort. OpenCode tool and text events SHALL NOT supply that evidence
-  on completion or timeout.
+  on completion or timeout, including events split across stdout log entries.
+  Filtering SHALL preserve the output count used for retry decisions.
   *Code:* `Containers::Provision::OutputAbortError#source`/`#detail`,
   `StreamingEventProcessor#last_error_message`,
   `Activities::RunAgentActivity#output_abort_rate_limit_error?`.
@@ -95,8 +96,11 @@
 - [x] **RUNNER-FALLBACK-006** — When a runner's preflight, completed transport,
   or streaming abort reports a provider-state failure, the system SHALL classify
   the provider's structured error before diagnostics are truncated: a Claude
-  authentication error SHALL use the expired-auth path with the result
-  message even on a nonzero preflight exit; credit
+  authentication error SHALL retain a sanitized result message even on a
+  nonzero preflight exit. An expired Claude preflight SHALL record the failed
+  attempt and continue to an eligible fallback if available. Without an
+  eligible fallback, or after main execution begins, the run SHALL end as
+  `auth_expired`. Credit
   exhaustion SHALL use the billing backoff path regardless of exit status;
   a Claude `is_error` session-limit envelope SHALL record rate-limited state and
   its harness-parsed reset time even if `subtype` is `success`; and a Codex

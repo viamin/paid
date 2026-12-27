@@ -456,6 +456,18 @@ RSpec.describe Activities::RunAgentActivity, :no_db do
   describe "runner-specific failure evidence" do
     let(:activity) { described_class.new }
 
+    # @spec RUNNER-FALLBACK-006
+    it "redacts the Claude diagnostic before the exception reaches logs or run state" do
+      envelope = { type: "result", is_error: true, result: "OAuth session expired: Bearer test-secret-token" }.to_json
+      expect {
+        activity.send(:raise_auth_expired_if_detected!, runner: "claude", stdout: envelope, stderr: "", fallback_output: envelope)
+      }.to raise_error(described_class::RunnerAuthExpiredError) do |error|
+        expect(error.message).to include("OAuth session expired")
+        expect(error.message).not_to include("test-secret-token")
+        expect(error.diagnostics.to_json).not_to include("test-secret-token")
+      end
+    end
+
     # @spec RUNNER-FALLBACK-003
     it "keeps sandbox failures out of quota backoff" do
       abort_error = Containers::Provision::OutputAbortError.new(matched_output: "bwrap: no permissions")
