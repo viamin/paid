@@ -25,7 +25,6 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
       user: double(login: "collaborator"))
     allow(GithubClient).to receive(:new).and_return(github_client)
     allow(github_client).to receive(:issue_comments).and_return([ comment ])
-    create(:runner, user: user, runner_key: "claude")
     first_issue
     second_issue
     Warden.test_mode!
