@@ -171,15 +171,49 @@ module ReviewThreads
       result
     end
 
+    # @spec FOCUSED-RUN-019
     def prepare_pending!(run)
-      return unless run.existing_pr? && run.goal == "create_pr" && %w[review_feedback general label_action].include?(run.focus)
+      return unless run.existing_pr? && run.goal == "create_pr" && run.focus.in?(%w[review_feedback general label_action ci_fix])
 
-      phase = run.agent_run_phases.where(phase_key: "prepare_pr_prompt", status: "completed").order(:id).last
-      versions = phase&.metadata&.fetch("review_thread_versions", {}) || {}
+      metadata = prompt_metadata(run)
+      return if run.focus == "ci_fix" && !metadata.key?("paired_pr_repair")
+      versions = metadata.fetch("review_thread_versions", {})
       return if versions.empty?
 
       record!(run, status: "pending", reason: "awaiting_assessment",
         head_sha: run.external_metadata["pre_run_head_sha"], thread_versions: versions)
+    end
+
+    def prompt_metadata(run)
+      run.agent_run_phases.where(phase_key: "prepare_pr_prompt", status: "completed").order(:id).last&.metadata.to_h
+    end
+
+    # @spec FOCUSED-RUN-019
+    def paired_scope_current?(run, head_sha:, threads:)
+      return true unless run.focus.in?(%w[ci_fix review_feedback])
+
+      metadata = prompt_metadata(run)
+      pair = metadata["paired_pr_repair"]
+      return true unless pair
+
+      admitted_head = pair["head_sha"]
+      return false unless admitted_head.present? && admitted_head == run.expected_remote_head_sha
+      expected_head = no_change_existing_pr_run?(run) ? admitted_head : run.result_commit_sha
+      return false unless head_sha == expected_head
+      return false unless threads.one? && threads.first[:id] == pair["thread_id"]
+
+      # GitHub clears the current line when the repair replaces it. Only restore
+      # the original location for the capture comparison, never for resolution.
+      thread = threads.first
+      return false unless thread[:comments].one?
+
+      comment = thread[:comments].first
+      if comment[:line].nil? && comment[:original_line].present?
+        return false unless comment[:original_line] == pair["line"] && comment[:path] == pair["path"]
+
+        thread = thread.merge(comments: [ comment.merge(line: comment[:original_line]) ])
+      end
+      versions_for([ thread ], project: run.project) == metadata["review_thread_versions"]
     end
 
     def versions_for(threads, project:)

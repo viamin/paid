@@ -5049,6 +5049,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
     t.check_constraint "queue_fairness_mode::text = ANY (ARRAY['fair_share'::character varying::text, 'strict_priority'::character varying::text])", name: "chk_queue_fairness_mode"
   end
 
+  create_table "time_limit_recovery_grants", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "agent_run_id", comment: "The time-limit-stopped run this decision inspected; absent when no stop exists yet."
+    t.datetime "created_at", null: false
+    t.jsonb "evidence", default: {}, null: false, comment: "Inspected workspace, commit, PR, ownership, and budget evidence at decision time."
+    t.bigint "granted_by_id", null: false
+    t.bigint "issue_id", null: false
+    t.bigint "project_id", null: false
+    t.string "reason", comment: "Refusal reason code; blank when granted."
+    t.string "status", null: false, comment: "granted or refused"
+    t.bigint "successor_agent_run_id", comment: "The fresh attempt created when status is granted."
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_time_limit_recovery_grants_on_account_id"
+    t.index ["agent_run_id"], name: "index_time_limit_recovery_grants_on_agent_run_id"
+    t.index ["granted_by_id"], name: "index_time_limit_recovery_grants_on_granted_by_id"
+    t.index ["issue_id", "status"], name: "index_time_limit_recovery_grants_on_issue_id_and_status"
+    t.index ["issue_id"], name: "index_time_limit_recovery_grants_on_issue_id"
+    t.index ["issue_id"], name: "index_time_limit_recovery_grants_one_per_issue", unique: true, where: "((status)::text = 'granted'::text)"
+    t.index ["project_id"], name: "index_time_limit_recovery_grants_on_project_id"
+    t.index ["successor_agent_run_id"], name: "index_time_limit_recovery_grants_on_successor_agent_run_id"
+  end
+
   create_table "token_usages", force: :cascade do |t|
     t.bigint "agent_run_id"
     t.bigint "chat_session_id"
@@ -5982,6 +6004,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
   add_foreign_key "supervisor_incidents", "supervisor_snapshots"
   add_foreign_key "supervisor_snapshots", "accounts"
   add_foreign_key "tenant_settings", "accounts"
+  add_foreign_key "time_limit_recovery_grants", "accounts"
+  add_foreign_key "time_limit_recovery_grants", "agent_runs"
+  add_foreign_key "time_limit_recovery_grants", "agent_runs", column: "successor_agent_run_id"
+  add_foreign_key "time_limit_recovery_grants", "issues"
+  add_foreign_key "time_limit_recovery_grants", "projects"
+  add_foreign_key "time_limit_recovery_grants", "users", column: "granted_by_id"
   add_foreign_key "token_usages", "agent_runs", on_delete: :cascade
   add_foreign_key "token_usages", "chat_sessions", on_delete: :cascade
   add_foreign_key "token_usages", "knowledge_runs", on_delete: :cascade
@@ -8394,6 +8422,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
   execute <<~SQL
     ALTER TABLE "public"."tenant_settings" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."tenant_settings" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
+    ALTER TABLE "public"."time_limit_recovery_grants" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."time_limit_recovery_grants" FORCE ROW LEVEL SECURITY;
   SQL
 
   execute <<~SQL
@@ -11227,6 +11260,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
 
   execute <<~SQL
     CREATE POLICY "tenant_isolation" ON "public"."tenant_settings"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."time_limit_recovery_grants"
       AS PERMISSIVE
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
