@@ -557,6 +557,10 @@ class AgentRun < ApplicationRecord
   # because `internal_agent` is shared with legitimate externally-ingested runs
   # (AgentRuns::IngestExternal). See `synthetic_operational_run?`.
   scope :excluding_synthetic, -> { where(synthetic: false) }
+  # @spec DASHBOARD-LIVE-STATS-004
+  scope :including_queued_checks, -> {
+    excluding_synthetic.or(waiting.where(goal: [ CLOSEOUT_VERIFICATION_GOAL, TECHNICAL_PREREQUISITE_VALIDATION_GOAL ]))
+  }
   scope :with_execution_usage, -> { joins(:execution_usages).distinct }
   scope :by_runner_backend, ->(backend) { where(runner_backend: backend.to_s) }
 
@@ -787,16 +791,19 @@ class AgentRun < ApplicationRecord
     end
   end
 
-  def self.filter_options_cache_key_for(account_id:, project_id: nil)
+  def self.filter_options_cache_key_for(account_id:, project_id: nil, show_checks: false)
     scope = project_id ? "project/#{project_id}" : "account"
+    scope += "/queued_checks" if show_checks
     "agent_runs/filter_options/v#{FILTER_OPTIONS_CACHE_VERSION}/account/#{account_id}/#{scope}"
   end
 
   def self.invalidate_filter_options_cache(account_id:, project_id: nil)
-    Rails.cache.delete(filter_options_cache_key_for(account_id: account_id))
-    return unless project_id
-
-    Rails.cache.delete(filter_options_cache_key_for(account_id: account_id, project_id: project_id))
+    keys = [
+      filter_options_cache_key_for(account_id: account_id),
+      filter_options_cache_key_for(account_id: account_id, show_checks: true)
+    ]
+    keys << filter_options_cache_key_for(account_id: account_id, project_id: project_id) if project_id
+    Rails.cache.delete_multi(keys)
   end
 
   def self.preload_final_runner_records(runs)

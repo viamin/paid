@@ -2,7 +2,7 @@
 
 module PartialCloseouts
   # Reuses action-required notifications as the durable Inbox surface for a parked run.
-  # @spec PARTIAL-CLOSEOUT-072 OPERATOR-INBOX-031
+  # @spec PARTIAL-CLOSEOUT-072 PARTIAL-CLOSEOUT-073 OPERATOR-INBOX-031
   class SourceClosureRecoveryInbox
     SOURCE = "source_closure_recovery_blocked"
 
@@ -33,6 +33,7 @@ module PartialCloseouts
         revision: recovery["commit_sha"] || agent_run.result_commit_sha,
         branch_name: recovery["branch_name"] || agent_run.branch_name,
         failure_category: status.failure_category,
+        revision_observation: recovery["revision_observation"],
         stop_reason: status.stop_reason,
         recovery_state: status.state,
         automatic_remaining: status.automatic_remaining,
