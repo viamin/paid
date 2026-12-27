@@ -1280,6 +1280,7 @@ class GithubClient
                     body
                     path
                     line
+                    originalLine
                     author { login }
                     createdAt
                     originalCommit { oid }
@@ -1292,6 +1293,7 @@ class GithubClient
                     body
                     path
                     line
+                    originalLine
                     author { login }
                     createdAt
                     originalCommit { oid }
@@ -1328,7 +1330,8 @@ class GithubClient
         original_comment_id: original_comment_id,
         comments: comments.map do |c|
           {
-            id: c["id"], body: c["body"], path: c["path"], line: c["line"], author: c.dig("author", "login"),
+            id: c["id"], body: c["body"], path: c["path"], line: c["line"], original_line: c["originalLine"],
+            author: c.dig("author", "login"),
             created_at: c["createdAt"], commit_id: c.dig("originalCommit", "oid")
           }
         end
@@ -1825,6 +1828,7 @@ class GithubClient
                 body
                 path
                 line
+                originalLine
                 author { login }
                 createdAt
                 originalCommit { oid }

@@ -11,7 +11,8 @@ module Activities
     def execute(input)
       agent_run_id = input[:agent_run_id]
       agent_run = AgentRun.find(agent_run_id)
-      track_phase(agent_run_id: agent_run_id, phase_key: "rebase_branch", phase_group: "setup", agent_run: agent_run) do
+      metadata = {}
+      track_phase(agent_run_id: agent_run_id, phase_key: "rebase_branch", phase_group: "setup", agent_run: agent_run, metadata:) do
         project = agent_run.project
 
         base_branch = fetch_base_branch(agent_run, project)
@@ -24,6 +25,7 @@ module Activities
 
         rebase_succeeded = git_ops.rebase_onto(base_branch)
         branch_changed = rebase_succeeded && git_ops.head_differs_from_remote_branch?(agent_run.branch_name)
+        metadata[:branch_changed] = branch_changed
 
         agent_run.log!("system",
           rebase_succeeded ? "Rebased onto #{base_branch}" : "Rebase onto #{base_branch} failed (conflicts)")
