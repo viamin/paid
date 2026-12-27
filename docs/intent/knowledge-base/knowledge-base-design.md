@@ -165,13 +165,15 @@ marks the collection failed, reports the terminal exception, and re-raises it
 once that policy is exhausted. A one-off network stall during the fetch
 therefore recovers on retry instead of immediately failing the project.
 
-After a collector container is provisioned, workspace setup failures retain the
-setup action and the underlying Docker error in the raised collection error.
-Those exec failures are classified as provisioning failures (`ProvisionError`)
-rather than the base container error, so the collector jobs' bounded retry
-policy covers transient setup failures before terminal failure marking. This
-makes a failed setup diagnosable without logging repository contents or
-environment values.
+After a collector container is provisioned, Docker failures while streaming the
+host clone into the workspace volume and while performing workspace setup are
+classified as provisioning failures (`ProvisionError`) rather than the base
+container error. The raised error retains the underlying Docker error and, for
+workspace setup, the failed action. The collector jobs' bounded retry policy
+therefore covers transient failures before terminal failure marking. A
+host-filesystem `Errno::ENOENT` while accessing the source tree remains the
+terminal base container error. This makes failures diagnosable without logging
+repository contents or environment values.
 
 ### Derived vector indexing
 
