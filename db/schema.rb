@@ -4261,7 +4261,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
     t.datetime "updated_at", null: false
     t.index ["issue_id"], name: "index_pull_request_implementation_links_on_issue_id"
     t.index ["pull_request_id", "issue_id"], name: "index_pr_implementation_links_on_pr_and_issue", unique: true
-    t.index ["pull_request_id"], name: "index_pull_request_implementation_links_on_pull_request_id"
   end
 
   create_table "quality_gate_events", comment: "Records each threshold breach and recovery observed by the quality gate system.", force: :cascade do |t|
