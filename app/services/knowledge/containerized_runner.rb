@@ -274,10 +274,9 @@ module Knowledge
         @container_lease_token = token
       end
     rescue CollectorRun::ContainerLeaseUnavailable => e
-      # A retained lease self-clears within CONTAINER_LEASE_DURATION, so this is
-      # transient like other provisioning faults (KNOWLEDGE-017): a bounded retry
-      # with the previous attempt's lease still active, or a GoodJob re-perform
-      # after worker loss while the interrupted run's lease has not yet expired.
+      # A retained lease self-clears within CONTAINER_LEASE_DURATION. The
+      # ProvisionError retry policy waits long enough for a later attempt to
+      # acquire it after worker loss or a failed cleanup.
       raise ProvisionError, "Failed to acquire collector container lease: #{e.message}"
     end
 

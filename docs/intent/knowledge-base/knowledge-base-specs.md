@@ -70,11 +70,15 @@
   missing, mismatched, or legacy ownership SHALL be retained and logged for an
   operator rather than inferred from age, output, or Docker state. Collector
   workspace volumes remain subject to their existing lifecycle retention path.
+  When a retry is blocked by a still-valid collector lease, the collector job
+  SHALL remain retryable long enough for that bounded lease to expire before it
+  can report terminal collection failure.
   *Code:* `app/models/collector_run.rb`,
   `app/services/knowledge/containerized_runner.rb`,
-  `app/jobs/docker_orphan_cleanup_job.rb`.
+  `app/jobs/docker_orphan_cleanup_job.rb`, `app/jobs/run_collectors_job.rb`.
   *Test:* `spec/models/collector_run_spec.rb`,
-  `spec/jobs/docker_orphan_cleanup_job_spec.rb`.
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/jobs/run_collectors_job_spec.rb`.
 
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
   knowledge collector container, the collector SHALL classify the failure as a

@@ -175,7 +175,9 @@ abandoned predecessor unverifiable. A running container is recoverable only
 when its matching lease has expired. Missing, legacy, or mismatched ownership is retained with an actionable
 structured warning, never inferred abandoned from its age, tail process, or
 Docker state. Workspace-volume retention remains governed by the existing
-collector-volume lifecycle and is not broadened by the container sweep.
+collector-volume lifecycle and is not broadened by the container sweep. A
+lease-blocked provisioning retry waits long enough for the bounded lease to
+expire before its retry policy can report terminal collection failure.
 
 After a collector container is provisioned, workspace setup failures retain the
 setup action and the underlying Docker error in the raised collection error.

@@ -398,9 +398,7 @@ queue_as :within_5_minutes
   # hash ({ "Running" => true, ... }). Tolerate both so a live collector is never
   # misread as inactive — which would delete its in-use volume.
   def collector_container_active?(container, backend:)
-    state = container.info["State"]
-    running = state.is_a?(Hash) ? state["Running"] == true : state == "running"
-    return false unless running
+    return false unless collector_running?(container)
 
     return true unless collector_run_for(container)
 
