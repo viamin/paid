@@ -9,7 +9,9 @@
   prerequisites permit work, Paid SHALL record one bounded technical-choice
   admission and queue at most one implementation continuation for the gap's
   source and intent revisions. The admission SHALL retain the action-plan
-  evidence separately from its authority fields and shall recheck, without
+  evidence separately from its authority fields, supplemental continuation
+  evidence SHALL NOT supply a field the continuation service derives as
+  authority, and Paid SHALL recheck, without
   writing another action-evaluation audit, the captured action, posture,
   enabled action class, policy signature, lineage, revisions, and the complete
   gap identity at dequeue. A changed identity, authority withdrawal, explicit
@@ -23,6 +25,7 @@
   `app/services/issues/request_continuation.rb`,
   `app/services/agent_runs/recheck_issue_eligibility.rb`.
   *Test:* `spec/services/partial_closeouts/advance_spec.rb`,
+  `spec/services/issues/request_continuation_spec.rb`,
   `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-071** — When a bounded audit input was incomplete when

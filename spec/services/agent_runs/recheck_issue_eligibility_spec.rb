@@ -586,7 +586,8 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     def delegated_implementation_request(issue:, gap:)
       source_revision = PartialCloseouts::Assessment.source_revision_for(issue)
       intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
-      create(:agent_run, :completed, project: project, issue: issue, reconciliation: {
+      create(:agent_run, :completed, project:, issue:, goal: "analyze_issue",
+        pull_request_url: nil, pull_request_number: nil, reconciliation: {
         "assessment" => { "source_revision" => source_revision, "intent_revision" => intent_revision, "gaps" => [ gap ] }
       })
       assessment = PartialCloseouts::Assessment.call(issue)
@@ -671,6 +672,23 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("cancelled")
       expect(request.reload.status).to eq("superseded")
+      expect(request.closure_reason).to include("no longer has execution authority")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-075
+    it "supersedes a delegated continuation when its intent revision changes" do
+      issue = create(:issue, project:, github_state: "open")
+      merged_partial_pr(issue:, number: 78)
+      enable_bounded_implementation_choice
+      gap = { "criterion" => "dispatch", "kind" => "agent", "retain_on_source" => true }
+      request = delegated_implementation_request(issue:, gap:)
+      run = automatic_continuation_run(issue:, request:)
+      issue.update!(title: "Updated acceptance intent")
+
+      expect(described_class.call(run)).to be(true)
+      expect(run.reload.status).to eq("cancelled")
+      expect(request.reload.status).to eq("superseded")
+      expect(request.closure_reason).to include("no longer has execution authority")
     end
 
     # @spec PARTIAL-CLOSEOUT-075
@@ -686,6 +704,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("cancelled")
       expect(request.reload.status).to eq("superseded")
+      expect(request.closure_reason).to include("no longer has execution authority")
     end
 
     # @spec PARTIAL-CLOSEOUT-075
@@ -701,6 +720,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       expect(described_class.call(run)).to be(true)
       expect(run.reload.status).to eq("cancelled")
       expect(request.reload.status).to eq("superseded")
+      expect(request.closure_reason).to include("explicit operator pause")
     end
 
     it "keeps a legacy acceptance audit queued without a technical evidence freshness snapshot" do # @spec PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047
