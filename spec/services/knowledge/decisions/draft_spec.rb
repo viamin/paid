@@ -7,8 +7,10 @@ RSpec.describe Knowledge::Decisions::Draft do
   before do
     configure_llm_routing(project: project)
     owner = project.effective_owner
-    unless owner.runners.kept_only.where(runner_key: "cursor").exists?
-      create(:runner, user: owner, runner_key: "cursor")
+    %w[claude cursor].each do |runner_key|
+      next if owner.runners.kept_only.where(runner_key: runner_key).exists?
+
+      create(:runner, user: owner, runner_key: runner_key)
     end
     project.effective_owner.runners.kept_only.subscription.each do |runner|
       runner.update!(enabled_for_chat: true, tier_models: { "mid" => { "model_id" => "configured-mid", "provider_id" => 17 } })

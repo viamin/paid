@@ -497,7 +497,7 @@ RSpec.describe Inbox::Count do
     # @spec NOTIFICATION-SEVERITY-011
     it "counts runner-scoped blocking notifications when the owner has a visible project" do
       project
-      runner = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      runner = create(:runner, user: user, runner_key: "claude")
       create(:notification, :error, account: account, subject: runner, blocking: true)
 
       expect(described_class.call(user: user)).to eq(1)

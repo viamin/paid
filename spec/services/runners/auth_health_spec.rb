@@ -14,7 +14,7 @@ RSpec.describe Runners::AuthHealth do
 
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account, name: "Runner Owner") }
-  let(:runner) { user.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let(:runner) { create(:runner, user: user, runner_key: "claude") }
   let(:stderr) { "" }
 
   def call_auth_health
@@ -182,7 +182,7 @@ RSpec.describe Runners::AuthHealth do
     it "checks each host-forwarded runner key only once per service call" do
       runner
       other_user = create(:user, account: account, name: "Second Runner Owner")
-      other_user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      create(:runner, user: other_user, runner_key: "claude")
       expires_at = 4.hours.from_now
       stub_claude_auth_status(stdout: { expiresAt: expires_at.iso8601 }.to_json, success: true)
 
@@ -211,7 +211,7 @@ RSpec.describe Runners::AuthHealth do
       runner
       other_account = create(:account)
       other_user = create(:user, account: other_account, name: "Other Runner Owner")
-      other_user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      create(:runner, user: other_user, runner_key: "claude")
       expires_at = 4.hours.from_now
       stub_claude_auth_status(stdout: { expiresAt: expires_at.iso8601 }.to_json, success: true)
       shared_cache = {}
