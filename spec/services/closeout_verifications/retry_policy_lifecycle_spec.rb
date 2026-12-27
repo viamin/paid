@@ -250,6 +250,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
   end
 
   it "admits the report-only audit for current staged evidence despite the ordinary PR-sync grace" do
+    issue.update!(paid_state: "completed")
     source_pr = create(:issue, :pull_request, project:, parent_issue: issue, github_number: 42,
       github_state: "closed", pr_review_phase: "merged", merged_commit_sha: "a" * 40)
     create(:agent_run, :completed, project:, issue:, goal: "create_pr", completed_at: Time.current,
