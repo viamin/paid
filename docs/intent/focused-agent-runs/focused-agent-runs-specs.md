@@ -274,6 +274,9 @@
   within the existing prompt ceiling and SHALL retain the thread resolution checks.
   An inconclusive recovery SHALL post one status note for that recovery
   when PR summary comments are enabled and the head is still current.
+  A clean bot review with open threads SHALL count as thread feedback alone.
+  The scanner SHALL check the full thread versions before escalating at either
+  follow-up limit. Parked feedback alone SHALL NOT trigger escalation.
   Changed feedback, including a moved or outdated thread anchor, and
   independent work SHALL retain normal admission. After an inconclusive
   assessment, a new head alone, with identical trusted thread versions, SHALL
@@ -295,7 +298,11 @@
 - [x] **FOCUSED-RUN-015** — When a follow-up assessment encounters an
   unsuccessful response without a permanent failure signal or a transient
   harness failure, Paid SHALL allow at most two text requests sharing the
-  existing120-second budget. Each request SHALL receive only the remaining
+  existing 120-second budget. When the owner enables fallback and the run
+  permits it, the request SHALL use the owner's eligible runner order with
+  at most half the shared budget per runner. A selected-only run or one
+  without eligible alternatives SHALL retain its single-runner budget.
+  Each request SHALL receive only the remaining
   allowance, retaining fractional seconds without rounding down or extending
   the shared deadline. Paid SHALL
   persist bounded request categories, exit codes and allowlisted attempt traces,

@@ -154,6 +154,17 @@ without consuming the full collection ceiling, while still failing as a
 Any failed host-side Git command identifies the complete invocation, exit status,
 and available command output so operators can diagnose the collection failure.
 
+A host-side Git command that exceeds its budget is terminated rather than left
+running, because a thread-level timeout alone strands a live `git` process
+inside the temporary checkout the runner then removes (#6518). The timeout
+raises a distinct `CloneTimeoutError` naming the invocation and the budget, and
+is classified like the other transient collection failures (lock contention,
+provisioning, database connectivity): `RunCollectorsJob` retries it with its
+bounded backoff policy while the project keeps its `collecting` status, then
+marks the collection failed, reports the terminal exception, and re-raises it
+once that policy is exhausted. A one-off network stall during the fetch
+therefore recovers on retry instead of immediately failing the project.
+
 Each collector container is owned by a bounded lease on its persisted collector
 run. Docker labels carry the collector-run id, opaque lease token, and backend
 identifier; the orphan janitor verifies all three under the collector-run lock.
