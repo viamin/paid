@@ -111,12 +111,12 @@ module Rdr087UpgradeQualification
       @cancelled_consumers = []
     end
 
+    # project_merge_mode: the project's ordinary merge mode. The model never
+    # changes it: an upgrade-scoped delegation must not silently move a
+    # project to "all".
     attr_reader :receipts, :plans, :grants, :policy, :services, :consumers, :fences, :leases,
-      :image_allowlists, :artifact_delegations, :admitted_consumers, :cancelled_consumers
-
-    # The project's ordinary merge mode. The model never changes it: an
-    # upgrade-scoped delegation must not silently move a project to "all".
-    def project_merge_mode = @project_merge_mode
+      :image_allowlists, :artifact_delegations, :admitted_consumers, :cancelled_consumers,
+      :project_merge_mode
 
     # Whether the project recorded an explicit policy-scoped merge opt-in.
     def policy_scoped_opt_in? = @policy_scoped_opt_in
