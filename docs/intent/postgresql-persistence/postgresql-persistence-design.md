@@ -127,7 +127,10 @@ The browser regression server handles one request at a time because transactiona
 fixtures pin a single PostgreSQL session across threads. Its Rack boundary and
 ActionCable worker callbacks share a reentrant fixture-session lock: an entire
 HTTP request or Cable unit, including tenant cleanup, completes before another
-can change that session's tenant settings. This applies only to the test harness.
+can change that session's tenant settings. Each unit then returns the
+connection its tenant cleanup leased outside the Rails executor, so a persistent
+server or Cable thread checks out the next example's pinned session instead of
+reusing one an earlier teardown unpinned. This applies only to the test harness.
 System teardown closes browser transports and drains Cable workers before Rails
 unpins the fixture connection and removes its thread lock, preventing late Cable
 cleanup from racing the example's tenant restoration or the next fixture.

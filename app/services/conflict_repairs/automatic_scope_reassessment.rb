@@ -4,7 +4,9 @@ module ConflictRepairs
   # Reuses the manual assessor with automatic authority and admitted-range fences.
   # @spec AUTO-MERGE-015
   class AutomaticScopeReassessment < ReassessScope
-    SCOPE_RECOVERY_PROTOCOL = 3
+    SCOPE_RECOVERY_PROTOCOL = 4
+    BaseChanged = Data.define(:base_sha)
+
     private
 
     def requesting_actor_authorized?
@@ -23,9 +25,17 @@ module ConflictRepairs
 
     def assess(refs)
       request = agent_run.external_metadata.fetch(AutomaticScopeRecovery::METADATA_KEY)
-      return refused("admitted_range_changed") unless refs[:head] == request["head_sha"] && refs[:base] == request["base_sha"]
+      return refused("admitted_range_changed") unless refs[:head] == request["head_sha"]
+      return BaseChanged.new(refs[:base]) unless refs[:base] == request["base_sha"]
 
       super
+    end
+
+    def changed_range_result(refs, current, decision)
+      stale = super
+      return stale if current[:head] != refs[:head] || decision.status == "rejected"
+
+      BaseChanged.new(current[:base])
     end
 
     def lock_requester_authorization!
