@@ -159,7 +159,7 @@ RSpec.describe ConflictRepairs::ReassessScope do
 
       expect(result.evidence).to have_attributes(status: "unavailable")
       expect(swallowed_abort).to be(false)
-      expect(result.evidence.explanation).to include("phase: base_comparison")
+      expect(result.evidence.explanation).to include("phase: repair_comparison")
       expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 4
     end
 

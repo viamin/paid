@@ -318,10 +318,12 @@
   complete pre-run, integration-base, and result Git trees, while using the
   integration-base-to-result comparison only for repair-side diff text. Every
   path changed from the pre-run tree to the result tree SHALL be accounted for;
-  unchanged pre-run PR paths SHALL not become candidates. A path whose result
-  blob SHA (or absence) equals the integration-base tree SHALL be a
-  mechanically verified base import requiring no diff text or model
-  classification. Every unverified path SHALL receive bounded repair-side diff
+  unchanged pre-run PR paths SHALL not become candidates. A path present in the
+  integration-base tree whose result blob SHA equals that tree's blob SHALL be
+  a mechanically verified base import requiring no diff text or model
+  classification. A path absent from both trees SHALL remain unverified because
+  tree data alone cannot distinguish a base-side deletion from a repair-side
+  deletion. Every unverified path SHALL receive bounded repair-side diff
   evidence as a complete or truthfully excerpt-marked patch or an explicit
   no-patch note (binary or API-omitted). When the complete classification
   inventory or per-path evidence cannot be held within the established bounds,

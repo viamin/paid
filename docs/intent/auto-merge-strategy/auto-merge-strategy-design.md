@@ -295,11 +295,13 @@ without persisting prompts or raw provider output.
 
 The assessment input itself is complete-or-explicit, never silently partial
 (#5312). Complete Git trees for the pre-run, integration base, and result
-identify every path changed by the repair run. A path whose result blob (or
-absence) equals the integration-base tree is a mechanically verified base
-import and needs neither prompt space nor model classification. This includes
-base-side deletions and renames, so main churn cannot be attributed to the
-repair. The remaining complete classification inventory contains only
+identify every path changed by the repair run. A path present in the
+integration-base tree whose result blob equals that tree's blob is a
+mechanically verified base import and needs neither prompt space nor model
+classification. A path absent from both trees remains unverified because tree
+data alone cannot distinguish a base-side deletion from a repair-side deletion;
+the model classifies it using the base-import range. The remaining complete
+classification inventory contains only
 unverified paths, making ordinary large-base-import/small-repair cases
 independent of main-churn volume. Each unverified path is marked as inside or
 outside the base-import range (the pre-run-to-integration-base tree diff), and

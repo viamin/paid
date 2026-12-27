@@ -104,7 +104,7 @@ module ConflictRepairs
     def assess(refs)
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
-      repair_comparison = with_phase("base_comparison") { project.client.compare_summary(project.full_name, refs[:base], refs[:head]) }
+      repair_comparison = with_phase("repair_comparison") { project.client.compare_summary(project.full_name, refs[:base], refs[:head]) }
       return refused("requesting_actor_not_authorized") unless requesting_actor_authorized?
 
       pre_run_tree = with_phase("pre_run_tree") { project.client.tree_blobs(project.full_name, pre_run_sha) }

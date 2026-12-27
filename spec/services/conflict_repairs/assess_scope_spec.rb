@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# @spec AUTO-MERGE-013 AUTO-MERGE-015
+# @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
 RSpec.describe ConflictRepairs::AssessScope do
   before { configure_llm_routing(project: agent_run.project) }
   after { Current.user = nil }
@@ -36,8 +36,8 @@ RSpec.describe ConflictRepairs::AssessScope do
       repair_authored_paths: [ "app/repair.rb" ])
   end
 
-  it "treats a base-side deletion as a mechanically verified import" do
-    allow_assessment(approved: true, base_imported_paths: [], repair_authored_paths: [])
+  it "requires classification for a path absent from both integration and result trees" do
+    allow_assessment(approved: true, base_imported_paths: [ "app/old.rb" ], repair_authored_paths: [])
 
     result = assess(pre_run_tree: { "app/old.rb" => "old" }, integration_base_tree: { "app/new.rb" => "new" },
       result_tree: { "app/new.rb" => "new" }, repair_files: [])
@@ -82,6 +82,54 @@ RSpec.describe ConflictRepairs::AssessScope do
       result_tree: { "app/import.rb" => "base" }, repair_files: [])
 
     expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+  end
+
+  it "rejects a base-import claim outside the tree-derived base-import range" do
+    allow_assessment(approved: true, base_imported_paths: [ "app/repair.rb" ], repair_authored_paths: [])
+
+    result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+      repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+    expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+  end
+
+  [ nil, "app/repair.rb", [ nil ], [ "" ], [ false ], [ 123 ], [ {} ] ].each do |malformed|
+    it "rejects malformed base-import paths #{malformed.inspect}" do
+      allow_assessment(approved: true, base_imported_paths: malformed, repair_authored_paths: [ "app/repair.rb" ])
+
+      result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+        repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+      expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+    end
+  end
+
+  it "rejects malformed JSON from the harness" do
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response("not JSON"))
+
+    result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+      repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+    expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+  end
+
+  it "rejects a non-boolean approval value" do
+    output = { approved: "true", explanation: "Assessment explanation", base_imported_paths: [], repair_authored_paths: [ "app/repair.rb" ] }.to_json
+    allow(AgentHarness.conductor).to receive(:execute_direct).and_return(response(output))
+
+    result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+      repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+    expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+  end
+
+  it "refuses to call the harness when the enclosing budget is exhausted" do
+    expect(AgentHarness.conductor).not_to receive(:execute_direct)
+
+    result = described_class.call(agent_run:, repair_comparison: { files: [] }, pre_run_tree: {}, integration_base_tree: {},
+      result_tree: {}, timeout: 0)
+
+    expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment exceeded the enclosing activity deadline")
   end
 
   def assess(pre_run_tree:, integration_base_tree:, result_tree:, repair_files:)

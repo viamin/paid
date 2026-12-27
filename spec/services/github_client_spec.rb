@@ -2940,6 +2940,22 @@ RSpec.describe GithubClient do
     end
   end
 
+  describe "#tree_blobs" do # @spec AUTO-MERGE-013 AUTO-MERGE-015
+    it "keeps file blobs and submodule pointers while excluding directory entries" do
+      stub_request(:get, "#{api_base}/repos/owner/repo/git/trees/head456")
+        .with(query: { "recursive" => "true" })
+        .to_return(status: 200, body: { tree: [
+          { path: "app", sha: "directory-sha", type: "tree" },
+          { path: "app/model.rb", sha: "blob-sha", type: "blob" },
+          { path: "vendor/component", sha: "submodule-sha", type: "commit" }
+        ] }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.tree_blobs("owner/repo", "head456")).to eq(
+        "app/model.rb" => "blob-sha", "vendor/component" => "submodule-sha"
+      )
+    end
+  end
+
   describe "#file_modes" do # @spec PROJECT-READINESS-008
     let(:repo) { "owner/repo" }
 

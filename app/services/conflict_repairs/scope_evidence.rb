@@ -31,7 +31,9 @@ module ConflictRepairs
     end
 
     def verified_base_import_paths
-      @verified_base_import_paths ||= result_paths.select { |path| result_tree[path] == integration_base_tree[path] }
+      @verified_base_import_paths ||= result_paths.select do |path|
+        integration_base_tree.key?(path) && result_tree[path] == integration_base_tree[path]
+      end
     end
 
     def prompt_variables
@@ -113,6 +115,8 @@ module ConflictRepairs
     end
 
     def largest_fitting_patch_share
+      # Rendered size is not strictly monotonic where an excerpt reaches a patch's end, so confirm
+      # the binary-search estimate and step back if a label transition selected an oversized entry.
       patch_share = first_unfitting_patch_share - 1
       return patch_share if evidence_fits?(patch_share)
 
