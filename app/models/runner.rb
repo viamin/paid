@@ -121,15 +121,14 @@ class Runner < ApplicationRecord
   # Excludes runners whose provider retired its direct API. Mirrors
   # #retired_api_service_type: the selected key decides, and a key-less row
   # falls back to its legacy config api_provider. The rows stay for historical
-  # runs and usage records but are never selected for new work.
+  # runs and usage records but are never selected for new work. A join rather
+  # than a provider_api_keys subquery keeps every runner lookup out of
+  # provider_api_keys readiness query budgets (Knowledge::DashboardStats).
   # @spec DIRECT-OUTBOUND-CATALOG-014
   scope :without_retired_providers, -> {
-    retired = RunnerSupport::RETIRED_API_SERVICE_TYPES.keys
-    where(<<~SQL.squish, retired:, retired_keys: ProviderApiKey.where(api_service_type: retired).select(:id))
-      CASE WHEN runners.provider_api_key_id IS NULL
-        THEN COALESCE(runners.config -> runners.runner_key ->> 'api_provider', '') NOT IN (:retired)
-        ELSE runners.provider_api_key_id NOT IN (:retired_keys)
-      END
+    left_joins(:provider_api_key).where(<<~SQL.squish, retired: RunnerSupport::RETIRED_API_SERVICE_TYPES.keys)
+      COALESCE(provider_api_keys.api_service_type, runners.config -> runners.runner_key ->> 'api_provider', '')
+        NOT IN (:retired)
     SQL
   }
 

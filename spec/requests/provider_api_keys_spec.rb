@@ -323,7 +323,7 @@ RSpec.describe "ProviderApiKeys" do
     it "refuses a new key submitted for it" do
       expect {
         post provider_api_keys_path,
-          params: { provider_api_key: { name: "Mercury", api_key: "sk-inception-123456", api_service_type: "inception" } }
+          params: { provider_api_key: { name: "Mercury", api_key: "sk-test-inception", api_service_type: "inception" } }
       }.not_to change(ProviderApiKey, :count)
 
       expect(response).to have_http_status(:unprocessable_content)
@@ -366,10 +366,10 @@ RSpec.describe "ProviderApiKeys" do
 
       it "lets the owner replace it with another provider's key" do
         patch provider_api_key_path(api_key),
-          params: { provider_api_key: { api_service_type: "openrouter", api_key: "sk-or-replacement-123456" } }
+          params: { provider_api_key: { api_service_type: "openrouter", api_key: "sk-test-replacement" } }
 
         expect(response).to redirect_to(provider_api_key_path(api_key))
-        expect(api_key.reload).to have_attributes(api_service_type: "openrouter", api_key: "sk-or-replacement-123456")
+        expect(api_key.reload).to have_attributes(api_service_type: "openrouter", api_key: "sk-test-replacement")
       end
 
       it "lets the owner delete it" do
