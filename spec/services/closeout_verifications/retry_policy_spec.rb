@@ -95,7 +95,7 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
   it "evaluates supplied expired evidence without projecting the issue again" do
     mapping = reviewed_mapping({ "max_attempts" => 1, "max_renewals" => 1 })
     run = passed_run(0, 61.seconds.ago)
-    evidence_record = { "current" => false, "evidence_truncated" => false,
+    evidence_record = { "current" => false, "evidence_truncated" => false, "receipt_integrity_recorded" => true,
                         "stale_reasons" => [ "verification_expired" ] }
 
     state = nil

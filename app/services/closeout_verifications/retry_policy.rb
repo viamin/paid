@@ -111,10 +111,10 @@ module CloseoutVerifications
     end
 
     def self.separate_budgets?(mapping) = modern_policy?(policy_for(mapping))
-    def self.evidence_integrity?(mapping)
-      original = mapping.retry_policy
-      version_bound?(mapping) || (modern_policy?(original) && policy(original) != DEFAULT_POLICY)
-    end
+    # Receipt bindings follow the mapping as reviewed, so a later policy-only
+    # amendment never changes which recorded evidence remains usable.
+    # @spec STAGED-CLOSEOUT-ADOPTION-021
+    def self.reviewed_receipt_bindings?(mapping) = modern_policy?(mapping.retry_policy)
     def self.modern_policy?(raw)
       return false unless raw.is_a?(Hash)
 

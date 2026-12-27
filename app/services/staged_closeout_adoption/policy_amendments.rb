@@ -7,10 +7,18 @@ module StagedCloseoutAdoption
   class PolicyAmendments
     Preview = Data.define(:eligible, :reason, :retry_state) do
       def eligible? = eligible
+
+      # Remaining allowance after the generations and failures already spent.
+      def summary
+        { eligible:, reason:, retry_reason: retry_state&.reason,
+          remaining_attempts: retry_state && (retry_state.max_attempts - retry_state.failure_attempts),
+          remaining_renewals: retry_state && (retry_state.max_renewals - retry_state.renewals) }
+      end
     end
     Result = Data.define(:amendment, :preview)
     AMENDABLE_FIELDS = %w[max_attempts max_renewals retryable_outcomes].freeze
 
+    def self.preview(...) = new(...).preview
     def self.amend(...) = new(...).amend
 
     def initialize(mapping:, project:, actor: nil, retry_policy: nil)
@@ -20,14 +28,10 @@ module StagedCloseoutAdoption
       @retry_policy = retry_policy&.stringify_keys
     end
 
+    # Read-only: reports what #amend would apply without recording anything.
     def preview
-      return Preview.new(false, "retry_policy_invalid", nil) unless proposed_policy
-
-      eligibility = Mappings.eligible_for(mapping:, project:, issue: mapping.issue)
-      return Preview.new(false, eligibility.reason, nil) unless eligibility.eligible?
-
-      Preview.new(true, nil, CloseoutVerifications::RetryPolicy.for(mapping: proposed_mapping,
-        run: history.last, history:, repair_ready: false))
+      authorize!
+      evaluate
     end
 
     def amend
@@ -35,7 +39,7 @@ module StagedCloseoutAdoption
 
       mapping.with_lock do
         validate_amendment!
-        result = preview
+        result = evaluate
         raise Error, result.reason unless result.eligible?
 
         amendment = StagedCloseoutPolicyAmendment.create!(account: project.account, project:, staged_closeout_mapping: mapping,
@@ -49,6 +53,17 @@ module StagedCloseoutAdoption
 
     attr_reader :actor, :mapping, :project, :retry_policy
 
+    def evaluate
+      return Preview.new(false, "retry_policy_invalid", nil) unless proposed_policy
+      return Preview.new(false, "allowance_not_increased", nil) unless increased_allowance?
+
+      eligibility = Mappings.eligible_for(mapping:, project:, issue: mapping.issue)
+      return Preview.new(false, eligibility.reason, nil) unless eligibility.eligible?
+
+      Preview.new(true, nil, CloseoutVerifications::RetryPolicy.for(mapping: proposed_mapping,
+        run: history.last, history:, repair_ready: false))
+    end
+
     def authorize!
       raise Error, "actor is not authorized to manage this project" unless actor && ProjectPolicy.new(actor, project).update?
       raise Error, "mapping does not belong to this project" unless mapping.project_id == project.id
@@ -59,8 +74,6 @@ module StagedCloseoutAdoption
     end
 
     def validate_amendment!
-      mapping.reset_effective_retry_policy!
-      remove_instance_variable(:@proposed_policy) if defined?(@proposed_policy)
       validate_policy!
       raise Error, "policy amendment must increase an existing allowance" unless increased_allowance?
     end

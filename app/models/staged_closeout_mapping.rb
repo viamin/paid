@@ -46,9 +46,9 @@ class StagedCloseoutMapping < ApplicationRecord
 
   def apply_effective_retry_policy!(policy) = @effective_retry_policy = policy
 
-  def reset_effective_retry_policy!
+  def reload(...)
     remove_instance_variable(:@effective_retry_policy) if defined?(@effective_retry_policy)
-    policy_amendments.reset
+    super
   end
 
   private

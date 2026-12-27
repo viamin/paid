@@ -35,7 +35,7 @@ RSpec.describe "Staged closeout progress", system_driver: :paid_cuprite, type: :
     StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
       criterion_key: "Browser planning-hold observation", stage: "live_environment", phase: "operations", target_shape: "live_signal",
       execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
-      environment_class: Rails.env.to_s, freshness_seconds: 60 })
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: {} })
   end
 
   def check_queued_progress

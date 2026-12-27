@@ -74,8 +74,14 @@ failed renewals consume only the failed-check allowance. Existing mappings
 retain their original combined attempt allowance until an authorized reviewer
 records a policy-only amendment. The amendment retains the mapping revision,
 all receipts, spent generations and failure counts; it revalidates the mapping's
-criterion and target and previews remaining allowance before it is applied. A
-policy-only amendment does not invalidate otherwise usable evidence.
+criterion and target. A separate read-only preview reports eligibility and
+remaining allowance before anything is recorded. A policy-only amendment does
+not invalidate otherwise usable evidence: receipt-binding checks follow the
+mapping as reviewed, not its amendments. Under a time-bound renewal policy, a
+changed recorded receipt digest makes evidence stale, while a receipt without
+a recorded digest or native result (such as a setup failure) stays usable and
+only cannot be renewed. Missing receipt integrity prevents only version-bound
+currentness.
 New repeatable-check review proposes two failed-check attempts (the initial
 attempt and one retry), one successful-evidence renewal, and the reviewed
 typed transient categories. An explicit stricter choice remains unchanged.

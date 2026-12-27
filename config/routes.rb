@@ -330,6 +330,8 @@ Rails.application.routes.draw do
       post :mappings, action: :create_mapping
       delete "mappings/:id", to: "projects/staged_closeout_adoptions#revoke_mapping", as: :mapping
       post "mappings/:id/policy_amendment", to: "projects/staged_closeout_adoptions#amend_policy", as: :mapping_policy_amendment
+      post "mappings/:id/policy_amendment/preview", to: "projects/staged_closeout_adoptions#preview_policy_amendment",
+        as: :mapping_policy_amendment_preview
     end
     resource :cost_snapshot, only: [ :show ], controller: "projects/cost_snapshots"
     resource :cost_dashboard, only: [ :show ], controller: "projects/cost_dashboards"
@@ -520,6 +522,7 @@ Rails.application.routes.draw do
         post :mappings, action: :create_mapping
         delete "mappings/:id", action: :revoke_mapping
         post "mappings/:id/policy_amendment", action: :amend_policy
+        post "mappings/:id/policy_amendment/preview", action: :preview_policy_amendment
       end
       get "projects/:project_id/design_artifact_findings", to: "design_artifact_findings#index"
       post "projects/:project_id/design_artifact_findings/:id/resolve", to: "design_artifact_findings#resolve"

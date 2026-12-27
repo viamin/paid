@@ -131,6 +131,20 @@ RSpec.describe "Staged closeout adoption API" do
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "previews a one-shot allowance amendment without recording it" do
+    mapping, = one_shot_mapping_with_failed_run
+
+    post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment/preview",
+      params: { retry_policy: CloseoutVerifications::RetryPolicy.default_policy }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+    expect(response.parsed_body.fetch("preview")).to include("eligible" => true, "retry_reason" => nil,
+      "remaining_attempts" => 1, "remaining_renewals" => 1)
+    expect(mapping.policy_amendments).to be_empty
+    expect(mapping.reload.effective_retry_policy).to eq({})
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
   it "amends a one-shot allowance without replacing its mapping or retry history" do
     mapping, run = one_shot_mapping_with_failed_run
 
@@ -153,6 +167,12 @@ RSpec.describe "Staged closeout adoption API" do
   # @spec STAGED-CLOSEOUT-ADOPTION-021
   it "rejects an invalid amendment allowance without an internal error" do
     mapping, = one_shot_mapping_with_failed_run
+
+    post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment/preview",
+      params: { retry_policy: { max_attempts: 9 } }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("preview")).to include("eligible" => false, "reason" => "retry_policy_invalid")
 
     post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment",
       params: { retry_policy: { max_attempts: 9 } }, headers:, as: :json
