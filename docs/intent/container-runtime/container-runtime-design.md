@@ -479,6 +479,42 @@ budget when confidence is good, but degraded or missing snapshot paths fall
 back conservatively, and sampling-budget exhaustion fails closed for that
 admission pass.
 
+Control-plane safety overhead and pending execution headroom are separate
+quantities. A snapshot subtracts observed control-plane and service usage and
+its bounded spike margin once. A scheduler-selected, authorized non-agent
+execution may additionally hold a finite, host-scoped reservation for its
+reviewed simultaneous peak. The reservation identifies its typed owner, backend
+host, profile version, age, expiry and bounded defer reason. It is not a
+per-host permanent six-GiB setting: its memory comes from the declared profile
+and it expires or is reconciled through the shared execution-reservation
+lifecycle.
+
+Today the review-dependency image build is the only wired pending non-agent
+reservation producer, so it is the only non-agent owner admission charges and
+diagnoses. Admission's charging and diagnostics logic is itself generic over
+any reservation whose kind is not `agent_run`, but `ExecutionReservation::KINDS`
+only permits `agent_run` and `review_dependency_image`, and both the
+`typed_owner` model validation and the database's
+`execution_reservations_typed_owner` check constraint reject every other kind.
+Acceptance and maintenance executions are the intended next producers, and
+need two things before a pending request can reserve headroom: a kind/typed-
+owner taxonomy change (extending `KINDS`, `typed_owner`, and a generated
+migration for the check constraint) so the request can be represented as a
+reservation at all, and the request-to-reservation lifecycle itself (create,
+renew, reconcile, release under the required concurrency/expiry/cleanup
+isolation) (#5520).
+
+Agent admission and pending non-agent work read the same host-scoped snapshot
+and reservation set under the scheduler admission lock. Existing observed agent
+usage and a waiting reservation are charged once; an admission candidate may
+exclude only its own still-waiting claim. Status changes do not release an
+admitted or running owner until resource cleanup is verified. Expired,
+cancelled, or crashed unstarted requests release only after the bounded
+reconciler establishes that no creation intent or owned consumer remains live.
+Diagnostics expose usable capacity, control-plane overhead, agent reservations,
+and safe pending non-agent reservation summaries (owner scope, profile, age and
+defer reason); they do not expose source payloads or provider handles.
+
 ### Backing-storage pressure
 
 Docker-requested disk ceilings do not account for the daemon's image, build,
@@ -1244,8 +1280,8 @@ manifest to its existing provenance. It binds the project ID and repository,
 base image content identity, Ruby version/ABI, architecture,
 Gemfile and lockfile hashes, every repository-local dependency input, the build
 recipe hash and the retained terminal build receipt. Repository-local inputs
-include Paid's vendored Ferrum gem. Unsupported external path dependencies are
-an explicit preparation refusal rather than an incomplete identity.
+include every repository-local path gem. Unsupported external path dependencies
+are an explicit preparation refusal rather than an incomplete identity.
 
 The prepared bundle lives at `/opt/paid-review-dependencies/bundle`, outside the
 review container's `/tmp` tmpfs and mounted workspace. Selected reviews receive
@@ -1493,6 +1529,15 @@ retain the same stack. `docker-compose.yml` itself is left unchanged so
 | Guard script resolves and rejects before invoking `docker` | Add a `name:` key to `docker-compose.yml` | A static YAML default can still be overridden by an ambient `COMPOSE_PROJECT_NAME`/`.env`/`-p`; it also changes the project name `ensure-networks-and-qdrant.sh` relies on for the shared `paid` project |
 | One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
 | Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
+
+### Devcontainer remote Docker credentials
+
+The development runtime reads client TLS files from the paths in
+`CONTAINER_BACKENDS_CONFIG` on each Docker connection. A dedicated Compose
+volume preserves `~/.local/share/paid/runner-tls` across devcontainer
+replacement. Only the Rails devcontainer mounts it. The encrypted Docker host
+inventory supports setup and recovery, while the runtime uses the explicitly
+configured files. Operators install or rotate credentials in the volume.
 
 ## Automatic prepared review admission
 

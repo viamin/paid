@@ -210,6 +210,10 @@ end
 
 gem "good_job", "~> 4.24"
 
+# HealthController requires the Redis client even when development gems are excluded.
+# @spec PROD-CONFIG-007
+gem "redis", "~> 6.0"
+
 # Pagination [https://github.com/ddnexus/pagy]
 gem "pagy", "~> 43.8"
 
