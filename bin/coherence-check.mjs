@@ -401,8 +401,8 @@ function collectRefSites(ref) {
   return map;
 }
 
-// Best-effort refresh of the target tip so concurrently merged sibling PRs
-// are visible even when the checkout predates their merge.
+// Best-effort refresh of target tips so concurrently merged sibling PRs are
+// visible even when the checkout predates their merge.
 function refreshTargetTip(candidate) {
   const remote = candidate.ref.match(/^origin\/(.+)$/);
   if (!remote) return;
@@ -410,11 +410,20 @@ function refreshTargetTip(candidate) {
   const remotes = gitOk(['remote']);
   if (remotes === null || !remotes.split('\n').map(r => r.trim()).includes('origin')) return;
 
+  let branch = remote[1];
+  if (branch === 'HEAD') {
+    const originHead = gitOk(['symbolic-ref', 'refs/remotes/origin/HEAD']);
+    const originHeadMatch = originHead?.trim().match(/^refs\/remotes\/origin\/(.+)$/);
+    if (!originHeadMatch) return;
+    branch = originHeadMatch[1];
+  }
+
   const shallow = gitOk(['rev-parse', '--is-shallow-repository']);
   const depthArgs = shallow !== null && shallow.trim() === 'false' ? [] : ['--depth', '1'];
-  git(['fetch', ...depthArgs, 'origin', `+refs/heads/${remote[1]}:refs/remotes/origin/${remote[1]}`], {
+  const result = git(['fetch', ...depthArgs, 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], {
     GIT_TERMINAL_PROMPT: '0'
   });
+  return result.status === 0;
 }
 
 function resolveTargetRef() {
@@ -450,11 +459,11 @@ function resolveTargetRef() {
 
   if (candidates.length === 0) return { skipped: 'no target branch ref resolved' };
 
-  refreshTargetTip(candidates[0]);
+  const refreshResults = candidates.map(refreshTargetTip);
 
-  for (const candidate of candidates) {
+  for (const [index, candidate] of candidates.entries()) {
     const sha = gitOk(['rev-parse', '--verify', candidate.ref]);
-    if (sha) return { ...candidate, sha: sha.trim() };
+    if (sha) return { ...candidate, sha: sha.trim(), refreshUnavailable: refreshResults[index] === false };
   }
   return { skipped: 'no target branch ref resolved' };
 }
@@ -484,7 +493,7 @@ function targetAlreadyMerged(target) {
 // work included) with the target tip. The working tree is snapshotted into a
 // commit through a temporary index, so the real index and working tree are
 // never modified.
-function integrationTree(target) {
+function integrationTree(target, base) {
   const scratch = mkdtempSync(join(tmpdir(), 'lid-coherence-'));
   try {
     const indexEnv = { GIT_INDEX_FILE: join(scratch, 'index') };
@@ -497,7 +506,7 @@ function integrationTree(target) {
     const snapshot = gitOk(['commit-tree', tree.trim(), '-p', 'HEAD', '-m', 'lid-coherence-check snapshot']);
     if (snapshot === null) return null;
 
-    const merged = git(['merge-tree', '--write-tree', snapshot.trim(), target.ref]);
+    const merged = git(['merge-tree', '--write-tree', `--merge-base=${base.sha}`, snapshot.trim(), target.ref]);
     if (merged.status !== 0 && merged.status !== 1) return null;
 
     const mergedTree = (merged.stdout || '').split('\n')[0]?.trim();
@@ -566,12 +575,16 @@ function checkSpecIdCollisions(codeRefs) {
   const targetSites = collectRefSites(target.ref);
   if (targetSites === null) return { skipped: 'target tree unreadable' };
 
-  const baseSites = collectRefSites(base.ref) || new Map();
+  const baseSites = collectRefSites(base.ref);
+  if (baseSites === null) return { skipped: 'integration base tree unreadable' };
   if (headSites.size === 0 && targetSites.size === 0) {
     return { skipped: 'no docs/intent spec declarations found' };
   }
 
   const notes = [];
+  if (target.refreshUnavailable) {
+    notes.push('target tip refresh unavailable; used local target ref');
+  }
   const merged = targetAlreadyMerged(target);
 
   let collisions = [];
@@ -591,7 +604,7 @@ function checkSpecIdCollisions(codeRefs) {
   }
 
   let duplicates = [];
-  let integration = integrationTree(target);
+  let integration = integrationTree(target, base);
   if (integration) {
     const mergedSites = collectRefSites(integration.tree);
     if (mergedSites) {

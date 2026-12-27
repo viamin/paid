@@ -114,7 +114,8 @@ in the same soft-block channel as the existing sections:
   the same ID is treated as an adopted claim, not an independent allocation.
   No keyword or semantic content judgments are used.
 - **Duplicate declarations in the proposed integration tree.** The check
-  simulates the textual integration with `git merge-tree --write-tree`
+  simulates the textual integration with `git merge-tree --write-tree` using
+  the recorded integration base
   (building a snapshot commit from the working tree through a temporary
   index, so uncommitted agent work is included and the real index is never
   touched) and reports an ID whenever some (file, declaration-text) site

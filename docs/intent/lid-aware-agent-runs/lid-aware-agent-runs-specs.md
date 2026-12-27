@@ -118,7 +118,8 @@
   *Test:* `spec/lib/coherence_check_script_spec.rb`.
 
 - [x] **LID-RUNS-017** — When the textual integration of the proposed head
-  with the target tip (computed via `git merge-tree`, with uncommitted
+  with the target tip (computed via `git merge-tree` using the recorded
+  integration base, with uncommitted
   working-tree state captured through a temporary index so the real index and
   working tree are not modified) would leave some (file, declaration-text)
   site occurring more often in the merged tree than at the base — including

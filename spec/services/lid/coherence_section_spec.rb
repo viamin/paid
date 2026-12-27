@@ -64,6 +64,19 @@ RSpec.describe Lid::CoherenceSection do
       expect(section).to include("Note: target tip already merged into HEAD; independent-allocation detection skipped.")
     end
 
+    it "renders a collision-section skip without duplicating its prefix" do
+      agent_run = build(:agent_run, external_metadata: {
+        "lid_coherence" => coherence_metadata.merge(
+          "collision_notes" => [ "Collision check skipped: no target branch ref resolved" ]
+        )
+      })
+
+      section = described_class.render(agent_run, closing_note: "Advisory note.")
+
+      expect(section).to include("Note: Collision check skipped: no target branch ref resolved.")
+      expect(section).not_to include("Note: Note:")
+    end
+
     it "bounds the rendered detail evidence" do
       agent_run = build(:agent_run, external_metadata: {
         "lid_coherence" => {

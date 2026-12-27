@@ -101,13 +101,14 @@ module Lid
       @output[/^\s*Target: .+\| Base: .+\| Head: .+$/]&.strip
     end
 
-    # Advisory "Note: …." lines the checker prints when it skips or
-    # degrades part of the collision/duplicate analysis (e.g. the target
-    # tip already merged into HEAD, or merge simulation was unavailable).
+    # Advisory lines the checker prints when it skips or degrades part of the
+    # collision/duplicate analysis (e.g. the target tip already merged into
+    # HEAD, merge simulation was unavailable, or the target cannot resolve).
     # Without these, "0 spec ID collisions" cannot be told apart from a
     # skipped check that never ran.
     def collision_notes
-      @output.scan(/^\s*Note: (.+)\.$/).flatten
+      @output.scan(/^\s*Note: (.+)\.$/).flatten +
+        @output.scan(/^\s*Collision check skipped: (.+)\.$/).flatten.map { |note| "Collision check skipped: #{note}" }
     end
 
     # Collects the indented evidence lines printed beneath a findings header,

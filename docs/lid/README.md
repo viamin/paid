@@ -37,7 +37,8 @@ in-repo as a reference.
 The runnable coherence check is `bin/coherence-check.mjs` (a vendored +
 Rails-adapted reference implementation — adds `*.rb` to the scan and `vendor`,
 `tmp`, `.bundle`, `storage` to the excludes, plus `--color=never` to keep ANSI
-escapes out of the line parser), declared in `CLAUDE.md` under `## LID Tooling`.
+escapes out of the line parser and the Paid-only spec-ID collision extension in
+section 5), declared in `CLAUDE.md` under `## LID Tooling`.
 
 ## Paid RDR handoff
 
@@ -97,9 +98,10 @@ When bumping `- Version:` in the `## LID` block of `CLAUDE.md`:
 4. Re-sync `bin/coherence-check.mjs` from
    `plugins/arrow-maintenance/skills/arrow-maintenance/references/coherence-check.mjs`
    and re-apply the Rails globs (`*.rb`; exclude `vendor`, `tmp`, `.bundle`,
-   `storage`) and `--color=never`.
+   `storage`), `--color=never`, and the Paid-only spec-ID collision extension
+   (section 5).
 5. Update the version number in this README's "Provenance & license" section.
 
 Do **not** edit the verbatim files locally — changes belong upstream. Local
-adaptation is confined to `workflow.md`, `bin/coherence-check.mjs`, and this
-README.
+adaptation is confined to `workflow.md`, `bin/coherence-check.mjs` (including
+its Paid-only spec-ID collision extension), and this README.

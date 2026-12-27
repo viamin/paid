@@ -63,6 +63,15 @@ RSpec.describe Lid::CoherenceReport do
 
           No collisions detected.
           No duplicate declarations in the integration tree.
+      REPORT
+    end
+    let(:skipped_collision_output) do
+      <<~REPORT
+        LID Coherence Report
+
+        ════════════════════════════════════════════════════════
+          Spec ID Allocation Collisions
+        ════════════════════════════════════════════════════════
           Collision check skipped: no target branch ref resolved.
       REPORT
     end
@@ -122,6 +131,14 @@ RSpec.describe Lid::CoherenceReport do
       expect(result.spec_id_collisions).to eq(0)
       expect(result.duplicate_spec_declarations).to eq(0)
       expect(result.summary_line).to eq("Coherence check passed with no structural findings.")
+    end
+
+    it "preserves an advisory collision-section skip" do
+      result = described_class.parse(skipped_collision_output)
+
+      expect(result.status).to eq("passed")
+      expect(result.collision_notes).to eq([ "Collision check skipped: no target branch ref resolved" ])
+      expect(result.to_h["collision_notes"]).to eq(result.collision_notes)
     end
   end
 end

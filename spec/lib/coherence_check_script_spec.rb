@@ -111,6 +111,19 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
     end
   end
 
+  def with_shallow_feature_checkout(source, depth:)
+    Dir.mktmpdir("coherence-check-remote", exec_tmpdir) do |remote|
+      git(source, "clone", "--bare", ".", remote)
+      git(source, "--git-dir=#{remote}", "symbolic-ref", "HEAD", "refs/heads/main")
+
+      Dir.mktmpdir("coherence-check-shallow", exec_tmpdir) do |checkout|
+        git(source, "clone", "--quiet", "--depth", depth.to_s, "--branch", "feature", "file://#{remote}", checkout)
+        git(checkout, "fetch", "--quiet", "--depth", "1", "origin", "main:refs/remotes/origin/main")
+        yield checkout, remote
+      end
+    end
+  end
+
   describe "independently allocated spec IDs colliding with the target branch" do
     let(:auth_base) do
       [
@@ -194,6 +207,26 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
         expect(stdout).to include("CONTAINER-RUNTIME-054: #{spec_file_path("container-runtime")}:")
         expect(stdout).to include("textual auto-merge")
         expect(stdout).to include("integration tree")
+      end
+    end
+
+    it "simulates the integration from a shallow agent checkout with the recorded base" do
+      build_repo("container-runtime",
+        base: base_claims + trailing_notes,
+        feature: base_claims + [ "" ] + storage_claim + trailing_notes,
+        target: base_claims + trailing_notes + [ "" ] + preparation_claim) do |dir, base_sha|
+        with_shallow_feature_checkout(dir, depth: 2) do |checkout|
+          stdout, _stderr, status = run_script(checkout, {
+            "LID_TARGET_BRANCH" => "main",
+            "LID_BASE_SHA" => base_sha
+          })
+
+          expect(status.success?).to be(true)
+          expect(git(checkout, "rev-parse", "--is-shallow-repository").strip).to eq("true")
+          expect(stdout).to include("Duplicate declarations (1)")
+          expect(stdout).to include("integration tree")
+          expect(stdout).not_to include("merge simulation unavailable")
+        end
       end
     end
   end
@@ -416,6 +449,25 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
         expect(status.success?).to be(true)
         expect(stdout).to include("Collisions (1)")
         expect(stdout).to include("SEG-021")
+      end
+    end
+
+    it "refreshes an auto-detected origin HEAD target before checking collisions" do
+      build_repo("seg",
+        base: seg_base,
+        feature: seg_base + [ "", "- [x] **SEG-023** — Head claim." ]) do |dir, base_sha|
+        with_shallow_feature_checkout(dir, depth: 2) do |checkout, remote|
+          git(dir, "checkout", "-q", "main")
+          write_spec_file(dir, "seg", seg_base + [ "", "- [x] **SEG-023** — Target claim with different text." ])
+          commit_all(dir, "target claim")
+          git(dir, "push", "--quiet", "file://#{remote}", "main")
+
+          stdout, _stderr, status = run_script(checkout, { "LID_BASE_SHA" => base_sha })
+
+          expect(status.success?).to be(true)
+          expect(stdout).to include("Collisions (1)")
+          expect(stdout).to include("SEG-023")
+        end
       end
     end
 
