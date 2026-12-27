@@ -323,7 +323,8 @@ class RunnersController < ApplicationController
     end
 
     # API key runners: show all addable keys that have a compatible API key.
-    @available_api_keys = current_user.provider_api_keys.ordered
+    # A key whose provider retired is never offered for a new runner.
+    @available_api_keys = current_user.provider_api_keys.without_retired_providers.ordered
     @available_api_keys_by_service_type = group_api_keys_by_service_type(@available_api_keys)
     @api_key_runner_options = addable_keys.select do |key|
       @available_api_keys.any? { |ak| compatible_api_key_for_runner?(api_key: ak, runner_key: key) }
@@ -594,7 +595,7 @@ class RunnersController < ApplicationController
       account: current_account,
       time_range: @outcome_time_range
     )
-    @available_api_keys = current_user.provider_api_keys.ordered
+    @available_api_keys = current_user.provider_api_keys.without_retired_providers.ordered
     existing_subscription_keys = @runners.select(&:subscription?).map(&:runner_key)
     addable_keys = feature_flagged_runner_addable_keys
     subscription_addable_keys = addable_keys.reject { |key| api_key_only_runner?(key) }
@@ -961,12 +962,15 @@ class RunnersController < ApplicationController
     end
   end
 
-
+  # Runners whose provider retired its direct API stay in the runner list
+  # (with a notice) but are never offered as an agent-run or fallback target.
+  # @spec DIRECT-OUTBOUND-CATALOG-014
   def enabled_agent_runner_identifiers
     executable_keys = resource_container_executable_keys
-    runners = resource_records.kept_only.for_agent_runs.where(runner_key: executable_keys).ordered
+    runners = resource_records.kept_only.without_retired_providers.for_agent_runs.where(runner_key: executable_keys).ordered
     UserSetting.runner_identifiers_for(runners, identifiers: true)
   end
+
   # Returns Runner records corresponding to the given routing-key
   # identifiers, preserving the identifier order so the settings UI can
   # render weight rows in the same order as the rest of the page.
@@ -982,7 +986,8 @@ class RunnersController < ApplicationController
     executable_keys = resource_container_executable_keys
     # @spec RUNNER-USAGE-001 — agent fallback candidates require both usage
     # and fallback permission.
-    runners = resource_records.kept_only.for_agent_runs.for_fallback.where(runner_key: executable_keys).ordered
+    runners = resource_records.kept_only.without_retired_providers.for_agent_runs.for_fallback
+      .where(runner_key: executable_keys).ordered
     UserSetting.runner_identifiers_for(runners, identifiers: true)
   end
 

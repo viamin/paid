@@ -138,7 +138,7 @@ module AgentRuns
       owner = project.effective_owner
       return [] unless owner
 
-      owner.runners.kept_only.ordered.select do |runner|
+      owner.runners.kept_only.without_retired_providers.ordered.select do |runner|
         runner.enabled_for_agent_runs? &&
           RunnerSupport.container_executable_runner_key?(runner.runner_key)
       end

@@ -335,10 +335,12 @@ module AgentRuns
 
     # @spec RUNNER-SCHED-005
     # @spec EXEC-DISABLE-003
+    # @spec DIRECT-OUTBOUND-CATALOG-014
     def runner_runnable?(runner)
       return false if runner.blocked_by_time_window?
       return false unless runner.execution_enabled_for_agent_runs?(disabled_runner_ids: disabled_runner_ids)
       return false unless runner.effective_privacy_policy(project:, required_zdr:).eligible
+      return false if runner.retired_api_provider?
       container_executable_runner_key?(runner.runner_key)
     end
 

@@ -65,3 +65,36 @@
   manual foreign-vendor rows SHALL NOT receive this exception. Saving SHALL
   preserve the existing catalog identity and vendor.
   *Tests:* `spec/models/runner_openrouter_synced_catalog_spec.rb`.
+
+## Retired Providers
+
+- [x] **DIRECT-OUTBOUND-CATALOG-012** — When an owner creates or changes an
+  API key, a runner or the welcome-chat key, the system SHALL NOT offer a
+  service type listed in `RunnerProviderCatalog::RETIRED_API_SERVICE_TYPES`
+  and SHALL refuse one submitted through a form, API or MCP tool with the
+  retirement reason. A stored retired key SHALL remain renameable and
+  deletable, and SHALL move to a supported provider only with a new secret.
+  A stored retired runner SHALL remain deletable without removing its
+  historical runs or usage records.
+  *Tests:* `spec/models/provider_api_key_spec.rb`,
+  `spec/models/runner_spec.rb`, `spec/requests/provider_api_keys_spec.rb`,
+  `spec/requests/runners_spec.rb`, `spec/system/onboarding_chat_api_key_spec.rb`.
+- [x] **DIRECT-OUTBOUND-CATALOG-013** — When a runner whose credential or
+  key-less legacy provider names a retired service type would build an agent,
+  free-policy or chat request, the system SHALL raise a configuration error
+  carrying the owner notice and SHALL NOT send the credential to any other
+  provider endpoint.
+  *Tests:* `spec/models/runner_spec.rb`,
+  `spec/services/chat_sessions/build_llm_client_spec.rb`.
+- [x] **DIRECT-OUTBOUND-CATALOG-014** — While a runner targets a retired
+  service type, the system SHALL exclude it from agent-run selection,
+  fallback, rate-limit fallback, chat fallback and LLM-request routing, and
+  SHALL show the owner notice on the runner and API key pages.
+  *Tests:* `spec/models/runner_spec.rb`,
+  `spec/services/agent_runs/runner_resolver_spec.rb`,
+  `spec/models/user_setting_llm_routing_spec.rb`,
+  `spec/requests/runners_spec.rb`, `spec/requests/provider_api_keys_spec.rb`.
+- [x] **DIRECT-OUTBOUND-CATALOG-015** — When `Models::SeedKnownModels.call`
+  runs, the system SHALL NOT seed a model for a retired provider and SHALL
+  deactivate, not delete, a previously seeded one.
+  *Tests:* `spec/services/models/seed_known_models_spec.rb`.

@@ -7,17 +7,17 @@ prefix: DIRECT-OUTBOUND-CATALOG
 
 > Companion to the high-level design (`docs/high-level-design.md`). Tracks
 > GitHub issue #3665 (RDR-065, 1/8), a prerequisite for the provider-filtered
-> model dropdown built out under #3663.
+> model dropdown built out under #3663. Provider retirement follows #6555.
 
 ## Context
 
-`Runner::DIRECT_OUTBOUND_API_PROVIDERS` lists ten direct-outbound API
-providers a runner can target. `Models::SeedKnownModels::KNOWN_MODELS` only
-seeded catalog rows for five of them (`anthropic`, `openai`, `google`,
-`zai_coding`, `minimax`); `deepseek`, `mistral`, `xai`, `zai`, and `inception`
-had none. A model dropdown filtered by provider (`LlmModel.by_provider`)
-renders empty for any provider with zero catalog rows, so those five
-providers had no usable model selection UI.
+`Runner::DIRECT_OUTBOUND_API_PROVIDERS` lists the direct-outbound API
+providers a runner can target. `Models::SeedKnownModels::KNOWN_MODELS` once
+seeded catalog rows for only some of them (`anthropic`, `openai`, `google`,
+`zai_coding`, `minimax`); `deepseek`, `mistral`, `xai` and `zai` had none. A
+model dropdown filtered by provider (`LlmModel.by_provider`) renders empty
+for any provider with zero catalog rows, so those providers had no usable
+model selection UI.
 
 Separately, OpenRouter's Pareto Router chooses the actual backing coding
 model per request server-side rather than Paid targeting a fixed model id.
@@ -32,16 +32,15 @@ other catalog row rather than a dedicated execution plan (RDR-065, #3671).
 ### Catalog coverage
 
 Add seed rows to `Models::SeedKnownModels::KNOWN_MODELS` for `deepseek`,
-`mistral`, `xai`, `zai`, and `inception`, keyed so `LlmModel.provider` matches
+`mistral`, `xai` and `zai`, keyed so `LlmModel.provider` matches
 the `service_type` each provider config declares in
 `Runner::DIRECT_OUTBOUND_API_PROVIDERS`. `deepseek`, `mistral`, and `xai` are
 in the RubyLLM registry that `Models::RegistryModels` fetches, so the merge in
 `Models::SeedKnownModels.call` backfills current pricing/context/capability
 fields over these snapshot values whenever the fetch succeeds. `zai` (the
 direct pay-per-token z.ai API, distinct from the `zai_coding` flat-rate plan
-already seeded) and `inception` are not in that registry, so their seed values
-are conservative estimates pending published figures, same as the existing
-`minimax` rows.
+already seeded) is not in that registry, so its seed values are conservative
+estimates pending published figures, same as the existing `minimax` rows.
 
 ### Pareto row
 
@@ -103,6 +102,41 @@ existing rows until the follow-up migration rewrites them, and the per-runner
 default constants remain the final edge-case fallback when neither a selected
 key nor a legacy config value exists.
 
+### Retired providers
+
+An upstream provider that shuts down its direct API leaves the catalogs:
+`DIRECT_OUTBOUND_API_PROVIDERS`, `RunnerSupport::API_SERVICE_TYPES`, the
+smoke-scenario and environment-variable mappings, and `KNOWN_MODELS`. It is
+recorded instead in `RunnerProviderCatalog::RETIRED_API_SERVICE_TYPES` with a
+label, a rejection message and an owner notice. InceptionLabs (`inception`,
+Mercury models such as `mercury-2`) is the first entry: its Mercury API served
+requests through December 28, 2026
+([provider notice](https://docs.inceptionlabs.ai/support/wind-down)).
+
+- **New configuration.** The API key form, the welcome-chat key step, the
+  MCP key tool and runner creation never offer a retired provider, and model
+  validation refuses one submitted directly. Saved retired keys are not
+  offered when creating a runner.
+- **Existing configuration.** Keys and runners stay in the database so past
+  runs and usage records keep resolving. A runner is retired when its
+  selected key names a retired service type or, for a key-less row, when its
+  legacy `config[runner_key]["api_provider"]` does. `Runner.without_retired_providers`
+  removes such runners from agent-run, fallback, chat and LLM-request routing,
+  and every runtime builder raises `AgentHarness::ConfigurationError` with the
+  owner notice instead of building a request. API chat raises the notice
+  rather than falling through to the default OpenAI base URL.
+- **Owner cleanup.** Key and runner pages show the notice. Owners may rename
+  or delete a retired key, or replace it with another provider; replacement
+  requires a new secret so the retired secret is never sent to another
+  provider. Owners delete a retired runner (soft delete) and add a new one.
+  Paid never repoints a credential or traffic on its own.
+- **Catalog rows.** Seeding stops writing the retired models, and the
+  existing stale-seed retirement deactivates previously seeded rows without
+  deleting them.
+
+The shared `agent-harness` contract has no provider-specific Inception
+behavior, so retirement needs no upstream change.
+
 ### Drift detector interaction
 
 `Models::DetectCatalogDrift::DEFAULT_PROVIDERS` (`anthropic`, `openai`,
@@ -117,5 +151,7 @@ generating deprecation drift findings against them.
 - **Not a second source of truth for providers.** The provider dropdown is not
   authoritative for API-key direct-outbound runners anymore; the selected API
   key owns that fact.
-- **Not a registry integration.** `zai` and `inception` seed values stay
-  hand-maintained estimates until (if ever) RubyLLM's registry adds them.
+- **Not a registry integration.** `zai` seed values stay hand-maintained
+  estimates until (if ever) RubyLLM's registry adds them.
+- **Not a provider migration.** Retirement blocks and explains; it never
+  moves an owner's credential or runs to a replacement provider.

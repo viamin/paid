@@ -5,7 +5,7 @@ module Llm
     def self.candidates(user:)
       return [] unless user
 
-      runners = user.runners.kept_only.for_chat.ordered.to_a
+      runners = user.runners.kept_only.without_retired_providers.for_chat.ordered.to_a
       settings = user.settings
       primary = resolve(runners, settings&.kb_chat_runner)
       explicit_runner = Runner.routing_key?(settings&.kb_chat_runner)

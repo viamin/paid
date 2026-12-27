@@ -17,7 +17,8 @@ module ChatSessions
     end
 
     def self.usable_runner?(runner)
-      runner&.enabled_for_chat? && runner.api_key? && runner.effective_api_secret.present?
+      runner&.enabled_for_chat? && runner.api_key? && runner.effective_api_secret.present? &&
+        !runner.retired_api_provider?
     end
 
     def initialize(chat_session:, actor: chat_session.created_by, message: nil)
@@ -29,6 +30,10 @@ module ChatSessions
     def call
       provider = resolved_runner
       raise LlmClientConfigurationError, missing_runner_message unless provider
+      # A retired provider has no catalog entry; falling through to the
+      # default OpenAI base URL would send the owner's credential elsewhere.
+      # @spec DIRECT-OUTBOUND-CATALOG-013
+      raise LlmClientConfigurationError, provider.retired_api_provider_notice if provider.retired_api_provider?
 
       api_key = provider.effective_api_secret
       unless api_key.present?

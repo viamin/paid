@@ -37,7 +37,6 @@ module ProviderSmokeHelpers
     "openai" => "OPENAI_API_KEY",
     "openrouter" => "OPENROUTER_API_KEY",
     "google" => "GOOGLE_API_KEY",
-    "inception" => "INCEPTION_API_KEY",
     "deepseek" => "DEEPSEEK_API_KEY",
     "mistral" => "MISTRAL_API_KEY",
     "minimax" => "ANTHROPIC_API_KEY",
@@ -51,7 +50,6 @@ module ProviderSmokeHelpers
     copilot-subscription
     kilocode-zai
     opencode-openrouter
-    kilocode-inception
   ].freeze
   SCENARIOS = {
     "claude-subscription" => Scenario.new(
@@ -105,15 +103,6 @@ module ProviderSmokeHelpers
       model_env: "PAID_SMOKE_KILOCODE_ZAI_MODEL",
       default_model: "glm-5.2",
       label: "KiloCode with z.ai API key"
-    ),
-    "kilocode-inception" => Scenario.new(
-      name: "kilocode-inception",
-      provider_key: "kilocode",
-      auth_type: "api_key",
-      api_provider: "inception",
-      model_env: "PAID_SMOKE_KILOCODE_INCEPTION_MODEL",
-      default_model: "mercury-2",
-      label: "KiloCode with Inception API key"
     ),
     "pi-deepseek" => Scenario.new(
       name: "pi-deepseek",

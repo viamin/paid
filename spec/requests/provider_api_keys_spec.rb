@@ -308,4 +308,73 @@ RSpec.describe "ProviderApiKeys" do
       end
     end
   end
+
+  # @spec DIRECT-OUTBOUND-CATALOG-012
+  describe "a provider whose direct API retired" do
+    before { sign_in user }
+
+    it "is not offered when adding a key" do
+      get new_provider_api_key_path
+
+      expect(response.body).to include("OpenRouter")
+      expect(response.body).not_to include("InceptionLabs")
+    end
+
+    it "refuses a new key submitted for it" do
+      expect {
+        post provider_api_keys_path,
+          params: { provider_api_key: { name: "Mercury", api_key: "sk-inception-123456", api_service_type: "inception" } }
+      }.not_to change(ProviderApiKey, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("InceptionLabs retired its direct API")
+    end
+
+    context "with a saved key and no runner" do
+      let!(:api_key) { RetiredApiProviders.create_api_key(user: user) }
+
+      it "explains the retirement on the key list and key page" do
+        get provider_api_keys_path
+        expect(response.body).to include("Provider Retired")
+
+        get provider_api_key_path(api_key)
+        expect(response.body).to include("InceptionLabs shut down the Mercury API")
+      end
+
+      it "renders the edit form with the stored provider selected" do
+        get edit_provider_api_key_path(api_key)
+
+        option = Nokogiri::HTML(response.body).at_css(%(option[value="inception"]))
+        expect(option["selected"]).to eq("selected")
+      end
+
+      it "lets the owner rename it" do
+        patch provider_api_key_path(api_key), params: { provider_api_key: { name: "Old Mercury key" } }
+
+        expect(response).to redirect_to(provider_api_key_path(api_key))
+        expect(api_key.reload.name).to eq("Old Mercury key")
+      end
+
+      it "refuses to send the retired secret to another provider" do
+        original_secret = api_key.api_key
+
+        patch provider_api_key_path(api_key), params: { provider_api_key: { api_service_type: "openrouter", api_key: "" } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(api_key.reload).to have_attributes(api_service_type: "inception", api_key: original_secret)
+      end
+
+      it "lets the owner replace it with another provider's key" do
+        patch provider_api_key_path(api_key),
+          params: { provider_api_key: { api_service_type: "openrouter", api_key: "sk-or-replacement-123456" } }
+
+        expect(response).to redirect_to(provider_api_key_path(api_key))
+        expect(api_key.reload).to have_attributes(api_service_type: "openrouter", api_key: "sk-or-replacement-123456")
+      end
+
+      it "lets the owner delete it" do
+        expect { delete provider_api_key_path(api_key) }.to change(ProviderApiKey, :count).by(-1)
+      end
+    end
+  end
 end
