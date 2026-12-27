@@ -1044,3 +1044,23 @@ negative assertion (no timeout fired) can only be proven by time beyond the
 deadline. Heartbeat activity attributed to the monitored command is produced
 by that command's exec thread rather than a racing side thread. The watchdog
 poll interval and execution limits are product behavior and stay unchanged.
+
+## Shared queue adapter alignment
+
+A job class caches the queue adapter it was handed, so the shared queue
+dispatcher can end up pinned to an adapter that is no longer the shared one. A
+group hook that swaps the shared adapter and restores it after the suite's
+per-example cleanup ran leaves exactly that state behind: the dispatcher
+delivers to a queue no spec reads, and the enqueued-job expectations report
+zero deliveries even though the job was enqueued. The failure depends on the
+random example order, so it surfaces as an order-dependent spec failure rather
+than as a broken build.
+
+The suite aligns the dispatcher with the shared adapter before each example, in
+the outermost example hook, so the alignment happens after the previous
+example's group hooks restored the shared adapter and before any group hook
+installs its own adapter override. The per-example cleanup clears the queued
+jobs of both the shared adapter and the adapter the dispatcher held, so a
+swapped adapter leaves nothing behind for the next example. Group hooks that
+deliberately run a job class against the native GoodJob adapter keep that
+override: they install it inside their own example, after the alignment.
