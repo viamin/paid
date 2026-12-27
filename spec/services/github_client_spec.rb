@@ -2135,14 +2135,14 @@ RSpec.describe GithubClient do
                           isResolved: true,
                           firstComment: {
                             nodes: [
-                              { id: "comment_2", body: "Done", path: "app/view.rb", line: 5,
+                              { id: "comment_2", body: "Done", path: "app/view.rb", line: nil, originalLine: 5,
                                 author: { login: "author" } }
                             ]
                           },
                           recentComments: {
                             totalCount: 1,
                             nodes: [
-                              { id: "comment_2", body: "Done", path: "app/view.rb", line: 5,
+                              { id: "comment_2", body: "Done", path: "app/view.rb", line: nil, originalLine: 5,
                                 author: { login: "author" } }
                             ]
                           }
@@ -2164,6 +2164,12 @@ RSpec.describe GithubClient do
         })
 
         expect(ReviewThreads::ContentDigest.call(thread)).to eq(ReviewThreads::ContentDigest.call(legacy_thread))
+      end
+
+      it "keeps the original location separate when GitHub clears the current line" do # @spec FOCUSED-RUN-019
+        comment = client.review_threads(repo, 42).last[:comments].first
+        expect(comment).to include(line: nil, original_line: 5)
+        expect(a_request(:post, "#{api_base}/graphql").with(body: /originalLine/)).to have_been_made
       end
 
       it "returns threads with resolution status and comments" do

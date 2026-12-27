@@ -825,7 +825,11 @@ module Activities
         trigger[:active_run] || !(paired_types + [ retry_type ]).include?(trigger[:type])
       end
 
-      run = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes", focus: %w[review_feedback general label_action])
+      history = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes")
+      paired_prompt = AgentRunPhase.where(phase_key: "prepare_pr_prompt", status: "completed")
+        .where("agent_run_id = agent_runs.id").order(id: :desc).limit(1).select("metadata->'paired_pr_repair'")
+      run = history.where(focus: %w[review_feedback general label_action])
+        .or(history.where(focus: "ci_fix").where("(#{paired_prompt.to_sql}) IS NOT NULL"))
         .where("external_metadata -> ? IS NOT NULL", ReviewThreads::FollowupAssessment::KEY)
         .order(completed_at: :desc, id: :desc).first
       return result unless run
