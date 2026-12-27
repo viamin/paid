@@ -30,14 +30,10 @@ module Knowledge
     class Error < StandardError; end
     class ContainerError < Error; end
     class ProvisionError < ContainerError; end
-    # Transient host-side clone failure: a staging Git command exceeded its
-    # time budget (the shallow fetch gets five minutes). Collector jobs retry
-    # this class through their bounded policy.
+    # Host-side clone staging failure. Collector jobs retry this class through
+    # their bounded policy because Git transport failures may be transient.
     class CloneError < Error; end
-    # Deterministic clone failure that no retry can fix: rejected clone inputs
-    # or a host-side Git command exiting unsuccessfully (e.g. the pinned commit
-    # is no longer reachable on the remote). Collector jobs fail the collection
-    # immediately instead of spending their retry budget on it.
+    # Deterministic clone failure that no retry can fix: rejected clone inputs.
     class InvalidCloneError < Error; end
     class TimeoutError < ContainerError; end
 
@@ -243,13 +239,11 @@ module Knowledge
     rescue Error
       raise
     rescue Timeout::Error => e
-      # A staging Git command exceeded its time budget — the one clone failure
-      # a retry can plausibly fix.
       cleanup_host_repo!
       raise CloneError, "Failed to clone repo: #{e.message}"
     rescue => e
       cleanup_host_repo!
-      raise InvalidCloneError, "Failed to clone repo: #{e.message}"
+      raise CloneError, "Failed to clone repo: #{e.message}"
     end
 
     # @spec KNOWLEDGE-017
@@ -462,7 +456,7 @@ module Knowledge
       end
       unless status.success?
         output = stderr.presence || stdout.presence || "no output"
-        raise InvalidCloneError, "git #{args.join(" ")} failed (exit #{status.exitstatus}): #{output.first(500)}"
+        raise CloneError, "git #{args.join(" ")} failed (exit #{status.exitstatus}): #{output.first(500)}"
       end
       stdout
     end

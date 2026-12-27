@@ -38,16 +38,13 @@
 - [x] **KNOWLEDGE-016** — When the containerized knowledge collector fetches a
   pinned repository commit on the host, it SHALL allow the shallow fetch up to
   five minutes before failing as a `CloneError`, and SHALL remove the temporary
-  host checkout on failure. It SHALL retry that budget-exceeded clone failure
+  host checkout on failure. It SHALL retry host-side clone staging failures
   through the collector job's bounded retry policy, retaining the project's
   `collecting` status while a retry remains; after exhaustion, it SHALL mark the
   collection failed and report the terminal failure through the
-  exception-notification path. Deterministic clone failures — rejected clone
-  inputs and host-side Git commands that exit unsuccessfully, including a pinned
-  commit that is no longer reachable on the remote — SHALL raise an
+  exception-notification path. Rejected clone inputs SHALL raise an
   `InvalidCloneError` that skips the retry policy and fails the collection on
-  the first attempt, so an unfixable clone request cannot burn the retry budget
-  before operators are notified.
+  the first attempt.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
   `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
@@ -55,11 +52,10 @@
   `spec/jobs/run_collector_batch_job_spec.rb`.
 
 - [x] **KNOWLEDGE-018** — When a host-side Git command for a containerized
-  knowledge collection exits unsuccessfully, the collector SHALL raise an
-  `InvalidCloneError` that identifies the complete Git invocation, exit status,
-  and available command output, or explicitly states that no output was
-  produced. That failure SHALL be terminal for the collection rather than
-  retried.
+  knowledge collection exits unsuccessfully, the collector SHALL raise a
+  `CloneError` that identifies the complete Git invocation, exit status, and
+  available command output, or explicitly states that no output was produced.
+  That failure SHALL use the collector job's bounded retry policy.
   *Code:* `app/services/knowledge/containerized_runner.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
