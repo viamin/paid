@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -5064,7 +5064,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
     t.index ["agent_run_id"], name: "index_time_limit_recovery_grants_on_agent_run_id"
     t.index ["granted_by_id"], name: "index_time_limit_recovery_grants_on_granted_by_id"
     t.index ["issue_id", "status"], name: "index_time_limit_recovery_grants_on_issue_id_and_status"
-    t.index ["issue_id"], name: "index_time_limit_recovery_grants_on_issue_id"
     t.index ["issue_id"], name: "index_time_limit_recovery_grants_one_per_issue", unique: true, where: "((status)::text = 'granted'::text)"
     t.index ["project_id"], name: "index_time_limit_recovery_grants_on_project_id"
     t.index ["successor_agent_run_id"], name: "index_time_limit_recovery_grants_on_successor_agent_run_id"
