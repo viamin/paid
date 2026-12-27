@@ -6,9 +6,11 @@ RSpec.describe ProjectConventions::DetectForImport do
   let(:project) { create(:project) }
   let(:commit_sha) { "a" * 40 }
   let(:branch) { "main" }
+  let(:original_registry) { Knowledge::CollectorRunner.registry.dup }
   let(:worktree_service) { instance_double(WorktreeService) }
 
   before do
+    original_registry
     allow(WorktreeService).to receive(:new).with(project).and_return(worktree_service)
   end
 
@@ -19,8 +21,7 @@ RSpec.describe ProjectConventions::DetectForImport do
 
     example.run
   ensure
-    Knowledge::CollectorRunner.reset_registry!
-    original_registry.each { |type, collector| Knowledge::CollectorRunner.register(type, collector) }
+    Knowledge::CollectorRunner.replace_registry!(original_registry)
   end
 
   it "runs the project conventions collector against a temporary checkout" do

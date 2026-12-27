@@ -26,6 +26,9 @@ than the checked-in canonical copy. Schema dumps sort columns alphabetically
 by name in every environment, independent of their physical PostgreSQL order.
 A dump-only connection wrapper supplies sorted columns to Rails while preserving
 its rendering of definitions, constraints, and the existing `fx` integration.
+The `fx` trigger query orders triggers by table OID and trigger name, making
+same-table trigger serialization stable across schema load/dump round trips
+without changing trigger definitions.
 It omits the development-only `pg_stat_statements` extension from schema dumps
 so local query monitoring does not become a production schema dependency.
 The primary and cable databases own disjoint table sets. A static regression
@@ -289,6 +292,15 @@ The review-dependency build identity index is a valid unique btree on
 the redundant nonunique project-id index is removed. The migration refuses to
 remove a changed or invalid index definition and uses concurrent operations in
 both directions.
+
+Outcome feedback keeps a valid nonunique btree on
+`(project_id, submitted_at)`, whose leading `project_id` key supplies the
+project-scoped feedback lookup the redundant single-column project index
+provided. The migration removes only the redundant prefix, requires the retained
+composite coverer to be a valid full nonunique btree before it touches the
+catalog, and restores the original prefix on rollback. Representative plans
+confirm that project-scoped lookups and project-scoped submissions ordered by
+`submitted_at` both use the retained composite index afterwards.
 
 ### Retained constraint validation
 
