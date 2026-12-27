@@ -506,7 +506,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
         execute
 
-        expect(client).to have_received(:compare_summary).with(project.full_name, "pre-sha", "new-base")
+        expect(client).to have_received(:compare_summary).with(project.full_name, "new-base", "result-sha")
         expect(ConflictRepairScopeEvidence.find_by!(agent_run: run)).to have_attributes(
           status: "approved", integration_base_sha: "new-base", provider_head_sha: "result-sha")
         expect(run.reload.external_metadata.fetch("conflict_repair_scope_assessment")).to eq(original)

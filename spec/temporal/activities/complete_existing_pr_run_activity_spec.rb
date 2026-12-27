@@ -343,11 +343,13 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
           { base: "old-base", head: "previous-head" },
           { base: "fresh-base", head: agent_run.result_commit_sha })
         allow(github_client).to receive(:compare_summary)
-          .with(project.full_name, "pre-run-sha", "fresh-base").and_return(files_payload([ "docs/base.md" ]))
+          .with(project.full_name, "fresh-base", agent_run.result_commit_sha).and_return(files_payload([ "docs/base.md" ]))
 
         activity.execute(agent_run_id: agent_run.id)
 
         expect(github_client).to have_received(:pull_request_ref_oids).twice
+        expect(github_client).to have_received(:compare_summary)
+          .with(project.full_name, "fresh-base", agent_run.result_commit_sha)
         expect(agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")).to include(
           "status" => "approved", "integration_base_sha" => "fresh-base")
       end

@@ -13,8 +13,11 @@ RSpec.describe ConflictRepairs::ScopeEvidence do
     )
 
     expect(evidence.base_import_paths).to contain_exactly("app/shared.rb", "app/old.rb", "app/new.rb")
-    expect(evidence.verified_base_import_paths).to contain_exactly("app/old.rb", "app/new.rb")
-    expect(evidence.prompt_variables[:result_inventory]).to eq("- app/shared.rb [base-import-modified]")
+    expect(evidence.verified_base_import_paths).to contain_exactly("app/new.rb")
+    expect(evidence.prompt_variables[:result_inventory]).to eq(<<~INVENTORY.chomp)
+      - app/old.rb [base-import-modified]
+      - app/shared.rb [base-import-modified]
+    INVENTORY
     expect(evidence.prompt_variables[:candidate_evidence]).to include("repair-side patch:\n@@ repair")
   end
 
