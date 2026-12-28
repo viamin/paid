@@ -122,8 +122,11 @@ rather than silently resolved.
 
 `ModelEvidence::ResolveAlias` resolves an alias to the target effective at
 an as-of time (latest `effective_from <= as_of`, still open). The lookup
-flags a stale alias when a newer alias row exists after the as-of time, so
-a saved estimate cannot keep using a target the alias no longer points at.
+flags a stale alias when a later alias row that redirects the alias to a
+different target exists after the as-of time, so a saved estimate cannot
+keep using a target the alias no longer points at. A later row that keeps
+the same target leaves the resolved evidence unchanged, so it is not
+flagged.
 
 `ModelEvidence::Fingerprint` digests the exact evidence behind a result:
 resolved target, route, effort, and the identities (source + observation

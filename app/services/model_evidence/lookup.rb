@@ -15,6 +15,7 @@ module ModelEvidence
   # is the authority, and a disagreement with the catalog declaration is
   # not flagged).
   #
+  # @spec MODEL-EVIDENCE-005
   # @spec MODEL-EVIDENCE-006
   # @spec MODEL-EVIDENCE-007
   # @spec MODEL-EVIDENCE-008
@@ -85,8 +86,14 @@ module ModelEvidence
       alias_row.present? && alias_row.llm_model.model_id != model_id
     end
 
+    # Only a later row that redirects the alias to a different target makes
+    # a saved estimate stale; a later row that keeps the same target leaves
+    # the resolved evidence — and the fingerprint — unchanged.
     def newer_alias_row?(alias_row)
-      LlmModelAlias.by_name(alias_row.alias_name).where("effective_from > ?", as_of).exists?
+      LlmModelAlias.by_name(alias_row.alias_name)
+        .where("effective_from > ?", as_of)
+        .where.not(llm_model_id: alias_row.llm_model_id)
+        .exists?
     end
 
     def flags(model, alias_row, prices, benchmark, alias_changed)

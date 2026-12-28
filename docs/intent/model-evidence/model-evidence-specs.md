@@ -60,8 +60,11 @@
   return the target model effective at the requested as-of time (the latest
   `effective_from` at or before it, whose effectiveness window is still
   open), and SHALL report an alias change when a later effective row exists
-  that redirects the alias.
-  *Code:* `ModelEvidence::ResolveAlias`, `LlmModelAlias`.
+  that redirects the alias to a different target. A later row that keeps the
+  same target changes no resolved evidence and SHALL NOT be reported as an
+  alias change.
+  *Code:* `ModelEvidence::ResolveAlias`, `LlmModelAlias`,
+  `ModelEvidence::Lookup`.
 
 - [x] **MODEL-EVIDENCE-006** — When model evidence is resolved, the system
   SHALL fingerprint the exact evidence used (resolved target, route,

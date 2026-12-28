@@ -2,6 +2,7 @@
 
 require "rails_helper"
 
+# @spec MODEL-EVIDENCE-005
 # @spec MODEL-EVIDENCE-006
 # @spec MODEL-EVIDENCE-007
 # @spec MODEL-EVIDENCE-008
@@ -31,6 +32,18 @@ RSpec.describe ModelEvidence::Lookup do
       expect(result.resolved_model).to eq(target)
       expect(result.alias_changed).to be(true)
       expect(result.flags).to include(:alias_changed)
+    end
+
+    it "does not flag an alias change when a later row keeps the same target" do
+      target = create(:llm_model, model_id: "google/gemini-helium", provider: "google")
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 30.days.ago, llm_model: target)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 1.day.from_now, llm_model: target)
+
+      result = described_class.call(model_id: "gemini-helium", as_of: as_of, route: "openrouter")
+
+      expect(result.resolved_model).to eq(target)
+      expect(result.alias_changed).to be(false)
+      expect(result.flags).not_to include(:alias_changed)
     end
 
     it "resolves a plain catalog model id without an alias" do
