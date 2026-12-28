@@ -86,6 +86,10 @@ module Containers
     end
 
     def reliable_heartbeat?
+      # @spec RUNNER-FALLBACK-021
+      # OpenCode can run a tool without touching the advertised activity hook.
+      return false if canonical_provider == "opencode"
+
       if upstream_heartbeat_supported?
         RELIABLE_GRANULARITIES.include?(upstream_integration[:granularity])
       else

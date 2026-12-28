@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3535,7 +3535,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
     t.index ["id", "project_id", "account_id"], name: "idx_outcome_feedback_parent_scope", unique: true
     t.index ["project_id", "author_id", "target_kind", "target_key"], name: "index_outcome_feedback_active_author_target", unique: true, where: "((state)::text = 'active'::text)"
     t.index ["project_id", "submitted_at"], name: "index_outcome_feedbacks_on_project_id_and_submitted_at"
-    t.index ["project_id"], name: "index_outcome_feedbacks_on_project_id"
     t.index ["public_id"], name: "index_outcome_feedbacks_on_public_id", unique: true
     t.check_constraint "generation > 0", name: "outcome_feedback_generation"
     t.check_constraint "state::text = ANY (ARRAY['active'::character varying::text, 'withdrawn'::character varying::text])", name: "outcome_feedback_state"
@@ -4261,7 +4260,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
     t.datetime "updated_at", null: false
     t.index ["issue_id"], name: "index_pull_request_implementation_links_on_issue_id"
     t.index ["pull_request_id", "issue_id"], name: "index_pr_implementation_links_on_pr_and_issue", unique: true
-    t.index ["pull_request_id"], name: "index_pull_request_implementation_links_on_pull_request_id"
   end
 
   create_table "quality_gate_events", comment: "Records each threshold breach and recovery observed by the quality gate system.", force: :cascade do |t|
@@ -5065,7 +5063,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
     t.index ["agent_run_id"], name: "index_time_limit_recovery_grants_on_agent_run_id"
     t.index ["granted_by_id"], name: "index_time_limit_recovery_grants_on_granted_by_id"
     t.index ["issue_id", "status"], name: "index_time_limit_recovery_grants_on_issue_id_and_status"
-    t.index ["issue_id"], name: "index_time_limit_recovery_grants_on_issue_id"
     t.index ["issue_id"], name: "index_time_limit_recovery_grants_one_per_issue", unique: true, where: "((status)::text = 'granted'::text)"
     t.index ["project_id"], name: "index_time_limit_recovery_grants_on_project_id"
     t.index ["successor_agent_run_id"], name: "index_time_limit_recovery_grants_on_successor_agent_run_id"
@@ -7204,12 +7201,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
       $function$
   SQL
 
-  create_trigger :protect_project_delegation_audit_event_update, sql_definition: <<-SQL
-      CREATE TRIGGER protect_project_delegation_audit_event_update BEFORE UPDATE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
-  SQL
-
   create_trigger :protect_project_delegation_audit_event_delete, sql_definition: <<-SQL
       CREATE TRIGGER protect_project_delegation_audit_event_delete BEFORE DELETE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
+  SQL
+
+  create_trigger :protect_project_delegation_audit_event_update, sql_definition: <<-SQL
+      CREATE TRIGGER protect_project_delegation_audit_event_update BEFORE UPDATE ON public.account_activity_events FOR EACH ROW EXECUTE FUNCTION protect_project_delegation_audit_event()
   SQL
 
   create_trigger :logidze_on_account_memberships, sql_definition: <<-SQL
@@ -7400,20 +7397,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_172437) do
       CREATE TRIGGER logidze_on_style_guides BEFORE INSERT OR UPDATE ON public.style_guides FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
 
-  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
-      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
-  SQL
-
   create_trigger :enforce_supervisor_audit_incident_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_audit_incident_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_audit_incident_tenant()
   SQL
 
-  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
-      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
+  create_trigger :prevent_supervisor_incident_audit_update, sql_definition: <<-SQL
+      CREATE TRIGGER prevent_supervisor_incident_audit_update BEFORE DELETE OR UPDATE ON public.supervisor_incident_audits FOR EACH ROW EXECUTE FUNCTION prevent_supervisor_incident_audit_mutation()
   SQL
 
   create_trigger :enforce_supervisor_incident_snapshot_tenant, sql_definition: <<-SQL
       CREATE TRIGGER enforce_supervisor_incident_snapshot_tenant BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_snapshot_tenant()
+  SQL
+
+  create_trigger :enforce_supervisor_incident_status_audit, sql_definition: <<-SQL
+      CREATE TRIGGER enforce_supervisor_incident_status_audit BEFORE INSERT OR UPDATE ON public.supervisor_incidents FOR EACH ROW EXECUTE FUNCTION enforce_supervisor_incident_status_audit()
   SQL
 
   create_trigger :logidze_on_tenant_settings, sql_definition: <<-SQL

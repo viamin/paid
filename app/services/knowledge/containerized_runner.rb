@@ -329,13 +329,7 @@ module Knowledge
     # API socket rather than relying on filesystem path visibility.
     # The tar output is streamed directly to Docker to avoid buffering
     # the entire archive in memory.
-    #
-    # A Docker fault while the container is being prepared — a container that
-    # stopped running, or a daemon error raised while streaming the checkout
-    # in — is a transient infrastructure fault rather than a repository fault,
-    # so it is classified as a provisioning failure and reaches the collector
-    # job's bounded retry policy.
-    # @spec KNOWLEDGE-017
+    # @spec KNOWLEDGE-017, KNOWLEDGE-018
     def seed_workspace!
       stream_repo_tar_to_container!
 
@@ -371,15 +365,12 @@ module Knowledge
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
     rescue ContainerError
       raise
-    rescue Docker::Error::DockerError, Errno::ENOENT => e
+    rescue Docker::Error::DockerError => e
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
+    rescue Errno::ENOENT => e
+      raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 
-    # A container that stopped running between seed_workspace! completing and
-    # this network teardown is the same transient infrastructure fault
-    # seed_workspace! classifies as a provisioning failure, so it also reaches
-    # the collector job's bounded retry policy rather than failing the
-    # collection terminally.
     # @spec KNOWLEDGE-017
     def disconnect_network_after_seeding!
       disconnect_network!
