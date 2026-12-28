@@ -141,6 +141,9 @@ in the same soft-block channel as the existing sections:
   new merge blocker, and unrelated advisory findings stay advisory exactly as
   before. The intent-rec conformance merge guard is a separate mechanism and
   is not extended here.
+  This reporting work does not advance the proposed planning-approval policy:
+  in particular, `LID-RUNS-011` remains an unchecked requirement for approving
+  a materially changed plan revision before implementation continues.
 
 External-agent entry points now expose the same contract explicitly instead of
 assuming callers will infer it from run metadata:

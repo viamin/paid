@@ -144,6 +144,10 @@
   *Test:* `spec/services/lid/coherence_report_spec.rb`,
   `spec/services/lid/coherence_section_spec.rb`.
 
+LID-RUNS-015 through LID-RUNS-018 only report coherence evidence. They do not
+implement or change the proposed planning-approval policy below; in particular,
+LID-RUNS-011 remains unchecked.
+
 ## Proposed planning approval policy
 
 The following unchecked claims are proposed under RDR-085 and tracked by
