@@ -26,8 +26,8 @@ each configured subject's definition file and exercise the actual classifier.
 The classifier uses a NUL-delimited diff between the event's explicit base and
 head commits with rename detection disabled, so deletions and both rename sides
 participate without requiring a local merge base. Scope fetches only the event
-base and head commits; the incremental job maps that base to its comparison ref
-rather than fetching the complete repository history. An unavailable diff fails scope.
+base and head commits. The incremental job retains complete history because
+Mutant's diff filter resolves its own merge base. An unavailable diff fails scope.
 The ready gate accepts an incremental skip only after successful scope with an
 explicit unrelated result; failed or missing scope cannot establish readiness.
 

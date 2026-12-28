@@ -39,11 +39,8 @@ RSpec.describe MutationWorkflowFile, :no_db do
     expect(scope_script).to include('git fetch --no-tags --depth=2 origin "$BASE_SHA" "$HEAD_SHA"')
     expect(scope_script).to include('git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA"')
     expect(scope_script).not_to include('"$BASE_SHA...$HEAD_SHA"')
-    expect(incremental_steps.first.fetch("with").fetch("fetch-depth")).to eq(2)
-
-    base_fetch = incremental_steps.find { |step| step["name"] == "Fetch mutation comparison base" }
-    expect(base_fetch).not_to be_nil
-    expect(base_fetch.fetch("run")).to include('git fetch --no-tags --depth=2 origin "$BASE_SHA:refs/remotes/origin/$BASE_REF"')
+    expect(incremental_steps.first.fetch("with").fetch("fetch-depth")).to eq(0)
+    expect(incremental_steps).not_to include(include("name" => "Fetch mutation comparison base"))
   end
 
   # @spec MUTATION-CI-001
