@@ -2315,6 +2315,7 @@ module Containers
         "/home/agent/.local/share/kilo",
         "/home/agent/.config/opencode",
         "/home/agent/.local/share/opencode",
+        "/home/agent/.pi",
         "/home/agent/.omp",
         "/home/agent/.config/omp",
         "/home/agent/.local/share/omp",
@@ -2348,6 +2349,7 @@ module Containers
       fix_kilocode_data_tmpfs_ownership!
       fix_opencode_config_tmpfs_ownership!
       fix_opencode_data_tmpfs_ownership!
+      fix_tmpfs_ownership!(".pi")
       fix_tmpfs_ownership!(".omp")
       fix_omp_config_tmpfs_ownership!
       fix_omp_data_tmpfs_ownership!
@@ -2742,6 +2744,7 @@ module Containers
     #   /home/agent/.local/share/kilo - tmpfs (256MB, for Kilocode CLI data)
     #   /home/agent/.config/opencode         - tmpfs (64MB, for OpenCode CLI config)
     #   /home/agent/.local/share/opencode    - tmpfs (256MB, for OpenCode CLI data)
+    #   /home/agent/.pi                      - tmpfs (64MB, for Pi home state)
     #   /home/agent/.omp                     - tmpfs (256MB, for OMP home state)
     #   /home/agent/.config/omp              - tmpfs (64MB, for OMP CLI config)
     #   /home/agent/.local/share/omp         - tmpfs (256MB, for OMP CLI data + auth import file)
@@ -2840,6 +2843,10 @@ module Containers
       # @spec CONTAINER-RUNTIME-029
       tmpfs["/home/agent/.config/opencode"] = "size=#{64 * 1024 * 1024},mode=0700"
       tmpfs["/home/agent/.local/share/opencode"] = "size=#{256 * 1024 * 1024},mode=0700"
+
+      # @spec CONTAINER-RUNTIME-059
+      # Pi writes its request-scoped auth.json under ~/.pi/agent.
+      tmpfs["/home/agent/.pi"] = "size=#{64 * 1024 * 1024},mode=0700"
 
       # OMP 18 stores home state outside its XDG config and data paths.
       tmpfs["/home/agent/.omp"] = "size=#{256 * 1024 * 1024},mode=0700"
