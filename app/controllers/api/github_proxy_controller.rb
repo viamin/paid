@@ -494,6 +494,7 @@ module Api
       diagnostics = diagnostics.merge(forwarded_summary_length: forwarded_summary.length) if forwarded_summary.is_a?(String)
       record_review_proxy_diagnostic(
         outcome: publication.delivered? ? "succeeded" : publication.status.to_s,
+        http_status: response.status,
         publication: diagnostics
       )
       return unless publication.delivered?
@@ -584,6 +585,12 @@ module Api
         "recorded_at" => Time.current.iso8601,
         "publication" => publication
       }.compact)
+      @agent_run.record_review_execution_diagnostic!(
+        publication_attempted: true,
+        publication_outcome: outcome,
+        publication_http_status: http_status,
+        publication_error_class: error_class
+      )
     rescue => e
       log_error("github_proxy.review_diagnostic_record_failed", e.message)
     end

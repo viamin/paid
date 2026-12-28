@@ -117,7 +117,7 @@ module Knowledge
       acquire_container_lease!
       provision_container!
       seed_workspace!
-      disconnect_network! if @network_connected
+      disconnect_network_after_seeding! if @network_connected
 
       Knowledge::CollectorRunner.call(
         project: project,
@@ -371,11 +371,19 @@ module Knowledge
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 
+    # @spec KNOWLEDGE-017
+    def disconnect_network_after_seeding!
+      disconnect_network!
+    rescue ContainerError => e
+      raise ProvisionError, e.message
+    end
+
     # Runs a workspace setup command as root and raises ProvisionError on
     # non-zero exit, classifying the failure as provisioning so the collector
     # jobs' bounded retry policy applies to transient Docker exec failures.
     # Centralizes the exec+check pattern so the order and error shape of
     # seed_workspace! is easy to read at a glance.
+    # @spec KNOWLEDGE-017
     # @spec KNOWLEDGE-018
     # @spec KNOWLEDGE-019
     def exec_setup!(command, failing_action)

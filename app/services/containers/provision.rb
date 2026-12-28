@@ -315,6 +315,7 @@ module Containers
       @raw_options = options
       @backend = backend
       @container = nil
+      @codex_host_auth_snapshot = agent_run&.external_metadata&.dig("codex_host_auth_snapshot")&.deep_dup
       @heartbeat_age_cache = {}
       @heartbeat_age_cache_mutex = Mutex.new
       @execution_cancellation_mutex = Mutex.new
@@ -2743,6 +2744,7 @@ module Containers
         "/home/agent/.local/share/kilo",
         "/home/agent/.config/opencode",
         "/home/agent/.local/share/opencode",
+        "/home/agent/.pi",
         "/home/agent/.omp",
         "/home/agent/.config/omp",
         "/home/agent/.local/share/omp",
@@ -2776,6 +2778,7 @@ module Containers
       fix_kilocode_data_tmpfs_ownership!
       fix_opencode_config_tmpfs_ownership!
       fix_opencode_data_tmpfs_ownership!
+      fix_tmpfs_ownership!(".pi")
       fix_tmpfs_ownership!(".omp")
       fix_omp_config_tmpfs_ownership!
       fix_omp_data_tmpfs_ownership!
@@ -3172,6 +3175,7 @@ module Containers
     #   /home/agent/.local/share/kilo - tmpfs (256MB, for Kilocode CLI data)
     #   /home/agent/.config/opencode         - tmpfs (64MB, for OpenCode CLI config)
     #   /home/agent/.local/share/opencode    - tmpfs (256MB, for OpenCode CLI data)
+    #   /home/agent/.pi                      - tmpfs (64MB, for Pi home state)
     #   /home/agent/.omp                     - tmpfs (256MB, for OMP home state)
     #   /home/agent/.config/omp              - tmpfs (64MB, for OMP CLI config)
     #   /home/agent/.local/share/omp         - tmpfs (256MB, for OMP CLI data + auth import file)
@@ -3298,6 +3302,10 @@ module Containers
       # @spec CONTAINER-RUNTIME-029
       tmpfs["/home/agent/.config/opencode"] = "size=#{64 * 1024 * 1024},mode=0700"
       tmpfs["/home/agent/.local/share/opencode"] = "size=#{256 * 1024 * 1024},mode=0700"
+
+      # @spec CONTAINER-RUNTIME-059
+      # Pi writes its request-scoped auth.json under ~/.pi/agent.
+      tmpfs["/home/agent/.pi"] = "size=#{64 * 1024 * 1024},mode=0700"
 
       # OMP 18 stores home state outside its XDG config and data paths.
       tmpfs["/home/agent/.omp"] = "size=#{256 * 1024 * 1024},mode=0700"
@@ -4653,7 +4661,18 @@ module Containers
       end
 
       File.binwrite(source_file, Base64.strict_decode64(encoded))
-      record_codex_host_auth_digest!(Digest::SHA256.file(source_file).hexdigest)
+      unless record_codex_host_auth_digest!(Digest::SHA256.file(source_file).hexdigest)
+        record_auth_attempt!(
+          runner_key: "codex",
+          attempt_stage: RunnerAuthAttempt::STAGE_HARVEST,
+          auth_source: :host_forwarded,
+          materialization_mode: Runners::SubscriptionAuthMaterializers::MATERIALIZE_HOST_MOUNT,
+          result: RunnerAuthAttempt::RESULT_SKIPPED,
+          failure_reason: "provenance_ownership_changed",
+          metadata: { source: "host_mount" }
+        )
+        return
+      end
       log_system("container.codex_auth_synced", source_path: source_path)
       duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
       record_auth_attempt!(
@@ -4690,14 +4709,25 @@ module Containers
       snapshot["digest"] if snapshot && snapshot["container_id"] == container&.id
     end
 
-    def record_codex_host_auth_digest!(digest)
+    def record_codex_host_auth_digest!(digest) # @spec CONTAINER-RUNTIME-016
       @codex_host_auth_digest = digest
-      return unless agent_run&.persisted?
+      return true unless agent_run&.persisted?
 
+      expected_container_id = agent_run.container_id
+      snapshot = { "container_id" => container.id, "digest" => digest }
       agent_run.with_lock do
+        if agent_run.container_id != expected_container_id ||
+          agent_run.container_id.present? && agent_run.container_id != container.id ||
+          agent_run.external_metadata["codex_host_auth_snapshot"] != @codex_host_auth_snapshot
+          log_system("container.codex_host_auth_digest_skipped_unowned", container_id: container.id)
+          return false
+        end
+
         agent_run.update!(external_metadata: agent_run.external_metadata.merge(
-          "codex_host_auth_snapshot" => { "container_id" => container.id, "digest" => digest }
+          "codex_host_auth_snapshot" => snapshot
         ))
+        @codex_host_auth_snapshot = snapshot
+        true
       end
     end
 
