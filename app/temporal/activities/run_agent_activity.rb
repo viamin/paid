@@ -2054,29 +2054,32 @@ module Activities
       when Containers::Provision::IdleTimeoutError then "idle"
       else "wall_clock"
       end
+      diagnostics = timeout_attempt_diagnostics(
+        timeout_error: e,
+        timeout_type: timeout_type,
+        heartbeat: heartbeat,
+        effective_timeout: effective_timeout,
+        startup_timeout: startup_timeout,
+        effective_idle_timeout: effective_idle_timeout
+      )
       if claude_silent_startup_heartbeat_failure?(
         runner: runner,
         timeout_type: timeout_type,
         diagnostics: e.diagnostics
       )
-        raise RunnerInfraExecutionError,
+        raise RunnerInfraExecutionError.new(
           claude_silent_startup_heartbeat_failure_message(
             timeout_type: timeout_type,
             diagnostics: e.diagnostics
-          )
+          ),
+          diagnostics: diagnostics.merge("startup_diagnosis" => "heartbeat_setup_unreadable")
+        )
       end
       raise RunnerTimeoutError.new(
         "#{timeout_type}_timeout: #{e.message}",
         timeout_type: timeout_type,
         output_chars: output_chars,
-        diagnostics: timeout_attempt_diagnostics(
-          timeout_error: e,
-          timeout_type: timeout_type,
-          heartbeat: heartbeat,
-          effective_timeout: effective_timeout,
-          startup_timeout: startup_timeout,
-          effective_idle_timeout: effective_idle_timeout
-        )
+        diagnostics: diagnostics
       )
     rescue Containers::Provision::OutputAbortError => e
       detail = e.detail.to_s
