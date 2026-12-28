@@ -6,7 +6,7 @@ require "rails_helper"
 # @spec AUTOMATION-PHASES-010 @spec AUTOMATION-PHASES-011
 RSpec.describe "Project agent run continuation" do
   let(:account) { create(:account) }
-  let(:user) { create(:user, :owner, account:) }
+  let(:user) { create(:user, :owner, :with_default_runner, account:) }
   let(:project) { create(:project, account:, created_by: user) }
   let(:issue) { create(:issue, project:) }
 

@@ -30,7 +30,7 @@ RSpec.describe ConflictRepairs::AssessScope do
 
   context "with an eligible verification fallback" do
     let(:owner) { agent_run.project.effective_owner }
-    let(:primary) { owner.runners.find_by!(runner_key: "claude") }
+    let(:primary) { create(:runner, user: owner, runner_key: "claude") }
     let(:fallback) do
       create(:runner, user: owner, runner_key: "codex",
         tier_models: { "mid" => { "model_id" => "runner-mid", "provider_id" => 17 } })

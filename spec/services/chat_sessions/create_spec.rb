@@ -179,7 +179,7 @@ RSpec.describe ChatSessions::Create do
     end
 
     it "defaults to the first configured API-key chat runner" do
-      non_chat_runner = user.runners.find_by!(runner_key: "claude")
+      non_chat_runner = create(:runner, user: user, runner_key: "claude")
       non_chat_runner.update!(enabled_for_chat: false)
       create(:runner, user: user, runner_key: "cursor", enabled_for_chat: true)
       chat_runner = create_api_chat_runner
@@ -258,7 +258,7 @@ RSpec.describe ChatSessions::Create do
     end
 
     it "prefers a configured API-key runner when one is available" do
-      default_runner = user.runners.find_by!(runner_key: "claude")
+      default_runner = create(:runner, user: user, runner_key: "claude")
       api_key_record = create(:provider_api_key, user: user, api_key: "sk-openrouter-test", api_service_type: "openrouter")
       configured_runner = create(:runner, :api_key,
         user: user,

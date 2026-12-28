@@ -848,7 +848,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     # @spec SUBSCRIPTION-RUNNER-AUTH-002
     it "falls through to proxy auth when a different selected runner cannot materialize Codex" do
       near_expiry = create_codex_credential(token: valid_codex_auth, expires_at: 2.minutes.from_now)
-      agent_run.update!(runner: project.created_by.runners.find_by!(runner_key: "claude"))
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "claude"))
       refresh_failed_service = build_service(backend: remote_backend, credential: near_expiry)
       allow(refresh_failed_service).to receive(:seed_codex_config!)
       allow(refresh_failed_service).to receive(:seed_codex_notify_hook!)
