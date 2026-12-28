@@ -979,6 +979,36 @@ class ChatControllerNodeHarness
       });
     }
 
+    // @spec ONBOARD-CHAT-017 — a retryable rejection must not overwrite text
+    // entered after the rejected starter question was submitted.
+    function testHandleErrorPreservesNewComposerDraft() {
+      withWindowEvent(() => {
+        let composerValue = "A newer draft";
+        const { controller } = makeController({
+          pendingContent: "Help me set up my first project",
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { composerValue = v; },
+            get value() { return composerValue; },
+            dispatchEvent: () => { throw new Error("Expected no input event when preserving a newer draft"); }
+          },
+          setBusy: () => {},
+          toggleTyping: () => {},
+          setStatus: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+
+        controller.handleError({ message: "Rate limit exceeded", retryable: true });
+
+        if (composerValue !== "A newer draft") {
+          throw new Error(`Expected the newer draft to remain untouched, got '${composerValue}'`);
+        }
+        if (controller.pendingContent !== "Help me set up my first project") {
+          throw new Error("Expected rejected starter question text not to replace the newer draft");
+        }
+      });
+    }
+
     function testHandleErrorNoOpsWithoutPendingContent() {
       withWindowEvent(() => {
         let restoredValue = "unchanged";
@@ -2681,6 +2711,7 @@ class ChatControllerNodeHarness
       testStarterQuestionAfterSubscriptionRejectionKeepsRetryAffordance();
       testSendMessageReportsDeliveryOnEvent();
       testHandleErrorRestoresPendingContentIntoInput();
+      testHandleErrorPreservesNewComposerDraft();
       testHandleErrorNoOpsWithoutPendingContent();
       testHandleErrorDoesNotRestoreWithoutRetryable();
       testHandleErrorRestoresRetryAffordanceForChannelRejection();
