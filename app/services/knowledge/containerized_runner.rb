@@ -264,7 +264,7 @@ module Knowledge
       Containers.backend.start_container(@container)
 
       log("containerized_runner.provision.success", container_id: @container.id)
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       cleanup!
       raise ProvisionError, "Failed to provision collector container: #{e.message}"
     end
@@ -363,8 +363,6 @@ module Knowledge
       # also re-owned to agent so Rails can rotate/truncate them.
       exec_setup!([ "chown", "-R", "agent:agent", *writable_paths ], "set Rails writable directory ownership")
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
-    rescue ContainerError
-      raise
     rescue Docker::Error::DockerError, Excon::Error => e
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
     rescue Errno::ENOENT => e

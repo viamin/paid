@@ -246,6 +246,19 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    # @spec KNOWLEDGE-017
+    it "classifies Docker transport faults during provisioning as provisioning failures" do
+      allow(Docker::Container).to receive(:create)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to provision collector container: connection reset/
+      )
+    end
+
     # @spec KNOWLEDGE-019
     # Regression: a bounded KNOWLEDGE-017 retry (previous lease retained after a
     # failed cleanup) or a GoodJob re-perform after worker loss both re-enter
