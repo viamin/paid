@@ -83,8 +83,21 @@ module StagedCloseoutAdoption
     end
 
     def history
-      @history ||= AgentRun.where(project:, issue: mapping.issue, closeout_mapping_id: mapping.id,
-        goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true).order(:closeout_verification_generation).to_a
+      @history ||= history_scope.order(:closeout_verification_generation, :id).to_a
+    end
+
+    def mapping_runs
+      AgentRun.where(project:, issue: mapping.issue, closeout_mapping_id: mapping.id,
+        goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true)
+    end
+
+    def history_scope
+      return mapping_runs if mapping.stage == "live_environment"
+
+      latest = mapping_runs.order(id: :desc).first
+      return mapping_runs.none unless latest
+
+      mapping_runs.where(source_pull_request_number: latest.source_pull_request_number, base_commit_sha: latest.base_commit_sha)
     end
 
     def proposed_mapping

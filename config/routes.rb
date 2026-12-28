@@ -329,9 +329,6 @@ Rails.application.routes.draw do
     resource :staged_closeout_adoption, only: [ :show, :update ], controller: "projects/staged_closeout_adoptions" do
       post :mappings, action: :create_mapping
       delete "mappings/:id", to: "projects/staged_closeout_adoptions#revoke_mapping", as: :mapping
-      post "mappings/:id/policy_amendment", to: "projects/staged_closeout_adoptions#amend_policy", as: :mapping_policy_amendment
-      post "mappings/:id/policy_amendment/preview", to: "projects/staged_closeout_adoptions#preview_policy_amendment",
-        as: :mapping_policy_amendment_preview
     end
     resource :cost_snapshot, only: [ :show ], controller: "projects/cost_snapshots"
     resource :cost_dashboard, only: [ :show ], controller: "projects/cost_dashboards"

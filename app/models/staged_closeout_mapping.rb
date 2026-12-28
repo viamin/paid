@@ -14,7 +14,7 @@ class StagedCloseoutMapping < ApplicationRecord
   belongs_to :staged_closeout_enrollment
   belongs_to :reviewed_by, class_name: "User"
   belongs_to :invalidated_by, class_name: "User", optional: true
-  has_many :policy_amendments, class_name: "StagedCloseoutPolicyAmendment", dependent: :restrict_with_error
+  has_many :policy_amendments, class_name: "StagedCloseoutPolicyAmendment", dependent: :destroy
 
   validates :criterion_key, :criterion_digest, :target_shape, :target_key, :target_version, :target_digest, presence: true
   validates :stage, inclusion: { in: STAGES }

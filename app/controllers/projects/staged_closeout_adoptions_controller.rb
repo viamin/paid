@@ -49,29 +49,6 @@ module Projects
       respond_error(error)
     end
 
-    # @spec STAGED-CLOSEOUT-ADOPTION-021
-    def preview_policy_amendment
-      authorize @project, :update?
-      mapping = @project.staged_closeout_mappings.find(params[:id])
-      preview = StagedCloseoutAdoption::PolicyAmendments.preview(mapping:, project: @project, actor: current_user,
-        retry_policy: params.require(:retry_policy).to_unsafe_h)
-      render json: { mapping: mapping.slice(*mapping_fields), preview: preview.summary }
-    rescue StagedCloseoutAdoption::Error => error
-      render json: { error: error.message }, status: :unprocessable_entity
-    end
-
-    # @spec STAGED-CLOSEOUT-ADOPTION-021
-    def amend_policy
-      authorize @project, :update?
-      mapping = @project.staged_closeout_mappings.find(params[:id])
-      result = StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project: @project, actor: current_user,
-        retry_policy: params.require(:retry_policy).to_unsafe_h)
-      respond_success({ mapping: mapping.slice(*mapping_fields), preview: result.preview.summary },
-        notice: "Reviewed allowance saved.")
-    rescue StagedCloseoutAdoption::Error, ActiveRecord::RecordInvalid => error
-      respond_error(error)
-    end
-
     private
 
     def set_project

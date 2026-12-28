@@ -213,6 +213,8 @@ module StagedCloseoutAdoption
     def retry_policy
       return attributes.fetch("retry_policy") if attributes.key?("retry_policy")
 
+      return {} unless attributes["execution_path"] == "technical_prerequisite"
+
       CloseoutVerifications::RetryPolicy.default_policy
     end
 

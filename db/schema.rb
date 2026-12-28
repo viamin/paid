@@ -4760,7 +4760,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
     t.index ["project_id"], name: "index_staged_closeout_policy_amendments_on_project_id"
     t.index ["reviewed_by_id"], name: "index_staged_closeout_policy_amendments_on_reviewed_by_id"
     t.index ["staged_closeout_mapping_id", "id"], name: "index_closeout_policy_amendments_latest"
-    t.index ["staged_closeout_mapping_id"], name: "index_closeout_policy_amendments_on_mapping"
   end
 
   create_table "strategies", comment: "Scoped orchestration strategies selected for workflow decisions.", force: :cascade do |t|

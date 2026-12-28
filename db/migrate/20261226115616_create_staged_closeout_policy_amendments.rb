@@ -5,7 +5,7 @@ class CreateStagedCloseoutPolicyAmendments < ActiveRecord::Migration[8.1]
     create_table :staged_closeout_policy_amendments do |t|
       t.references :account, null: false, foreign_key: true
       t.references :project, null: false, foreign_key: true
-      t.references :staged_closeout_mapping, null: false, foreign_key: true, index: { name: "index_closeout_policy_amendments_on_mapping" }
+      t.references :staged_closeout_mapping, null: false, foreign_key: true, index: false
       t.references :reviewed_by, null: false, foreign_key: { to_table: :users }
       t.jsonb :retry_policy, null: false
       t.datetime :reviewed_at, null: false
