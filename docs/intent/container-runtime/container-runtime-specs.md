@@ -249,6 +249,20 @@
   `spec/jobs/process_run_queue_job_spec.rb`
   *Code:* `Capacity::RunAdmission`
 
+- [x] **CONTAINER-RUNTIME-090** — When host admission evaluates a fresh
+  capacity snapshot, it SHALL keep observed control-plane/service overhead and
+  its bounded spike margin distinct from finite scheduler-owned pending
+  execution reservations. It SHALL subtract a waiting reservation's reviewed
+  profile only in that reservation's backend host scope, exclude only the
+  candidate's own waiting claim, and expose safe pending non-agent diagnostics
+  containing owner scope, profile, age, expiry and bounded defer reason. A
+  diagnostic SHALL NOT expose source payloads or execution handles. Expiry,
+  cancellation, crash recovery and release SHALL remain governed by the
+  execution-reservation lifecycle; application status alone SHALL NOT free live
+  owned resources.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::ExecutionPromises`, `Capacity::RunAdmission`.
+
 - [x] **CONTAINER-RUNTIME-055** — When a supported execution backend supplies
   a fresh, bounded physical backing-storage observation at or below the
   documented 5 GiB reserve, normal execution admission (including provisioning
@@ -1202,6 +1216,14 @@
 
 ## Opt-in prepared review dependencies
 
+- [x] **CONTAINER-RUNTIME-090** — When an admitted merged-revision native
+  closeout check selects a prepared dependency image, Paid SHALL reuse the
+  registered image, manifest, provisioning and checkout-verification boundary
+  under separate default-off project authority, retaining normal scheduler,
+  mapping, target, recipe and cleanup controls.
+  *Tests:* `spec/services/review_dependency_images/closeout_selection_spec.rb`.
+  *Code:* `app/services/review_dependency_images/closeout_selection.rb`.
+
 Implementation contracts below are covered by
 `spec/services/review_dependency_images/`,
 `spec/models/review_dependency_build_spec.rb`,
@@ -1310,6 +1332,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/lib/dev_compose_spec.rb`.
   *Code:* `bin/dev-compose`.
 
+- [x] **CONTAINER-RUNTIME-093** — When Compose replaces the Rails devcontainer,
+  the remote Docker client TLS directory SHALL retain its contents in a
+  dedicated named volume accessible to the devcontainer user. Only the
+  Rails service SHALL mount that volume.
+  *Tests:* `spec/config/devcontainer_file_spec.rb`.
+  *Code:* `.devcontainer/compose.yaml`, `.devcontainer/init-agent-volumes.sh`.
+
 - [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that
   backend's agent and dependency-build reservations only, including its declared
@@ -1380,12 +1409,16 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
 - [x] **CONTAINER-RUNTIME-077** — Before executing a container command, Paid
   SHALL record argument and exec-environment override counts, total byte sizes
   including string terminators, and largest entry sizes without retaining their
-  values in these diagnostics. Failed command results SHALL retain these sizes
-  for runner-attempt diagnostics. Exec-environment sizes SHALL describe overrides
-  only, without claiming to measure inherited container environment or kernel
-  argument limits.
-  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+  values in these diagnostics. Exec-environment sizes SHALL describe overrides
+  only, without claiming to measure the inherited container environment. The
+  standalone text executor SHALL additionally record argument bytes and the final
+  child-environment byte size after credential materialization and
+  bootstrap-variable removal. Failed command results SHALL retain these sizes for
+  runner-attempt diagnostics without claiming kernel argument-limit usage.
+  *Code:* `Containers::Provision`, `Containers::StandaloneTextExecutor`,
+  `Activities::RunAgentActivity`.
   *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/standalone_text_executor_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.
 
 - [x] **CONTAINER-RUNTIME-078** — Exit-137 and timeout diagnostics SHALL capture

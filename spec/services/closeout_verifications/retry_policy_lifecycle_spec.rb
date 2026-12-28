@@ -261,4 +261,62 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     expect(requests.count).to eq(1)
     expect(Automation::Strategies::AutoPick::DefaultCandidateSource.eligible_scope(project)).not_to exist(id: issue.id)
   end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with separately reviewed live renewal allowance" do
+    let(:reviewed_retry_policy) do
+      { "max_attempts" => 1, "max_renewals" => 1, "renewal_backoff_seconds" => 60 }
+    end
+
+    it "refuses renewal after the retained measurement result changes" do
+      first = admit.sole
+      CloseoutVerificationJob.perform_now(first.id)
+      result = first.reload.verification_result.deep_dup
+      result.fetch("closeout_verification")["measurement_result"] = { "changed" => true }
+      first.update!(verification_result: result)
+
+      travel 61.seconds do
+        expect(admit).to be_empty
+      end
+    end
+
+    it "renews an expired collected observation once without replacing its history" do
+      first = admit.sole
+      CloseoutVerificationJob.perform_now(first.id)
+      original = first.reload.verification_result.deep_dup
+      original_completion = first.completed_at
+
+      travel 61.seconds do
+        renewed = admit
+        expect(renewed.size).to eq(1)
+        second = renewed.sole
+        expect(second.closeout_verification_generation).to eq(1)
+        expect(admit).to be_empty
+        CloseoutVerificationJob.perform_now(second.id)
+      end
+      travel 122.seconds do
+        expect(admit).to be_empty
+      end
+
+      expect(first.reload.verification_result).to eq(original)
+      expect(first.completed_at).to eq(original_completion)
+      expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).count).to eq(2)
+    end
+
+    it "rechecks live renewal enrollment changed by a separate request without rewriting the old observation" do
+      first = admit.sole
+      CloseoutVerificationJob.perform_now(first.id)
+      history = first.reload.attributes
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: owner, enabled: false)
+
+      travel 61.seconds do
+        expect { expect(admit).to be_empty }.not_to change(AgentRun, :count)
+        expect(first.reload.attributes).to eq(history)
+
+        StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: owner, enabled: true)
+        expect(admit).to contain_exactly(have_attributes(closeout_verification_generation: 1))
+      end
+      expect(first.reload.attributes).to eq(history)
+    end
+  end
 end

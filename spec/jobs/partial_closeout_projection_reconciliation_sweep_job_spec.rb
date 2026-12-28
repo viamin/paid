@@ -5,6 +5,52 @@ require "rails_helper"
 RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIAL-CLOSEOUT-042
   include ActiveJob::TestHelper
 
+  context "when automatic source-closure recovery is stopped" do
+    let(:project) { create(:project, auto_pick_enabled: true, source_closure_automatic_max_attempts: 3) }
+    let(:issue) { create(:issue, project:) }
+    let(:run) { create(:agent_run, project:, issue:, status: "waiting_recovery", result_commit_sha: "a" * 40) }
+
+    def stop_recovery(reason: "automatic_recovery_budget_exhausted", category: "timeout", **state)
+      run.update_columns(reconciliation: { "source_closure_recovery" => {
+        "stop_reason" => reason, "failure_category" => category, "recovery_attempt" => 3
+      }.merge(state.stringify_keys) })
+    end
+
+    # @spec PARTIAL-CLOSEOUT-061
+    it "schedules one recovery after a raised limit without spending a claim" do
+      stop_recovery
+      notification = PartialCloseouts::SourceClosureRecoveryInbox.reconcile!(agent_run: run)
+
+      expect { described_class.perform_now }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+      project.update!(source_closure_automatic_max_attempts: 20)
+
+      expect { 2.times { described_class.perform_now } }
+        .to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, expected_retry_at: kind_of(String)).once
+      retry_marker = enqueued_jobs.find { |job| job[:job] == SourceClosureRecoveryJob }.fetch(:args).second.fetch("expected_retry_at")
+      expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
+        "recovery_attempt" => 3, "next_retry_at" => be_present)
+      expect(retry_marker).to eq(run.reconciliation.dig("source_closure_recovery", "next_retry_at"))
+      expect(notification.reload.resolved_at).to be_present
+    end
+
+    # @spec PARTIAL-CLOSEOUT-061
+    it "waits for automatic admission to reopen" do
+      stop_recovery(reason: "automatic_recovery_authorization_withdrawn")
+      project.update!(auto_pick_enabled: false, source_closure_automatic_max_attempts: 20)
+      expect { described_class.perform_now }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+      project.update!(auto_pick_enabled: true)
+      expect { described_class.perform_now }
+        .to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, expected_retry_at: kind_of(String))
+    end
+
+    # @spec PARTIAL-CLOSEOUT-061
+    it "preserves branch mismatch stops even if the allowance increases" do
+      stop_recovery(category: "branch_mismatch")
+      project.update!(source_closure_automatic_max_attempts: 20)
+      expect { described_class.perform_now }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+    end
+  end
+
   it "enqueues recomputation when admission inputs changed without a callback" do
     project = create(:project)
     issue = create(:issue, project:)

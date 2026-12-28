@@ -291,6 +291,7 @@ Rails.application.routes.draw do
     end
     post :toggle_auto_pick, on: :member
     post :refresh_code_scanning_availability, on: :member
+    post :enable_dependabot_alerts, on: :member
     post :toggle_auto_merge, on: :member
     post :toggle_pause, on: :member
     post :update_issue_control_state, on: :member
@@ -346,6 +347,7 @@ Rails.application.routes.draw do
       post :request_acceptance_audit, on: :collection
       post :request_layered_verification_audit, on: :collection
       post :validate_technical_prerequisite, on: :collection
+      post :validate_local_snapshot, on: :collection
       post :resolve_closeout, on: :collection
       post :link_prerequisite, on: :collection
       post :cancel, on: :member
@@ -355,6 +357,7 @@ Rails.application.routes.draw do
       post :resume, on: :member
       post :retry_source_closure, on: :member
       post :reassess_conflict_repair_scope, on: :member
+      post :grant_time_limit_recovery, on: :member
       post :terminate, on: :member
       post :promote_session_summary, on: :member
       get :provenance, on: :member

@@ -2,6 +2,7 @@
 
 require "open3"
 require "rails_helper"
+require "socket"
 require "tmpdir"
 require "timeout"
 
@@ -70,8 +71,32 @@ RSpec.describe Containers::StandaloneTextExecutor do
     inputs.find { |options| options.key?(:Env) }
   end
 
+  def environment_bytes(environment)
+    environment.sum { |name, value| name.bytesize + value.bytesize + 2 }
+  end
+
   def captured_payload
     -> { captured_inputs.last }
+  end
+
+  def with_credential_server(payload)
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      socket = server.accept
+      loop do
+        line = socket.gets
+        break if line.nil? || line == "\r\n"
+      end
+      body = payload.to_json
+      socket.write("HTTP/1.1 200 OK\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+    ensure
+      socket&.close
+      server.close
+    end
+    yield "http://127.0.0.1:#{server.addr[1]}"
+  ensure
+    server.close unless server.closed?
+    thread&.join
   end
 
   # @spec LLM-ROUTING-014
@@ -98,7 +123,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
       oom_killed: true, memory_peak_bytes: 1_073_741_824, memory_limit_bytes: 1_073_741_824,
       memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
       memory_observed_peak_file_bytes: 80_000, memory_observed_peak_shmem_bytes: 7_000,
-      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+      command_bytes: 123, argv_bytes: 123, environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
       secret: "must not escape" }.to_json
     stub_text_exec do |_selected, command, _options, _stream|
       command.include?(described_class::READ_DIAGNOSTIC) ? [ [ receipt ], [], 0 ] : [ [], [], 247 ]
@@ -111,7 +136,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
     expect(executor.diagnostics).to include(diagnostic_status: "available", process_exit_code: -9,
       termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
       memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
-      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789)
+      command_bytes: 123, argv_bytes: 123, environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789)
     expect(executor.diagnostics.to_json).not_to include("secret", "must not escape")
     executor.close
     expect(backend).to have_received(:delete_container).with(container, force: true)
@@ -121,7 +146,8 @@ RSpec.describe Containers::StandaloneTextExecutor do
   it "records bounded cgroup component observations and input sizes without content" do
     Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
       path = File.join(directory, "receipt.json")
-      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33, stdin_bytes: 3,
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33, argv_bytes: 33,
+        environment_bytes: 27, stdin_bytes: 3,
         preparation_bytes: 8, preparation: [ { path: "/tmp/input", content: "prepared", mode: 0o600 } ], diagnostic_path: path }.to_json
       _stdout, _stderr, status = Open3.capture3(
         { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
@@ -129,13 +155,63 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
       receipt = JSON.parse(File.read(path))
       nullable_memory_bytes = be_nil.or(be_an(Integer).and(be >= 0))
+      expected_environment_bytes = environment_bytes(ENV.to_h.except("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES"))
       expect(status.exitstatus).to eq(247)
-      expect(receipt).to include("stdin_bytes" => 3, "command_bytes" => 33, "preparation_bytes" => 8)
+      expect(receipt).to include("stdin_bytes" => 3, "command_bytes" => 33, "argv_bytes" => 33,
+        "environment_bytes" => expected_environment_bytes, "preparation_bytes" => 8)
       expect(receipt).to include("memory_baseline_bytes" => nullable_memory_bytes,
         "memory_observed_peak_anon_bytes" => nullable_memory_bytes,
         "memory_observed_peak_file_bytes" => nullable_memory_bytes,
         "memory_observed_peak_shmem_bytes" => nullable_memory_bytes)
       expect(receipt.to_json).not_to include("prepared", "abc", "raise SystemExit")
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-077
+  it "records the final materialized child environment size without its values" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      materialized = { "PROVIDER_API_KEY" => "materialized-secret" }
+      with_credential_server("env" => materialized) do |url|
+        header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33,
+          argv_bytes: 36, stdin_bytes: 0, preparation_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+        execution_env = ENV.to_h.merge("PAID_CREDENTIAL_URL" => url, "PAID_CREDENTIAL_IDENTITY" => "identity",
+          "PAID_MAX_OUTPUT_BYTES" => "4096").merge(materialized)
+          .except("PAID_CREDENTIAL_URL", "PAID_CREDENTIAL_IDENTITY", "PAID_MAX_OUTPUT_BYTES")
+
+        _stdout, _stderr, status = Open3.capture3(
+          { "PAID_CREDENTIAL_URL" => url, "PAID_CREDENTIAL_IDENTITY" => "identity", "PAID_MAX_OUTPUT_BYTES" => "4096" },
+          "python3", "-c", described_class::MATERIALIZE_COMMAND, stdin_data: header + "\n"
+        )
+
+        receipt = JSON.parse(File.read(path))
+        expect(status.exitstatus).to eq(247)
+        expect(receipt.fetch("environment_bytes")).to eq(environment_bytes(execution_env))
+        expect(receipt.to_json).not_to include("materialized-secret")
+      end
+    end
+  end
+
+  # @spec CONTAINER-RUNTIME-077
+  it "measures child environment bytes that are not valid UTF-8" do
+    Dir.mktmpdir("paid-process-diagnostic", "/tmp") do |directory|
+      path = File.join(directory, "receipt.json")
+      header = { command: [ "python3", "-c", "raise SystemExit(247)" ], command_bytes: 33,
+        argv_bytes: 36, stdin_bytes: 0, preparation_bytes: 0, preparation: [], diagnostic_path: path }.to_json
+      launcher = <<~PYTHON
+        import os, subprocess, sys
+        os.environb[b"BINARY_VALUE"] = b"\\xff"
+        result = subprocess.run([sys.executable, "-c", sys.argv[1]], input=sys.argv[2] + "\\n", text=True)
+        raise SystemExit(result.returncode)
+      PYTHON
+
+      _stdout, _stderr, status = Open3.capture3(
+        { "PAID_MAX_OUTPUT_BYTES" => "4096", "PAID_CREDENTIAL_IDENTITY" => nil },
+        "python3", "-c", launcher, described_class::MATERIALIZE_COMMAND, header
+      )
+
+      expect(status.exitstatus).to eq(247)
+      expect(JSON.parse(File.read(path)).fetch("environment_bytes")).to be_positive
     end
   end
 
@@ -469,7 +545,11 @@ RSpec.describe Containers::StandaloneTextExecutor do
       .execute([ "cursor", "-p" ], stdin_data: "private prompt")
 
     header, body = payload.call.split("\n", 2)
-    expect(JSON.parse(header).fetch("stdin_bytes")).to eq("private prompt".bytesize)
+    diagnostic = JSON.parse(header)
+    expect(diagnostic).to include("stdin_bytes" => "private prompt".bytesize,
+      "argv_bytes" => [ "cursor", "-p" ].sum { |argument| argument.bytesize + 1 })
+    expect(diagnostic).not_to have_key("environment_bytes")
+    expect(diagnostic.to_json).not_to include("private prompt")
     expect(body).to eq("private prompt")
     expect(text_options(inputs).fetch(:stdin)).to be_a(StringIO)
     expect(text_options(inputs).fetch(:Env)).not_to include(a_string_including("PAID_TEXT_STDIN"))

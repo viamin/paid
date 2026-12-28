@@ -27,7 +27,28 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     instance_double(Docker::Network, connect: true, disconnect: true)
   end
 
+  # The runner binds each container to a persisted CollectorRun lease. These
+  # :no_db unit specs drive a project-shaped struct, so the lifecycle owner is
+  # injected at its ActiveRecord boundary rather than persisted.
+  let(:collector_run) do
+    instance_double(
+      CollectorRun,
+      id: 7,
+      acquire_container_lease!: "lease-token-abc",
+      renew_container_lease!: true,
+      release_container_lease!: true,
+      mark_failed_unless_started!: nil
+    )
+  end
+
+  let(:git_status) { instance_double(Process::Status, success?: true, exitstatus: 0) }
+  # The wait thread's `pid` is a singleton method open3 attaches (not a real
+  # Thread instance method), so a plain double stands in for it.
+  let(:git_wait_thr) { double(pid: 42_001, value: git_status) }
+
   before do
+    allow(ProjectVersion).to receive(:create_or_find_by!).and_return(instance_double(ProjectVersion))
+    allow(CollectorRun).to receive(:create_or_find_by!).and_return(collector_run)
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
     allow(mock_container).to receive(:connection=)
     allow(Docker::Container).to receive(:create).and_return(mock_container)
@@ -36,7 +57,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     allow(Docker::Network).to receive(:get).with("bridge").and_return(mock_bridge_network)
     # Stub host-side git clone
     allow(Dir).to receive(:mktmpdir).and_return("/tmp/paid-collector-test")
-    allow(Open3).to receive(:capture3).and_return([ "", "", instance_double(Process::Status, success?: true) ])
+    allow(Open3).to receive(:popen3)
+      .and_yield(StringIO.new, StringIO.new, StringIO.new, git_wait_thr)
     allow(FileUtils).to receive(:chmod)
     allow(FileUtils).to receive(:rm_rf)
     # Stub tar streaming and Docker archive_in_stream for seeding
@@ -115,10 +137,11 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     it "clones on host before provisioning the container" do
       described_class.new(project: project, commit_sha: commit_sha).run
 
-      expect(Open3).to have_received(:capture3).with("git", "init", "/tmp/paid-collector-test")
-      expect(Open3).to have_received(:capture3).with(
+      expect(Open3).to have_received(:popen3)
+        .with("git", "init", "/tmp/paid-collector-test", pgroup: true)
+      expect(Open3).to have_received(:popen3).with(
         "git", "-C", "/tmp/paid-collector-test",
-        "fetch", "--depth", "1", "origin", commit_sha
+        "fetch", "--depth", "1", "origin", commit_sha, pgroup: true
       )
     end
 
@@ -132,15 +155,49 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-016
-    it "cleans up the host checkout when the pinned shallow fetch times out" do
-      allow(Open3).to receive(:capture3)
-        .with("git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha)
-        .and_raise(Timeout::Error, "execution expired")
+    it "fails a timed-out pinned fetch as a CloneError naming the invocation and budget" do
+      stub_fetch_timeout
+      runner = described_class.new(project: project, commit_sha: commit_sha)
+      allow(runner).to receive(:sleep)
+
+      expect { runner.run }.to raise_error(Knowledge::ContainerizedRunner::CloneTimeoutError) do |error|
+        expect(error).to be_a(Knowledge::ContainerizedRunner::CloneError)
+        expect(error.message).to eq(
+          "git -C /tmp/paid-collector-test fetch --depth 1 origin #{commit_sha} timed out after 300 seconds"
+        )
+      end
+
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+    end
+
+    # @spec KNOWLEDGE-016
+    it "terminates the timed-out fetch process instead of stranding it in the removed checkout" do
+      stub_fetch_timeout
+      runner = described_class.new(project: project, commit_sha: commit_sha)
+      allow(runner).to receive(:sleep)
+
+      expect { runner.run }.to raise_error(Knowledge::ContainerizedRunner::CloneTimeoutError)
+
+      expect(Process).to have_received(:kill).with("TERM", -42_001)
+      expect(Process).to have_received(:kill).with("KILL", -42_001)
+    end
+
+    # @spec KNOWLEDGE-018
+    it "reports a failed host Git command with its invocation, exit status, and available output" do
+      failed_wait_thr = double(
+        pid: 42_001,
+        value: instance_double(Process::Status, success?: false, exitstatus: 128)
+      )
+      allow(Open3).to receive(:popen3)
+        .with("git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha, pgroup: true)
+        .and_yield(StringIO.new, StringIO.new, StringIO.new, failed_wait_thr)
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
-      }.to raise_error(Knowledge::ContainerizedRunner::CloneError, /Failed to clone repo: execution expired/)
-
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::CloneError,
+        "git -C /tmp/paid-collector-test fetch --depth 1 origin #{commit_sha} failed (exit 128): no output"
+      )
       expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
     end
 
@@ -187,6 +244,99 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         Knowledge::ContainerizedRunner::ProvisionError,
         "Failed to provision collector container: read timeout reached"
       )
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: a bounded KNOWLEDGE-017 retry (previous lease retained after a
+    # failed cleanup) or a GoodJob re-perform after worker loss both re-enter
+    # #run while the prior lease has not yet expired. That raised the model's
+    # bare ContainerLeaseUnavailable, which collector jobs do not retry_on,
+    # discarding the bounded retry chain instead of waiting out the transient
+    # condition like other provisioning faults.
+    it "classifies an unavailable container lease as a retryable provisioning failure" do
+      allow(collector_run).to receive(:acquire_container_lease!)
+        .and_raise(CollectorRun::ContainerLeaseUnavailable, "collector container lease is still active")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        "Failed to acquire collector container lease: collector container lease is still active"
+      )
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: the lease owner's run is created before container setup. A
+    # setup failure left it "pending", which the staleness detector treats as
+    # in flight, so the commit was never re-collected.
+    it "fails the lease owner's unstarted run when container provisioning fails" do
+      allow(Docker::Container).to receive(:create)
+        .and_raise(Docker::Error::ServerError.new("read timeout reached"))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(Knowledge::ContainerizedRunner::ProvisionError)
+
+      expect(collector_run).to have_received(:mark_failed_unless_started!)
+        .with(error: "Failed to provision collector container: read timeout reached")
+    end
+
+    # @spec KNOWLEDGE-019
+    it "binds the lease to the first requested collector's run" do
+      described_class.new(project: project, commit_sha: commit_sha,
+        options: { collector_types: %w[git_history routes] }).run
+
+      expect(CollectorRun).to have_received(:create_or_find_by!)
+        .with(project_version: anything, collector_type: "git_history")
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: a synthetic lifecycle row for full collections was never
+    # transitioned by CollectorRunner and stayed "pending" forever.
+    it "binds the lease to the first registered collector's run for a full collection" do
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(CollectorRun).to have_received(:create_or_find_by!)
+        .with(project_version: anything, collector_type: Knowledge::CollectorRunner.registry.keys.first)
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: the lease was only renewed from #execute (collector commands),
+    # so a slow/large repository could still be mid-setup when the 10-minute
+    # lease expired, letting the janitor treat the live container as abandoned.
+    it "renews the lease before each workspace setup command" do
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      # chown(workspace), mkdir, database.yml stub, chmod(workspace), chown(writable), chmod(writable)
+      expect(collector_run).to have_received(:renew_container_lease!).with(token: "lease-token-abc").exactly(6).times
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: unbounded tar streaming into the container had no renewal at
+    # all, so a large repository transfer alone could exceed the lease window.
+    it "renews the lease mid-stream when tar transfer outlives the renewal interval" do
+      allow(mock_container).to receive(:archive_in_stream) do |_path, &block|
+        block.call
+        travel(described_class::LEASE_RENEWAL_INTERVAL + 1.second)
+        block.call
+      end
+
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(collector_run).to have_received(:renew_container_lease!).with(token: "lease-token-abc").at_least(:once)
+    end
+
+    # @spec KNOWLEDGE-019
+    it "does not renew the lease on every tar chunk before the renewal interval elapses" do
+      renewal_calls = 0
+      allow(collector_run).to receive(:renew_container_lease!) { renewal_calls += 1 }
+      allow(mock_container).to receive(:archive_in_stream) do |_path, &block|
+        3.times { block.call }
+      end
+
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(renewal_calls).to eq(6) # only the per-setup-command renewals; no mid-stream renewal fired
     end
 
     it "streams repo tar into the container via Docker API" do
@@ -259,7 +409,8 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
-    it "raises ContainerError when mkdir of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-018
+    it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/mkdir", "-p", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Permission denied" ], 1 ])
@@ -267,12 +418,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to create Rails writable directories/
       )
     end
 
-    it "raises ContainerError when chown of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-018
+    it "raises ProvisionError when chown of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -280,12 +432,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set Rails writable directory ownership/
       )
     end
 
-    it "raises ContainerError when chmod of Rails writable dirs fails" do
+    # @spec KNOWLEDGE-018
+    it "raises ProvisionError when chmod of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -293,12 +446,17 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to grant Rails writable directory permissions/
       )
     end
 
-    it "raises ContainerError when chown fails during seeding" do
+    # @spec KNOWLEDGE-018
+    # Regression for #6516: the workspace-ownership chown failure was wrapped as
+    # the base ContainerError, which collector jobs treat as terminal instead of
+    # retrying. Classifying it as ProvisionError routes it into the bounded
+    # collector-job retry policy alongside container create/start failures.
+    it "raises ProvisionError when chown fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -306,12 +464,13 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace ownership/
       )
     end
 
-    it "raises ContainerError when chmod fails during seeding" do
+    # @spec KNOWLEDGE-018
+    it "raises ProvisionError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
         .with([ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ], hash_including(user: "root", Privileged: true))
         .and_return([ [ "" ], [ "Operation not permitted" ], 1 ])
@@ -319,7 +478,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace permissions/
       )
     end
@@ -351,7 +510,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         "Failed to write database.yml stub: Trusted setup exited with 1 stderr: write error"
       )
     end
@@ -370,16 +529,30 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       ).ordered
     end
 
-    it "wraps Docker errors from seed_workspace! as ContainerError" do
+    # @spec KNOWLEDGE-017
+    it "reports Docker errors while streaming the workspace as retryable ProvisionError" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
       expect {
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
-        Knowledge::ContainerizedRunner::ContainerError,
+        Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to seed workspace.*daemon error/
       )
+    end
+
+    # @spec KNOWLEDGE-017
+    it "keeps a missing host tar executable terminal" do
+      allow(Open3).to receive(:popen3)
+        .with("tar", "-cf", "-", "-C", "/tmp/paid-collector-test", ".")
+        .and_raise(Errno::ENOENT, "No such file or directory - tar")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(/Failed to seed workspace.*No such file or directory - tar/) do |error|
+        expect(error.class).to eq(Knowledge::ContainerizedRunner::ContainerError)
+      end
     end
 
     it "raises ContainerError when tar fails" do
@@ -428,6 +601,45 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect(mock_container).to have_received(:delete)
       expect(mock_volume).to have_received(:remove).with(force: true)
       expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+    end
+
+    # @spec KNOWLEDGE-019
+    it "releases the collector lease once the container is confirmed removed" do
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
+    end
+
+    # @spec KNOWLEDGE-019
+    # Regression: if cleanup released the lease while delete_container was still
+    # failing, the surviving container's label token could never match the
+    # (now-cleared) owner, so the janitor would log it as unknown forever
+    # instead of removing it after expiry. Retain the lease on delete failure.
+    it "retains the collector lease when container deletion fails so a later sweep can recover it" do
+      allow(mock_container).to receive(:delete).and_raise(
+        Docker::Error::ServerError.new("daemon unavailable")
+      )
+      allow(Rails.logger).to receive(:warn)
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.not_to raise_error
+
+      expect(collector_run).not_to have_received(:release_container_lease!)
+      expect(Rails.logger).to have_received(:warn).with(
+        hash_including(message: "knowledge.containerized_runner.cleanup_container.retained")
+      )
+    end
+
+    # @spec KNOWLEDGE-019
+    it "releases the collector lease when the container is already gone" do
+      allow(mock_container).to receive(:delete).and_raise(
+        Docker::Error::NotFoundError.new("no such container")
+      )
+
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
     end
 
     it "logs a warning when volume cleanup fails with a non-NotFound error" do
@@ -662,8 +874,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
   end
 
-  describe "#execute" do
-    it "runs a command inside the container and returns stdout" do
+  describe "#execute" do    it "runs a command inside the container and returns stdout" do
       runner_result = { project_version: Object.new, results: [] }
       runner = described_class.new(project: project, commit_sha: commit_sha)
 
@@ -739,5 +950,14 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         Knowledge::ContainerizedRunner::ContainerError, /not provisioned/
       )
     end
+  end
+
+  def stub_fetch_timeout
+    allow(Timeout).to receive(:timeout).and_yield
+    allow(Timeout).to receive(:timeout)
+      .with(described_class::HOST_FETCH_TIMEOUT_SECONDS)
+      .and_raise(Timeout::Error, "execution expired")
+    allow(Process).to receive(:getpgid).with(42_001).and_return(42_001)
+    allow(Process).to receive(:kill)
   end
 end

@@ -32,7 +32,7 @@ RSpec.describe Llm::Request do
       process_exit_code: -9, termination_signal: 9, oom_killed: true, memory_limit_bytes: 1_073_741_824,
       memory_baseline_bytes: 12_345, memory_observed_peak_anon_bytes: 900_000,
       memory_observed_peak_file_bytes: 80_000, memory_observed_peak_shmem_bytes: 7_000,
-      command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+      command_bytes: 123, argv_bytes: 126, environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
       diagnostic_status: "available")
     allow(response).to receive(:success?).and_return(false)
 
@@ -40,7 +40,8 @@ RSpec.describe Llm::Request do
 
     expect(described_class.attempt_trace_for(result).fetch(:attempts).sole).to include(
       process_exit_code: -9, termination_signal: 9, oom_killed: true, memory_baseline_bytes: 12_345,
-      memory_observed_peak_anon_bytes: 900_000, command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+      memory_observed_peak_anon_bytes: 900_000, command_bytes: 123, argv_bytes: 126,
+      environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
       diagnostic_status: "available")
   end
 

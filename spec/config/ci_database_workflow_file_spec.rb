@@ -14,6 +14,7 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
     ".github/workflows/ci.yml" => {
       "test-shards" => {
         "runner_temp" => true,
+        "ast_grep_cache" => true,
         "db_username" => "paid_runtime",
         "db_password" => "paid_runtime",
         "database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
@@ -23,6 +24,7 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
       },
       "shard-recovery" => {
         "runner_temp" => true,
+        "ast_grep_cache" => true,
         "db_username" => "paid_runtime",
         "db_password" => "paid_runtime",
         "database_url" => "postgres://paid_runtime:paid_runtime@localhost:5432/paid_test",
@@ -125,6 +127,22 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
         }
       end
 
+      def expected_cache_preparation(expectations)
+        return [
+          'export TMPDIR="$RUNNER_TEMP/paid-build-tmp"',
+          'export AST_GREP_CACHE_DIR="${XDG_CACHE_HOME}/ast-grep"',
+          '{',
+          'echo "TMPDIR=$TMPDIR"',
+          'echo "AST_GREP_CACHE_DIR=$AST_GREP_CACHE_DIR"',
+          '} >> "$GITHUB_ENV"',
+          'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$AST_GREP_CACHE_DIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"'
+        ] if expectations["ast_grep_cache"]
+
+        commands = [ 'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"' ]
+        commands.unshift('export TMPDIR="$RUNNER_TEMP/paid-build-tmp"', 'echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"') if expectations["runner_temp"]
+        commands
+      end
+
       jobs.each do |job_name, expectations|
         it "uses the expected database connection flow for #{job_name}" do
           job = workflow.fetch("jobs").fetch(job_name)
@@ -204,12 +222,10 @@ RSpec.describe CiDatabaseWorkflowFile, :no_db do
           node_index = steps.index { |step| step["name"] == "Set up Node" }
 
           expect(prepare_index).not_to be_nil
-          commands = [ 'mkdir -p "$TMPDIR" "$YARN_CACHE_FOLDER" "$XDG_CACHE_HOME" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH"' ]
           if expectations["runner_temp"]
             expect(job.fetch("env")).not_to have_key("TMPDIR")
-            commands.unshift('export TMPDIR="$RUNNER_TEMP/paid-build-tmp"', 'echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"')
           end
-          expect(steps.fetch(prepare_index).fetch("run").lines.map(&:strip)).to eq(commands)
+          expect(steps.fetch(prepare_index).fetch("run").lines.map(&:strip)).to eq(expected_cache_preparation(expectations))
           expect(prepare_index).to be < ruby_index
           expect(prepare_index).to be < node_index
         end

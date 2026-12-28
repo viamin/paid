@@ -19,16 +19,14 @@ module Activities
       return { recorded: false } unless issue
 
       expected_count = input[:expected_followup_count]
-      if expected_count
-        # Use a row lock and instance-level increment so callbacks/timestamps fire.
-        issue.with_lock do
-          issue.reload
-          issue.increment!(:pr_followup_count) if issue.pr_followup_count == expected_count
+      recorded = issue.with_lock do
+        if expected_count.nil? || issue.pr_followup_count == expected_count
+          issue.increment!(:pr_followup_count)
+          true
         end
-      else
-        # Legacy callers without expected_count fall back to unconditional increment.
-        issue.increment!(:pr_followup_count)
       end
+      # A stale delivery cannot consume a label that was applied after it ran.
+      return { recorded: false } unless recorded
 
       remove_labels(project, issue, input[:labels_to_remove] || [])
 

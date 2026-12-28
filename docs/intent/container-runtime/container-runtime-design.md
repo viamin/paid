@@ -487,6 +487,42 @@ budget when confidence is good, but degraded or missing snapshot paths fall
 back conservatively, and sampling-budget exhaustion fails closed for that
 admission pass.
 
+Control-plane safety overhead and pending execution headroom are separate
+quantities. A snapshot subtracts observed control-plane and service usage and
+its bounded spike margin once. A scheduler-selected, authorized non-agent
+execution may additionally hold a finite, host-scoped reservation for its
+reviewed simultaneous peak. The reservation identifies its typed owner, backend
+host, profile version, age, expiry and bounded defer reason. It is not a
+per-host permanent six-GiB setting: its memory comes from the declared profile
+and it expires or is reconciled through the shared execution-reservation
+lifecycle.
+
+Today the review-dependency image build is the only wired pending non-agent
+reservation producer, so it is the only non-agent owner admission charges and
+diagnoses. Admission's charging and diagnostics logic is itself generic over
+any reservation whose kind is not `agent_run`, but `ExecutionReservation::KINDS`
+only permits `agent_run` and `review_dependency_image`, and both the
+`typed_owner` model validation and the database's
+`execution_reservations_typed_owner` check constraint reject every other kind.
+Acceptance and maintenance executions are the intended next producers, and
+need two things before a pending request can reserve headroom: a kind/typed-
+owner taxonomy change (extending `KINDS`, `typed_owner`, and a generated
+migration for the check constraint) so the request can be represented as a
+reservation at all, and the request-to-reservation lifecycle itself (create,
+renew, reconcile, release under the required concurrency/expiry/cleanup
+isolation) (#5520).
+
+Agent admission and pending non-agent work read the same host-scoped snapshot
+and reservation set under the scheduler admission lock. Existing observed agent
+usage and a waiting reservation are charged once; an admission candidate may
+exclude only its own still-waiting claim. Status changes do not release an
+admitted or running owner until resource cleanup is verified. Expired,
+cancelled, or crashed unstarted requests release only after the bounded
+reconciler establishes that no creation intent or owned consumer remains live.
+Diagnostics expose usable capacity, control-plane overhead, agent reservations,
+and safe pending non-agent reservation summaries (owner scope, profile, age and
+defer reason); they do not expose source payloads or provider handles.
+
 ### Backing-storage pressure
 
 Docker-requested disk ceilings do not account for the daemon's image, build,
@@ -1502,6 +1538,15 @@ retain the same stack. `docker-compose.yml` itself is left unchanged so
 | One small wrapper script (`bin/dev-compose`) | A new build-orchestration framework/Makefile | The collision is a single resolved identity; a guard at the existing `docker compose` call site is sufficient |
 | Reject matching reserved names, not auto-rename | Silently substitute a safe name when a reserved one is requested | An explicit rejection surfaces the mistake instead of masking it with a different stack than the caller asked for |
 
+### Devcontainer remote Docker credentials
+
+The development runtime reads client TLS files from the paths in
+`CONTAINER_BACKENDS_CONFIG` on each Docker connection. A dedicated Compose
+volume preserves `~/.local/share/paid/runner-tls` across devcontainer
+replacement. Only the Rails devcontainer mounts it. The encrypted Docker host
+inventory supports setup and recovery, while the runtime uses the explicitly
+configured files. Operators install or rotate credentials in the volume.
+
 ## Automatic prepared review admission
 
 The default-off `automatic_prepared_review_dependencies` project flag authorizes
@@ -1564,6 +1609,34 @@ unavailable receipt do not count as executed reviews in in-memory or database
 budgets. Actual fallback reviews and their execution failures retain normal
 accounting, even when no prepared image was available. History remains intact.
 
+## Prepared native closeout environments
+
+The default-off `prepared_closeout_dependencies` project flag authorizes
+admitted native merged-revision closeout verification runs to reuse a
+registered prepared image. It is a third, separate guard: enabling it neither
+builds nor registers images nor changes review selection, and none of the
+review flags enable closeout selection.
+
+Selection reuses the registry, snapshot and verification trust boundary with a
+`closeout` selection mode. A claimed run resolves its own merged target
+revision through the project's repository boundary, builds the dependency
+manifest for exactly that revision, and matches it against a succeeded,
+cleaned-up registered build on the admitted host; a different build source
+revision is acceptable because inputs are content-addressed. The snapshot is
+pinned per run in `external_metadata` — never as a project image default or a
+worker source change — while the run's mapping, criterion, recipe and
+merged-SHA columns stay authoritative.
+
+Because an enabled flag is an explicit environment requirement, a project with
+no compatible registered image records an actionable unavailable outcome
+instead of silently rebuilding dependencies in the ordinary container.
+Provisioning, drift, revocation, host, architecture and checkout verification
+share the review path's checks, and the resulting evidence — image, target,
+recipe identities, command result and cleanup — stays in the normal
+technical/closeout envelope. Live-target measurements and acceptance
+authority are untouched; the owning design is
+[`docs/intent/native-closeout-validation/`](../native-closeout-validation/).
+
 ## References
 
 - `app/services/containers/provision.rb`
@@ -1619,12 +1692,15 @@ exit 137 alone does not prove OOM or identify who stopped the container.
 
 ### Command input diagnostics
 
-The execution boundary records argv and exec-environment override counts, byte
-sizes including terminators, and largest entry sizes. These facts accompany
-failed results and runner attempts without retaining argument or environment
-values. Override sizes do not measure inherited container environment or prove a
-platform's aggregate kernel limit. Provider-owned prompt transport remains in
-agent-harness; Paid preserves content and does not truncate prompts to fit argv.
+The provisioned-container execution boundary records argv and exec-environment
+override counts, byte sizes including terminators, and largest entry sizes.
+Override sizes do not measure the inherited container environment. The standalone
+text executor additionally records argv bytes and the final child-environment byte
+size after credential materialization and bootstrap-variable removal. These facts
+accompany failed results and runner attempts without retaining argument or
+environment values, and do not prove a platform's aggregate kernel limit.
+Provider-owned prompt transport remains in agent-harness; Paid preserves content
+and does not truncate prompts to fit argv.
 
 Watchdog threads queue stop and polling events in memory. The execution thread
 persists them after watchdog teardown, preserving tenant context and keeping

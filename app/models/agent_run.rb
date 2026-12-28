@@ -55,6 +55,8 @@ class AgentRun < ApplicationRecord
   # its dedicated, feature-gated entry points.
   CYCLE_ANALYSIS_GOAL = "cycle_analysis"
   CLOSEOUT_VERIFICATION_GOAL = "closeout_verification"
+  # Three failed checks and three successful renewals can follow generation zero.
+  MAX_CLOSEOUT_VERIFICATION_GENERATION = 6
   NON_TRIGGERABLE_GOALS = (LAYERED_VERIFICATION_GOALS + [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
     CLOSEOUT_VERIFICATION_GOAL, CYCLE_ANALYSIS_GOAL, MAINTENANCE_GOAL ]).freeze
   TRIGGERABLE_GOALS = (GOALS - NON_TRIGGERABLE_GOALS).freeze
@@ -348,6 +350,9 @@ class AgentRun < ApplicationRecord
   after_commit :update_agent_run_counter_caches, on: [ :create, :update, :destroy ]
   after_commit :reload_project_counter_cache_association, on: [ :create, :update, :destroy ]
   after_commit :broadcast_project_updates, on: [ :create, :update ]
+  # Enrollment shares the creation transaction, before any dispatch can observe the run.
+  after_create { AbTests::AssignIssueCohort.call(agent_run: self) }
+
   after_commit :update_project_last_agent_run_at, on: :create, unless: :synthetic_operational_run?
   after_commit :invalidate_runner_options_cache_on_change, on: [ :create, :update ]
   after_commit :invalidate_filter_options_cache_on_change, on: [ :create, :update, :destroy ]
@@ -374,7 +379,10 @@ class AgentRun < ApplicationRecord
   validates :agent_type, presence: true, inclusion: { in: AGENT_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :goal, presence: true, inclusion: { in: GOALS }
-  validates :closeout_verification_generation, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: 3 }
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  validates :closeout_verification_generation, numericality: {
+    only_integer: true, greater_than_or_equal_to: 0
+  }
   validates :originating_audit_run, presence: true, if: :layered_verification_repair?
   validate :originating_audit_run_is_audit, if: :layered_verification_repair?
   # @spec MAINT-011 — scope alone is not an investigation objective.
@@ -549,6 +557,10 @@ class AgentRun < ApplicationRecord
   # because `internal_agent` is shared with legitimate externally-ingested runs
   # (AgentRuns::IngestExternal). See `synthetic_operational_run?`.
   scope :excluding_synthetic, -> { where(synthetic: false) }
+  # @spec DASHBOARD-LIVE-STATS-004
+  scope :including_queued_checks, -> {
+    excluding_synthetic.or(waiting.where(goal: [ CLOSEOUT_VERIFICATION_GOAL, TECHNICAL_PREREQUISITE_VALIDATION_GOAL ]))
+  }
   scope :with_execution_usage, -> { joins(:execution_usages).distinct }
   scope :by_runner_backend, ->(backend) { where(runner_backend: backend.to_s) }
 
@@ -779,16 +791,19 @@ class AgentRun < ApplicationRecord
     end
   end
 
-  def self.filter_options_cache_key_for(account_id:, project_id: nil)
+  def self.filter_options_cache_key_for(account_id:, project_id: nil, show_checks: false)
     scope = project_id ? "project/#{project_id}" : "account"
+    scope += "/queued_checks" if show_checks
     "agent_runs/filter_options/v#{FILTER_OPTIONS_CACHE_VERSION}/account/#{account_id}/#{scope}"
   end
 
   def self.invalidate_filter_options_cache(account_id:, project_id: nil)
-    Rails.cache.delete(filter_options_cache_key_for(account_id: account_id))
-    return unless project_id
-
-    Rails.cache.delete(filter_options_cache_key_for(account_id: account_id, project_id: project_id))
+    keys = [
+      filter_options_cache_key_for(account_id: account_id),
+      filter_options_cache_key_for(account_id: account_id, show_checks: true)
+    ]
+    keys << filter_options_cache_key_for(account_id: account_id, project_id: project_id) if project_id
+    Rails.cache.delete_multi(keys)
   end
 
   def self.preload_final_runner_records(runs)
@@ -3360,6 +3375,7 @@ class AgentRun < ApplicationRecord
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
     ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
+    ReviewDependencyImages::CloseoutSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?

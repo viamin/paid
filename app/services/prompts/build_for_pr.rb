@@ -125,6 +125,13 @@ module Prompts
       include_section?(:code_review) && review_threads_present?
     end
 
+    # @spec FOCUSED-RUN-019
+    def paired_pr_repair
+      return @paired_pr_repair if defined?(@paired_pr_repair)
+
+      @paired_pr_repair = find_paired_pr_repair
+    end
+
     def includes_code_review_feedback?
       include_section?(:code_review) && review_feedback_present?
     end
@@ -137,13 +144,11 @@ module Prompts
     def planning_pr_revision?
       return false unless include_section?(:code_review) && review_threads_present?
 
-      @planning_pr_revision ||= AgentRun.planning_run_for_pr(
-        project_id: project.id,
-        pr_number: pr_number
-      ).present?
+      planning_pr?
     end
 
     def unresolved_review_thread_ids
+      return [] if focus == "ci_fix" && paired_repair_enabled? && !paired_pr_repair
       return [] unless trusted_review_threads.any?
 
       trusted_review_threads.filter_map { |thread| thread[:id] }
@@ -164,6 +169,13 @@ module Prompts
       @top_level_reviews_unavailable || (human_review_threads_present? && !review_feedback_present?)
     end
 
+    def review_recovery_scope_changed?
+      return false unless agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+
+      !ReviewThreads::FollowupAssessment.recovery_current?(agent_run,
+        head_sha: pr_data.head.sha, thread_versions: unresolved_review_thread_versions)
+    end
+
     # Returns the assembled prompt text. Existing callers (PreparePrPromptActivity,
     # scripts, and tests) continue to receive a plain string.
     def build
@@ -179,6 +191,19 @@ module Prompts
       )
       with_conventions = ProjectConventions::InjectIntoPrompt.call(prompt: with_style_guides, project: project)
       Lid::InjectIntoPrompt.call(prompt: with_conventions, project: project, goal: agent_run&.goal)
+    end
+
+    # Selection is shared with preparation metadata so the recorded version matches
+    # the rendered shell, including on retries after custom_prompt was populated.
+    def effective_prompt_version
+      return @effective_prompt_version if defined?(@effective_prompt_version)
+
+      assignment = AbTests::AssignIssueCohort.assignment_for(agent_run)
+      @effective_prompt_version = if assignment
+        AbTests::AssignIssueCohort.prompt_version_for(agent_run) || Prompts::Resolve.call(slug: PROMPT_SLUG, project: project)
+      else
+        prompt_version
+      end
     end
 
     def prompt_assembly?
@@ -283,8 +308,9 @@ module Prompts
       }
 
       normalizer = PromptAssembly::Sections::SafetyRules.method(:normalize_task_template)
-      content = if prompt_version.present?
-        prompt_version.render(vars, &normalizer)
+      version = effective_prompt_version
+      content = if version.present?
+        version.render(vars, &normalizer)
       else
         Prompts::Render.call(
           slug: PROMPT_SLUG,
@@ -294,7 +320,7 @@ module Prompts
           &normalizer
         )
       end
-      rendered = [ content.to_s.rstrip, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
+      rendered = [ content.to_s.rstrip, paired_repair_instruction, PromptAssembly::Sections::EffectiveMergeReviewPosture::TECHNICAL_BLOCKER_GUIDANCE,
         safety_rules_body ].compact.reject(&:empty?).join("\n\n")
 
       PromptAssembly::Section.new(
@@ -513,6 +539,8 @@ module Prompts
     end
 
     def ci_failures_section
+      return paired_ci_section if focus == "review_feedback" && paired_pr_repair
+
       names = ci_failure_context.checks.map { |c| "- #{c[:name]} (#{c[:conclusion]})" }.join("\n")
       output = ci_failure_context.output
 
@@ -527,7 +555,7 @@ module Prompts
 
         #{ci_failure_guidance_section}
 
-        Fix the issue causing these CI failures. Do not skip or disable checks.
+        #{"Fix the issue causing these CI failures. " unless paired_pr_repair}Do not skip or disable checks.
       SECTION
 
       PromptAssembly::Section.new(
@@ -704,6 +732,10 @@ module Prompts
         "- **#{provenance}**: #{truncate_comment_body(review[:body])}"
       end.join("\n")
 
+      guidance = unless paired_pr_repair
+        "Address each thread: fix the code if the reviewer is correct, or explain " \
+          "your reasoning in a code comment if you disagree. Do not ignore review feedback."
+      end
       content = <<~SECTION
         # Code Review Comments
 
@@ -711,8 +743,7 @@ module Prompts
 
         #{"The following standalone review findings are actionable:\n\n#{review_text}" if review_text.present?}
 
-        Address each thread: fix the code if the reviewer is correct, or explain
-        your reasoning in a code comment if you disagree. Do not ignore review feedback.
+        #{guidance}
       SECTION
 
       PromptAssembly::Section.new(
@@ -860,7 +891,7 @@ module Prompts
     end
 
     def already_addressed_instruction
-      return "" unless includes_review_threads?
+      return "" unless includes_review_threads? && !paired_pr_repair
 
       "\n\nIf you verify that every unresolved review thread listed above is already " \
         "addressed on the current branch and no code changes are needed, do not " \
@@ -936,6 +967,7 @@ module Prompts
 
     def include_section?(section) # @spec FOCUSED-RUN-003
       return true if general_or_label_action_focus?
+      return true if section.in?(%i[ci_failures code_review]) && paired_pr_repair
 
       scoped_section_for_focus == section
     end
@@ -976,7 +1008,7 @@ module Prompts
     end
 
     def ci_failures_present?
-      ci_failure_context.failing?
+      failing_checks.any? { |check| check[:conclusion].present? }
     end
 
     def issue_requirements_present?
@@ -1025,7 +1057,24 @@ module Prompts
       "1. #{focused_priority_item}"
     end
 
+    def paired_repair_instruction
+      return unless paired_pr_repair
+
+      primary = focus == "ci_fix" ? "CI failure" : "review finding"
+      "Before editing, check whether the inline review finding and CI diagnostic have a shared cause. " \
+        "If so, make one focused repair and provide separate evidence for the review finding and the CI check. " \
+        "Otherwise, address only the primary task (#{primary}) and report the other as outstanding."
+    end
+
     def focused_priority_item
+      return "Investigate the CI diagnostic and the inline review finding at the same location" if paired_pr_repair
+
+      if focus == "review_feedback" && agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+        return "Recheck the unresolved review findings against the current checkout, including relevant tests. " \
+          "Make and validate focused fixes for supported findings. Cite file and test evidence for findings already addressed. " \
+          "If a finding remains inconclusive, report the specific missing evidence in your final summary and leave the thread open."
+      end
+
       {
         "tdd_test_revision" => "Revise the proposed tests using the rejected test-review feedback",
         "ci_fix" => "Fix the failing CI checks on this PR",
@@ -1107,11 +1156,82 @@ module Prompts
       end
     end
 
+    # @spec FOCUSED-RUN-019
+    def paired_repair_enabled?
+      return @paired_repair_enabled if defined?(@paired_repair_enabled)
+
+      @paired_repair_enabled = agent_run&.automatic? && agent_run.create_pr_goal? &&
+        FeatureFlags.enabled?(:paired_pr_repairs, project:)
+    end
+
+    def find_paired_pr_repair
+      return unless focus.in?(%w[ci_fix review_feedback]) && paired_repair_enabled?
+      return unless agent_run.focus == focus && rebase_succeeded && agent_run.expected_remote_head_sha.present?
+      return unless agent_run.project_id == project.id && agent_run.source_pull_request_number == pr_number
+      return if agent_run.tdd_phase.present?
+      return if agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
+      return if agent_run.external_metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+
+      head = pr_data.head.sha
+      return unless head == agent_run.expected_remote_head_sha
+      rebase = agent_run.agent_run_phases.where(phase_key: "rebase_branch").order(:id).last
+      return unless rebase&.status == "completed" && rebase.metadata["branch_changed"] == false
+      thread = paired_review_thread(head)
+      return unless thread
+
+      check = paired_ci_check(head)
+      return unless check
+
+      comment = thread[:comments].first
+      @paired_diagnostic = ci_failure_context.diagnostic_at(path: comment[:path], line: comment[:line])
+      return unless @paired_diagnostic
+
+      { head_sha: head, check_id: check[:id], thread_id: thread[:id], path: comment[:path], line: comment[:line] }
+    end
+
+    def paired_review_thread(head)
+      return unless unresolved_threads.one? && unresolved_threads.first[:comments].one?
+      return unless trusted_review_threads.one? && trusted_top_level_reviews.empty?
+      return if @top_level_reviews_unavailable || planning_pr?
+
+      thread = trusted_review_threads.first
+      comment = thread[:comments].first
+      return if thread[:comment_count] && thread[:comment_count] != 1
+      return if thread[:original_comment_id] && thread[:original_comment_id] != comment[:id]
+
+      thread if thread[:id].present? && comment[:commit_id] == head && comment[:body].present?
+    end
+
+    def planning_pr?
+      return @planning_pr if defined?(@planning_pr)
+
+      @planning_pr = AgentRun.planning_run_for_pr(project_id: project.id, pr_number:).present?
+    end
+
+    def paired_ci_check(head)
+      return unless failing_checks.one?
+
+      check = failing_checks.first
+      return unless check[:head_sha] == head && check[:id].present?
+      return unless check[:status] == "completed" && check[:conclusion] == "failure"
+
+      check
+    end
+
+    def paired_ci_section
+      PromptAssembly::Section.new(
+        key: :ci_failures, source: :ci_failures, trust_level: :quarantined, required: true,
+        content: "# CI check #{paired_pr_repair[:check_id]} at the reviewed location\n\n#{ci_failure_output_section(@paired_diagnostic)}",
+        inclusion_reason: "CI diagnostic at the trusted review location"
+      )
+    end
+
     def ci_failure_context
       @ci_failure_context ||= Ci::FailureContext.call(
         repo: project.full_name,
         checks: failing_checks,
         github_client: github_client,
+        include_workflow: focus != "review_feedback",
         ref: pr_data.head.sha
       )
     end
@@ -1149,7 +1269,7 @@ module Prompts
     # admits the configured bot-login set without broadening comment trust.
     # @spec FOCUSED-RUN-009
     def trusted_review_threads
-      threads = unresolved_threads.filter_map do |thread|
+      @trusted_review_threads ||= unresolved_threads.filter_map do |thread|
         kept_comments = thread[:comments].select do |comment|
           trusted_review_thread_author?(comment[:author])
         end
@@ -1157,8 +1277,6 @@ module Prompts
 
         thread.merge(comments: kept_comments)
       end
-
-      threads
     end
 
     # Per-comment TrustedInputs for comments authored by non-allowlisted

@@ -764,6 +764,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         github_number: 42,
         is_pull_request?: true,
         project: project,
+        last_scanned_head_sha: nil,
         pr_review_phase: "draft",
         draft_review_count: 0,
         review_goal_retry_count: 0,

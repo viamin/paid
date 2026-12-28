@@ -59,7 +59,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
       trace: { attempts: [ { termination_signal: 9, process_exit_code: -9, oom_killed: true,
         memory_peak_bytes: 1_073_741_824, memory_baseline_bytes: 12_345,
         memory_observed_peak_anon_bytes: 900_000, memory_observed_peak_file_bytes: 80_000,
-        memory_observed_peak_shmem_bytes: 7_000, command_bytes: 123, preparation_bytes: 456, stdin_bytes: 789,
+        memory_observed_peak_shmem_bytes: 7_000, command_bytes: 123, argv_bytes: 126,
+        environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
         diagnostic_status: "available", stderr: "private provider output" } ] } } ]
 
     state = described_class.record!(run, status: "unavailable", reason: "provider_unsuccessful",
@@ -68,7 +69,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     attempt = state.fetch("requests").sole.fetch("trace").fetch("attempts").sole
     expect(attempt).to include("termination_signal" => 9, "oom_killed" => true, "process_exit_code" => -9,
       "memory_baseline_bytes" => 12_345, "memory_observed_peak_anon_bytes" => 900_000,
-      "command_bytes" => 123, "preparation_bytes" => 456, "stdin_bytes" => 789)
+      "command_bytes" => 123, "argv_bytes" => 126, "environment_bytes" => 456,
+      "preparation_bytes" => 456, "stdin_bytes" => 789)
     expect(state.to_json).not_to include("private provider output", "stderr")
   end
 
@@ -92,16 +94,39 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   end
 
   # @spec FOCUSED-RUN-014
-  it "blocks only the same head and trusted feedback scope" do
+  it "blocks only the trusted feedback scope" do
     state = described_class.record!(run, status: "inconclusive", reason: "no_supported_resolution",
       head_sha: "head", thread_versions: versions)
 
     expect(described_class.blocks?(state, head_sha: "head", threads: [ thread ], project: project)).to be(true)
-    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ thread ], project: project)).to be(false)
     changed = thread.merge(comments: [ { author: "viamin", body: "New evidence" } ])
     expect(described_class.blocks?(state, head_sha: "head", threads: [ changed ], project: project)).to be(false)
     expect(described_class.blocks?(state, head_sha: "head", threads: [ thread, thread.merge(id: "new") ], project: project)).to be(false)
     expect(described_class.blocks?(state, head_sha: "head", threads: [], project: project)).to be(false)
+  end
+
+  # @spec FOCUSED-RUN-014
+  it "keeps an inconclusive scope parked across a push that leaves its threads untouched" do
+    anchored = thread.merge(comments: [ thread[:comments].first.merge(line: 10) ])
+    state = described_class.record!(run, status: "inconclusive", reason: "no_supported_resolution",
+      head_sha: "head", thread_versions: described_class.versions_for([ anchored ], project: project))
+
+    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ anchored ], project: project)).to be(true)
+    moved = anchored.merge(comments: [ anchored[:comments].first.merge(line: 14) ])
+    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ moved ], project: project)).to be(false)
+    outdated = anchored.merge(comments: [ anchored[:comments].first.merge(line: nil) ])
+    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ outdated ], project: project)).to be(false)
+  end
+
+  # @spec FOCUSED-RUN-014
+  it "keeps failed and pending assessments bound to their observed head" do
+    %w[unavailable pending].each do |status|
+      state = described_class.record!(run, status: status, reason: "provider_unsuccessful",
+        head_sha: "head", thread_versions: versions)
+
+      expect(described_class.blocks?(state, head_sha: "head", threads: [ thread ], project: project)).to be(true)
+      expect(described_class.blocks?(state, head_sha: "new-head", threads: [ thread ], project: project)).to be(false)
+    end
   end
 
   # @spec FOCUSED-RUN-014
@@ -130,7 +155,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
 
     expect(run.reload.external_metadata).to include("other" => "retained")
     record = run.external_metadata.fetch(described_class::KEY)
-    expect(record.fetch("release_condition")).to include("explicit normal retry")
+    expect(record.fetch("release_condition"))
+      .to include("explicit normal retry", "changed trusted thread evidence", "not merely a new head")
     expect(record.to_json).not_to include("Fix input")
     expect(run.status).to eq("no_output")
   end

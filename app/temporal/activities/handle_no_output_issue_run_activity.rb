@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module Activities
   # Handles issue-based agent runs that complete without producing a PR or commit.
   #
@@ -87,10 +89,15 @@ module Activities
       /Model not found:/i
     ].freeze
 
-    TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS = [
-      /no space left on device/i,
-      /permission requested: .*auto-rejecting/i
-    ].freeze
+    TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS = {
+      "disk_full" => /no space left on device/i,
+      "permission_rejected" => /permission requested: .*auto-rejecting/i
+    }.freeze
+    DIAGNOSTIC_EXCERPT_LIMIT = 2000
+    DIAGNOSTIC_MATCH_LIMIT = 20
+
+    class ExecutionChanged < StandardError; end
+    class RunStateChanged < StandardError; end
     PERMISSION_REQUESTED_PATTERN = /permission requested:/i
     TOOL_PERMISSION_REJECTED_PATTERN = /the user rejected permission to use this specific tool call/i
 
@@ -113,9 +120,10 @@ module Activities
       # Classification reads a wider recent-log window so it never turns on
       # where output landed.
       agent_summary = agent_run.agent_summary_with_stderr_fallback(limit: 100)
-      diagnostic_output = classification_text_for(agent_run)
-      no_code_required_rationale = parse_no_code_required_rationale(diagnostic_output)
-      outcome = classify_outcome(agent_run, output_present, diagnostic_output, no_code_required_rationale)
+      evidence = classification_evidence_for(agent_run)
+      no_code_required_rationale = parse_no_code_required_rationale(evidence.fetch(:output))
+      outcome = classify_outcome(agent_run, output_present, evidence, no_code_required_rationale)
+      outcome = revalidate_classification(agent_run, evidence, outcome)
 
       track_phase(agent_run_id: agent_run_id, phase_key: "handle_no_output_issue_run", phase_group: "post", agent_run: agent_run, metadata: { outcome: outcome }) do
         case outcome
@@ -128,9 +136,17 @@ module Activities
           agent_run.complete!
           agent_run.log!("system", "Completed without PR: #{outcome}")
         when "needs_input"
-          handle_needs_input(client, agent_run, agent_summary, no_output_next_action(agent_run))
-          agent_run.complete!
-          agent_run.log!("system", "Completed without PR: #{outcome}")
+          if terminal_failure_needs_inspection?(agent_run)
+            Containers::RetainFailedWorkspace.call(agent_run: agent_run, container_id: agent_run.container_id,
+              reason: "terminal_failure_inspection") if agent_run.container_id.present?
+            handle_needs_input(client, agent_run, agent_summary, no_output_next_action(agent_run))
+            agent_run.fail!(error: "No-output post-processing could not be completed; inspect the terminal assessment.")
+            agent_run.log!("system", "Terminal assessment requires inspection; workspace recovery remains policy-bound")
+          else
+            handle_needs_input(client, agent_run, agent_summary, no_output_next_action(agent_run))
+            agent_run.complete!
+            agent_run.log!("system", "Completed without PR: #{outcome}")
+          end
         when "continue"
           record_no_progress_outcome(agent_run, issue, outcome:)
           agent_run.complete!
@@ -163,6 +179,10 @@ module Activities
 
         { agent_run_id: agent_run_id, outcome: outcome }
       end
+    rescue ExecutionChanged, RunStateChanged => error
+      outcome = error.is_a?(ExecutionChanged) ? "execution_changed" : "run_state_changed"
+      logger.info(message: "agent_execution.no_output_run_changed", agent_run_id: agent_run_id, outcome: outcome)
+      { agent_run_id: agent_run_id, outcome: outcome, skipped: true }
     end
 
     private
@@ -182,8 +202,17 @@ module Activities
     # and evidence that the agent actually performed work. Defense in depth:
     # even if RunAgentActivity failed to detect a provider error, this check
     # prevents credit/quota errors from being misclassified as recommend_close.
-    def classify_outcome(agent_run, output_present, diagnostic_output, no_code_required_rationale)
-      return "infrastructure_error" if terminal_infrastructure_error_output?(diagnostic_output)
+    def classify_outcome(agent_run, output_present, evidence, no_code_required_rationale)
+      diagnostic_output = evidence.fetch(:output)
+      diagnostics = evidence.fetch(:diagnostics)
+      supersede_stale_terminal_failure(agent_run, evidence)
+      if diagnostics.any?
+        return "infrastructure_error" unless output_present && agent_run.observable_main_agent_work?
+
+        assessment = assess_terminal_failure(agent_run, evidence)
+        return "needs_input" unless assessment && assessment["outcome"] != "inconclusive"
+        return "infrastructure_error" unless assessment.fetch("outcome") == "not_terminal"
+      end
 
       unless output_present
         return "provider_error" if provider_error_output?(diagnostic_output)
@@ -271,6 +300,10 @@ module Activities
     end
 
     def no_output_next_action(agent_run)
+      if terminal_failure_needs_inspection?(agent_run)
+        return terminal_failure_inspection_action(agent_run)
+      end
+
       agent_run.reconciliation.to_h.dig("no_output_disposition", "next_action")
     end
 
@@ -305,33 +338,167 @@ module Activities
       INFRASTRUCTURE_ERROR_PATTERNS.any? { |pattern| text.match?(pattern) }
     end
 
-    def terminal_infrastructure_error_output?(text)
-      return false if text.blank?
-
-      TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS.any? { |pattern| text.match?(pattern) } ||
-        auto_rejected_tool_permission_output?(text)
-    end
-
     def auto_rejected_tool_permission_output?(text)
       text.match?(TOOL_PERMISSION_REJECTED_PATTERN) &&
         text.match?(PERMISSION_REQUESTED_PATTERN)
     end
 
-    def classification_text_for(agent_run)
-      normalized_text(recent_log_content(agent_run, %w[stdout stderr]))
+    # @spec NO-OUTPUT-ISSUE-013
+    def terminal_failure_diagnostics(logs)
+      permission_pair = auto_rejected_tool_permission_output?(normalized_text(logs.map(&:content).join("\n")))
+      patterns = TERMINAL_INFRASTRUCTURE_ERROR_PATTERNS.transform_values { |pattern| [ pattern ] }
+      patterns["permission_rejected"] += [ PERMISSION_REQUESTED_PATTERN, TOOL_PERMISSION_REJECTED_PATTERN ] if permission_pair
+      logs.filter_map do |log|
+        text = normalized_text(log.content)
+        relevant = patterns.select { |_kind, entries| entries.any? { |pattern| text.match?(pattern) } }
+        next if relevant.empty?
+
+        excerpt, complete = diagnostic_excerpt(text, relevant.values.flatten)
+        { id: log.id, stream: log.log_type, content: excerpt, kinds: relevant.keys, complete: complete }
+      end
     end
 
-    # Most recent CLASSIFICATION_LOG_LIMIT entries, restored to chronological
-    # order so multi-line agent output reads the way the agent emitted it.
-    def recent_log_content(agent_run, log_types)
-      agent_run.agent_run_logs
-        .where(log_type: log_types)
-        .order(created_at: :desc, id: :desc)
-        .limit(CLASSIFICATION_LOG_LIMIT)
-        .pluck(:content)
-        .reverse
-        .join("\n")
-        .strip
+    def diagnostic_excerpt(text, patterns)
+      return [ text, true ] if text.length <= DIAGNOSTIC_EXCERPT_LIMIT
+
+      ranges = []
+      complete = true
+      patterns.each do |pattern|
+        matches = 0
+        text.scan(pattern) do
+          match = Regexp.last_match
+          matches += 1
+          if matches > DIAGNOSTIC_MATCH_LIMIT
+            complete = false
+            break
+          end
+          ranges << [ [ match.begin(0) - 120, 0 ].max, [ match.end(0) + 120, text.length ].min ]
+        end
+      end
+      merged = []
+      ranges.sort.each do |start, finish|
+        if merged.any? && start <= merged.last.last
+          merged.last[1] = [ merged.last.last, finish ].max
+        else
+          merged << [ start, finish ]
+        end
+      end
+      excerpt = merged.map { |start, finish| text[start...finish] }.join("\n[…]\n")
+      [ excerpt.first(DIAGNOSTIC_EXCERPT_LIMIT), complete && excerpt.length <= DIAGNOSTIC_EXCERPT_LIMIT ]
+    end
+
+    def classification_evidence_for(agent_run)
+      logs = agent_run.agent_run_logs
+      start = logs.where(log_type: "system").where("content LIKE ?", "Starting % agent in container")
+        .order(created_at: :desc, id: :desc).first
+      logs = if start
+        logs.where("id > ?", start.id)
+      elsif agent_run.started_at
+        logs.where(created_at: agent_run.started_at..)
+      else
+        logs
+      end
+      entries = logs.where(log_type: %w[stdout stderr]).order(created_at: :desc, id: :desc)
+        .limit(CLASSIFICATION_LOG_LIMIT).to_a.reverse
+      output = normalized_text(entries.map(&:content).join("\n"))
+      diagnostics = terminal_failure_diagnostics(entries)
+      boundary = [ agent_run.started_at&.utc&.iso8601(6), start&.id, agent_run.status ]
+      revision = Digest::SHA256.hexdigest([ boundary.first(2), diagnostics, output, agent_run.runners_attempted ].to_json)
+      { output: output, diagnostics: diagnostics, boundary: boundary, revision: revision }
+    end
+
+    def assert_same_execution!(expected, current)
+      raise ExecutionChanged unless expected.fetch(:boundary).first(2) == current.fetch(:boundary).first(2)
+      raise RunStateChanged unless expected.fetch(:boundary).last == current.fetch(:boundary).last
+    end
+
+    def revalidate_classification(agent_run, evidence, outcome)
+      agent_run.with_lock do
+        current = classification_evidence_for(agent_run)
+        assert_same_execution!(evidence, current)
+        next outcome if current.fetch(:revision) == evidence.fetch(:revision)
+
+        persist_terminal_failure(agent_run, current, assessment: nil, source: "unavailable", reason: "evidence_changed")
+        "needs_input"
+      end
+    end
+
+    def supersede_stale_terminal_failure(agent_run, evidence)
+      saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      return if saved.empty? || saved["source"] == "superseded" || saved["revision"] == evidence.fetch(:revision)
+
+      agent_run.with_lock do
+        assert_same_execution!(evidence, classification_evidence_for(agent_run))
+        saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+        next if saved["revision"] == evidence.fetch(:revision)
+
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+          "terminal_failure" => saved.merge("source" => "superseded")
+        ))
+      end
+    end
+
+    def cached_terminal_assessment(agent_run, evidence)
+      saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      return unless saved["revision"] == evidence.fetch(:revision) && saved["source"] == "assessment"
+
+      saved["assessment"] if Llm::AssessTerminalFailure.valid_assessment?(saved["assessment"], diagnostics: evidence.fetch(:diagnostics))
+    end
+
+    def assess_terminal_failure(agent_run, evidence)
+      cached = cached_terminal_assessment(agent_run, evidence)
+      return cached if cached
+
+      assessment = Llm::AssessTerminalFailure.call(agent_run:, diagnostics: evidence.fetch(:diagnostics), diagnostic_output: evidence.fetch(:output))
+      unless Llm::AssessTerminalFailure.valid_assessment?(assessment, diagnostics: evidence.fetch(:diagnostics))
+        raise Llm::AssessTerminalFailure::AssessmentFailure.new(reason: "invalid_response")
+      end
+
+      record_terminal_failure(agent_run, evidence, assessment: assessment, source: "assessment")
+    rescue Llm::AssessTerminalFailure::AssessmentFailure => error
+      record_terminal_failure(agent_run, evidence, assessment: nil, source: "unavailable", reason: error.reason)
+    end
+
+    def record_terminal_failure(agent_run, evidence, assessment:, source:, reason: nil)
+      agent_run.with_lock do
+        current = classification_evidence_for(agent_run)
+        assert_same_execution!(evidence, current)
+        if current.fetch(:revision) != evidence.fetch(:revision)
+          next persist_terminal_failure(agent_run, current, assessment: nil, source: "unavailable", reason: "evidence_changed")
+        end
+        cached = cached_terminal_assessment(agent_run, current)
+        next cached if cached
+
+        persist_terminal_failure(agent_run, evidence, assessment: assessment, source: source, reason: reason)
+      end
+    end
+
+    def persist_terminal_failure(agent_run, evidence, assessment:, source:, reason: nil)
+      agent_run.update!(reconciliation: agent_run.reconciliation.merge(
+        "terminal_failure" => {
+          "revision" => evidence.fetch(:revision), "assessment" => assessment, "source" => source, "reason" => reason,
+          "logs" => evidence.fetch(:diagnostics).map { |entry| entry.slice(:id, :stream, :kinds, :complete) }
+        }
+      ))
+      assessment
+    end
+
+    def terminal_failure_inspection_action(agent_run)
+      case agent_run.reconciliation.to_h.dig("terminal_failure", "reason")
+      when "authentication_unavailable"
+        "Reconnect an eligible assessment runner credential, then inspect the terminal failure evidence."
+      when "configuration_unavailable"
+        "Configure an eligible assessment runner, then inspect the terminal failure evidence."
+      when "evidence_budget_exceeded"
+        "Review the current terminal failure logs manually; the evidence exceeds automated assessment capacity."
+      else
+        "Inspect the current attempt's terminal failure evidence before deciding whether to resume or close this issue."
+      end
+    end
+
+    def terminal_failure_needs_inspection?(agent_run)
+      saved = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      saved["source"] == "unavailable" || (saved["source"] == "assessment" && saved.dig("assessment", "outcome") == "inconclusive")
     end
 
     def provider_error_classification_patterns
@@ -378,7 +545,16 @@ module Activities
     end
 
     def handle_infrastructure_error(client, agent_run, agent_summary)
-      agent_run.fail!(error: "Infrastructure error detected in output: #{agent_summary.to_s.truncate(500)}")
+      record = agent_run.reconciliation.to_h["terminal_failure"].to_h
+      failure = record["assessment"] if record["source"] == "assessment"
+      error = if failure && failure["outcome"] != "not_terminal"
+        stream = agent_run.reconciliation.dig("terminal_failure", "logs")
+          .find { |log| log["id"] == failure["log_id"] }&.fetch("stream")
+        "Infrastructure failure: #{failure.fetch('outcome')} (#{stream} log ##{failure.fetch('log_id')})"
+      else
+        "Infrastructure error detected in output: #{agent_summary.to_s.truncate(500)}"
+      end
+      agent_run.fail!(error: error)
       agent_run.log!("system", "Failed: infrastructure error detected in output (container/sandbox failure)")
       return unless transition_issue_to_failed(agent_run)
       remove_trigger_labels(client, agent_run.project, agent_run.issue, agent_run.id)
@@ -504,6 +680,7 @@ module Activities
     # @spec NO-OUTPUT-ISSUE-012
     def resolve_obsolete_technical_block(agent_run, outcome)
       return unless %w[delivered recommend_close continue needs_input no_code_required].include?(outcome)
+      return if outcome == "needs_input" && terminal_failure_needs_inspection?(agent_run)
       return if outcome == "needs_input" && agent_run.reconciliation["no_output_disposition_source"] != "assessment"
       return if outcome == "no_code_required" && agent_run.issue.paid_state != "completed"
 

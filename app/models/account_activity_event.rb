@@ -87,6 +87,8 @@ class AccountActivityEvent < ApplicationRecord
     "project_delegation.posture_selected" => "project",
     "project_delegation.rollback" => "project",
     "project_delegation.action_evaluated" => "project",
+    "project.dependabot_alerts_enabled" => "project",
+    "project.dependabot_alerts_enablement_failed" => "project",
     "configuration_profile.applied" => "configuration_profile",
     "configuration_profile.reverted" => "configuration_profile",
     "egress_allowlist.account_entry_created" => "egress_allowlist",

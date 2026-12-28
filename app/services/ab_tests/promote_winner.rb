@@ -50,6 +50,8 @@ module AbTests
     private
 
     def validate!
+      raise ArgumentError, "Issue experiments require delivery outcome review; automatic promotion is unavailable" if ab_test.issue_cohort?
+
       raise ArgumentError, "A/B test is not completed" unless ab_test.completed?
       raise ArgumentError, "A/B test has no winner" unless ab_test.winner_variant
     end

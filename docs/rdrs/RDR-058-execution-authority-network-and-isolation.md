@@ -392,7 +392,8 @@ platform offers.
 
 ### Codex Remote Placement
 
-Codex managed subscription auth is fully implemented but remote placement remains
-gated at `remote_safe: false` in `Runners::SubscriptionAuthMaterializers` until
-the refresh/writeback path is validated by telemetry. This is a deliberate constraint,
-not a gap.
+Codex managed subscription auth is fully implemented, and remote placement is
+enabled for managed native-file credentials (`remote_safe: true`) whose harvest
+writeback is generation-, identity- and billing-checked. Host-forwarded Codex
+auth stays host-path-bound, and unattended renewal across actual access-token
+expiry remains unproven (#5208/#5280/#5262).

@@ -1409,6 +1409,331 @@ RSpec.describe Activities::HandleNoOutputIssueRunActivity do
       end
     end
 
+    context "when terminal diagnostics need attribution" do
+      let(:issue) { create(:issue, :in_progress, project:) }
+      let(:agent_run) do
+        create(:agent_run, :running, project:, issue:, iterations: 0,
+          runners_attempted: [ { "runner" => "codex", "success" => true,
+                               "execution_kind" => "main_agent", "output_chars" => 200 } ])
+      end
+      let(:assessment) { { outcome: "not_terminal", reason: "Quoted source is not a runtime failure.", log_id: nil } }
+
+      before do
+        agent_run.log!("system", "Starting codex agent in container")
+        allow(Llm::Request).to receive(:call) { OpenStruct.new(output: assessment.to_json, success?: true) }
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "does not fail successful work for the observed OpenCode source template" do
+        agent_run.log!("stderr", '`permission requested: ${permission.permission} (${permission.patterns.join(", ")}); auto-rejecting`,')
+
+        result = activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(result[:outcome]).to eq("recommend_close")
+        expect(agent_run.reload.status).to eq("completed")
+        expect(agent_run.reconciliation.dig("terminal_failure", "assessment", "outcome")).to eq("not_terminal")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "assesses a quoted disk-full fixture without treating it as a runtime failure" do
+        agent_run.log!("stdout", 'expect(output).to include("ENOSPC: no space left on device")')
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("recommend_close")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "ignores a real failure from an earlier fallback attempt" do
+        agent_run.log!("stderr", "ENOSPC: no space left on device, write")
+        agent_run.log!("system", "Starting codex agent in container")
+        agent_run.log!("stdout", "The new attempt finished its inspection.")
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("recommend_close")
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "preserves a confirmed current disk failure and names its evidence" do
+        log = agent_run.agent_run_logs.create!(log_type: "stderr", content: "ENOSPC: no space left on device, write")
+        assessment.replace(outcome: "disk_full", reason: "The current write failed.", log_id: log.id)
+
+        result = activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(result[:outcome]).to eq("infrastructure_error")
+        expect(agent_run.reload.error_message).to include("disk_full", log.id.to_s)
+        expect(issue.reload.paid_state).to eq("failed")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "parks rather than completing when terminal attribution is unavailable" do
+        agent_run.log!("stderr", "permission requested: external_directory (/tmp/*); auto-rejecting")
+        allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timeout")
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+        expect(issue.reload.needs_input_questions.join).to include("terminal failure")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013 NO-OUTPUT-ISSUE-012
+      it "retains a technical notice when attribution fails after an older valid disposition" do
+        agent_run.update!(reconciliation: { "no_output_disposition_source" => "assessment" })
+        notice = Notifications::Publish.call(account: project.account, source: "no_output_technical_block",
+          subject: issue, severity: :error, blocking: true, title: "Inspect the failure", description: "Evidence remains unresolved.")
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timeout")
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(notice.reload.resolved_at).to be_nil
+        expect(issue.reload.paid_state).to eq("needs_input")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013 CONTAINER-RUNTIME-092
+      it "reserves uninspected workspace data when assessment cannot finish" do
+        agent_run.update!(container_id: "owned-inspection-container")
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timeout")
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(agent_run.reload.status).to eq("failed")
+        expect(agent_run.workspace_only_retention?).to be(true)
+        expect(agent_run.container_retained_until).to be > Time.current
+        expect(agent_run.external_metadata.dig("failed_workspace_retention", "reason")).to eq("terminal_failure_inspection")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013 CONTAINER-RUNTIME-092
+      it "preserves an existing shorter workspace deadline while parking" do
+        expiry = 10.minutes.from_now
+        agent_run.update!(container_id: "owned-inspection-container", container_retained_until: expiry)
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        assessment.replace(outcome: "inconclusive", reason: "The result is not known.", log_id: nil)
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(agent_run.reload.container_retained?).to be(true)
+        expect(agent_run.container_retained_until).to be_within(1.second).of(expiry)
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "rejects a failure attributed to an unrelated log" do
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        assessment.replace(outcome: "disk_full", reason: "A write failed.", log_id: -1)
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "assesses quoted permission fixtures spread across log entries" do
+        agent_run.log!("stderr", 'const template = "permission requested: ${n.permission}";')
+        agent_run.log!("stdout", 'expect(error).to include("The user rejected permission to use this specific tool call")')
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("recommend_close")
+        expect(Llm::Request).to have_received(:call).once
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "preserves a permission failure split across current-attempt log entries" do
+        agent_run.log!("stderr", "permission requested: external_directory (/tmp/*)")
+        log = agent_run.agent_run_logs.create!(log_type: "stdout", content: "Error: The user rejected permission to use this specific tool call.")
+        assessment.replace(outcome: "permission_rejected", reason: "The current tool was rejected.", log_id: log.id)
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("infrastructure_error")
+        expect(agent_run.reload.error_message).to include("permission_rejected", log.id.to_s)
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "reassesses changed evidence instead of reusing an earlier verdict" do
+        agent_run.log!("stderr", '`permission requested: ${n.permission}; auto-rejecting`')
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+        log = agent_run.agent_run_logs.create!(log_type: "stderr", content: "ENOSPC: no space left on device")
+        assessment.replace(outcome: "disk_full", reason: "A new current write failed.", log_id: log.id)
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("infrastructure_error")
+        expect(Llm::Request).to have_received(:call).twice
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "retires an unavailable verdict when a new attempt has clean evidence" do
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        allow(Llm::Request).to receive(:call).and_raise(AgentHarness::TimeoutError, "timeout")
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+        agent_run.log!("system", "Starting codex agent in container")
+        allow(Llm::AssessNoOutputDisposition).to receive(:call).and_return(
+          { "disposition" => "needs_input", "rationale" => "Product choice required.", "next_action" => "Choose the supported platform." }
+        )
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(issue.reload.needs_input_questions).to eq([ "Choose the supported platform." ])
+        expect(agent_run.reload.reconciliation.dig("terminal_failure", "source")).to eq("superseded")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "keeps the diagnostic location when a log has a long unrelated prefix" do
+        log = agent_run.agent_run_logs.create!(log_type: "stderr", content: "ordinary output " * 400 + "ENOSPC: no space left on device")
+        assessment.replace(outcome: "disk_full", reason: "A current write failed.", log_id: log.id)
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(Llm::Request).to have_received(:call).with(hash_including(prompt: a_string_including("ENOSPC: no space left on device")))
+        expect(agent_run.reload.status).to eq("failed")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "parks inconclusive attribution without clearing a technical notice" do
+        agent_run.update!(reconciliation: { "no_output_disposition_source" => "assessment" })
+        notice = Notifications::Publish.call(account: project.account, source: "no_output_technical_block",
+          subject: issue, severity: :error, blocking: true, title: "Inspect the failure", description: "Evidence remains unresolved.")
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        assessment.replace(outcome: "inconclusive", reason: "The write's final outcome is unclear.", log_id: nil)
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+        expect(notice.reload.resolved_at).to be_nil
+        expect(agent_run.reload.reconciliation.dig("terminal_failure", "assessment", "outcome")).to eq("inconclusive")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "parks when candidate volume exceeds the assessment budget instead of dropping evidence" do
+        21.times { |index| agent_run.log!("stderr", "fixture #{index}: no space left on device") }
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+        expect(Llm::Request).not_to have_received(:call)
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "does not apply a verdict after its diagnostic evidence changes" do
+        agent_run.log!("stderr", '`permission requested: ${n.permission}; auto-rejecting`')
+        allow(Llm::Request).to receive(:call) do
+          agent_run.log!("stderr", "ENOSPC: no space left on device, write")
+          OpenStruct.new(output: assessment.to_json, success?: true)
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+        expect(issue.reload.paid_state).to eq("needs_input")
+        expect(agent_run.reload.reconciliation.dig("terminal_failure", "source")).to eq("unavailable")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "does not mutate a newer execution when attribution returns late" do
+        agent_run.log!("stderr", '`permission requested: ${n.permission}; auto-rejecting`')
+        allow(Llm::Request).to receive(:call) do
+          agent_run.update!(started_at: agent_run.started_at + 1.second)
+          agent_run.log!("system", "Starting codex agent in container")
+          OpenStruct.new(output: assessment.to_json, success?: true)
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)).to include(skipped: true)
+        expect(agent_run.reload.status).to eq("running")
+        expect(issue.reload.paid_state).to eq("in_progress")
+        expect(client).not_to have_received(:add_comment)
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "distinguishes cancellation of the same execution from replacement" do
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        allow(Llm::Request).to receive(:call) do
+          agent_run.update!(status: "cancelled")
+          OpenStruct.new(output: assessment.to_json, success?: true)
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)).to include(skipped: true, outcome: "run_state_changed")
+        expect(agent_run.reload.status).to eq("cancelled")
+        expect(client).not_to have_received(:add_comment)
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "propagates SDK cancellation instead of parking the issue" do
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        allow(Llm::Request).to receive(:call).and_raise(Temporalio::Error::CanceledError, "cancelled")
+
+        expect { activity.execute(agent_run_id: agent_run.id, output_present: true) }.to raise_error(Temporalio::Error::CanceledError)
+        expect(agent_run.reload.status).to eq("running")
+        expect(issue.reload.paid_state).to eq("in_progress")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "points to credential recovery when the assessor cannot authenticate" do
+        agent_run.log!("stderr", "ENOSPC: no space left on device")
+        allow(Llm::Request).to receive(:call).and_raise(AgentHarness::AuthenticationError, "private-provider-detail")
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(issue.reload.needs_input_questions.join).to include("Reconnect")
+        expect(agent_run.reload.reconciliation.dig("terminal_failure", "reason")).to eq("authentication_unavailable")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "checks the snapshot again after the subsequent disposition assessment" do
+        agent_run.log!("stderr", '`permission requested: ${n.permission}; auto-rejecting`')
+        allow(Llm::AssessNoOutputDisposition).to receive(:call) do
+          agent_run.log!("stderr", "ENOSPC: no space left on device")
+          { "disposition" => "recommend_close", "rationale" => "Already fixed.", "next_action" => "Close after review." }
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+        expect(issue.reload.paid_state).to eq("needs_input")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "includes split permission signals buried inside a long log entry" do
+        agent_run.log!("stderr", "prefix " * 5000 + "permission requested: external_directory (/project-special/*)" + " suffix" * 5000)
+        log = agent_run.agent_run_logs.create!(log_type: "stdout", content: "The user rejected permission to use this specific tool call.")
+        assessment.replace(outcome: "permission_rejected", reason: "The current tool was rejected.", log_id: log.id)
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(Llm::Request).to have_received(:call).with(hash_including(prompt: a_string_including("/project-special/*")))
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "parks when a single candidate cannot fit all of its matching evidence" do
+        agent_run.log!("stderr", ("unrelated output " * 20 + "no space left on device\n") * 21)
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)[:outcome]).to eq("needs_input")
+        expect(Llm::Request).not_to have_received(:call)
+        expect(agent_run.reload.reconciliation.dig("terminal_failure", "reason")).to eq("evidence_budget_exceeded")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "retains matching evidence of different kinds in the same long log" do
+        text = '`permission requested: ${n.permission}; auto-rejecting`' + " middle" * 5000 +
+          "customer.db: no space left on device" + " suffix" * 5000
+        log = agent_run.agent_run_logs.create!(log_type: "stderr", content: text)
+        assessment.replace(outcome: "disk_full", reason: "The current database write failed.", log_id: log.id)
+
+        activity.execute(agent_run_id: agent_run.id, output_present: true)
+
+        expect(Llm::Request).to have_received(:call).with(hash_including(prompt: a_string_including("customer.db: no space left on device")))
+        expect(agent_run.reload.status).to eq("failed")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "preserves the first completed callback when another verdict returns late" do
+        log = agent_run.agent_run_logs.create!(log_type: "stderr", content: "ENOSPC: no space left on device")
+        requests = 0
+        allow(Llm::Request).to receive(:call) do
+          requests += 1
+          if requests == 1
+            activity.execute(agent_run_id: agent_run.id, output_present: true)
+            OpenStruct.new(output: assessment.to_json, success?: true)
+          else
+            OpenStruct.new(output: { outcome: "disk_full", reason: "The current write failed.", log_id: log.id }.to_json, success?: true)
+          end
+        end
+
+        expect(activity.execute(agent_run_id: agent_run.id, output_present: true)).to include(skipped: true)
+        expect(agent_run.reload.status).to eq("failed")
+        expect(agent_run.reconciliation.dig("terminal_failure", "assessment", "outcome")).to eq("disk_full")
+      end
+
+      # @spec NO-OUTPUT-ISSUE-013
+      it "reuses an assessment for identical evidence on activity retries" do
+        agent_run.log!("stderr", '`permission requested: ${n.permission}; auto-rejecting`')
+        2.times { activity.execute(agent_run_id: agent_run.id, output_present: true) }
+
+        expect(Llm::Request).to have_received(:call).once
+      end
+    end
+
     context "when output is present but agent hit infrastructure errors" do
       let(:bwrap_error) do
         "I'm blocked by the local execution environment. " \

@@ -1,60 +1,10 @@
 # frozen_string_literal: true
 
 module Issues
-  # Parses an issue's body text and comments to extract dependency references
-  # to other issues, including cross-project references, then persists those
-  # relationships as IssueDependency records.
-  #
-  # Handles common formats:
-  #   - "## Dependencies\n- #101\n- #102"
-  #   - "Depends on #101, #102"
-  #   - "Depends on: #101"
-  #   - "Blocked by #101"
-  #   - "Depends on viamin/agent-harness#31"
-  #   - "Blocked by viamin/other-project#42"
-  #   - Checklist items: "- [ ] #101"
-  #
-  # Deployment-blocking variants (require the target PR to have been marked
-  # deployed before the dependency unblocks; see IssueDependency#deployment_pending?):
-  #   - "Awaits deployment of #101"
-  #   - "Depends on deployment of #101"
-  #   - "Blocked by deployment of viamin/agent-harness#31"
-  #   - Within a ## Dependencies section: "- Deployment of #101"
-  #
-  # Comments support the same addition patterns plus removal patterns.
-  # Removals work for both local (#N) and cross-repo (owner/repo#N) refs and
-  # remove the dependency entirely (regardless of whether it was
-  # deployment-flagged or a plain dependency):
-  #   - "No longer depends on #101"
-  #   - "No longer awaits deployment of #101"
-  #   - "No longer blocked by deployment of viamin/agent-harness#31"
-  #   - "Unblocked by #101"
-  #   - "Remove dependency #101"
-  #   - "Remove deployment dependency on #101"
-  #
-  # Comment-declared dependency additions are applied on top of the
-  # body-declared dependencies, but comment-based removals can remove
-  # dependencies introduced either in the body or in earlier comments.
-  # Comments are processed chronologically — the latest directive wins:
-  #   - Within a single comment, removals take precedence over additions.
-  #   - Across comments (relative to the body baseline), a later
-  #     "Depends on #N" re-adds a previously removed dep, and a later
-  #     "No longer depends on #N" removes it again.
-  #
-  # When a ref appears with deployment wording anywhere (body or any comment)
-  # the resulting dependency is marked as requires_deployment. Removing and
-  # re-adding the dep clears and re-derives the flag from later directives.
-  #
-  # The final dependency set is NOT simply (body + comments) - removals;
-  # it is the result of replaying all directives in order.
-  #
-  # @param issue [Issue] the issue to parse dependencies for
-  # @param adjacency [Hash] optional pre-computed adjacency map for cycle detection
-  # @param comments [Array<String>] comment bodies, pre-sorted oldest-first.
-  #   Order matters because directives are replayed chronologically.
-  #
-  # @example
-  #   Issues::ParseDependencies.call(issue: issue, comments: ["Depends on #101"])
+  # Persists declarations from explicit paid:dependencies HTML-comment bounds.
+  # All readiness and merge consumers share this extractor. The legacy grammar
+  # below is reachable only through explicit migration preview/reconciliation;
+  # ordinary synchronization never scans unbounded prose or old comments.
   class ParseDependencies
     INLINE_DEPENDS_PATTERN = /
       \b(?:depends?\s+on|blocked?\s+by)\b   # Keyword
@@ -143,14 +93,17 @@ module Issues
 
     attr_reader :issue, :adjacency, :comments, :body, :reconcile
 
-    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil, dependency_heading: nil)
+    def initialize(issue:, adjacency: nil, comments: [], body: nil, reconcile: true, current_issue_number: nil, dependency_heading: nil, legacy: false)
       @issue = issue
       @dependency_heading = dependency_heading
       @current_issue_number = current_issue_number || (issue.github_number if issue.respond_to?(:github_number))
       @adjacency = adjacency
       @comments = comments || []
       @body = body || issue&.body
+      @source_body = issue&.body
+      @source_updated_at = issue.github_updated_at if issue.respond_to?(:github_updated_at)
       @reconcile = reconcile
+      @legacy = legacy
     end
 
     def self.call(...)
@@ -161,6 +114,20 @@ module Issues
       new(issue: nil, body: body, comments: comments, current_issue_number: current_issue_number, dependency_heading:).extract
     end
 
+    # Explicit migration preview only. Normal synchronization and admission
+    # never fall back to scanning arbitrary prose.
+    def self.extract_legacy(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      new(issue: nil, body:, comments:, current_issue_number:, dependency_heading:, legacy: true).extract
+    end
+
+    def self.extract_requirements(body:, comments: [], current_issue_number: nil, dependency_heading: nil)
+      parser = new(issue: nil, body:, comments:, current_issue_number:, dependency_heading:)
+      parser.extract
+      parser.requirements
+    end
+
+    attr_reader :requirements
+
     def extract
       local_deps, cross_deps = resolve_dependencies
 
@@ -170,15 +137,41 @@ module Issues
     def call
       raise ArgumentError, "issue is required" if issue.nil?
 
-      IssueDependency.transaction { synchronize_dependencies }
+      IssueDependency.transaction do
+        changed = synchronize_dependencies
+        record_declaration_error(nil) unless @legacy
+        changed
+      end
+    rescue DependencyBlock::Invalid => error
+      record_declaration_error(error.message.truncate(500)) unless @legacy
+      raise
     end
 
     private
+
+    attr_reader :declared_local_references, :declared_cross_references
+
+    # Errors are a technical gate, independent of labels and human holds.
+    # A stale parser may not change the status of a newer source revision.
+    def record_declaration_error(message) # @spec DEPENDENCY-DECLARATIONS-014
+      return if message.nil? && issue.dependency_declaration_error.nil?
+
+      changed = Issue.where(id: issue.id, body: @source_body, github_updated_at: @source_updated_at)
+        .where("dependency_declaration_error IS DISTINCT FROM ?", message)
+        .update_all(dependency_declaration_error: message, updated_at: Time.current)
+      return unless changed.positive?
+
+      issue.reload
+      Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::LISTS_SCOPE)
+    end
 
     def synchronize_dependencies
       local_deps, cross_deps, provenance = resolve_dependencies
 
       current_deps = issue.issue_dependencies.includes(depends_on_issue: :project).to_a
+      if !@legacy && !@bounded_body_present && current_deps.any? && current_deps.any? { |dependency| undeclared_prerequisite?(dependency) }
+        raise DependencyBlock::Invalid, "Backfill a bounded dependency section before replacing existing prerequisites"
+      end
       current_local_by_id = current_deps.select(&:local?).index_by(&:depends_on_issue_id)
       current_external_by_key = current_deps.select(&:external?).index_by do |d|
         [ d.depends_on_owner.downcase, d.depends_on_repo.downcase, d.depends_on_number ]
@@ -200,6 +193,33 @@ module Issues
       changed = before != dependency_signature(issue.issue_dependencies.reload)
       reconcile_dependency_cycles if changed && reconcile
       changed
+    end
+
+    # A bounded comment block is a declaration surface, so an effective bounded
+    # comment declaration already covers the prerequisites it names. Only a
+    # prerequisite that no bounded declaration names still needs a body
+    # backfill before synchronization may replace it.
+    def undeclared_prerequisite?(dependency)
+      return !declared_cross_references.include?(external_reference(dependency)) if dependency.external?
+
+      target = dependency.depends_on_issue
+      return true if target.nil?
+
+      !declared_target?(target)
+    end
+
+    # A local reference names a target in the source issue repository; a
+    # qualified reference names a target in the named repository.
+    def declared_target?(target)
+      repository = issue_repository_key(target.project)
+      return true if declared_cross_references.include?([ *repository, target.github_number ])
+      return true if declared_local_references.include?(target.github_number) && repository == issue_repository_key(issue.project)
+
+      false
+    end
+
+    def external_reference(dependency)
+      [ dependency.depends_on_owner.downcase, dependency.depends_on_repo.downcase, dependency.depends_on_number ]
     end
 
     # Reconciliation reads the same persisted effective graph as admission.
@@ -229,6 +249,67 @@ module Issues
     #   local_deps:  { github_number => requires_deployment? }
     #   cross_deps:  { [owner, repo, number] => requires_deployment? }
     def resolve_dependencies
+      return resolve_legacy_dependencies if @legacy
+
+      resolve_bounded_dependencies
+    end
+
+    def resolve_bounded_dependencies # @spec DEPENDENCY-DECLARATIONS-014, DEPENDENCY-DECLARATIONS-015
+      local_deps = {}
+      cross_deps = {}
+      @requirements = { local: {}, cross: {} }
+      provenance = { local: {}, cross: {} }
+      @declared_local_references = Set.new
+      @declared_cross_references = Set.new
+      surfaces = [ [ body, "issue_body", issue_url ] ] + comments.map do |comment|
+        [ comment_body(comment), "issue_comment", comment_url(comment) ]
+      end
+      surfaces.each_with_index do |(text, source, url), index|
+        block = DependencyBlock.call(text)
+        @bounded_body_present = block.present if index.zero?
+        next unless block.present
+
+        if block.entries.empty?
+          local_deps.clear
+          cross_deps.clear
+          @requirements.each_value(&:clear)
+          provenance.each_value(&:clear)
+        end
+        block.entries.each { |entry| declare_reference(entry) }
+        additions, removals = block.entries.partition { |entry| !entry.remove }
+        additions.each do |entry|
+          kind = entry.reference.is_a?(Array) ? :cross : :local
+          deps = kind == :cross ? cross_deps : local_deps
+          old = @requirements[kind][entry.reference]
+          deployment = entry.milestone == "deployment" || deps[entry.reference] == true
+          deps[entry.reference] = deployment
+          @requirements[kind][entry.reference] = {
+            milestone: deployment ? "deployment" : ((old&.[](:milestone) == "acceptance") ? "acceptance" : entry.milestone),
+            scope: entry.scope || old&.[](:scope)
+          }
+          provenance[kind][entry.reference] = { source:, url: }
+        end
+        removals.each do |entry|
+          kind = entry.reference.is_a?(Array) ? :cross : :local
+          (kind == :cross ? cross_deps : local_deps).delete(entry.reference)
+          @requirements[kind].delete(entry.reference)
+          provenance[kind].delete(entry.reference)
+        end
+      end
+      [ local_deps, cross_deps, provenance ]
+    end
+
+    # Every reference named by a bounded block is an explicit declaration,
+    # including removals: the author acknowledged that prerequisite.
+    def declare_reference(entry)
+      if entry.reference.is_a?(Array)
+        declared_cross_references << entry.reference
+      else
+        declared_local_references << entry.reference
+      end
+    end
+
+    def resolve_legacy_dependencies
       local_deps = {}
       cross_deps = {}
       provenance = { local: {}, cross: {} }

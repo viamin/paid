@@ -471,14 +471,55 @@ RSpec.describe "Dashboard" do
         expect(hrefs).to include(agent_runs_path(q: { goal_eq: "create_pr", status_eq: "running" }))
       end
 
-      it "does not include claimed queued runs when filtering by the Queued tile link" do
+      # @spec DASHBOARD-LIVE-STATS-004
+      it "shows waiting checks in the Queued tile and its linked list" do
         unclaimed = create(:agent_run, project: project, status: "queued")
         claimed = create(:agent_run, project: project, status: "queued", temporal_workflow_id: "wf-1")
+        check = create(:agent_run, :synthetic, project: project, goal: "closeout_verification")
+        other_check = create(:agent_run, :synthetic, project: create(:project, account: create(:account)),
+          goal: "closeout_verification")
+        preview = create(:agent_run, :synthetic, project: project, goal: "create_pr", external_metadata: { "preview_session" => true })
 
+        get dashboard_path
+        tile = Nokogiri::HTML(response.body).at_xpath("//a[dt='Queued']")
+        expect(tile.at_css("dd").text).to eq("2")
+
+        get tile["href"]
+        expect(response.body).to include(project_agent_run_path(project, unclaimed))
+        expect(response.body).to include(project_agent_run_path(project, check))
+        expect(response.body).not_to include(project_agent_run_path(other_check.project, other_check))
+        expect(response.body).not_to include(project_agent_run_path(project, claimed))
+        expect(response.body).not_to include(project_agent_run_path(project, preview))
+      end
+
+      # @spec DASHBOARD-LIVE-STATS-004
+      it "keeps the waiting filter and identifies the issue when sorting the queue" do
+        claimed = create(:agent_run, project: project, status: "queued", temporal_workflow_id: "wf-1")
+        check = create(:agent_run, :synthetic, project: project, goal: "closeout_verification")
         get agent_runs_path, params: { q: { status_eq: "queued", temporal_workflow_id_null: true } }
 
-        expect(response.body).to include(project_agent_run_path(project, unclaimed))
+        list = Nokogiri::HTML(response.body)
+        check_row = list.at_css("tr#agent_run_#{check.id}")
+        expect(check_row.text).to include("Issue ##{check.issue.github_number}")
+        expect(list.at_css("select[name='q[goal_in][]'] option[value='closeout_verification']")).to be_present
+        expect(list.at_css("select[name='q[status_in][]'] option[value='queued'][selected]")).to be_present
+        get list.at_css("table thead a")["href"]
+        expect(response.body).to include(project_agent_run_path(project, check))
         expect(response.body).not_to include(project_agent_run_path(project, claimed))
+      end
+
+      # @spec DASHBOARD-LIVE-STATS-004
+      it "filters queued checks by goal without exposing them in ordinary history" do
+        unclaimed = create(:agent_run, project: project, status: "queued")
+        check = create(:agent_run, :synthetic, project: project, goal: "closeout_verification")
+
+        get agent_runs_path, params: { q: { status_in: [ "queued" ], goal_in: [ "closeout_verification" ] } }
+        expect(response.body).to include(project_agent_run_path(project, check))
+        expect(response.body).not_to include(project_agent_run_path(project, unclaimed))
+
+        get agent_runs_path
+        expect(response.body).not_to include(project_agent_run_path(project, check))
+        expect(Nokogiri::HTML(response.body).at_css("option[value='closeout_verification']")).to be_nil
       end
 
       it "shows upcoming queue positions only for the signed-in user's projects" do

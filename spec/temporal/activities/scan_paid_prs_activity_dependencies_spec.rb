@@ -8,7 +8,9 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
 
   let(:client) { instance_double(GithubClient) }
   let(:project) do
-    Data.define(:full_name, :owner, :repo, :id).new(
+    Data.define(:full_name, :owner, :repo, :id) do
+      def trusted_github_user?(login) = login == "viamin"
+    end.new(
       full_name: "acme/widgets",
       owner: "acme",
       repo: "widgets",
@@ -17,7 +19,7 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
   end
   let(:issue) do
     Data.define(:body, :github_number).new(
-      body: body,
+      body: bounded_dependency_fixture(body),
       github_number: 42
     )
   end
@@ -42,7 +44,12 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
     it "returns true when a removed dependency no longer applies" do
       allow(client).to receive(:issue_comments)
         .with(project.full_name, issue.github_number)
-        .and_return([ OpenStruct.new(body: "No longer depends on #41") ])
+        .and_return([
+          OpenStruct.new(
+            body: bounded_dependency_fixture("No longer depends on #41"),
+            user: OpenStruct.new(login: "viamin")
+          )
+        ])
 
       expect(client).not_to receive(:pull_request).with(project.full_name, 41)
 
@@ -51,7 +58,7 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
 
     it "returns false for cross-repo dependencies" do
       cross_repo_issue = Data.define(:body, :github_number).new(
-        body: "Depends on other/repo#41",
+        body: bounded_dependency_fixture("Depends on other/repo#41"),
         github_number: 42
       )
 
@@ -60,7 +67,7 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
 
     it "treats same-repo fully-qualified dependencies as local merge checks" do
       same_repo_issue = Data.define(:body, :github_number).new(
-        body: "Depends on acme/widgets#41",
+        body: bounded_dependency_fixture("Depends on acme/widgets#41"),
         github_number: 42
       )
 
@@ -82,7 +89,12 @@ RSpec.describe Activities::ScanPaidPrsActivity, :no_db do
     it "accepts hash-shaped GitHub payloads for comments and PRs" do
       allow(client).to receive(:issue_comments)
         .with(project.full_name, issue.github_number)
-        .and_return([ { "body" => "Depends on #41" } ])
+        .and_return([
+          {
+            "body" => bounded_dependency_fixture("Depends on #41"),
+            "user" => { "login" => "viamin" }
+          }
+        ])
       allow(client).to receive(:pull_request)
         .with(project.full_name, 41)
         .and_return({ "number" => 41, "merged" => true, "merged_at" => Time.current.iso8601 })

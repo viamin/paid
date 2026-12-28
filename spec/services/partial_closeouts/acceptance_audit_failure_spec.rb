@@ -20,7 +20,8 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
             "process_exit_code" => 137, "termination_signal" => 9, "oom_killed" => true,
             "memory_peak_bytes" => 123, "memory_limit_bytes" => 456, "memory_baseline_bytes" => 12,
             "memory_observed_peak_anon_bytes" => 34, "memory_observed_peak_file_bytes" => 56,
-            "memory_observed_peak_shmem_bytes" => 78, "command_bytes" => 90, "preparation_bytes" => 12,
+            "memory_observed_peak_shmem_bytes" => 78, "command_bytes" => 90, "argv_bytes" => 93,
+            "environment_bytes" => 456, "preparation_bytes" => 12,
             "stdin_bytes" => 34, "diagnostic_status" => "collected",
             "secret" => "nope" } ]
         }
@@ -71,7 +72,8 @@ RSpec.describe PartialCloseouts::AcceptanceAuditFailure do
       "termination_signal" => "9", "oom_killed" => "true", "memory_peak_bytes" => "123",
       "memory_limit_bytes" => "456", "memory_baseline_bytes" => "12",
       "memory_observed_peak_anon_bytes" => "34", "memory_observed_peak_file_bytes" => "56",
-      "memory_observed_peak_shmem_bytes" => "78", "command_bytes" => "90", "preparation_bytes" => "12",
+      "memory_observed_peak_shmem_bytes" => "78", "command_bytes" => "90", "argv_bytes" => "93",
+      "environment_bytes" => "456", "preparation_bytes" => "12",
       "stdin_bytes" => "34", "diagnostic_status" => "collected"
     )
   end

@@ -68,6 +68,12 @@ module CodexCredentials
         payload["OPENAI_API_KEY"]
       end
 
+      def api_key_billed?
+        return false unless codex_auth?
+
+        openai_api_key.present? || ![ nil, "chatgpt" ].include?(payload["auth_mode"])
+      end
+
       def last_refresh
         return nil unless codex_auth?
 

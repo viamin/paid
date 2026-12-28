@@ -179,25 +179,28 @@ module AgentRuns
       agent_run.continuation_request_id.present? && agent_run.issue_id.present?
     end
 
-    def recheck_applicable? # @spec EAGER-QUEUE-006 ISSUE-ENHANCEMENT-018
-      agent_run.auto_pick? && agent_run.issue_id.present? &&
-        !agent_run.review_goal?
+    def recheck_applicable? # @spec EAGER-QUEUE-006 ISSUE-ENHANCEMENT-018 AUTOMATION-ACTIVATION-004
+      return false unless agent_run.issue_id.present? && !agent_run.review_goal?
+
+      agent_run.auto_pick? ||
+        (automatic_source_issue_run? && Issues::CloseoutEvidence.call(issue.reload).present?)
     end
 
     # @spec EAGER-QUEUE-018
     def produced_work_replacement?
-      return false unless automatic_source_issue_create_pr_run?
+      return false unless agent_run.create_pr_goal? && automatic_source_issue_run?
 
       @produced_work_hold = issue.auto_pick_create_pr_admission_hold
       @produced_work_hold.present? && @produced_work_hold.id != agent_run.id
     end
 
-    # Replacement coding re-implements a source issue. A create_pr run
+    # Ordinary analysis prepares implementation; report-only acceptance audits
+    # use their scoped continuation path before this predicate. A run
     # scoped to an existing pull request — source_pull_request_number set,
     # or an issue row that is itself a PR — is an ordinary PR repair with
     # its own retry semantics, so both existing-PR controls must be clear.
-    def automatic_source_issue_create_pr_run?
-      agent_run.automatic? && agent_run.create_pr_goal? && agent_run.issue_id.present? &&
+    def automatic_source_issue_run?
+      self.class.automatic_authorization?(agent_run) && agent_run.goal.in?(%w[create_pr analyze_issue]) && agent_run.issue_id.present? &&
         agent_run.source_pull_request_number.blank? && !issue.is_pull_request?
     end
 
@@ -257,12 +260,14 @@ module AgentRuns
         )
     end
 
-    # @spec PARTIAL-CLOSEOUT-005 PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-064
+    # @spec PARTIAL-CLOSEOUT-005 PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-041 PARTIAL-CLOSEOUT-047 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-064 PARTIAL-CLOSEOUT-075
     def recheck_continuation
       issue.reload
       request = agent_run.continuation_request
       return cancel_continuation("Continuation authorization is no longer open.") unless request&.open?
-      unless continuation_requester_authorized?(request) || delegated_acceptance_audit_authorized?(request)
+      if delegated_implementation_request?(request)
+        return cancel_continuation("Delegated implementation authority is no longer current.") unless delegated_implementation_authorized?(request)
+      elsif !(continuation_requester_authorized?(request) || delegated_acceptance_audit_authorized?(request))
         return cancel_continuation("Continuation requester no longer has execution authority.")
       end
       if issue.closeout_closing?
@@ -306,6 +311,16 @@ module AgentRuns
       return false unless agent_run.automatic? && self.class.acceptance_audit_run?(agent_run)
 
       PartialCloseouts::AuditAuthority.call(issue:, request:)&.permitted?
+    end
+
+    def delegated_implementation_authorized?(request)
+      PartialCloseouts::ImplementationAuthority.call(issue:, request:)
+    end
+
+    def delegated_implementation_request?(request)
+      agent_run.automatic? && agent_run.create_pr_goal? &&
+        request.evidence["continuation_mode"] == "implementation" &&
+        request.evidence["partial_closeout_gap_identity"].present?
     end
 
     def acceptance_audit_source_changed?(request)

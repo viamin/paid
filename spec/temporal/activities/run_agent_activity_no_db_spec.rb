@@ -453,6 +453,47 @@ RSpec.describe Activities::RunAgentActivity, :no_db do
     end
   end
 
+  describe "runner-specific failure evidence" do
+    let(:activity) { described_class.new }
+
+    # @spec RUNNER-FALLBACK-006
+    it "redacts the Claude diagnostic before the exception reaches logs or run state" do
+      envelope = { type: "result", is_error: true, result: "OAuth session expired: Bearer test-secret-token" }.to_json
+      expect {
+        activity.send(:raise_auth_expired_if_detected!, runner: "claude", stdout: envelope, stderr: "", fallback_output: envelope)
+      }.to raise_error(described_class::RunnerAuthExpiredError) do |error|
+        expect(error.message).to include("OAuth session expired")
+        expect(error.message).not_to include("test-secret-token")
+        expect(error.diagnostics.to_json).not_to include("test-secret-token")
+      end
+    end
+
+    # @spec RUNNER-FALLBACK-003
+    it "keeps sandbox failures out of quota backoff" do
+      abort_error = Containers::Provision::OutputAbortError.new(matched_output: "bwrap: no permissions")
+      expect(activity.send(:output_abort_rate_limit_error?, abort_error, runner_key: "codex")).to be(false)
+    end
+
+    # @spec RUNNER-FALLBACK-003
+    it "does not apply another runner's sandbox and quota patterns to OpenCode" do
+      patterns = activity.send(:abort_patterns_for, "opencode")
+      expect(patterns.none? { |pattern| pattern.match?("bwrap: no permissions") }).to be(true)
+      expect(patterns.none? { |pattern| pattern.match?("Free tier limit reached") }).to be(true)
+    end
+
+    # @spec RUNNER-FALLBACK-003
+    it "excludes OpenCode tool output and prose but retains provider errors" do
+      transcript = [
+        { type: "tool_use", part: { state: { output: "Free tier limit reached" } } },
+        { type: "text", part: { text: "HTTP 429" } }
+      ].map(&:to_json).join("\n")
+      output = activity.send(:redact_tool_output_for_classification, "opencode", transcript)
+      expect(output).to be_blank
+      error = { type: "error", error: { message: "HTTP 429" } }.to_json
+      expect(activity.send(:redact_tool_output_for_classification, "opencode", error)).to eq(error)
+    end
+  end
+
   describe "#claude_session_limit_error?" do
     let(:activity) { described_class.new }
 
@@ -472,6 +513,28 @@ RSpec.describe Activities::RunAgentActivity, :no_db do
 
     it "does not treat ordinary Claude prose as a session limit" do
       expect(activity.send(:claude_session_limit_error?, "claude", "I hit your session limit in a test fixture.", "")).to be(false)
+    end
+  end
+
+  describe "#safe_preflight_diagnostics" do
+    let(:activity) { described_class.new }
+
+    # @spec RUNNER-FALLBACK-018
+    it "retains normalized public provider codes and stages without error text" do
+      %w[invalid_credential connection_failed unclassified_provider_error].each do |code|
+        diagnostic = activity.send(:safe_preflight_diagnostics,
+          error_category: "authentication",
+          diagnostics: { code: code, stage: "provider_request", message: "secret-token" })
+
+        expect(diagnostic).to include(code: code, provider_stage: "provider_request")
+        expect(diagnostic.to_json).not_to include("secret-token")
+      end
+
+      diagnostic = activity.send(:safe_preflight_diagnostics,
+        error_category: "invalid_request",
+        diagnostics: { code: "invalid_request", stage: "request_validation" })
+
+      expect(diagnostic).to include(code: "invalid_request", provider_stage: "request_validation")
     end
   end
 end

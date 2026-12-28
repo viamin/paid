@@ -151,6 +151,23 @@ profiling run. The installer remains a prepared-image manifest input, so
 changing its bytes follows ordinary manifest invalidation rather than reusing
 an incompatible prepared image.
 
+Both shard paths restore the installed ast-grep binary from the GitHub Actions
+cache before invoking the installer (TEST-SUITE-063). The cache key combines
+the runner's operating system and architecture with a hash of
+`bin/install-ast-grep`, which is the file `bin/update` rewrites for every pin
+change, so a normal pin update changes the key instead of reusing a stale
+entry. The cache holds one executable per version, OS, and architecture; a
+restore is a hit only when the installer can execute that entry and it reports
+the pinned version. A hit installs the binary with the same `sg` symlink and
+performs no network transfer. A miss, wrong-version entry, or non-executable
+entry falls through to the unchanged bounded, checksum-verified release
+download, and only a successful download writes the cache entry, so a failed
+installer never becomes a cached result. An entry that cannot be installed is a
+miss as well: the installer reports the failure and falls through to the
+bounded download instead of claiming a restore. A cache-service or cache-write
+failure fails the restore step alone and leaves the bounded fresh install in
+force.
+
 ## Platform-dropped shard recovery
 
 GitHub Actions occasionally drops a matrix leg (or another job) entirely during
@@ -1021,3 +1038,23 @@ negative assertion (no timeout fired) can only be proven by time beyond the
 deadline. Heartbeat activity attributed to the monitored command is produced
 by that command's exec thread rather than a racing side thread. The watchdog
 poll interval and execution limits are product behavior and stay unchanged.
+
+## Shared queue adapter alignment
+
+A job class caches the queue adapter it was handed, so the shared queue
+dispatcher can end up pinned to an adapter that is no longer the shared one. A
+group hook that swaps the shared adapter and restores it after the suite's
+per-example cleanup ran leaves exactly that state behind: the dispatcher
+delivers to a queue no spec reads, and the enqueued-job expectations report
+zero deliveries even though the job was enqueued. The failure depends on the
+random example order, so it surfaces as an order-dependent spec failure rather
+than as a broken build.
+
+The suite aligns the dispatcher with the shared adapter before each example, in
+the outermost example hook, so the alignment happens after the previous
+example's group hooks restored the shared adapter and before any group hook
+installs its own adapter override. The per-example cleanup clears the queued
+jobs of both the shared adapter and the adapter the dispatcher held, so a
+swapped adapter leaves nothing behind for the next example. Group hooks that
+deliberately run a job class against the native GoodJob adapter keep that
+override: they install it inside their own example, after the alignment.

@@ -111,6 +111,26 @@ Tracked under the umbrella (#4280):
 Phase 1–4 tools and the chat persona are implemented by #4282. The curated
 product-docs corpus is version controlled at `config/onboarding_product_docs.yml`.
 
+### GitHub repository connection
+
+For a first project, the chat asks for the intended `owner/repository` before
+selecting a credential. It reads fresh onboarding status and account
+capabilities, reuses an active App installation whose cached repository
+coverage includes that repository, and honors an explicit request to use an
+existing PAT. Otherwise, when the deployment's paid-agents App is configured,
+it recommends the existing Integrations install flow first and tells the user
+to select the intended repository. A partial installation is edited at GitHub
+to grant that repository; an install callback is asynchronous, so the chat
+refreshes capabilities and reports pending or missing access rather than
+creating a project prematurely. The chat offers the secure PAT settings route
+as an alternative and never accepts a secret in conversation.
+
+Capability data makes App readiness explicit and includes safe install and PAT
+settings routes only when appropriate. An unconfigured deployment reports the
+administrator prerequisite and does not expose an App-install link. Once a
+matching credential is available, `create_project` still requires its existing
+human confirmation and matching installation ID or token ID.
+
 ### Catalog-safe chat bootstrap
 
 Onboarding resolves its initial model through the shared tier-preference

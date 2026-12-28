@@ -17,6 +17,8 @@ module AbTests
     Result = Experiments::Analyze::Result
 
     def self.call(ab_test:)
+      raise ArgumentError, "Issue experiments use delivery reports" if ab_test.issue_cohort?
+
       Experiments::Analyze.call(
         experiment: ab_test,
         variants_association: :ab_test_variants,

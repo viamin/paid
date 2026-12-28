@@ -26,7 +26,9 @@
   SHALL use the ledger's `verification_vm` resource kind.
 - [x] **APPLE-WORKER-008** — When a caller invokes the macOS host lifecycle API,
   the system SHALL authenticate a versioned request and accept only readiness,
-  clone, start, inspect, stop, destroy, and Paid-owned inventory operations.
+  clone, start, inspect, stop, destroy, and Paid-owned inventory operations. It
+  SHALL require a reviewed deployment declaration for lifecycle operations and
+  SHALL refuse new clone or start work unless admission is `accepting`.
   *Tests:* `spec/services/apple_verification/host_service_spec.rb`
   *Code:* `AppleVerification::HostService`
 - [x] **APPLE-WORKER-009** — If a host lifecycle request contains executable
@@ -78,3 +80,12 @@
   *Code:* `AppleVerificationWorkflowRevisions::SyncFromConfiguration`,
   `AppleVerificationWorkers::VersionRequirement`,
   `AppleVerification::GuestManifest::Build`
+
+- [x] **APPLE-WORKER-014** — When a repository configuration declares
+  `bootstrap: xcodegen` before the guest executor supports generation, parsing
+  SHALL reject it before workflow sync or guest provisioning. A worker profile
+  that advertises the reserved `xcodegen` capability SHALL reference an image
+  with a pinned XcodeGen version.
+  *Tests:* `spec/services/apple_verification/configuration_parser_spec.rb`,
+  `spec/models/apple_verification_workers_spec.rb`.
+  *Code:* `AppleVerification::ConfigurationParser`, `AppleWorkerProfile`.

@@ -33,8 +33,8 @@ RSpec.describe ProjectConventions::InjectIntoPrompt do
     expect(prompt).to include("## Repository Automation Conventions")
     expect(prompt).to include("PR titles: Required. Use conventional commits")
     expect(prompt).to include("Merged PR titles affect release automation")
-    expect(prompt).to include("`Requires #123`")
-    expect(prompt).to include("`Awaits owner/repo#123`")
+    expect(prompt).to include("<!-- paid:dependencies:start -->")
+    expect(prompt).to include("<!-- paid:dependencies:end -->", "Acceptance of #123")
   end
 
   it "does not append the section more than once" do

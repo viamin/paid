@@ -106,7 +106,11 @@ Three owner-initiated ways in, one outcome:
    from a prior cycle is not an authorization.
 3. **Unblock from the dashboard.** Applies the same clearing immediately,
    without waiting for a scan cycle, and removes `paid-escalated` on GitHub so
-   the PR does not re-sync as escalated.
+   the PR does not re-sync as escalated. It has no live draft observation, so
+   it returns the PR to `restarted`; the next scan advances a non-draft PR to
+   `ready` and opens its ready cycle. Clearing a draft PR straight to `ready`
+   would strand it: without a ready cycle, the scan neither restarts nor
+   advances it.
 
 All three converge on one clearing operation so they cannot drift apart.
 

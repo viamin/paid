@@ -60,7 +60,7 @@ module PartialCloseouts
     def reason_prefix = automatic_claim? ? "automatic" : "operator"
 
     def cost_budget_reason
-      automatic_claim? ? "automatic_recovery_budget_exhausted" : "operator_recovery_cost_budget_exhausted"
+      "#{reason_prefix}_recovery_cost_budget_exhausted"
     end
 
     def paused?

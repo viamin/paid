@@ -74,8 +74,9 @@
   output, excluding smoke preflight and post-run commands. It SHALL permit that
   work to reach
   `recommend_close` or a valid `no_code_required` declaration, while explicit
-  provider and infrastructure failure signals retain precedence and a
-  smoke-only run remains an infrastructure failure.
+  provider and infrastructure failure signals retain precedence subject to
+  NO-OUTPUT-ISSUE-013 attribution, and a smoke-only run remains an
+  infrastructure failure.
   *Tests:* `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`.
   *Code:* `app/models/agent_run.rb`,
   `app/temporal/activities/handle_no_output_issue_run_activity.rb`.
@@ -212,3 +213,37 @@
   `app/temporal/activities/post_partial_closeout_evidence_activity.rb`,
   `app/temporal/workflows/agent_execution_workflow.rb`,
   `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.
+
+## Terminal failure attribution
+
+- [x] **NO-OUTPUT-ISSUE-013** — When terminal-error text occurs after observable
+  main-agent work, the system SHALL scope candidate diagnostics to the latest
+  platform-recorded runner start, falling back to the run start for historic
+  records, and obtain a schema-validated assessment through `agent_harness`.
+  Quoted code, fixtures, earlier attempts and recovered errors SHALL NOT alone
+  cause infrastructure failure. A confirmed disk or permission failure SHALL
+  fail the run and preserve human holds, with its kind, stream and candidate
+  log reference retained and displayed instead of an unrelated output summary.
+  The assessment SHALL reference a candidate log belonging to this attempt;
+  invalid or unavailable results SHALL park for explicit inspection and retain
+  existing technical-block notices. Identical evidence SHALL reuse its verdict on retries; changed evidence SHALL be
+  reassessed. Inconclusive or incomplete evidence SHALL park without treating
+  a missing diagnosis as proof of no failure. Candidate and excerpt budgets
+  SHALL NOT silently exclude evidence; unsupported failure-kind citations
+  SHALL be rejected. The system SHALL revalidate the captured evidence before
+  applying a result, preserve a newer execution and its resources through a
+  replay-compatible workflow boundary, and converge concurrent identical-evidence
+  callbacks on the first validated verdict. Cancellation of the same execution
+  SHALL retain cleanup without permitting stale state updates. SDK cancellation
+  SHALL propagate; assessor authentication and configuration failures SHALL
+  retain distinct secret-free diagnostics and prerequisite recovery actions.
+  Unresolved attribution SHALL record failed post-processing, park the issue,
+  and reserve eligible uninspected workspace data through the existing finite
+  retention policy without extending its deadline. No verdict SHALL
+  create continuation, retry or spending authority.
+  *Tests:* `spec/temporal/activities/handle_no_output_issue_run_activity_spec.rb`,
+  `spec/services/llm/assess_terminal_failure_spec.rb`,
+  `spec/temporal/workflows/agent_execution_workflow_spec.rb`.
+  *Code:* `app/temporal/activities/handle_no_output_issue_run_activity.rb`,
+  `app/services/llm/assess_terminal_failure.rb`,
+  `app/temporal/workflows/agent_execution_workflow.rb`.

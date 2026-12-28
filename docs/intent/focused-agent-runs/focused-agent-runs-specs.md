@@ -29,7 +29,8 @@
 ## Focused prompt scoping
 
 - [x] **FOCUSED-RUN-003** — When a run is focused (non-`general`), the PR
-  prompt builder SHALL include only the section for that focus, collapse the
+  prompt builder SHALL include only the section for that focus except as
+  defined in FOCUSED-RUN-019, collapse the
   priority list to the single scoped task, and append an "Other Issues
   (Deferred)" section instructing the agent to ignore fix-forward for the
   other present problem classes; `general` and `label_action` runs SHALL
@@ -41,6 +42,31 @@
   `#scoped_section_for_focus`, `#focused_priority_list`,
   `#other_issues_section`, `#deferred_issue_descriptions`.
   *Test:* `spec/services/prompts/build_for_pr_spec.rb`.
+
+- [x] **FOCUSED-RUN-019** — When a project enables paired PR repairs and an
+  automatic CI or review repair has a single trusted inline finding and
+  a failing diagnostic at the same file and line on its admitted head, the
+  prompt SHALL ask the agent to verify a shared cause and supply separate
+  evidence for each outcome even with custom templates. Check names and
+  truncated or conflicting diagnostics SHALL NOT establish a match.
+  The preparation phase SHALL record the check
+  and thread identities and head. Missing, stale, ambiguous or conflicting
+  evidence SHALL retain the original scope. Technical acceptance follow-ups
+  SHALL remain separate. A pilot CI repair that omits review feedback SHALL
+  hand no threads to assessment. Deferred summaries SHALL use check status
+  without fetching logs or workflow files. CI and review gates SHALL
+  independently verify their outcomes. Paired review assessment SHALL
+  require the captured trusted thread version and the run's resulting
+  head (the admitted head for no changes). When GitHub clears the current
+  line after a repair, assessment SHALL accept the original line only
+  if it reproduces the captured finding and trusted thread version.
+  No-change paired CI runs
+  SHALL use the same bounded review recovery as review runs.
+  *Code:* `Prompts::BuildForPr`, `Activities::PreparePrPromptActivity`,
+  `ReviewThreads::FollowupAssessment`.
+  *Test:* `spec/temporal/activities/prepare_pr_prompt_activity_spec.rb`,
+  `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 ## Focus-scoped quality scoring
 
@@ -116,6 +142,32 @@
   *Test:* `spec/temporal/activities/scan_paid_prs_activity_conversation_feedback_spec.rb`.
 
 ## Follow-up loop breaker
+
+- [x] **FOCUSED-RUN-008** — When an existing implementation PR completes after
+  a repair and its current named-base/head comparison has zero files, Paid SHALL
+  re-read the named refs and refuse reconciliation if comparison evidence is
+  unavailable or either ref moved. With no competing active owner, Paid SHALL
+  record `already_represented` only when the current agent-harness
+  source-closure assessment authorizes source acceptance; otherwise it SHALL
+  record `withdrawn`, preserving the original source issue and existing PR for
+  actionable repair. An empty comparison SHALL NOT itself claim source delivery,
+  close the source issue, weaken normal gates, or create replacement work.
+  Paid SHALL publish either result on the existing PR: it SHALL replace stale
+  delivery and technical-outcome claims with the reconciliation outcome,
+  normalize the source association to `Closes` only for `already_represented`
+  (otherwise `Tracks`), and state the next action. For `withdrawn`, Paid SHALL
+  first record a technical merge blocker bound to the compared head, owned by
+  the source issue, with a release condition requiring the missing source
+  acceptance to be completed. This publication SHALL NOT change labels. Paid
+  SHALL re-check for a competing active owner immediately before recording
+  either outcome and refuse reconciliation if one exists. When a later fresh
+  named-base comparison is non-empty, Paid SHALL release a prior `withdrawn`
+  blocker through the observed-head resolution path so the continued repair on
+  that existing PR can proceed.
+  *Code:* `PullRequests::EmptyRepairReconciliation`,
+  `Activities::CompleteExistingPrRunActivity`.
+  *Test:* `spec/services/pull_requests/empty_repair_reconciliation_spec.rb`,
+  `spec/temporal/activities/complete_existing_pr_run_activity_spec.rb`.
 
 - [x] **FOCUSED-RUN-006** — When PR scan lifecycle signals show a
   create-pr follow-up loop is stuck with no meaningful progress, the
@@ -238,11 +290,30 @@
   reconciliation before terminal completion and record its assessment outcome,
   bounded reason, observed head and captured thread versions. Identical
   thread-only feedback at that head SHALL NOT admit another automatic coding
-  run while reconciliation remains pending, inconclusive or unavailable, or
-  an authorized resolution has not completed. Changed heads, changed feedback
-  and independent work SHALL retain normal admission. Explicit normal retries
+  run while reconciliation remains pending or unavailable, or an authorized
+  resolution has not completed. After `no_supported_resolution`, Paid SHALL
+  admit at most one focused automatic recovery per PR head and set of trusted
+  thread versions, through normal queue and review limits. Prompt preparation
+  SHALL recheck that scope before coding. The recovery SHALL inspect the checkout
+  and relevant tests and report why a finding remains inconclusive. Verification
+  MAY include bounded excerpts of reviewed files pinned to the assessed head
+  within the existing prompt ceiling and SHALL retain the thread resolution checks.
+  An inconclusive recovery SHALL post one status note for that recovery
+  when PR summary comments are enabled and the head is still current.
+  A clean bot review with open threads SHALL count as thread feedback alone.
+  The scanner SHALL check the full thread versions before escalating at either
+  follow-up limit. Parked feedback alone SHALL NOT trigger escalation.
+  Changed feedback, including a moved or outdated thread anchor, and
+  independent work SHALL retain normal admission. After an inconclusive
+  assessment, a new head alone, with identical trusted thread versions, SHALL
+  NOT re-admit thread-only coding; other assessment outcomes remain bound to
+  their observed head. Explicit normal retries
   SHALL remain available without changing round, spend or allowance history.
   No assessment failure SHALL resolve a thread or waive a review gate.
+  A current-head machine-readable clean verdict from `paid-code-reviewer` SHALL
+  supersede only that reviewer's older unresolved threads for scanner admission;
+  it SHALL NOT change their GitHub resolution state or waive another reviewer’s
+  thread, a stale clean verdict, or unavailable review data.
   *Code:* `ReviewThreads::FollowupAssessment`, `PreparePrPromptActivity`,
   `MarkAgentRunCompleteActivity`, `AssessFollowupReviewThreadsActivity`,
   `ScanPaidPrsActivity`.
@@ -253,7 +324,11 @@
 - [x] **FOCUSED-RUN-015** — When a follow-up assessment encounters an
   unsuccessful response without a permanent failure signal or a transient
   harness failure, Paid SHALL allow at most two text requests sharing the
-  existing120-second budget. Each request SHALL receive only the remaining
+  existing 120-second budget. When the owner enables fallback and the run
+  permits it, the request SHALL use the owner's eligible runner order with
+  at most half the shared budget per runner. A selected-only run or one
+  without eligible alternatives SHALL retain its single-runner budget.
+  Each request SHALL receive only the remaining
   allowance, retaining fractional seconds without rounding down or extending
   the shared deadline. Paid SHALL
   persist bounded request categories, exit codes and allowlisted attempt traces,

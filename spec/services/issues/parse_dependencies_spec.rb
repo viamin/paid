@@ -11,13 +11,13 @@ RSpec.describe Issues::ParseDependencies do
   # with FactoryBot's global github_number sequence (which starts at 1 and
   # increments across all tests in the suite).
 
-  describe ".call" do
+  describe ".call legacy backfill" do
     it "parses dependencies from a Dependencies section" do
       dep1 = create(:issue, project: project, github_number: 9101)
       dep2 = create(:issue, project: project, github_number: 9102)
       issue = create(:issue, project: project, body: "## Dependencies\n- #9101\n- #9102\n")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep1, dep2)
     end
@@ -26,7 +26,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9050)
       issue = create(:issue, project: project, body: "This issue depends on #9050.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -38,7 +38,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project,
         body: "The old issue says `Depends on #9051` as an example. This issue depends on #9052.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(actual)
     end
@@ -50,7 +50,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project,
         body: "Issue #4635 depends on #9053. This issue depends on #9054.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(actual)
     end
@@ -60,7 +60,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project, github_number: 5236,
         body: "This setup/save correction does not prove request-level privacy enforcement: the separate verified configuration-loss gap remains #4707, blocked by viamin/agent-harness#557.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.issue_dependencies).to be_empty
     end
@@ -73,7 +73,7 @@ RSpec.describe Issues::ParseDependencies do
           depends on #41.
       MARKDOWN
 
-      expect(described_class.extract(body:, current_issue_number: 4981).first).to be_empty
+      expect(described_class.extract_legacy(body:, current_issue_number: 4981).first).to be_empty
     end
 
     # @spec DEPENDENCY-DECLARATIONS-009
@@ -81,7 +81,7 @@ RSpec.describe Issues::ParseDependencies do
       create(:issue, project: project, github_number: 9053)
       issue = create(:issue, project: project, body: "Issue #4635: depends on #9053")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to be_empty
     end
@@ -91,7 +91,7 @@ RSpec.describe Issues::ParseDependencies do
       dependency = create(:issue, project: project, github_number: 9061)
       issue = create(:issue, project: project, github_number: 4635, body: "Issue #4635: depends on #9061")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dependency)
     end
@@ -102,7 +102,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project, github_number: 4824,
         body: "Issue #4824 depends on #9060. Issue #4635 depends on #9061.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dependency)
     end
@@ -114,7 +114,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project,
         body: "Issue #4635 is blocked by #9058. This issue depends on #9059.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(actual)
     end
@@ -126,7 +126,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project,
         body: "Issue #4635 has been blocked by #9058. This issue depends on #9059.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(actual)
     end
@@ -141,7 +141,7 @@ RSpec.describe Issues::ParseDependencies do
         Issue #4635 explicitly depends on #4604; issue #4334 declares `Depends on #4635`.
       MARKDOWN
 
-      expect(described_class.extract(body:).first).to be_empty
+      expect(described_class.extract_legacy(body:).first).to be_empty
     end
 
     # @spec DEPENDENCY-DECLARATIONS-009
@@ -154,7 +154,7 @@ RSpec.describe Issues::ParseDependencies do
         Depends on #9059
       MARKDOWN
 
-      expect(described_class.extract(body:).first.keys).to eq([ 9059 ])
+      expect(described_class.extract_legacy(body:).first.keys).to eq([ 9059 ])
     end
 
     # @spec DEPENDENCY-DECLARATIONS-009
@@ -162,7 +162,7 @@ RSpec.describe Issues::ParseDependencies do
       dependency = create(:issue, project: project, github_number: 9055)
       issue = create(:issue, project: project, body: "Depends on #9055")
 
-      described_class.call(issue: issue, comments: [ "Example: `Remove dependency #9055`" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Example: `Remove dependency #9055`" ])
 
       expect(issue.dependencies).to contain_exactly(dependency)
     end
@@ -172,10 +172,10 @@ RSpec.describe Issues::ParseDependencies do
       dependency = create(:issue, project: project, github_number: 9057)
       issue = create(:issue, project: project, body: "Depends on #9057")
 
-      described_class.call(issue: issue, comments: [ "Issue #4635 no longer depends on #9057." ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Issue #4635 no longer depends on #9057." ])
 
       expect(issue.dependencies).to contain_exactly(dependency)
-      expect(described_class.extract(body: "Issue #4635 no longer depends on #9057.").first).to be_empty
+      expect(described_class.extract_legacy(body: "Issue #4635 no longer depends on #9057.").first).to be_empty
     end
 
     # @spec DEPENDENCY-DECLARATIONS-009
@@ -183,7 +183,7 @@ RSpec.describe Issues::ParseDependencies do
       dependency = create(:issue, project: project, github_number: 9057)
       issue = create(:issue, project: project, body: "Depends on #9057")
 
-      described_class.call(issue: issue, comments: [ "Issue #4635 has been unblocked by #9057." ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Issue #4635 has been unblocked by #9057." ])
 
       expect(issue.dependencies).to contain_exactly(dependency)
     end
@@ -194,7 +194,7 @@ RSpec.describe Issues::ParseDependencies do
       issue = create(:issue, project: project,
         body: "Issue #4635 awaits deployment of #9056 before closeout.")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to be_empty
     end
@@ -203,7 +203,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on: #9010")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -212,7 +212,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9042)
       issue = create(:issue, project: project, body: "Blocked by #9042")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -223,7 +223,7 @@ RSpec.describe Issues::ParseDependencies do
       dep3 = create(:issue, project: project, github_number: 9003)
       issue = create(:issue, project: project, body: "Depends on #9001, #9002, #9003")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep1, dep2, dep3)
     end
@@ -231,7 +231,7 @@ RSpec.describe Issues::ParseDependencies do
     it "ignores references to non-existent issues" do
       issue = create(:issue, project: project, body: "Depends on #9999")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to be_empty
     end
@@ -239,7 +239,7 @@ RSpec.describe Issues::ParseDependencies do
     it "ignores self-references" do
       issue = create(:issue, project: project, github_number: 9005, body: "Depends on #9005")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to be_empty
     end
@@ -248,7 +248,7 @@ RSpec.describe Issues::ParseDependencies do
       pr = create(:issue, :pull_request, project: project, github_number: 9007)
       issue = create(:issue, project: project, body: "Depends on #9007")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       # The dep points at the PR row. ready_for_work evaluates the PR's
       # github_state, so an open PR blocks while a closed/merged PR does not.
@@ -258,18 +258,18 @@ RSpec.describe Issues::ParseDependencies do
     it "does nothing when body is blank and no existing dependencies" do
       issue = create(:issue, project: project, body: nil)
 
-      expect { described_class.call(issue: issue) }.not_to change(IssueDependency, :count)
+      expect { described_class.call(legacy: true, issue: issue) }.not_to change(IssueDependency, :count)
     end
 
     it "removes all dependencies when body becomes blank" do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep)
 
       issue.update!(body: nil)
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to be_empty
     end
 
@@ -277,11 +277,11 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep)
 
       issue.update!(body: "No dependencies anymore")
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to be_empty
     end
 
@@ -290,18 +290,18 @@ RSpec.describe Issues::ParseDependencies do
       dep2 = create(:issue, project: project, github_number: 9020)
       issue = create(:issue, project: project, body: "Depends on #9010, #9020")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep1, dep2)
 
       issue.update!(body: "Depends on #9010")
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep1)
     end
 
     # @spec DEPENDENCY-DECLARATIONS-012
     it "does not reverse a Blocks list declaration and removes its stale edge on reparse" do
       exact_body = "## Dependencies\n- Blocks #151 child implementation work.\n"
-      expect(described_class.extract(body: exact_body, current_issue_number: 152).first).to be_empty
+      expect(described_class.extract_legacy(body: exact_body, current_issue_number: 152).first).to be_empty
 
       roadmap = create(:issue, project: project, github_number: 9151)
       prerequisite = create(:issue, project: project, github_number: 9153)
@@ -313,9 +313,9 @@ RSpec.describe Issues::ParseDependencies do
         MARKDOWN
       create(:issue_dependency, issue: issue, depends_on_issue: roadmap)
 
-      expect(described_class.extract(body: issue.body, current_issue_number: issue.github_number).first)
+      expect(described_class.extract_legacy(body: issue.body, current_issue_number: issue.github_number).first)
         .to eq(9153 => false)
-      expect(described_class.call(issue: issue)).to be(true)
+      expect(described_class.call(legacy: true, issue: issue)).to be(true)
 
       expect(issue.dependencies.reload).to contain_exactly(prerequisite)
       expect(issue.issue_dependencies.sole).to have_attributes(
@@ -327,8 +327,8 @@ RSpec.describe Issues::ParseDependencies do
       create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue)
-      expect { described_class.call(issue: issue) }.not_to change(IssueDependency, :count)
+      described_class.call(legacy: true, issue: issue)
+      expect { described_class.call(legacy: true, issue: issue) }.not_to change(IssueDependency, :count)
     end
 
     it "skips dependencies that would create a cycle" do
@@ -336,11 +336,11 @@ RSpec.describe Issues::ParseDependencies do
       issue_b = create(:issue, project: project, github_number: 9002,
                        body: "Depends on #9001")
 
-      described_class.call(issue: issue_b)
+      described_class.call(legacy: true, issue: issue_b)
       expect(issue_b.dependencies).to contain_exactly(issue_a)
 
       issue_a.update!(body: "Depends on #9002")
-      described_class.call(issue: issue_a)
+      described_class.call(legacy: true, issue: issue_a)
       expect(issue_a.dependencies.reload).to be_empty
     end
 
@@ -350,8 +350,8 @@ RSpec.describe Issues::ParseDependencies do
       issue_b = create(:issue, project: project, github_number: 9012, body: "Depends on #9011")
       adjacency = IssueDependency.account_adjacency(project.account)
 
-      described_class.call(issue: issue_a, adjacency: adjacency)
-      described_class.call(issue: issue_b, adjacency: adjacency)
+      described_class.call(legacy: true, issue: issue_a, adjacency: adjacency)
+      described_class.call(legacy: true, issue: issue_b, adjacency: adjacency)
 
       expect(issue_a.dependencies.reload).to contain_exactly(issue_b)
       expect(issue_b.dependencies.reload).to be_empty
@@ -363,7 +363,7 @@ RSpec.describe Issues::ParseDependencies do
       issue_b = create(:issue, project: project, github_number: 9022)
       create(:issue_dependency, issue: issue_b, depends_on_issue: issue_a)
 
-      described_class.call(issue: issue_a, adjacency: {})
+      described_class.call(legacy: true, issue: issue_a, adjacency: {})
 
       expect(issue_a.dependencies.reload).to be_empty
     end
@@ -374,7 +374,7 @@ RSpec.describe Issues::ParseDependencies do
       body = "## Dependencies\n- #9101\n\n## Notes\nSome notes mentioning #9999\n"
       issue = create(:issue, project: project, body: body)
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -385,7 +385,7 @@ RSpec.describe Issues::ParseDependencies do
         _not_blocked = create(:issue, project: project, github_number: 9102)
         issue = create(:issue, project: project, body: "Depends on #9101. Not blocked by #9102.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -395,7 +395,7 @@ RSpec.describe Issues::ParseDependencies do
         _independent = create(:issue, project: project, github_number: 9102)
         issue = create(:issue, project: project, body: "Depends on #9101. Independent of #9102.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -408,7 +408,7 @@ RSpec.describe Issues::ParseDependencies do
         body = "## Dependencies\n- Depends on #9101\n- Independent of #9102\n"
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -419,7 +419,7 @@ RSpec.describe Issues::ParseDependencies do
         body = "## Dependencies\n- #9101\n- Not blocked by #9102\n"
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -430,7 +430,7 @@ RSpec.describe Issues::ParseDependencies do
         body = "## Dependencies\n- #9101\n- No dependency on #9102\n"
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -441,7 +441,7 @@ RSpec.describe Issues::ParseDependencies do
       body = "## Dependencies\n- [ ] #9015 complete the setup\n"
       issue = create(:issue, project: project, body: body)
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -459,7 +459,7 @@ RSpec.describe Issues::ParseDependencies do
         BODY
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to be_empty
       end
@@ -476,7 +476,7 @@ RSpec.describe Issues::ParseDependencies do
         BODY
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -494,7 +494,7 @@ RSpec.describe Issues::ParseDependencies do
 
         bodies.each do |body_text|
           issue = create(:issue, project: project, body: body_text)
-          described_class.call(issue: issue)
+          described_class.call(legacy: true, issue: issue)
           expect(issue.dependencies).to be_empty,
             "Expected no dependencies for heading in: #{body_text.inspect}"
         end
@@ -510,7 +510,7 @@ RSpec.describe Issues::ParseDependencies do
         BODY
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to be_empty
       end
@@ -526,7 +526,7 @@ RSpec.describe Issues::ParseDependencies do
         BODY
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to be_empty
       end
@@ -540,7 +540,7 @@ RSpec.describe Issues::ParseDependencies do
         dep = create(:issue, project: other_project, github_number: 9031)
         issue = create(:issue, project: project, body: "Depends on viamin/agent-harness#9031")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -549,7 +549,7 @@ RSpec.describe Issues::ParseDependencies do
         dep = create(:issue, project: other_project, github_number: 9042)
         issue = create(:issue, project: project, body: "Blocked by viamin/agent-harness#9042")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -560,7 +560,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on #9010, viamin/agent-harness#9031")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(local_dep, cross_dep)
       end
@@ -570,7 +570,7 @@ RSpec.describe Issues::ParseDependencies do
         body = "## Dependencies\n- viamin/agent-harness#9031\n"
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
       end
@@ -592,7 +592,7 @@ RSpec.describe Issues::ParseDependencies do
         create(:issue_dependency, issue: issue, depends_on_issue: direct_dep)
         create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies.reload).to contain_exactly(direct_dep, upstream_dep)
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
@@ -614,7 +614,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: direct_project, body: "Depends on viamin/paid#4")
         create(:issue_dependency, issue: issue, depends_on_issue: upstream_dep)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies.reload).to contain_exactly(upstream_dep)
       end
@@ -630,7 +630,7 @@ RSpec.describe Issues::ParseDependencies do
           issue = create(:issue, project: direct_project, body: declaration)
           edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
 
-          described_class.call(issue:)
+          described_class.call(legacy: true, issue:)
 
           expect(issue.dependencies.reload).to contain_exactly(tracked)
           expect(edge.reload.requires_deployment?).to eq(declaration.start_with?("Blocked"))
@@ -649,11 +649,11 @@ RSpec.describe Issues::ParseDependencies do
           body: "Blocked by deployment of #4\nDepends on viamin/paid#4")
         edge = create(:issue_dependency, issue:, depends_on_issue: tracked)
 
-        local, qualified = described_class.extract(body: issue.body)
+        local, qualified = described_class.extract_legacy(body: issue.body)
         expect(local).to eq(4 => true)
         expect(qualified).to eq([ "viamin", "paid", 4 ] => false)
 
-        described_class.call(issue:)
+        described_class.call(legacy: true, issue:)
 
         expect(issue.dependencies.reload).to contain_exactly(tracked)
         expect(edge.reload.requires_deployment?).to be(true)
@@ -671,7 +671,7 @@ RSpec.describe Issues::ParseDependencies do
           issue = create(:issue, project: direct_project, body: declaration)
           edges = [ direct, upstream ].map { |target| create(:issue_dependency, issue:, depends_on_issue: target) }
 
-          described_class.call(issue:)
+          described_class.call(legacy: true, issue:)
 
           expect(issue.dependencies.reload).to contain_exactly(direct, upstream)
           expect(issue.issue_dependencies.pluck(:id)).to match_array(edges.map(&:id))
@@ -684,7 +684,7 @@ RSpec.describe Issues::ParseDependencies do
         it "extracts configured #{heading} with the shared section contract" do
           body = "#{heading}\n- Requires #34\n- Awaits deployment of other/repo#35\n\n## Notes\n- #36"
 
-          local, qualified = described_class.extract(body:, dependency_heading: heading)
+          local, qualified = described_class.extract_legacy(body:, dependency_heading: heading)
 
           expect(local).to eq(34 => false)
           expect(qualified).to eq([ "other", "repo", 35 ] => true)
@@ -693,7 +693,7 @@ RSpec.describe Issues::ParseDependencies do
         it "preserves code, negative and reverse exclusions under #{heading}" do
           body = "#{heading}\n- Not blocked by #34\n- Blocks #35\n```text\n- #36\n```\n\n## Notes\n- #37"
 
-          expect(described_class.extract(body:, dependency_heading: heading)).to eq([ {}, {} ])
+          expect(described_class.extract_legacy(body:, dependency_heading: heading)).to eq([ {}, {} ])
         end
       end
 
@@ -701,7 +701,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to be_empty
         ext_dep = issue.issue_dependencies.find_by(depends_on_owner: "unknown-org")
@@ -715,7 +715,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on viamin/other-repo#9999")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         ext_dep = issue.issue_dependencies.find_by(depends_on_owner: "viamin")
         expect(ext_dep).to be_present
@@ -726,11 +726,11 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil).count).to eq(1)
 
         issue.update!(body: "No dependencies")
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.reload).to be_empty
       end
 
@@ -738,15 +738,15 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")
 
-        described_class.call(issue: issue)
-        expect { described_class.call(issue: issue) }.not_to change(IssueDependency, :count)
+        described_class.call(legacy: true, issue: issue)
+        expect { described_class.call(legacy: true, issue: issue) }.not_to change(IssueDependency, :count)
       end
 
       it "normalizes external dependency owner/repo to lowercase" do
         issue = create(:issue, project: project,
                        body: "Depends on Unknown-Org/Unknown-REPO#9042")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         ext_dep = issue.issue_dependencies.find_by(depends_on_owner: "unknown-org")
         expect(ext_dep).to be_present
@@ -757,11 +757,11 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on Unknown-Org/Repo#9042")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.count).to eq(1)
 
         issue.update!(body: "Depends on unknown-org/repo#9042")
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.count).to eq(1)
       end
 
@@ -769,7 +769,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#0")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.issue_dependencies.reload).to be_empty
       end
@@ -779,7 +779,7 @@ RSpec.describe Issues::ParseDependencies do
         body = "Depends on #9050, #{project.owner}/#{project.repo}#9050"
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(dep)
         expect(issue.issue_dependencies.count).to eq(1)
@@ -794,7 +794,7 @@ RSpec.describe Issues::ParseDependencies do
 
         # Trying to make local_issue depend on cross_issue would create a cycle
         local_issue.update!(body: "Depends on viamin/agent-harness#9001")
-        described_class.call(issue: local_issue)
+        described_class.call(legacy: true, issue: local_issue)
 
         expect(local_issue.dependencies.reload).to be_empty
       end
@@ -808,7 +808,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "## Depends on\n#{project.owner}/#{project.repo}#9099")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         expect(issue.dependencies).to contain_exactly(pr)
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
@@ -826,7 +826,7 @@ RSpec.describe Issues::ParseDependencies do
           depends_on_number: 9099
         )
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         # External record gone, replaced by a local dep pointing at the PR row.
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil)).to be_empty
@@ -844,20 +844,20 @@ RSpec.describe Issues::ParseDependencies do
         body: "Depends on #9049", html_url: "https://github.com/acme/repo/issues/1#issuecomment-42"
       )
 
-      expect(described_class.call(issue: issue, comments: [ comment ])).to be(true)
+      expect(described_class.call(legacy: true, issue: issue, comments: [ comment ])).to be(true)
       expect(issue.issue_dependencies.sole).to have_attributes(
         depends_on_issue_id: dep.id,
         declaration_source: "issue_comment",
         declaration_url: comment.html_url
       )
-      expect(described_class.call(issue: issue, comments: [ comment ])).to be(false)
+      expect(described_class.call(legacy: true, issue: issue, comments: [ comment ])).to be(false)
     end
 
     it "parses dependencies from comments" do
       dep = create(:issue, project: project, github_number: 9050)
       issue = create(:issue, project: project, body: nil)
 
-      described_class.call(issue: issue, comments: [ "Depends on #9050" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Depends on #9050" ])
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -867,7 +867,7 @@ RSpec.describe Issues::ParseDependencies do
       dep2 = create(:issue, project: project, github_number: 9020)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue, comments: [ "Blocked by #9020" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Blocked by #9020" ])
 
       expect(issue.dependencies).to contain_exactly(dep1, dep2)
     end
@@ -876,7 +876,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9042)
       issue = create(:issue, project: project, body: nil)
 
-      described_class.call(issue: issue, comments: [ "Blocked by #9042" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Blocked by #9042" ])
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -886,7 +886,7 @@ RSpec.describe Issues::ParseDependencies do
       dep2 = create(:issue, project: project, github_number: 9020)
       issue = create(:issue, project: project, body: nil)
 
-      described_class.call(issue: issue, comments: [
+      described_class.call(legacy: true, issue: issue, comments: [
         "Depends on #9010",
         "Also blocked by #9020"
       ])
@@ -897,7 +897,7 @@ RSpec.describe Issues::ParseDependencies do
     it "ignores blank comments" do
       issue = create(:issue, project: project, body: nil)
 
-      expect { described_class.call(issue: issue, comments: [ nil, "", "  " ]) }
+      expect { described_class.call(legacy: true, issue: issue, comments: [ nil, "", "  " ]) }
         .not_to change(IssueDependency, :count)
     end
 
@@ -906,10 +906,10 @@ RSpec.describe Issues::ParseDependencies do
       dep2 = create(:issue, project: project, github_number: 9020)
       issue = create(:issue, project: project, body: "Depends on #9010, #9020")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep1, dep2)
 
-      described_class.call(issue: issue, comments: [ "No longer depends on #9020" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "No longer depends on #9020" ])
       expect(issue.dependencies.reload).to contain_exactly(dep1)
     end
 
@@ -917,10 +917,10 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Blocked by #9010")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep)
 
-      described_class.call(issue: issue, comments: [ "No longer blocked by #9010" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "No longer blocked by #9010" ])
       expect(issue.dependencies.reload).to be_empty
     end
 
@@ -928,10 +928,10 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Blocked by #9010")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep)
 
-      described_class.call(issue: issue, comments: [ "Unblocked by #9010" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Unblocked by #9010" ])
       expect(issue.dependencies.reload).to be_empty
     end
 
@@ -939,10 +939,10 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
       expect(issue.dependencies.reload).to contain_exactly(dep)
 
-      described_class.call(issue: issue, comments: [ "Remove dependency #9010" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Remove dependency #9010" ])
       expect(issue.dependencies.reload).to be_empty
     end
 
@@ -952,7 +952,7 @@ RSpec.describe Issues::ParseDependencies do
       create(:issue, project: project, github_number: 9011)
       issue = create(:issue, project: project, body: "Depends on #9011")
 
-      described_class.call(issue: issue, comments: [ "Blocked by #9010 remove dependency #9011" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "Blocked by #9010 remove dependency #9011" ])
 
       expect(issue.dependencies.reload).to contain_exactly(retained)
     end
@@ -961,7 +961,7 @@ RSpec.describe Issues::ParseDependencies do
       create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: nil)
 
-      described_class.call(issue: issue, comments: [
+      described_class.call(legacy: true, issue: issue, comments: [
         "Depends on #9010. No longer depends on #9010"
       ])
 
@@ -972,7 +972,7 @@ RSpec.describe Issues::ParseDependencies do
       create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue, comments: [ "No longer depends on #9010" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "No longer depends on #9010" ])
 
       expect(issue.dependencies).to be_empty
     end
@@ -981,7 +981,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue, comments: [
+      described_class.call(legacy: true, issue: issue, comments: [
         "No longer depends on #9010",
         "Depends on #9010"
       ])
@@ -993,7 +993,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: "Depends on #9010")
 
-      described_class.call(issue: issue, comments: [])
+      described_class.call(legacy: true, issue: issue, comments: [])
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -1002,7 +1002,7 @@ RSpec.describe Issues::ParseDependencies do
       dep = create(:issue, project: project, github_number: 9101)
       issue = create(:issue, project: project, body: nil)
 
-      described_class.call(issue: issue, comments: [ "## Dependencies\n- #9101\n" ])
+      described_class.call(legacy: true, issue: issue, comments: [ "## Dependencies\n- #9101\n" ])
 
       expect(issue.dependencies).to contain_exactly(dep)
     end
@@ -1015,10 +1015,10 @@ RSpec.describe Issues::ParseDependencies do
         dep = create(:issue, project: other_project, github_number: 9031)
         issue = create(:issue, project: project, body: "Depends on viamin/agent-harness#9031")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.dependencies.reload).to contain_exactly(dep)
 
-        described_class.call(issue: issue, comments: [ "No longer depends on viamin/agent-harness#9031" ])
+        described_class.call(legacy: true, issue: issue, comments: [ "No longer depends on viamin/agent-harness#9031" ])
         expect(issue.dependencies.reload).to be_empty
       end
 
@@ -1026,10 +1026,10 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on unknown-org/unknown-repo#9042")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.where.not(depends_on_owner: nil).count).to eq(1)
 
-        described_class.call(issue: issue,
+        described_class.call(legacy: true, issue: issue,
                              comments: [ "Remove dependency unknown-org/unknown-repo#9042" ])
         expect(issue.issue_dependencies.reload).to be_empty
       end
@@ -1038,7 +1038,7 @@ RSpec.describe Issues::ParseDependencies do
         create(:issue, project: other_project, github_number: 9031)
         issue = create(:issue, project: project, body: nil)
 
-        described_class.call(issue: issue, comments: [
+        described_class.call(legacy: true, issue: issue, comments: [
           "Depends on viamin/agent-harness#9031. No longer depends on viamin/agent-harness#9031"
         ])
 
@@ -1050,7 +1050,7 @@ RSpec.describe Issues::ParseDependencies do
         issue = create(:issue, project: project,
                        body: "Depends on viamin/agent-harness#9031")
 
-        described_class.call(issue: issue, comments: [
+        described_class.call(legacy: true, issue: issue, comments: [
           "No longer depends on viamin/agent-harness#9031",
           "Depends on viamin/agent-harness#9031"
         ])
@@ -1063,8 +1063,8 @@ RSpec.describe Issues::ParseDependencies do
       create(:issue, project: project, github_number: 9010)
       issue = create(:issue, project: project, body: nil)
 
-      described_class.call(issue: issue, comments: [ "Depends on #9010" ])
-      expect { described_class.call(issue: issue, comments: [ "Depends on #9010" ]) }
+      described_class.call(legacy: true, issue: issue, comments: [ "Depends on #9010" ])
+      expect { described_class.call(legacy: true, issue: issue, comments: [ "Depends on #9010" ]) }
         .not_to change(IssueDependency, :count)
     end
 
@@ -1073,7 +1073,7 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9201)
         issue = create(:issue, project: project, body: "Awaits deployment of #9201")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1084,7 +1084,7 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9202)
         issue = create(:issue, project: project, body: "This PR depends on deployment of #9202 before merging.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1095,7 +1095,7 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9203)
         issue = create(:issue, project: project, body: "Blocked by deployment of #9203.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1109,7 +1109,7 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project_b, github_number: 31)
         issue = create(:issue, project: project_a, body: "Awaits deployment of viamin/repo-b#31.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1119,7 +1119,7 @@ RSpec.describe Issues::ParseDependencies do
       it "persists requires_deployment on external (unresolvable) refs" do
         issue = create(:issue, project: project, body: "Awaits deployment of someoneelse/elsewhere#88.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_owner: "someoneelse")
         expect(dep).to be_present
@@ -1130,7 +1130,7 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9205)
         issue = create(:issue, project: project, body: "Depends on #9205")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1146,7 +1146,7 @@ RSpec.describe Issues::ParseDependencies do
           - #9207
         MD
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         deployment_dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         plain_dep = issue.issue_dependencies.find_by(depends_on_issue_id: plain.id)
@@ -1159,7 +1159,7 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9208)
         issue = create(:issue, project: project, body: "Depends on #9208. Also awaits deployment of #9208.")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep.requires_deployment).to be true
@@ -1169,10 +1169,10 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9209)
         issue = create(:issue, project: project, body: "Depends on #9209")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.find_by(depends_on_issue_id: pr.id).requires_deployment).to be false
 
-        described_class.call(issue: issue, comments: [ "Actually, this awaits deployment of #9209." ])
+        described_class.call(legacy: true, issue: issue, comments: [ "Actually, this awaits deployment of #9209." ])
         expect(issue.issue_dependencies.find_by(depends_on_issue_id: pr.id).requires_deployment).to be true
       end
 
@@ -1180,10 +1180,10 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9210)
         issue = create(:issue, project: project, body: "Awaits deployment of #9210")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.issue_dependencies.find_by(depends_on_issue_id: pr.id).requires_deployment).to be true
 
-        described_class.call(issue: issue, comments: [
+        described_class.call(legacy: true, issue: issue, comments: [
           "No longer awaits deployment of #9210",
           "Depends on #9210"
         ])
@@ -1195,10 +1195,10 @@ RSpec.describe Issues::ParseDependencies do
         pr = create(:issue, :pull_request, project: project, github_number: 9211)
         issue = create(:issue, project: project, body: "Blocked by deployment of #9211")
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
         expect(issue.dependencies).to contain_exactly(pr)
 
-        described_class.call(issue: issue, comments: [ "No longer blocked by deployment of #9211" ])
+        described_class.call(legacy: true, issue: issue, comments: [ "No longer blocked by deployment of #9211" ])
         expect(issue.reload.dependencies).to be_empty
       end
 
@@ -1214,7 +1214,7 @@ RSpec.describe Issues::ParseDependencies do
         MD
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1232,7 +1232,7 @@ RSpec.describe Issues::ParseDependencies do
         MD
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1250,8 +1250,8 @@ RSpec.describe Issues::ParseDependencies do
         MD
         issue = create(:issue, project: project, body: body)
 
-        described_class.call(issue: issue)
-        described_class.call(issue: issue)
+        described_class.call(legacy: true, issue: issue)
+        described_class.call(legacy: true, issue: issue)
 
         dep = issue.issue_dependencies.find_by(depends_on_issue_id: pr.id)
         expect(dep).to be_present
@@ -1266,7 +1266,7 @@ RSpec.describe Issues::ParseDependencies do
 
       allow(DependencyBackfillJob).to receive(:perform_later)
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(DependencyBackfillJob).to have_received(:perform_later).with(project.id, [ 99999 ])
     end
@@ -1277,7 +1277,7 @@ RSpec.describe Issues::ParseDependencies do
 
       allow(DependencyBackfillJob).to receive(:perform_later)
 
-      described_class.call(issue: issue)
+      described_class.call(legacy: true, issue: issue)
 
       expect(DependencyBackfillJob).not_to have_received(:perform_later)
     end
@@ -1294,7 +1294,7 @@ RSpec.describe Issues::ParseDependencies do
       unrelated = create(:issue, project: project, github_number: 9321)
       changed = create(:issue, project: project, body: "Depends on ##{unrelated.github_number}")
 
-      expect { described_class.call(issue: changed) }.to change(AgentRun, :count).by(1)
+      expect { described_class.call(legacy: true, issue: changed) }.to change(AgentRun, :count).by(1)
 
       run = AgentRun.find_by(goal: AgentRun::CYCLE_ANALYSIS_GOAL)
       expect(run).to have_attributes(trigger_type: "automatic", initiating_user: owner)
@@ -1306,7 +1306,7 @@ RSpec.describe Issues::ParseDependencies do
       unrelated = create(:issue, project: project, github_number: 9322)
       changed = create(:issue, project: project, body: "Depends on ##{unrelated.github_number}")
 
-      expect { described_class.call(issue: changed) }.not_to change(AgentRun, :count)
+      expect { described_class.call(legacy: true, issue: changed) }.not_to change(AgentRun, :count)
     end
 
     def delegate_repair(project, selected_by:)

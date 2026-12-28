@@ -1,0 +1,5 @@
+{
+  "name": "paid-updater-qualification",
+  "private": true,
+  "dependencies": { "lodash": "4.17.20" }
+}

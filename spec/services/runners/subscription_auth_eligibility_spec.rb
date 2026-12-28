@@ -47,14 +47,13 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
       expect(result.message).to include("managed claude credential")
     end
 
-    it "directs Codex operators toward a host-path backend (no managed adapter yet)" do
+    it "directs host-forwarded Codex operators toward managed credentials" do
       result = described_class.call(
         backend: remote_backend,
         auth_source: auth_source(runner_key: "codex", auth_mode: :host_forwarded)
       )
 
-      expect(result.message).not_to include("managed codex credential")
-      expect(result.message).to include("host-path-capable backend")
+      expect(result.message).to include("managed codex credential")
     end
   end
 
@@ -124,7 +123,7 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
     it "is rejected with provider_materializer_missing on a remote backend when no remote-safe materializer exists" do
       result = described_class.call(
         backend: remote_backend,
-        auth_source: auth_source(runner_key: "codex", auth_mode: :managed, credential_state: :active)
+        auth_source: auth_source(runner_key: "opencode", auth_mode: :managed, credential_state: :active)
       )
 
       expect(result.reason).to eq(:provider_materializer_missing)
@@ -134,7 +133,7 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
     it "remains eligible on a host-path-capable backend even without a remote-safe materializer" do
       result = described_class.call(
         backend: host_path_backend,
-        auth_source: auth_source(runner_key: "codex", auth_mode: :managed, credential_state: :active)
+        auth_source: auth_source(runner_key: "opencode", auth_mode: :managed, credential_state: :active)
       )
 
       expect(result).to be_eligible

@@ -3,6 +3,7 @@
 module AppleVerification
   # @spec APPLE-VERIFY-003
   # @spec APPLE-VERIFY-004
+  # @spec APPLE-VERIFY-006
   class GuestProtocol
     VERSION = 1
     OPERATION_TYPES = %w[materialize_source resolve_swift_packages inspect_xcode build test boot_simulator install_app launch_app ui_action capture collect_diagnostics export_artifacts].freeze

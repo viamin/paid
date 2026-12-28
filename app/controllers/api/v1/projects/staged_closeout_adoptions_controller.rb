@@ -25,6 +25,12 @@ module Api
         def create_mapping
           authorize @project, :update?
           issue = @project.issues.find(params.require(:issue_id))
+          if params.key?(:mappings)
+            records = StagedCloseoutAdoption::Mappings.approve_batch(
+              project: @project, actor: current_user, issue:, attributes: mapping_batch_params
+            )
+            return render json: { mappings: records.map { |record| record.slice(*mapping_fields) } }, status: :created
+          end
           mapping = StagedCloseoutAdoption::Mappings.approve(
             project: @project, actor: current_user, issue:, attributes: mapping_params
           )
@@ -62,8 +68,18 @@ module Api
           StagedCloseoutAdoption::Projection::MAPPING_FIELDS
         end
 
-        def mapping_params
-          params.require(:mapping).permit(:criterion_key, :stage, :phase, :target_shape, :execution_path,
+        def mapping_batch_params
+          raise StagedCloseoutAdoption::Error, "provide either mapping or mappings" if params.key?(:mapping)
+          values = params.require(:mappings)
+          unless values.is_a?(Array) && values.all? { |value| value.is_a?(ActionController::Parameters) }
+            raise StagedCloseoutAdoption::Error, "mappings must be an array of reviewed entries"
+          end
+
+          values.map { |value| mapping_params(value) }
+        end
+
+        def mapping_params(value = params.require(:mapping))
+          value.permit(:criterion_key, :stage, :phase, :target_shape, :execution_path,
             :target_key, :environment_class, :freshness_seconds, retry_policy: {}).to_h
         end
       end

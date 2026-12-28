@@ -63,3 +63,20 @@ only project-scoped records and does not infer semantic drift from text.
 | --- | --- | --- |
 | Query-time report | Source lifecycle records are authoritative and avoid a hot-path write. | Materialized telemetry rows would require invalidation and new writes. |
 | Amendment as escaped-drift signal | An amendment already records that an approved baseline was superseded after merge. | Keyword matching follow-up issue text would be semantic inference and violate ZFC. |
+
+## PR delivery timing
+
+The scanner records changes in observed PR decision outcomes by revision using
+bounded, structured receipts. Receipts distinguish an actionable decision,
+checks pending, evidence unavailable, and a repeat-repair park. Identical
+observations are coalesced. Provider review and CI timestamps are included
+when available. The read-only PR timeline joins these observations with
+queue admission, execution, ready and merge receipts. Open work and explicit
+manual runs remain visible. Intervals with missing endpoints stay unknown.
+
+From the devcontainer, run `PROJECT_ID=19 bin/rails delivery_telemetry:pull_requests`
+for a JSON report. `DAYS` changes the merged lookback. Open PRs remain
+eligible regardless of age and appear first. Run and observation history is
+limited to the same lookback. Results flag when more than 100 PRs qualify. Observed intervals measure the time between scanner receipts, so
+their boundaries describe Paid's observations. A missing scan receipt cannot
+establish when a provider transition occurred.

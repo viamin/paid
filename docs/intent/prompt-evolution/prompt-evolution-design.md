@@ -74,6 +74,35 @@ runs. The assigned prompt version is stored on `agent_run.prompt_version` so
 subsequent metrics and outcome analysis trace back to the concrete variant that
 actually ran.
 
+## Issue-to-PR Experiments
+
+Project-scoped `coding.issue_implementation` experiments can opt into issue
+cohorts. Enrollment occurs on the first ordinary, non-synthetic implementation
+request after the experiment starts; pre-existing work, custom initial prompts
+and governed TDD runs are excluded. A persisted cohort selects an immutable
+implementation version and a paired repair version. Retries, published PR
+reviews and repairs inherit membership. Independent review prompts do not change.
+Cancellation stops enrollment and new treatment selection while preserving
+assignment history. Already prepared prompts and running work retain their
+snapshot; rebuilding a prompt after cancellation uses the current default.
+PR preparation records the version actually rendered and keeps the assigned
+repair version across preparation retries. Automatic quality recovery cannot
+adopt an issue experiment as a quality-scored trial; it must finish that recovery
+attempt as unavailable so subsequent recovery choices can proceed.
+
+The common observation window begins at enrollment. Delivery reports retain all
+cohorts, including unpublished, open and closed-unmerged work, and distinguish
+observing from fully observed windows. Runs, recorded time, token coverage and
+merge outcomes are descriptive measurements, not acceptance authority. Missing
+merge timestamps or incomplete token observations remain explicit. Known elapsed
+time and tokens are summed independently, with separate missing-coverage counts.
+Failure counts include timeout, budget, authentication and rate-limit failures. Per-run
+quality scoring cannot automatically stop or promote a lifecycle experiment.
+Experiment configuration and reports use the existing authorized A/B surfaces.
+Deleting the owning issue or experiment removes its cohort and assignment
+history in foreign-key order, preserving existing project cleanup behavior.
+Creating support does not enroll work or change active prompt defaults.
+
 ## Recovery Outcome Recording
 
 When an evolved variant wins a prompt A/B test, the test records the winner on

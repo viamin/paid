@@ -107,8 +107,10 @@ RSpec.describe Paid::RspecImpact, :no_db do
     job = jobs.fetch("test")
     gate = job.fetch("steps").find { |step| step["id"] == "shard_success" }
     verifier = job.fetch("steps").find { |step| step["id"] == "execution" }
+    checkout = job.fetch("steps").find { |step| step.fetch("uses", "").start_with?("actions/checkout@") }
     expect(gate).not_to be_nil
     expect(verifier).not_to be_nil
+    expect(checkout.dig("with", "ref")).to eq("${{ github.sha }}")
     expect(verifier.fetch("run")).to include("bin/rspec-impact verify-execution")
     expect(verifier.fetch("env")).to include("RSPEC_IMPACT_PROCESS_SUCCESS" => "${{ steps.shard_success.outcome == 'success' && 'true' || 'false' }}")
     expect(job.fetch("steps").index(verifier)).to be > job.fetch("steps").index(gate)

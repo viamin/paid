@@ -16,7 +16,7 @@ module Issues
   # skip labels, and active-run uniqueness all still apply, with the blocker
   # explained to the user.
   # @spec PARTIAL-CLOSEOUT-003 @spec PARTIAL-CLOSEOUT-004 @spec PARTIAL-CLOSEOUT-008
-  # @spec PARTIAL-CLOSEOUT-006 @spec PARTIAL-CLOSEOUT-027 @spec PARTIAL-CLOSEOUT-037 @spec PARTIAL-CLOSEOUT-042 @spec PARTIAL-CLOSEOUT-051
+  # @spec PARTIAL-CLOSEOUT-006 @spec PARTIAL-CLOSEOUT-027 @spec PARTIAL-CLOSEOUT-037 @spec PARTIAL-CLOSEOUT-042 @spec PARTIAL-CLOSEOUT-051 @spec PARTIAL-CLOSEOUT-075
   class RequestContinuation
     Result = Struct.new(:request, :agent_run, :code, :message, keyword_init: true) do
       def success? = code.nil?
@@ -27,16 +27,24 @@ module Issues
       "acceptance_audit" => "acceptance audit"
     }.freeze
 
+    # Keys this service derives itself and later admission, retry, recovery and
+    # closure checks read as authority. Supplemental evidence never supplies them.
+    AUTHORITY_EVIDENCE_KEYS = %w[
+      merged_prs no_code_required_at source_revision intent_revision
+      closeout_policy_signature recovered_input continuation_mode
+    ].freeze
+
     def self.call(...) = new(...).call
 
     def initialize(issue:, actor:, reason:, origin: :operator, goal: "create_pr",
-      continuation_mode: "implementation", retry_of: nil)
+      continuation_mode: "implementation", evidence_context: {}, retry_of: nil)
       @issue = issue
       @actor = actor
       @reason = reason.to_s.strip
       @origin = origin.to_sym
       @goal = goal
       @continuation_mode = continuation_mode
+      @evidence_context = supplemental_evidence(evidence_context)
       @retry_of = retry_of
     end
 
@@ -74,7 +82,7 @@ module Issues
 
     private
 
-    attr_reader :actor, :continuation_mode, :goal, :issue, :origin, :reason, :retry_of
+    attr_reader :actor, :continuation_mode, :evidence_context, :goal, :issue, :origin, :reason, :retry_of
     attr_reader :recovery
 
     # A bounded audit input that was incomplete when it was assessed and is
@@ -85,6 +93,14 @@ module Issues
       return unless acceptance_audit?
 
       PartialCloseouts::RecoveredAuditInput.call(issue:, continuing_recovery: retry_of.present?)
+    end
+
+    def supplemental_evidence(context)
+      evidence = context.to_h.deep_stringify_keys
+      reserved = evidence.keys & AUTHORITY_EVIDENCE_KEYS
+      raise ArgumentError, "evidence_context cannot supply authority keys: #{reserved.join(", ")}" if reserved.any?
+
+      evidence
     end
 
     # The one-open-request-per-issue dedup only spans the same operation: an
@@ -144,8 +160,8 @@ module Issues
 
       if acceptance_audit?
         return recovery_refusal if recovery&.code == :already_recovered
-        return recovery_budget_refusal if recovery_budget_exhausted?
         return assessment_current_refusal unless PartialCloseouts::AuditRefreshNeeded.call(issue:, recovery:)
+        return audit_budget_refusal if audit_budget_exhausted?
       end
 
       blocker = status.blockers.reject { |candidate| bypasses_human_prerequisite?(candidate) }.first
@@ -172,19 +188,18 @@ module Issues
         "it must finish before another audit is requested.")
     end
 
-    # A recovered input spends the source generation's existing attempt
-    # budget. A changed packet limit does not create a new one.
-    # @spec PARTIAL-CLOSEOUT-071
-    def recovery_budget_exhausted?
-      return false unless recovery&.recovered?
-
-      PartialCloseouts::AutoAudit.attempt_count(issue, recovery.source_revision) >=
-        PartialCloseouts::AutoAudit::MAX_ATTEMPTS
+    # All callers share the source-generation allowance, including operator audits.
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004 PARTIAL-CLOSEOUT-071
+    def audit_budget_exhausted?
+      revision = PartialCloseouts::Assessment.source_revision_for(issue)
+      PartialCloseouts::AutoAudit.attempt_count(issue, revision) >=
+        PartialCloseouts::AutoAudit.maximum_attempts(issue)
     end
 
-    def recovery_budget_refusal
+    def audit_budget_refusal
       failure(:retry_exhausted,
-        "This evidence generation already spent its bounded audit attempts; no further audit is admitted for it.")
+        "This evidence generation has exhausted the project's audit attempt limit. " \
+        "A project administrator can review the limit; attempt history is retained.")
     end
 
     # A stale assessment cannot determine whether its own human prerequisite
@@ -212,7 +227,7 @@ module Issues
       request = nil
       run = nil
       ActiveRecord::Base.transaction do
-        evidence = evidence_snapshot(status).merge("continuation_mode" => continuation_mode)
+        evidence = evidence_context.merge(evidence_snapshot(status), "continuation_mode" => continuation_mode)
         request = IssueContinuationRequest.create!(
           issue: issue,
           project: issue.project,

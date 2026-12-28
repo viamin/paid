@@ -63,6 +63,66 @@ RSpec.describe ReviewDependencyImages::Selection do # @spec CONTAINER-RUNTIME-06
     expect(Containers::Provision.new(agent_run: run, **options).options[:image]).to eq(image.digest_reference)
   end
 
+  context "with a native closeout verification run" do
+    include PreparedCloseoutSpecHelpers
+
+    let(:issue) { create(:issue, project: project) }
+    let(:run) do
+      create(:agent_run, project:, issue:, goal: "analyze_issue")
+    end
+
+    before do
+      FeatureFlags.enable!(:prepared_closeout_dependencies, project: project)
+      pin_prepared_closeout_fixture!(run:, image:)
+    end
+
+    it "snapshots an explicit closeout selection with its mode" do # @spec NATIVE-CLOSEOUT-VALIDATION-001
+      expect(described_class.for_closeout(project: project, image_id: image.id))
+        .to include("selection_mode" => "closeout", "image" => image.digest_reference, "build_id" => dependency_build.id)
+    end
+
+    it "requires the closeout selection flag" do # @spec NATIVE-CLOSEOUT-VALIDATION-001 CONTAINER-RUNTIME-090
+      FeatureFlags.disable!(:prepared_closeout_dependencies, project: project)
+      expect { described_class.for_closeout(project: project, image_id: image.id) }.to raise_error(ArgumentError, /disabled/)
+    end
+
+    it "re-resolves the pinned closeout selection for execution" do # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+        instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" }))
+
+      expect(described_class.current!(run)).to eq(run.external_metadata[described_class::KEY])
+    end
+
+    it "rejects a retired image before execution" do # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      run
+      image.block!(reason: "Retired after pinning")
+
+      expect { described_class.current!(run) }.to raise_error(described_class::UnavailableError, /revoked/)
+    end
+
+    it "rejects selection drift on a queued closeout run before provisioning" do # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      allow(Docker::Image).to receive(:get).with(image.digest_reference).and_return(
+        instance_double(Docker::Image, id: dependency_build.receipt["local_image_id"], info: { "Architecture" => "arm64" }))
+      run.update!(external_metadata: run.external_metadata.merge(described_class::KEY =>
+        run.external_metadata[described_class::KEY].merge("build_id" => 999_999)))
+
+      expect { described_class.provision_options(run, {}) }.to raise_error(described_class::UnavailableError, /selection changed/)
+      expect(run.reload.external_metadata).to have_key(described_class::KEY)
+    end
+
+    it "rejects a wrong host before provisioning without falling back" do # @spec NATIVE-CLOSEOUT-VALIDATION-002
+      expect { described_class.provision_options(run, container_host: "remote") }
+        .to raise_error(described_class::UnavailableError, /selected host/)
+      expect(run.reload.external_metadata).to have_key(described_class::KEY)
+    end
+
+    it "rejects a closeout selection on a non-closeout run" do
+      run.update!(goal: "analyze_issue", synthetic: false)
+
+      expect { described_class.current!(run) }.to raise_error(described_class::UnavailableError, /PR review/)
+    end
+  end
+
   context "when an automatic fast-path selection becomes unavailable" do
     let(:snapshot) { described_class.for_automatic_review(project: project, image_id: image.id) }
     let(:run) do

@@ -17,7 +17,7 @@ module PartialCloseouts
       ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
       process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
       memory_observed_peak_anon_bytes memory_observed_peak_file_bytes memory_observed_peak_shmem_bytes
-      command_bytes preparation_bytes stdin_bytes diagnostic_status
+      command_bytes argv_bytes environment_bytes preparation_bytes stdin_bytes diagnostic_status
     ].freeze
     TRANSIENT_CATEGORIES = %w[transport_error timeout unsuccessful_response invalid_json invalid_assessment].freeze
     AUTHENTICATION_CATEGORIES = %w[authentication_unavailable].freeze

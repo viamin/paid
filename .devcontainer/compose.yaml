@@ -27,6 +27,8 @@ services:
     - agent-kilocode:/home/vscode/.kilocode
     - agent-cursor:/home/vscode/.cursor
     - agent-omp:/home/vscode/.omp
+    # Keep remote Docker client credentials across devcontainer rebuilds.
+    - runner-tls:/home/vscode/.local/share/paid/runner-tls
 
     # Overrides default command so things don't shut down after the process ends.
     command: sleep infinity
@@ -152,3 +154,4 @@ volumes:
   agent-kilocode:
   agent-cursor:
   agent-omp:
+  runner-tls:

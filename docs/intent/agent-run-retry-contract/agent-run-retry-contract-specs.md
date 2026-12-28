@@ -102,8 +102,8 @@
   *Code:* `AgentRun::MAX_MANUAL_RETRY_ATTEMPTS`,
   `RetryTimedOutIssueGoalJob::MAX_RETRIES`,
   `AgentRun::MAX_RATE_LIMIT_REQUEUES`, Apple verification's retry limit
-  and queue-depth cap, acceptance audit's three-attempts-per-digest cap
-  (`PartialCloseouts::AutoAudit::MAX_ATTEMPTS`,
+  and queue-depth cap, acceptance audit's project-configured per-digest cap (default five)
+  (`Project#effective_acceptance_audit_max_attempts`,
   `AgentRuns::AcceptanceAuditRetryPolicy#maximum_attempts`).
 
 - [x] **AGENT-RETRY-010** — Restart recovery: recovery SHALL re-derive

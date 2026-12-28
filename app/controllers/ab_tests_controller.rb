@@ -6,6 +6,7 @@ class AbTestsController < ApplicationController
   skip_after_action :verify_authorized, only: :index
 
   def index
+    @cohort_counts = @prompt.ab_tests.joins(:ab_test_cohorts).group("ab_tests.id").count
     @ab_tests = policy_scope(AbTest).where(prompt: @prompt)
                                     .includes(:control_version, :winner_variant, :ab_test_variants)
                                     .order(created_at: :desc)
@@ -14,13 +15,23 @@ class AbTestsController < ApplicationController
   def show
     authorize @ab_test
     @variants = @ab_test.ab_test_variants.includes(:prompt_version).order(is_control: :desc)
-    @analysis = analyze_if_available(@variants)
+    if @ab_test.issue_cohort?
+      @delivery_report = AbTests::DeliveryReport.call(ab_test: @ab_test)
+    else
+      @analysis = analyze_if_available(@variants)
+    end
+    respond_to do |format|
+      format.html
+      format.json { render json: @delivery_report || @ab_test }
+    end
   end
 
   def new
     @ab_test = @prompt.ab_tests.build
     authorize @ab_test
     @versions = available_versions
+    @repair_versions = repair_versions
+    @selected_repair_version_ids = {}
   end
 
   def create
@@ -30,16 +41,19 @@ class AbTestsController < ApplicationController
       prompt: @prompt,
       name: ab_test_params[:name],
       description: ab_test_params[:description],
-      variant_version_ids: selected_variant_ids
+      variant_version_ids: selected_variant_ids,
+      assignment_unit: ab_test_params[:assignment_unit].presence || "agent_run",
+      repair_prompt_version_ids: ab_test_params[:repair_prompt_version_ids]&.to_h || {}
     }
 
     # Use strict parsing so invalid input (e.g. "abc") raises an error
     # instead of silently coercing to 0/0.0 via to_i/to_f.
     begin
       create_options[:min_samples_per_variant] = Integer(ab_test_params[:min_samples_per_variant]) if ab_test_params[:min_samples_per_variant].present?
+      create_options[:observation_window_days] = Integer(ab_test_params[:observation_window_days]) if ab_test_params[:observation_window_days].present?
       create_options[:confidence_threshold] = Float(ab_test_params[:confidence_threshold]) if ab_test_params[:confidence_threshold].present?
     rescue ArgumentError
-      raise ArgumentError, "Invalid numeric input: please enter valid numbers for samples and confidence"
+      raise ArgumentError, "Invalid numeric input: please enter valid numbers for samples, confidence and the observation window"
     end
 
     ab_test = AbTests::Create.call(**create_options)
@@ -49,6 +63,8 @@ class AbTestsController < ApplicationController
     @ab_test = @prompt.ab_tests.build(
       name: ab_test_params[:name],
       description: ab_test_params[:description],
+      assignment_unit: ab_test_params[:assignment_unit].presence || "agent_run",
+      observation_window_days: ab_test_params[:observation_window_days].presence || 14,
       min_samples_per_variant: ab_test_params[:min_samples_per_variant],
       confidence_threshold: ab_test_params[:confidence_threshold]
     )
@@ -59,8 +75,10 @@ class AbTestsController < ApplicationController
     end
     Rails.logger.warn(message: "ab_tests.create_failed", error_class: e.class.name, error_message: e.message)
     @ab_test.errors.add(:base, message)
+    @selected_repair_version_ids = ab_test_params[:repair_prompt_version_ids]&.to_h || {}
     @selected_variant_ids = Array(ab_test_params[:variant_version_ids]).reject(&:blank?).filter_map { |id| Integer(id, exception: false) }
     @versions = available_versions
+    @repair_versions = repair_versions
     render :new, status: :unprocessable_content
   end
 
@@ -103,13 +121,20 @@ class AbTestsController < ApplicationController
 
   def ab_test_params
     params.require(:ab_test).permit(:name, :description, :min_samples_per_variant, :confidence_threshold,
-                                    variant_version_ids: [])
+                                    :assignment_unit, :observation_window_days,
+                                    variant_version_ids: [], repair_prompt_version_ids: {})
   end
 
   def selected_variant_ids
     Array(ab_test_params[:variant_version_ids]).reject(&:blank?).map { |id| Integer(id) }
   rescue ArgumentError
     raise ArgumentError, "Invalid variant selection: please choose valid versions"
+  end
+
+  def repair_versions
+    return PromptVersion.none unless @prompt.project_id && @prompt.slug == "coding.issue_implementation"
+
+    Prompt.resolve("coding.pr_review_rebase", project: @prompt.project)&.prompt_versions&.activatable&.order(version: :desc) || PromptVersion.none
   end
 
   def available_versions
