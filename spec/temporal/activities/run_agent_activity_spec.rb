@@ -228,6 +228,12 @@ RSpec.describe Activities::RunAgentActivity do
     allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
   end
 
+  def failed_execution_with_output(result)
+    Containers::Provision::Result.failure(
+      error: "exit 1", stdout: result[:stdout], stderr: "execution failed", exit_code: 1
+    )
+  end
+
   def stub_minimax_token_plan_preflight(minimax_runner:, reset_at:)
     allow(activity).to receive(:run_harness_preflight!).and_call_original
     allow(activity).to receive(:preflight_provider_instance).and_wrap_original do |original, command_context|
@@ -3883,6 +3889,28 @@ RSpec.describe Activities::RunAgentActivity do
           ])
           expect(agent_run.reload.tokens_input).to eq(1200)
           expect(agent_run.tokens_output).to eq(300)
+        end
+
+        # @spec RUNNER-FALLBACK-023
+        it "accounts for a parseable nonzero response once and retains its unconfirmed harness identity" do
+          allow(container_service).to receive(:execute).and_return(failed_execution_with_output(exec_success))
+          allow(activity).to receive(:selected_runner_runtime).and_return(
+            AgentHarness::ProviderRuntime.new(model: "requested-model")
+          )
+
+          expect_all_runners_exhausted(activity: activity, agent_run: agent_run)
+
+          usages = agent_run.token_usages.order(:request_type)
+          expect(usages.pluck(:request_type, :input_tokens, :output_tokens)).to eq([
+            [ "run_delta", 1200, 300 ],
+            [ "run_summary", 1200, 300 ]
+          ])
+          expect(usages.map(&:llm_model).uniq).to eq([ agent_run.reload.runners_attempted.first.fetch("request_model_id") ])
+          expect(agent_run.runners_attempted.first).to include(
+            "success" => false,
+            "error_type" => "error",
+            "harness_model_status" => "unconfirmed"
+          )
         end
 
         it "logs and skips token tracking when harness parsing fails" do

@@ -512,7 +512,7 @@ module Activities
               error_message: e.message,
               duration_seconds: attempt_duration,
               diagnostics: rate_limit_diagnostics(e),
-              **resolved_run_info
+              **attempt_run_info(resolved_run_info, e)
             )
             logger.info(message: "agent_execution.rate_limited", runner: runner, agent_run_id: agent_run.id, duration_seconds: attempt_duration)
             if container_unavailable_for_fallback?(agent_run)
@@ -669,7 +669,7 @@ module Activities
               error_message: e.message,
               duration_seconds: attempt_duration,
               diagnostics: e.diagnostics,
-              **resolved_run_info
+              **attempt_run_info(resolved_run_info, e)
             )
             logger.warn(message: "agent_execution.auth_expired", runner: runner, agent_run_id: agent_run.id, error: e.message, duration_seconds: attempt_duration)
             fallback_remaining = runners[(index + 1)..].to_a
@@ -702,7 +702,7 @@ module Activities
               error_message: e.message,
               duration_seconds: attempt_duration,
               diagnostics: e.diagnostics,
-              **resolved_run_info
+              **attempt_run_info(resolved_run_info, e)
             )
             logger.warn(
               message: "agent_execution.runner_infra_failure",
@@ -741,7 +741,7 @@ module Activities
               error_type: "configuration_error",
               error_message: e.message,
               duration_seconds: attempt_duration,
-              **resolved_run_info
+              **attempt_run_info(resolved_run_info, e)
             )
             if recover_rejected_model(agent_run, runner_candidate, user_settings,
               model_id: e.model_id || resolved_model&.model_id)
@@ -778,7 +778,7 @@ module Activities
               error_message: e.message,
               duration_seconds: attempt_duration,
               diagnostics: e.diagnostics,
-              **resolved_run_info
+              **attempt_run_info(resolved_run_info, e)
             )
 
             # A dead/missing container would poison every remaining runner with
@@ -917,6 +917,7 @@ module Activities
     # Custom error classes for runner-specific failures
     class RunnerRateLimitError < StandardError
       attr_reader :reset_at, :limit_kind, :diagnostics
+      attr_accessor :harness_identity
 
       def initialize(message, reset_at: nil, limit_kind: nil, diagnostics: {})
         super(message)
@@ -928,6 +929,7 @@ module Activities
 
     class RunnerAuthExpiredError < StandardError
       attr_reader :runner, :diagnostics
+      attr_accessor :harness_identity
 
       def initialize(message, runner:, diagnostics: nil)
         super(message)
@@ -939,6 +941,7 @@ module Activities
     class PreflightAuthExpiredError < RunnerAuthExpiredError; end
     class RunnerExecutionError < StandardError
       attr_reader :diagnostics
+      attr_accessor :harness_identity
 
       def initialize(message = nil, diagnostics: {})
         @diagnostics = diagnostics
@@ -1951,6 +1954,7 @@ module Activities
       agent_run.log!("system", "Prompt: #{prompt.truncate(500)}")
       log_container_context(agent_run, runner)
       execution_started_at = Time.current
+      response = nil
 
       effective_timeout = if agent_run.create_issue_goal? || agent_run.enhance_issue_goal? || agent_run.analyze_issue_goal?
         user_settings&.issue_goal_timeout_seconds || DEFAULT_ISSUE_GOAL_TIMEOUT
@@ -2022,6 +2026,16 @@ module Activities
       classification_output = [ stderr, redact_tool_output_for_classification(runner, stdout) ].compact.join("\n").strip
       sanitized_output = strip_prompt_echo(classification_output, prompt)
 
+      response = track_harness_tokens(
+        agent_run,
+        runner_candidate,
+        runner,
+        user_settings.user,
+        result,
+        execution_started_at,
+        model: provider_runtime&.model
+      )
+
       raise_classified_provider_state!(
         agent_run: agent_run,
         runner: runner,
@@ -2055,7 +2069,6 @@ module Activities
 
         output_present = stdout.present? || stderr.present?
         output_chars = stdout.to_s.length + stderr.to_s.length
-        response = track_harness_tokens(agent_run, runner_candidate, runner, user_settings.user, result, execution_started_at)
         run_lid_coherence_check(agent_run: agent_run, execution_environment: execution_environment)
         agent_run.log!("system", "Agent execution succeeded with #{runner}")
         return {
@@ -2162,6 +2175,9 @@ module Activities
       end
 
       raise RunnerExecutionError.new("Docker exec error: #{e.message}", diagnostics: e.diagnostics)
+    rescue RunnerRateLimitError, RunnerAuthExpiredError, RunnerExecutionError => e
+      e.harness_identity = harness_identity_for(response) if response
+      raise
     end
 
     # @spec RUNNER-FALLBACK-014, CONTAINER-RUNTIME-050
@@ -3104,7 +3120,7 @@ module Activities
       RunnerSupport.error_classification_patterns_for(RunnerSupport.runner_key_for_agent_type(runner), :abort)
     end
 
-    def track_harness_tokens(agent_run, runner_candidate, runner_key, user, result, execution_started_at)
+    def track_harness_tokens(agent_run, runner_candidate, runner_key, user, result, execution_started_at, model: nil)
       response =
         begin
           parse_harness_response(runner_candidate, runner_key, user, result, execution_started_at)
@@ -3122,7 +3138,8 @@ module Activities
       AgentRuns::TrackHarnessTokens.call(
         agent_run: agent_run,
         response: response,
-        proxy_scope: token_usage_scope_for_attempt(agent_run, execution_started_at)
+        proxy_scope: token_usage_scope_for_attempt(agent_run, execution_started_at),
+        model: model
       )
       response
     end
@@ -3136,7 +3153,7 @@ module Activities
       effort = metadata[:reasoning_effort] || metadata["reasoning_effort"]
       {
         harness_model_id: response.model.presence,
-        harness_model_status: response.model.present? ? "confirmed" : "unconfirmed",
+        harness_model_status: "unconfirmed",
         harness_reasoning_effort: effort.presence,
         harness_reasoning_effort_status: effort.present? ? "confirmed" : "unconfirmed"
       }.compact
@@ -3328,6 +3345,11 @@ module Activities
       config.externally_sandboxed = true
       config.model = runner_runtime_model(runner_candidate, user)
       config
+    end
+
+    def attempt_run_info(resolved_run_info, error)
+      identity = error.harness_identity if error.respond_to?(:harness_identity)
+      resolved_run_info.merge(identity || {})
     end
 
     def harness_duration(execution_started_at)
