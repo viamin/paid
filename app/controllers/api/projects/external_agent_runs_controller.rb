@@ -59,7 +59,8 @@ module Api
           :pull_request_number,
           :result_commit_sha,
           :external_source_key,
-          :external_run_key
+          :external_run_key,
+          :requested_model
         )
           .to_h
           .merge(external_metadata: raw_external_metadata)

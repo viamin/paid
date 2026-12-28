@@ -1441,6 +1441,7 @@ module Projects
 
       requested_agent_type = agent_type || params[:agent_type].presence
       requested_runner_identifier = runner_identifier || params[:runner].presence
+      requested_model = params[:requested_model].to_s.strip.presence
       resolved_runner = resolve_runner_selection(
         requested_agent_type: requested_agent_type,
         requested_runner_identifier: requested_runner_identifier,
@@ -1479,6 +1480,8 @@ module Projects
           work_item: work_item,
           initiating_user: current_user,
           runner: resolved_runner,
+          requested_model: requested_model,
+          requested_model_source: requested_model ? "explicit" : "automatic",
           agent_type: resolved_agent_type,
           custom_prompt: custom_prompt,
           source_pull_request_number: source_pull_request_number,

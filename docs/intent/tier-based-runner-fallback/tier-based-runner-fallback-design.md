@@ -31,6 +31,13 @@ fallback behavior. Remote subscription eligibility still applies.
 fallback eligibility is driven by tier support rather than by matching a single
 concrete model across every runner.
 
+An explicit per-run model request is narrower: it is a durable user pin rather
+than a tier preference. Every runner attempt resolves that exact catalog model
+again under current compatibility and policy. A replacement runner that cannot
+run it fails before provider work rather than silently selecting a same-tier
+model. Retry successors and experiments start automatic unless their new
+creation request explicitly supplies a model.
+
 ## Fallback Routing
 
 Managed credential lease contention records a `credential_busy` attempt and

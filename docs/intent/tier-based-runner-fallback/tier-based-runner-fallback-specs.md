@@ -53,6 +53,14 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
+- [ ] **RUNNER-FALLBACK-022** — When a run has an explicit per-run model
+  request and a runner changes, each candidate SHALL revalidate the exact
+  requested model under current connection, tenant, project and compatibility
+  policy. An incompatible candidate SHALL fail before provider work and SHALL
+  NOT replace the pin with a same-tier fallback; a successor run SHALL require
+  its own explicit request.
+  *Code:* `Activities::RunAgentActivity`, `Runners::ResolveRequestedModel`.
+
 - [x] **RUNNER-FALLBACK-003** — When a container abort originates from a CLI
   streaming `error`/`turn.failed` JSONL event (e.g. a Codex
   `{"type":"error",...}`), the system SHALL inspect the event's payload and:

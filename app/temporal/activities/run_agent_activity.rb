@@ -1185,6 +1185,14 @@ module Activities
 
     def resolve_tier_model_for(runner_candidate, agent_run, user)
       # @spec RUNNER-FALLBACK-002
+      if agent_run&.explicit_model_request?
+        return Runners::ResolveRequestedModel.call(
+          runner: resolved_runner_for(runner_candidate, user),
+          project: agent_run.project,
+          model_id: agent_run.requested_model
+        )
+      end
+
       tier = requested_tier_for(agent_run)
       tier ||= configured_mid_tier_for(runner_candidate, user) if agent_run
       return nil if tier.blank?
@@ -1216,11 +1224,14 @@ module Activities
       project = agent_run.project
       preferences = project.model_preferences
       model = LlmModel.find_by(model_id: resolved.model_id)
+      request_policy = Models::RequestPolicy.call(project: project, model_id: resolved.model_id, explicit: false)
       excluded = Array(preferences["excluded_model_ids"]).include?(resolved.model_id)
       required = preferences["required_model_id"]
       provider_blocked = project.llm_provider_routing_restricted? &&
         (model.nil? || project.llm_provider_blocked?(model.provider))
-      reason = if model && !model.active? && resolved.source != "verified_recovery"
+      reason = if !request_policy.success?
+        request_policy.error
+      elsif model && !model.active? && resolved.source != "verified_recovery"
         "configured model is inactive"
       elsif excluded || (required.present? && required != resolved.model_id) || provider_blocked
         "configured model violates project model policy"

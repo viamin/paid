@@ -225,6 +225,12 @@
         </label>
 
         <div>
+          <label for="requested_model" class="text-base font-semibold text-gray-900">Model (optional)</label>
+          <p class="mt-1 text-sm text-gray-500">Pins this run only. Astra and Fable require an explicit request.</p>
+          <input type="text" name="requested_model" id="requested_model" value="<%= params[:requested_model] %>" class="mt-2 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+        </div>
+
+        <div>
           <label for="container_host" class="text-base font-semibold text-gray-900">Docker Host</label>
           <p class="mt-1 text-sm text-gray-500">Optionally place this manual run on a specific enabled host. Leaving this on inherit uses the saved project/account preference when present; otherwise the existing scheduler path stays unchanged.</p>
 

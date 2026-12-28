@@ -69,6 +69,13 @@ module Models
     def select_model
       project = agent_run.project
 
+      if agent_run.explicit_model_request?
+        request = Models::RequestPolicy.call(project: project, model_id: agent_run.requested_model, explicit: true)
+        return request_error_result(request.error) unless request.success?
+
+        return override_result(request.model, "Explicit per-run model request")
+      end
+
       # Check for project-level model override
       if project.model_preferences["required_model_id"].present?
         model = LlmModel.active.find_by(model_id: project.model_preferences["required_model_id"])
@@ -97,6 +104,10 @@ module Models
       # Try meta-agent selection, fall back to rules-based
       Models::MetaAgentSelector.call(agent_run: agent_run) ||
         Models::RulesBasedSelector.call(agent_run: agent_run)
+    end
+
+    def request_error_result(error)
+      { model: nil, selector_type: "manual", reasoning: error, candidates: [], complexity_score: nil, tier: nil, incompatibility_reason: error }
     end
 
     # RDR-040: When a runner is already bound to the run (e.g. a pinned or
@@ -338,6 +349,9 @@ module Models
 
       model = selected&.dig(:model)
       return nil unless model
+
+      request = Models::RequestPolicy.call(project: agent_run.project, model_id: model.model_id, explicit: agent_run.explicit_model_request?)
+      return request.error unless request.success?
 
       result = runner_compatibility_result(model)
       return nil unless result&.unsupported?
