@@ -345,6 +345,12 @@ function checkDriftSignals() {
 // ───────── 5. Spec ID allocation collisions ─────────
 
 const GIT_TIMEOUT_MS = 20_000;
+const SNAPSHOT_IDENTITY = {
+  GIT_AUTHOR_NAME: 'LID Coherence Check',
+  GIT_AUTHOR_EMAIL: 'lid-coherence-check@localhost',
+  GIT_COMMITTER_NAME: 'LID Coherence Check',
+  GIT_COMMITTER_EMAIL: 'lid-coherence-check@localhost'
+};
 
 function git(args, extraEnv = {}) {
   return spawnSync('git', args, {
@@ -498,12 +504,18 @@ function integrationTree(target, base) {
   try {
     const indexEnv = { GIT_INDEX_FILE: join(scratch, 'index') };
     if (git(['read-tree', 'HEAD'], indexEnv).status !== 0) return null;
-    if (git(['add', '-A', '--', '.'], indexEnv).status !== 0) return null;
+    // Include ignored local declarations in the disposable snapshot. The
+    // collision scan only reads docs/intent, so limit the forced add to that
+    // tree rather than accidentally snapshotting ignored dependency caches.
+    if (git(['add', '-Af', '--', 'docs/intent'], indexEnv).status !== 0) return null;
 
     const tree = gitOk(['write-tree'], indexEnv);
     if (tree === null) return null;
 
-    const snapshot = gitOk(['commit-tree', tree.trim(), '-p', 'HEAD', '-m', 'lid-coherence-check snapshot']);
+    const snapshot = gitOk(
+      ['commit-tree', tree.trim(), '-p', 'HEAD', '-m', 'lid-coherence-check snapshot'],
+      { ...indexEnv, ...SNAPSHOT_IDENTITY }
+    );
     if (snapshot === null) return null;
 
     const merged = git(['merge-tree', '--write-tree', `--merge-base=${base.sha}`, snapshot.trim(), target.ref]);

@@ -12,7 +12,10 @@ require_relative "../support/exec_tmpdir"
 # @spec LID-RUNS-015
 # @spec LID-RUNS-016
 # @spec LID-RUNS-017
-RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClass
+module CoherenceCheckScript
+end
+
+RSpec.describe CoherenceCheckScript do
   include ExecTmpdir
 
   let(:script_path) { File.expand_path("../../bin/coherence-check.mjs", __dir__) }
@@ -450,6 +453,70 @@ RSpec.describe "bin/coherence-check.mjs" do # rubocop:disable RSpec/DescribeClas
         expect(git(dir, "diff", "--name-only", "--cached")).to be_empty
         expect(read_spec_file(dir, "seg")).to include("Uncommitted head claim")
         expect(git(dir, "status", "--porcelain")).to include(" M #{spec_file_path("seg")}")
+      end
+    end
+  end
+
+  describe "temporary integration snapshots" do
+    let(:seg_base) { [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim." ] }
+
+    it "does not require repository Git author configuration" do
+      build_repo("seg",
+        base: seg_base + trailing_notes,
+        feature: seg_base + [ "", "- [x] **SEG-004** — Head claim." ] + trailing_notes,
+        target: seg_base + trailing_notes + [ "", "- [x] **SEG-011** — Target claim." ]) do |dir, base_sha|
+        git(dir, "config", "--unset", "user.name")
+        git(dir, "config", "--unset", "user.email")
+        File.write(File.join(dir, spec_file_path("seg")), <<~MARKDOWN)
+          # EARS Specs
+
+          - [x] **SEG-001** — Base claim.
+
+          - [x] **SEG-004** — Head claim.
+
+          - [x] **SEG-011** — Uncommitted claim.
+          #{trailing_notes.join("\n")}
+        MARKDOWN
+
+        stdout, _stderr, status = run_script(dir, {
+          "LID_TARGET_BRANCH" => "main",
+          "LID_BASE_SHA" => base_sha
+        })
+
+        expect(status.success?).to be(true)
+        expect(stdout).to include("Duplicate declarations (1)")
+        expect(stdout).to include("integration tree")
+        expect(stdout).not_to include("merge simulation unavailable")
+      end
+    end
+  end
+
+  describe "ignored working-tree state" do
+    let(:seg_base) { [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim." ] }
+
+    it "includes ignored declarations in the simulated integration tree" do
+      build_repo("seg",
+        base: seg_base + trailing_notes,
+        feature: seg_base + [ "", "- [x] **SEG-004** — Committed head claim." ] + trailing_notes,
+        target: seg_base + trailing_notes + [ "", "- [x] **SEG-011** — Target claim." ]) do |dir, base_sha|
+        gitignore = File.join(dir, ".gitignore")
+        File.write(gitignore, "docs/intent/seg/ignored-specs.md\n")
+        File.write(File.join(dir, "docs/intent/seg/ignored-specs.md"), <<~MARKDOWN)
+          # Additional EARS Specs
+
+          - [x] **SEG-011** — Ignored local claim.
+        MARKDOWN
+
+        stdout, _stderr, status = run_script(dir, {
+          "LID_TARGET_BRANCH" => "main",
+          "LID_BASE_SHA" => base_sha
+        })
+
+        expect(status.success?).to be(true)
+        expect(stdout).to include("Collisions (1)")
+        expect(stdout).to include("Duplicate declarations (1)")
+        expect(stdout).to include("integration tree")
+        expect(git(dir, "status", "--porcelain")).to include("?? .gitignore")
       end
     end
   end

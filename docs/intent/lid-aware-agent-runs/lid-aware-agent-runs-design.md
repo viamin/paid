@@ -117,8 +117,8 @@ in the same soft-block channel as the existing sections:
   simulates the textual integration with `git merge-tree --write-tree` using
   the recorded integration base
   (building a snapshot commit from the working tree through a temporary
-  index, so uncommitted agent work is included and the real index is never
-  touched) and reports an ID whenever some (file, declaration-text) site
+  index, so uncommitted and ignored local source are included and the real
+  index is never touched) and reports an ID whenever some (file, declaration-text) site
   occurs more often in the merged tree than it did at the base — including
   an exact copy of an existing declaration, which a presence-only check
   against the base would miss. This is what catches the
