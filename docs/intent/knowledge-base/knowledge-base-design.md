@@ -187,12 +187,14 @@ broadened by the container sweep. A
 lease-blocked provisioning retry waits long enough for the bounded lease to
 expire before its retry policy can report terminal collection failure.
 
-After a collector container is provisioned, workspace setup failures retain the
-setup action and the underlying Docker error in the raised collection error.
-Those exec failures are classified as provisioning failures (`ProvisionError`)
-rather than the base container error, so the collector jobs' bounded retry
-policy covers transient setup failures before terminal failure marking. This
-makes a failed setup diagnosable without logging repository contents or
+After a collector container is provisioned, Docker failures while streaming the
+host clone into the workspace volume and while performing workspace setup are
+classified as provisioning failures (`ProvisionError`) rather than the base
+container error. Workspace setup errors retain the failed action and underlying
+Docker error. The collector jobs' bounded retry policy therefore covers
+transient failures before terminal failure marking. A missing host `tar`
+executable raises `Errno::ENOENT`, which remains the terminal base container
+error. This makes failures diagnosable without logging repository contents or
 environment values.
 
 ### Derived vector indexing
