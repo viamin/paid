@@ -4,7 +4,11 @@ require "rails_helper"
 
 # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013 AUTO-MERGE-015
 RSpec.describe ConflictRepairs::AssessScope do
-  before { configure_llm_routing(project: agent_run.project) }
+  before do
+    allow(ProjectWorkflowManager).to receive(:start_polling)
+    configure_llm_routing(project: agent_run.project)
+  end
+
   after { Current.user = nil }
 
   let(:agent_run) { create(:agent_run, :running, custom_prompt: "Resolve the merge conflict without broadening the PR") }
@@ -197,6 +201,64 @@ RSpec.describe ConflictRepairs::AssessScope do
       repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
 
     expect(result).to have_attributes(status: "unavailable", explanation: "Scope assessment returned an invalid response")
+  end
+
+  describe "typed unavailable failures" do
+    # @spec AUTO-MERGE-022
+    {
+      "missing_managed_credential" => [ "unavailable_credentials", "runner #42", "managed credential is unavailable" ],
+      "unavailable" => [ "unsupported_route", "runner #42", "route is unsupported or unavailable" ],
+      "privacy_policy" => [ "policy_exclusion", "runner #42", "route is excluded by policy" ],
+      nil => [ "invalid_configuration", "no eligible assessment runner", "configuration is invalid" ]
+    }.each do |skip_reason, (category, runner, reason)|
+      it "diagnoses #{skip_reason || 'untraced'} configuration failures without retaining secrets" do
+        error = AgentHarness::ConfigurationError.new("token=super-secret invalid configuration")
+        attempts = skip_reason ? [ { runner_id: 42, outcome: "skipped", skip_reason: } ] : []
+        allow(Llm::Request).to receive(:call).and_raise(error)
+        allow(Llm::Request).to receive(:attempt_trace_for).with(error).and_return(attempts:)
+
+        result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+          repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+        expect(result).to have_attributes(status: "unavailable", failure_category: category)
+        expect(result.explanation).to include(runner, reason)
+        expect(result.explanation).not_to include("super-secret", "token=")
+      end
+    end
+
+    # @spec AUTO-MERGE-022
+    it "diagnoses the re-raised attempt rather than a later skipped fallback" do
+      error = AgentHarness::ConfigurationError.new("missing credential")
+      trace = { selected_attempt_ordinal: 1, attempts: [
+        { ordinal: 1, runner_id: 42, outcome: "failed", skip_reason: "missing_managed_credential" },
+        { ordinal: 2, runner_id: 7, outcome: "skipped", skip_reason: "privacy_policy" }
+      ] }
+      allow(Llm::Request).to receive(:call).and_raise(error)
+      allow(Llm::Request).to receive(:attempt_trace_for).with(error).and_return(trace)
+
+      result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+        repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+      expect(result).to have_attributes(status: "unavailable", failure_category: "unavailable_credentials")
+      expect(result.explanation).to include("runner #42", "managed credential is unavailable")
+    end
+
+    [
+      [ AgentHarness::TimeoutError, "transient_harness_timeout" ],
+      [ AgentHarness::RateLimitError, "transient_provider" ],
+      [ AgentHarness::AuthenticationError, "authentication_failure" ],
+      [ AgentHarness::ConfigurationError, "invalid_configuration" ],
+      [ AgentHarness::Error, "deterministic_unavailable" ]
+    ].each do |error_class, category|
+      it "retains the machine category for #{error_class}" do # @spec AUTO-MERGE-015
+        allow(Llm::Request).to receive(:call).and_raise(error_class.new("untrusted failure text"))
+
+        result = assess(pre_run_tree: {}, integration_base_tree: {}, result_tree: { "app/repair.rb" => "repair" },
+          repair_files: [ file("app/repair.rb", patch: "@@ repair") ])
+
+        expect(result).to have_attributes(status: "unavailable", failure_category: category)
+      end
+    end
   end
 
   it "refuses to call the harness when the enclosing budget is exhausted" do
