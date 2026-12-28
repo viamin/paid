@@ -4,7 +4,10 @@ require "rails_helper"
 
 # @spec AUTO-MERGE-010 AUTO-MERGE-011 AUTO-MERGE-013
 RSpec.describe ConflictRepairs::AssessScope do
-  before { configure_llm_routing(project: agent_run.project) }
+  before do
+    allow(ProjectWorkflowManager).to receive(:start_polling)
+    configure_llm_routing(project: agent_run.project)
+  end
   after { Current.user = nil }
 
   let(:agent_run) { create(:agent_run, :running, custom_prompt: "Resolve the merge conflict without broadening the PR") }
@@ -255,11 +258,32 @@ RSpec.describe ConflictRepairs::AssessScope do
   end
 
   describe "typed unavailable failures" do
+    # @spec AUTO-MERGE-018
+    {
+      "missing_managed_credential" => [ "unavailable_credentials", "runner #42", "managed credential is unavailable" ],
+      "unavailable" => [ "unsupported_route", "runner #42", "route is unsupported or unavailable" ],
+      "privacy_policy" => [ "policy_exclusion", "runner #42", "excluded by policy" ],
+      nil => [ "invalid_configuration", "no eligible assessment runner", "configuration is invalid" ]
+    }.each do |skip_reason, (category, runner, reason)|
+      it "diagnoses #{skip_reason || 'untraced'} scope configuration failures without retaining secrets" do
+        error = AgentHarness::ConfigurationError.new("token=super-secret invalid configuration")
+        attempts = skip_reason ? [ { runner_id: 42, outcome: "skipped", skip_reason: skip_reason } ] : []
+        allow(Llm::Request).to receive(:call).and_raise(error)
+        allow(Llm::Request).to receive(:attempt_trace_for).with(error).and_return(attempts:)
+
+        result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+        expect(result).to have_attributes(status: "unavailable", failure_category: category)
+        expect(result.explanation).to include(runner, reason)
+        expect(result.explanation).not_to include("super-secret", "token=")
+      end
+    end
+
     [
       [ AgentHarness::TimeoutError, "transient_harness_timeout" ],
       [ AgentHarness::RateLimitError, "transient_provider" ],
       [ AgentHarness::AuthenticationError, "authentication_failure" ],
-      [ AgentHarness::ConfigurationError, "configuration_failure" ],
+      [ AgentHarness::ConfigurationError, "invalid_configuration" ],
       [ AgentHarness::Error, "deterministic_unavailable" ]
     ].each do |error_class, category|
       it "retains the machine category for #{error_class}" do # @spec AUTO-MERGE-015

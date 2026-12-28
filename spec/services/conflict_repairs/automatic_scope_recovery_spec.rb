@@ -724,7 +724,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       expect { execute }.not_to have_enqueued_job(ReassessAutomaticConflictScopeJob)
 
       expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include(
-        "status" => "unavailable", "failure_category" => "configuration_failure")
+        "status" => "unavailable", "failure_category" => "invalid_configuration")
     end
 
     it "retains an anonymous typed timeout through the real assessor" do # @spec AUTO-MERGE-015

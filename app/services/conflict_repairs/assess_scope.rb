@@ -101,6 +101,11 @@ module ConflictRepairs
       return unavailable("Scope assessment did not complete") unless response.success?
 
       result_from(response.output) || unavailable("Scope assessment returned an invalid response")
+    rescue AgentHarness::ConfigurationError => e
+      category, explanation = configuration_failure(e)
+      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name,
+        failure_category: category)
+      unavailable(explanation, failure_category: category)
     rescue AgentHarness::Error => e
       Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name)
       unavailable("Scope assessment was unavailable (#{e.class.name})", failure_category: harness_failure_category(e))
@@ -173,6 +178,39 @@ module ConflictRepairs
 
         "deterministic_unavailable"
       end
+    end
+
+    # Llm::Request records only structural routing facts in its attempt trace.
+    # Keep the durable scope stop equally bounded: provider messages can contain
+    # credentials or response text and are not diagnostic evidence here.
+    # @spec AUTO-MERGE-018
+    def configuration_failure(error)
+      attempt = Array(Llm::Request.attempt_trace_for(error)&.fetch(:attempts, nil)).reverse.find do |candidate|
+        candidate.is_a?(Hash)
+      end
+      runner = assessment_runner(attempt)
+
+      case attempt_value(attempt, :skip_reason)
+      when "missing_managed_credential"
+        [ "unavailable_credentials", "Scope assessment #{runner}: managed credential is unavailable; reconnect it before reassessing" ]
+      when "unavailable"
+        [ "unsupported_route", "Scope assessment #{runner}: route is unsupported or unavailable; select a supported assessment route before reassessing" ]
+      when "privacy_policy"
+        [ "policy_exclusion", "Scope assessment #{runner}: route is excluded by policy; select an eligible route before reassessing" ]
+      else
+        [ "invalid_configuration", "Scope assessment #{runner}: configuration is invalid; correct the assessment runner setup before reassessing" ]
+      end
+    end
+
+    def assessment_runner(attempt)
+      runner_id = attempt_value(attempt, :runner_id)
+      return "runner ##{runner_id}" if runner_id.is_a?(Integer) || runner_id.to_s.match?(/\A\d+\z/)
+
+      "no eligible assessment runner"
+    end
+
+    def attempt_value(attempt, key)
+      attempt && (attempt[key] || attempt[key.to_s])
     end
 
     def unavailable(explanation, failure_category: "deterministic_unavailable")

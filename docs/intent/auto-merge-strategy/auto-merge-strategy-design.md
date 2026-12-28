@@ -192,7 +192,11 @@ The push can reach GitHub before its PR metadata reflects the new head. When
 the first uncached read reports a different head, completion makes up to two
 more reads within the same deadline. Only the matching read supplies the base
 for the comparison. The assessor shares the configured runner order with
-review verification. If a fallback is eligible, it reserves half the remaining
+review verification. If route configuration prevents assessment, the durable
+unavailable explanation identifies the attempted runner when available and the
+structural route outcome (unavailable credential, unsupported route, policy
+exclusion, or invalid configuration), without retaining provider text,
+credentials, or prompt content. If a fallback is eligible, it reserves half the remaining
 request time for alternatives. A selected-only run keeps its single runner.
 Only a valid scope decision ends verification. Invalid output can use an
 eligible alternative, subject to the same deadline. Each activity invocation
