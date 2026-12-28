@@ -8,6 +8,7 @@ export default class extends Controller {
   connect() {
     this.autoScroll = true
     this.streaming = false
+    this.subscriptionRejected = false
     this.disconnectedMidTurn = false
     this.currentStreamId = null
     this.expectedStreamSequence = 1
@@ -71,6 +72,7 @@ export default class extends Controller {
     // earlier reset. disconnectedMidTurn carries it across the gap.
     const resuming = this.disconnectedMidTurn
     this.disconnectedMidTurn = false
+    this.subscriptionRejected = false
     this.resetStreamingState()
     this.setStatus("Connected")
     // resetStreamingState tears down any orphaned streaming bubble, but a gap
@@ -89,6 +91,7 @@ export default class extends Controller {
   }
 
   handleRejected() {
+    this.subscriptionRejected = true
     this.resetStreamingState()
     this.setStatus("Subscription rejected")
     this.showProgress("Connection unavailable. Reload to check the response.")
@@ -167,14 +170,11 @@ export default class extends Controller {
     // chat-input#send has already cleared the composer.
     this.pendingContent = content
     this.setBusy(true)
-    // ActionCable's perform returns false only when the socket is not open, so
-    // the command never leaves the browser and no server error event will come
-    // back to release the busy lock or restore the retry affordance. (A
-    // rejected subscription keeps an open socket and returns true, so it is not
-    // covered here.) Recover locally so the send stays retryable, and report
-    // delivery on the event so chat-input#send keeps the typed draft when the
-    // send never left the browser instead of clearing it.
-    const delivered = this.subscription.perform("send_message", { content }) !== false
+    // A rejected subscription can keep an open socket, making perform() return
+    // true even though no channel can receive the command. Treat that state
+    // like a closed transport so no terminal event is required for recovery.
+    const delivered = !this.subscriptionRejected &&
+      this.subscription.perform("send_message", { content }) !== false
     event.detail.delivered = delivered
     if (delivered) {
       this.hideStarterQuestions()

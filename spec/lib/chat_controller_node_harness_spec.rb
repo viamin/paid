@@ -869,6 +869,44 @@ class ChatControllerNodeHarness
       });
     }
 
+    // @spec ONBOARD-CHAT-017 — ActionCable leaves the socket open after a
+    // subscription rejection, so perform() can report success even though no
+    // channel can receive the command. A later click must recover locally and
+    // preserve the empty-state retry affordance.
+    function testStarterQuestionAfterSubscriptionRejectionKeepsRetryAffordance() {
+      const classNames = new Set();
+      let performCount = 0;
+      const { controller } = makeController({
+        streaming: false,
+        subscription: { perform: () => { performCount += 1; return true; } },
+        setBusy: (busy) => { controller.streaming = busy; },
+        hasStarterQuestionsTarget: true,
+        starterQuestionsTarget: { classList: {
+          add: (name) => classNames.add(name),
+          remove: (name) => classNames.delete(name)
+        } },
+        toggleTyping: () => {},
+        setStatus: () => {},
+        showProgress: () => {},
+        showFailure: () => {},
+        removePendingAssistantMessage: () => {}
+      });
+      const event = { currentTarget: { textContent: "What's left to set up?" } };
+
+      controller.handleRejected();
+      controller.submitStarterQuestion(event);
+
+      if (performCount !== 0) {
+        throw new Error("Expected no send after the channel subscription was rejected");
+      }
+      if (classNames.has("hidden")) {
+        throw new Error("Expected starter questions to remain visible after subscription rejection");
+      }
+      if (controller.streaming) {
+        throw new Error("Expected subscription rejection to leave the send controls retryable");
+      }
+    }
+
     // @spec ONBOARD-CHAT-017 — sendMessage reports delivery on the event so
     // chat-input#send only clears the composer once the command actually left
     // the browser, keeping a typed draft retryable after an undelivered send.
@@ -2640,6 +2678,7 @@ class ChatControllerNodeHarness
       testCustomFirstMessageHidesStarterQuestions();
       testStarterQuestionSubmitsOnceAndReturnsAfterFailure();
       testStarterQuestionTransportFailureKeepsRetryAffordance();
+      testStarterQuestionAfterSubscriptionRejectionKeepsRetryAffordance();
       testSendMessageReportsDeliveryOnEvent();
       testHandleErrorRestoresPendingContentIntoInput();
       testHandleErrorNoOpsWithoutPendingContent();
