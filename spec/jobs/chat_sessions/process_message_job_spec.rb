@@ -250,7 +250,7 @@ RSpec.describe ChatSessions::ProcessMessageJob, type: :job do
         stream_message_id: stream_message_id
       )
     }.to have_broadcasted_to(stream_name)
-      .with(hash_including(type: "error", message: "chat session must be active"))
+      .with(hash_including(type: "error", message: "chat session must be active", retryable: true))
   end
 
   it "broadcasts error for token limit exceeded" do
@@ -264,7 +264,7 @@ RSpec.describe ChatSessions::ProcessMessageJob, type: :job do
         stream_message_id: stream_message_id
       )
     }.to have_broadcasted_to(stream_name)
-      .with(hash_including(type: "error", message: "limit reached", limit_type: "session", limit: 100, used: 110))
+      .with(hash_including(type: "error", message: "limit reached", limit_type: "session", limit: 100, used: 110, retryable: true))
   end
 
   it "broadcasts the persisted token-limit rejection as message_created alongside the error event" do

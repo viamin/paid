@@ -807,7 +807,10 @@ class ChatControllerNodeHarness
       }
       if (!classNames.has("hidden")) throw new Error("Expected starter questions to hide while submitting");
 
-      controller.handleError({ message_id: "test-id", message: "Submission failed", limit_type: "session" });
+      // A channel-level guard (rate limit, authorization, oversized content,
+      // or the unexpected-error rescue) rejects before the user message is
+      // persisted and marks the error retryable — no limit_type involved.
+      controller.handleError({ message_id: "test-id", message: "Submission failed", retryable: true });
       if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
     }
 
@@ -897,9 +900,10 @@ class ChatControllerNodeHarness
 
     // A rejected send (e.g. a token-limit error) must not silently discard the
     // user's typed text — chat-input#send already cleared the textarea
-    // optimistically, so handleError has to put it back. Only the token-limit
-    // rejection carries limit_type: it fires before persist_user_message, so
-    // the input's text was never persisted/rendered elsewhere.
+    // optimistically, so handleError has to put it back. The server marks such
+    // pre-persistence rejections retryable (the token-limit broadcast also
+    // carries limit_type for display), so the input's text was never
+    // persisted/rendered elsewhere.
     function testHandleErrorRestoresPendingContentIntoInput() {
       withWindowEvent(() => {
         let restoredValue = null;
@@ -921,7 +925,8 @@ class ChatControllerNodeHarness
         controller.handleError({
           message_id: "test-id",
           message: "Chat token limit reached (session): 5000000 tokens",
-          limit_type: "session"
+          limit_type: "session",
+          retryable: true
         });
 
         if (restoredValue !== "Draft message") {
@@ -953,7 +958,7 @@ class ChatControllerNodeHarness
           removePendingAssistantMessage: () => {}
         });
 
-        controller.handleError({ message_id: "test-id", message: "boom", limit_type: "session" });
+        controller.handleError({ message_id: "test-id", message: "boom", retryable: true });
 
         if (restoredValue !== "unchanged") {
           throw new Error("Expected no restoration when there is no pending content");
@@ -964,8 +969,8 @@ class ChatControllerNodeHarness
     // Mid-loop failures (provider fallback exhaustion, rate limits, unexpected
     // errors) fire after persist_user_message already broadcast the user's
     // message via message_created — restoring here would duplicate it in the
-    // input. These errors never carry limit_type, so they must not restore.
-    function testHandleErrorDoesNotRestoreWithoutLimitType() {
+    // input. These errors never carry retryable, so they must not restore.
+    function testHandleErrorDoesNotRestoreWithoutRetryable() {
       withWindowEvent(() => {
         let restoredValue = "unchanged";
         const { controller } = makeController({
@@ -974,7 +979,7 @@ class ChatControllerNodeHarness
           inputTarget: {
             set value(v) { restoredValue = v; },
             get value() { return restoredValue; },
-            dispatchEvent: () => { throw new Error("Expected no dispatch when the error lacks limit_type"); }
+            dispatchEvent: () => { throw new Error("Expected no dispatch when the error is not retryable"); }
           },
           setBusy: () => {},
           toggleTyping: () => {},
@@ -985,10 +990,51 @@ class ChatControllerNodeHarness
         controller.handleError({ message_id: "test-id", message: "Provider unavailable" });
 
         if (restoredValue !== "unchanged") {
-          throw new Error("Expected no restoration for an error without limit_type");
+          throw new Error("Expected no restoration for an error that is not retryable");
         }
         if (controller.pendingContent !== "Already rendered as a message") {
           throw new Error("Expected pendingContent to be left untouched when restoration is skipped");
+        }
+      });
+    }
+
+    // @spec ONBOARD-CHAT-017 — a channel-level guard (rate limit, authorization,
+    // oversized content, or the unexpected-error rescue) rejects before the user
+    // message is persisted and carries no limit_type. The retryable flag alone
+    // must restore both the onboarding starter questions and the typed draft so
+    // a rate-limited first click keeps its retry affordance without a reload.
+    function testHandleErrorRestoresRetryAffordanceForChannelRejection() {
+      withWindowEvent(() => {
+        const classNames = new Set();
+        let restoredValue = null;
+        const { controller } = makeController({
+          pendingContent: "Help me set up my first project",
+          hasStarterQuestionsTarget: true,
+          starterQuestionsTarget: { classList: {
+            add: (name) => classNames.add(name),
+            remove: (name) => classNames.delete(name)
+          } },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { restoredValue = v; },
+            get value() { return restoredValue; },
+            dispatchEvent: () => {}
+          },
+          setBusy: () => {},
+          toggleTyping: () => {},
+          setStatus: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+        // The starter questions were hidden by the optimistic send.
+        classNames.add("hidden");
+
+        controller.handleError({ message: "Rate limit exceeded", retryable: true });
+
+        if (classNames.has("hidden")) {
+          throw new Error("Expected a retryable channel rejection to restore the starter questions");
+        }
+        if (restoredValue !== "Help me set up my first project") {
+          throw new Error("Expected a retryable channel rejection to restore the composer draft");
         }
       });
     }
@@ -2543,7 +2589,8 @@ class ChatControllerNodeHarness
       testSendMessageReportsDeliveryOnEvent();
       testHandleErrorRestoresPendingContentIntoInput();
       testHandleErrorNoOpsWithoutPendingContent();
-      testHandleErrorDoesNotRestoreWithoutLimitType();
+      testHandleErrorDoesNotRestoreWithoutRetryable();
+      testHandleErrorRestoresRetryAffordanceForChannelRejection();
       testMessageCompleteClearsPendingContent();
       testToolConfirmationClearsPendingContent();
       testToolEventsDoNotResetStreamingBeforeComplete();

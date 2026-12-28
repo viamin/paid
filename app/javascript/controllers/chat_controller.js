@@ -161,8 +161,8 @@ export default class extends Controller {
     const content = event.detail.content?.trim()
     if (!content || this.streaming) return
 
-    // Retained so the async token-limit rejection (handleError, limit_type)
-    // can restore the text: that rejection fires after a delivered send, once
+    // Retained so a retryable rejection (handleError, data.retryable) can
+    // restore the text: those rejections fire after a delivered send, once
     // chat-input#send has already cleared the composer.
     this.pendingContent = content
     this.setBusy(true)
@@ -514,12 +514,17 @@ export default class extends Controller {
     this.currentStreamId = null
     this.setBusy(false)
     this.toggleTyping(false)
-    // Only a token-limit rejection (carrying limit_type) happens before
-    // persist_user_message — every other error path (provider fallback
-    // exhaustion, rate limits, unexpected errors) fires after the user
-    // message was already persisted and rendered via its own
-    // message_created broadcast, so restoring here would duplicate it.
-    if (data.limit_type) {
+    // Restore the retry affordance (onboarding starter questions and the typed
+    // draft) only for rejections the server marks `retryable` — those that fire
+    // before the user message is persisted, so nothing was rendered for this
+    // send yet. That covers every ChatChannel#send_message guard (authorization,
+    // rate limit, oversized content, and the unexpected-error rescue), none of
+    // which persist, plus the pre-persist token-limit check. Error paths after
+    // persist_user_message (provider fallback exhaustion, mid-loop rate limits,
+    // unexpected loop failures) already rendered the user message via a
+    // message_created broadcast, so they omit the flag and restoring here would
+    // duplicate it.
+    if (data.retryable) {
       this.showStarterQuestions()
       this.restorePendingContent()
     }
