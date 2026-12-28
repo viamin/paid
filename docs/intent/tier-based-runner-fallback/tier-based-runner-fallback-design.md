@@ -194,6 +194,24 @@ attempt requested, so a fallback attempt is not billed at the rate card of the
 originally selected model. Costs therefore stay with their recorded attempt
 evidence rather than being attributed to the initial selection.
 
+## Silent Claude Startup Diagnosis
+
+A Claude main-agent startup timeout is not treated as proof of provider
+silence when the command produced no stdout or stderr and the configured local
+heartbeat was unreadable. The activity records only bounded timing and state
+facts already produced by the execution watchdog: timeout type and limits,
+elapsed time, output byte counts, heartbeat availability/path state, and the
+`heartbeat_setup_unreadable` diagnosis. It does not retain prompts,
+credentials, tool payloads, or raw provider output.
+
+This diagnosis is an infrastructure execution failure, so it leaves the
+runner circuit unchanged and continues to an eligible fallback using the
+existing finite deadline. A readable heartbeat or any output retains the
+ordinary timeout path; a dead container retains its existing infrastructure
+failure path. The diagnosis therefore distinguishes an unreadable local
+tool/heartbeat setup from provider silence without increasing startup limits
+or bypassing smoke preflight.
+
 ## Provider Subscription Usage Limits
 
 Provider-state classification is owned by `agent-harness`. When it reports a
