@@ -127,8 +127,7 @@
   container SHALL retain its existing timeout or infrastructure classification;
   startup and fallback deadlines remain finite.
   *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
-  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`,
-  `spec/services/containers/provision_spec.rb`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-007** — When a provider explicitly rejects a selected
   model for the configured authentication, Paid SHALL discover alternatives

@@ -5729,6 +5729,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       # @spec RUNNER-FALLBACK-022
       it "records a bounded startup diagnosis and falls back to another eligible runner" do
+        user.runners.find_or_create_by!(runner_key: "cursor")
         user.settings.update!(fallback_enabled: true, fallback_runners: [ "cursor" ])
         calls = 0
         allow(container_service).to receive(:execute) do
@@ -5740,6 +5741,7 @@ RSpec.describe Activities::RunAgentActivity do
 
           exec_success
         end
+        allow(git_ops).to receive_messages(commit_uncommitted_changes: false, has_changes_since?: false)
 
         result = activity.execute(agent_run_id: agent_run.id)
 
