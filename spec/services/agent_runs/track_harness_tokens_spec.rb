@@ -24,6 +24,17 @@ RSpec.describe AgentRuns::TrackHarnessTokens do
 
         expect(agent_run.token_usages.find_by!(request_type: "run_summary").llm_model).to eq("claude-sonnet-4")
       end
+
+      it "uses the requested attempt model instead of the parser config model" do
+        described_class.call(
+          agent_run: agent_run,
+          response: build_response(model: "configured-default"),
+          requested_model: "requested-model"
+        )
+
+        expect(agent_run.token_usages.find_by!(request_type: "run_summary").llm_model).to eq("requested-model")
+        expect(agent_run.token_usages.find_by!(request_type: "run_delta").llm_model).to eq("requested-model")
+      end
     end
 
     context "when response.model is nil" do

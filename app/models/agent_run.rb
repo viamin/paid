@@ -3295,9 +3295,14 @@ class AgentRun < ApplicationRecord
   # @param runner [String] The runner name
   # @param success [Boolean] Whether the attempt succeeded
   # @param error_type [String, nil] Type of error if failed (e.g., "rate_limited", "error")
+  # @spec RUNNER-FALLBACK-023
   def record_runner_attempt(runner, success:, error_type: nil, error_message: nil, duration_seconds: nil,
                             diagnostics: nil, resolved_model_id: nil, resolved_provider_id: nil,
-                            resolution_source: nil, output_chars: nil, execution_kind: nil)
+                            resolution_source: nil, output_chars: nil, execution_kind: nil,
+                            requested_tier: nil, selected_model_id: nil, selected_provider: nil,
+                            resolved_connection: nil, request_model_id: nil, request_reasoning_effort: nil,
+                            harness_model_id: nil, harness_model_status: nil,
+                            harness_reasoning_effort: nil, harness_reasoning_effort_status: nil)
     attempt = {
       "runner" => runner,
       "success" => success,
@@ -3313,6 +3318,16 @@ class AgentRun < ApplicationRecord
     attempt["resolution_source"] = resolution_source if resolution_source.present?
     attempt["output_chars"] = output_chars if output_chars.present?
     attempt["execution_kind"] = execution_kind if execution_kind.present?
+    attempt["requested_tier"] = requested_tier if requested_tier.present?
+    attempt["selected_model_id"] = selected_model_id if selected_model_id.present?
+    attempt["selected_provider"] = selected_provider if selected_provider.present?
+    attempt["resolved_connection"] = resolved_connection if resolved_connection.present?
+    attempt["request_model_id"] = request_model_id if request_model_id.present?
+    attempt["request_reasoning_effort"] = request_reasoning_effort if request_reasoning_effort.present?
+    attempt["harness_model_id"] = harness_model_id if harness_model_id.present?
+    attempt["harness_model_status"] = harness_model_status if harness_model_status.present?
+    attempt["harness_reasoning_effort"] = harness_reasoning_effort if harness_reasoning_effort.present?
+    attempt["harness_reasoning_effort_status"] = harness_reasoning_effort_status if harness_reasoning_effort_status.present?
 
     self.runners_attempted = (runners_attempted || []) + [ attempt ]
     save!

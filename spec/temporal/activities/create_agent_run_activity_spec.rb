@@ -623,7 +623,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(queued_run.reload.status).to eq("queued")
       end
 
-      # @spec RUNNER-FALLBACK-022 — an explicit per-run model request routes by
+      # @spec RUNNER-FALLBACK-024 — an explicit per-run model request routes by
       # the exact pinned model, so this generic tier gate must not fail it at
       # enqueue time even when no runner has the model's tier configured;
       # dispatch revalidates the exact pin per candidate instead.

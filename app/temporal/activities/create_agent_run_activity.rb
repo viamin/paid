@@ -718,7 +718,7 @@ module Activities
       return if agent_run.goal == "analyze_issue"
       # An explicit per-run model request routes by the exact pinned model, not
       # a catalog tier. Each dispatch candidate revalidates that exact model
-      # (RUNNER-FALLBACK-022), so this generic tier gate must not fail the pin
+      # (RUNNER-FALLBACK-024), so this generic tier gate must not fail the pin
       # at enqueue time for a runner that lacks the model's tier configuration.
       return if agent_run.explicit_model_request?
 

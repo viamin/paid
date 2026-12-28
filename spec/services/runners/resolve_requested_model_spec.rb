@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# @spec RUNNER-FALLBACK-022
+# @spec RUNNER-FALLBACK-024
 RSpec.describe Runners::ResolveRequestedModel do
   let(:project) { create(:project) }
   let(:user) { project.effective_owner }

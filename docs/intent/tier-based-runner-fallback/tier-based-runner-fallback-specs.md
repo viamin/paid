@@ -53,7 +53,7 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
-- [x] **RUNNER-FALLBACK-022** — When a run has an explicit per-run model
+- [x] **RUNNER-FALLBACK-024** — When a run has an explicit per-run model
   request and a runner changes, each candidate SHALL revalidate the exact
   requested model under current connection, tenant, project and compatibility
   policy, bypassing the generic catalog-tier dispatch filter so a runner that
@@ -61,7 +61,26 @@
   configuration. An incompatible candidate SHALL fail before provider work and
   SHALL NOT replace the pin with a same-tier fallback; a successor run SHALL
   require its own explicit request.
+  *Tests:* `spec/services/runners/resolve_requested_model_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveRequestedModel`.
+
+- [x] **RUNNER-FALLBACK-023** — When an agent runner is attempted, the system
+  SHALL preserve the original selected tier and model independently from the
+  per-attempt resolved runner, connection, provider and model, and from the
+  model and reasoning effort the launched attempt actually requests from
+  agent-harness (captured from the runtime that builds the execution plan).
+  When agent-harness reports a model or reasoning effort, the attempt SHALL
+  retain that value as confirmed; otherwise it SHALL retain an explicit
+  unconfirmed status without inventing a value. Run details and provenance
+  exports SHALL expose ordered attempt history and the successful final
+  execution identity.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/run_provenance_builder_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `AgentRun#record_runner_attempt`,
+  `Activities::RunAgentActivity`, `RunProvenanceBuilder`.
 
 - [x] **RUNNER-FALLBACK-003** — When a container abort originates from a CLI
   streaming `error`/`turn.failed` JSONL event (e.g. a Codex
