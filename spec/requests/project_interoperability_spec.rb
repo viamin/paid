@@ -82,6 +82,49 @@ RSpec.describe "Project interoperability" do
       expect(project.agent_runs.last.execution_origin).to eq("external")
     end
 
+    # @spec MODEL-SELECTION-006
+    it "persists and returns an authorized explicit per-run model request" do
+      model = create(:llm_model, model_id: "claude-sonnet-4-6", provider: "anthropic", tier: "mid")
+
+      post api_project_external_agent_runs_path(project), params: {
+        external_agent_run: {
+          external_source_key: "cursor",
+          external_run_key: "cursor-run-explicit-model",
+          custom_prompt: "Imported run",
+          status: "completed",
+          requested_model: model.model_id
+        }
+      }, headers: external_run_headers
+
+      expect(response).to have_http_status(:created)
+      expect(response.parsed_body).to include(
+        "requested_model" => model.model_id,
+        "requested_model_source" => "explicit"
+      )
+      expect(project.agent_runs.last).to have_attributes(
+        requested_model: model.model_id,
+        requested_model_source: "explicit"
+      )
+    end
+
+    # @spec MODEL-SELECTION-006
+    it "reports an automatic model source when no model is requested" do
+      post api_project_external_agent_runs_path(project), params: {
+        external_agent_run: {
+          external_source_key: "cursor",
+          external_run_key: "cursor-run-automatic-model",
+          custom_prompt: "Imported run",
+          status: "completed"
+        }
+      }, headers: external_run_headers
+
+      expect(response).to have_http_status(:created)
+      expect(response.parsed_body).to include(
+        "requested_model" => nil,
+        "requested_model_source" => "automatic"
+      )
+    end
+
     it "preserves nested external metadata for normalization" do
       post api_project_external_agent_runs_path(project), params: {
         external_agent_run: {

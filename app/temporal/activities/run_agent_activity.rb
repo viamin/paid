@@ -214,7 +214,10 @@ module Activities
         @issue_runner_retry_cap_exhausted = false
         @issue_runner_retry_capped_keys = nil
         runners = build_runner_order(agent_run, user_settings)
-        requested_tier = requested_tier_for(agent_run)
+        # Explicit per-run requests route by the exact pinned model, not a
+        # catalog tier, so the tier-empty fast-fail below must not apply to
+        # them — each candidate revalidates the pin instead. @spec RUNNER-FALLBACK-022
+        requested_tier = agent_run.explicit_model_request? ? nil : requested_tier_for(agent_run)
         # The retry-cap exhaustion path fails through the shared all-runners-
         # exhausted handling below with its own error type; only tier
         # capability empties the order here.
@@ -1369,7 +1372,12 @@ module Activities
         runners = default_runner_candidates(agent_run, user_settings)
       end
 
-      tier = requested_tier_for(agent_run)
+      # An explicit per-run model request is revalidated per candidate against
+      # the exact pinned model in resolve_tier_model_for (RUNNER-FALLBACK-022),
+      # so the generic catalog-tier filter must not drop a runner that can
+      # execute the pinned model yet has no capability configured for that
+      # model's tier.
+      tier = agent_run.explicit_model_request? ? nil : requested_tier_for(agent_run)
       @tier_filter_emptied_order = false
       if tier.present?
         tier_capable, tier_incapable = runners.partition do |runner_candidate|

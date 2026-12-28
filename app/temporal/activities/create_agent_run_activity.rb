@@ -716,6 +716,11 @@ module Activities
     def validate_tier_capability!(agent_run, user_settings)
       return if agent_run.paused? || agent_run.finished?
       return if agent_run.goal == "analyze_issue"
+      # An explicit per-run model request routes by the exact pinned model, not
+      # a catalog tier. Each dispatch candidate revalidates that exact model
+      # (RUNNER-FALLBACK-022), so this generic tier gate must not fail the pin
+      # at enqueue time for a runner that lacks the model's tier configuration.
+      return if agent_run.explicit_model_request?
 
       tier = agent_run.model_selection&.tier.presence || agent_run.model_selection&.llm_model&.tier
       return if tier.blank?

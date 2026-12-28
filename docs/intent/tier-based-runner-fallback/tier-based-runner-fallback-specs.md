@@ -53,12 +53,14 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
-- [ ] **RUNNER-FALLBACK-022** — When a run has an explicit per-run model
+- [x] **RUNNER-FALLBACK-022** — When a run has an explicit per-run model
   request and a runner changes, each candidate SHALL revalidate the exact
   requested model under current connection, tenant, project and compatibility
-  policy. An incompatible candidate SHALL fail before provider work and SHALL
-  NOT replace the pin with a same-tier fallback; a successor run SHALL require
-  its own explicit request.
+  policy, bypassing the generic catalog-tier dispatch filter so a runner that
+  can execute the pinned model is not dropped for lacking that model's tier
+  configuration. An incompatible candidate SHALL fail before provider work and
+  SHALL NOT replace the pin with a same-tier fallback; a successor run SHALL
+  require its own explicit request.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveRequestedModel`.
 
 - [x] **RUNNER-FALLBACK-003** — When a container abort originates from a CLI

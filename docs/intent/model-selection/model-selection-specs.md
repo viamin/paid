@@ -36,10 +36,11 @@
   normal model selection and persist the selected tier.
   *Code:* `Runners::ModelCompatibility`, `Runners::DefaultTierModelIds`, `Models::Select`.
 
-- [ ] **MODEL-SELECTION-006** — When a manual or API run includes an authorized
+- [x] **MODEL-SELECTION-006** — When a manual or API run includes an authorized
   explicit model request, the system SHALL persist it separately from selection
   and execution evidence, select that exact active policy-permitted model, and
-  expose it in run details. Automatic runs SHALL retain no inherited request.
+  expose it in run details, including the API run-creation response. Automatic
+  runs SHALL retain no inherited request.
   *Code:* `AgentRun`, `Models::RequestPolicy`, `Models::Select`.
 
 - [ ] **MODEL-SELECTION-007** — Astra and Fable catalog models, including

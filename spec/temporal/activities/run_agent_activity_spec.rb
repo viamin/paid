@@ -2599,6 +2599,27 @@ RSpec.describe Activities::RunAgentActivity do
 
         expect(runners).to eq([])
       end
+
+      # @spec RUNNER-FALLBACK-022 — an explicit per-run model request is
+      # revalidated per candidate against the exact pinned model, so the generic
+      # catalog-tier filter must not drop a runner that lacks the model's tier
+      # configuration; otherwise the run fails with NoTierCapableRunner instead
+      # of reaching the exact-model revalidation.
+      it "keeps runners for an explicit per-run model request lacking the model's tier config" do
+        requested = create(:llm_model, model_id: "glm-5.1", provider: "zai_coding", tier: "high")
+        explicit_run = create(:agent_run, :with_git_context, project: project, issue: issue,
+          container_id: "explicit123", requested_model: requested.model_id, requested_model_source: "explicit")
+        create(:model_selection, agent_run: explicit_run, llm_model: requested, tier: "high")
+        allow(AgentRun).to receive(:find).with(explicit_run.id).and_return(explicit_run)
+
+        codex_runner = create(:runner, user: user, runner_key: "codex")
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ codex_runner.routing_key ])
+
+        runners = activity.send(:build_runner_order, explicit_run, user.settings)
+
+        expect(runners).to include("claude_code")
+        expect(runners).to include(codex_runner.routing_key)
+      end
     end
 
     context "with issue-aware provider switching" do
