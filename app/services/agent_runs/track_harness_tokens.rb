@@ -2,11 +2,11 @@
 
 module AgentRuns
   class TrackHarnessTokens
-    def initialize(agent_run:, response:, proxy_scope: nil, model: nil)
+    def initialize(agent_run:, response:, proxy_scope: nil, requested_model: nil)
       @agent_run = agent_run
       @response = response
       @proxy_scope = proxy_scope
-      @model = model
+      @requested_model = requested_model
     end
 
     def self.call(...)
@@ -22,7 +22,7 @@ module AgentRuns
 
     private
 
-    attr_reader :agent_run, :response, :proxy_scope, :model
+    attr_reader :agent_run, :response, :proxy_scope, :requested_model
 
     def track_run_summary
       TokenUsageTracker.track(
@@ -71,11 +71,12 @@ module AgentRuns
       }
     end
 
-    # Prefer the attempt's requested model because some harness parsers copy
-    # their configured default into response.model instead of reporting output.
-    # Fall back to the provider when neither source has a model id.
+    # Price the usage with the model the attempt requested: some harness
+    # parsers copy their configured default into response.model instead of
+    # reporting the model the run actually sent. Fall back to the provider
+    # when neither source has a model id.
     def llm_model_label
-      model.presence || response.model.presence || response.provider.to_s.presence
+      requested_model.presence || response.model.presence || response.provider.to_s.presence
     end
 
     def run_input

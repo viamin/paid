@@ -179,15 +179,20 @@ through OpenRouter) is attributed to the attempt that used it. Attempts skipped
 before launch record selection and resolution facts only. A reported model or
 reasoning effort is `confirmed` only when agent-harness supplies it; absent
 fields remain `unconfirmed`. The planned model is never substituted for a
-missing reported model. Historical attempt rows remain unchanged when those
-facts were not recorded.
+missing reported model. `agent-harness` echoes the configured runtime model back
+as `response.model`, so that value is Paid's own configuration and never counts
+as a reported model; a reported model is only taken from what the harness parsed
+out of the CLI output. Historical attempt rows remain unchanged when those facts
+were not recorded.
 
 Run details and provenance exports expose the ordered attempt history and final
 execution identity. Token summaries remain aggregate receipts: `run_summary`
 is measured harness evidence, `run_delta` is the non-overlapping billable
 remainder after proxy measurements, and no new usage is created for a replay or
-resume without a new harness response. Costs therefore stay with their recorded
-attempt evidence rather than being attributed to the initial selection.
+resume without a new harness response. Token usage is priced with the model the
+attempt requested, so a fallback attempt is not billed at the rate card of the
+originally selected model. Costs therefore stay with their recorded attempt
+evidence rather than being attributed to the initial selection.
 
 ## Provider Subscription Usage Limits
 

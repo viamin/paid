@@ -637,7 +637,7 @@
             <% if attempt['request_model_id'].present? %>
               <span class="ml-1 text-xs opacity-75">(requested <%= attempt['request_model_id'] %>)</span>
             <% elsif attempt['harness_model_id'].present? %>
-              <span class="ml-1 text-xs opacity-75">(<%= attempt['harness_model_id'] %>)</span>
+              <span class="ml-1 text-xs opacity-75">(confirmed <%= attempt['harness_model_id'] %>)</span>
             <% elsif attempt['resolved_model_id'].present? %>
               <span class="ml-1 text-xs opacity-75">(planned <%= attempt['resolved_model_id'] %>)</span>
             <% end %>

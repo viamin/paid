@@ -2033,7 +2033,7 @@ module Activities
         user_settings.user,
         result,
         execution_started_at,
-        model: provider_runtime&.model
+        requested_model: provider_runtime&.model
       )
 
       raise_classified_provider_state!(
@@ -3120,7 +3120,7 @@ module Activities
       RunnerSupport.error_classification_patterns_for(RunnerSupport.runner_key_for_agent_type(runner), :abort)
     end
 
-    def track_harness_tokens(agent_run, runner_candidate, runner_key, user, result, execution_started_at, model: nil)
+    def track_harness_tokens(agent_run, runner_candidate, runner_key, user, result, execution_started_at, requested_model: nil)
       response =
         begin
           parse_harness_response(runner_candidate, runner_key, user, result, execution_started_at)
@@ -3139,24 +3139,36 @@ module Activities
         agent_run: agent_run,
         response: response,
         proxy_scope: token_usage_scope_for_attempt(agent_run, execution_started_at),
-        model: model
+        requested_model: requested_model
       )
       response
     end
 
-    # A runtime request is not proof of provider execution. Retain a
-    # provider-reported identity only when agent-harness supplied it.
+    # A runtime request is not proof of provider execution, and agent-harness
+    # copies Paid's own configured runtime model into response.model. Only
+    # facts the harness parsed out of the CLI output count as reported
+    # evidence, so a missing report stays explicitly unconfirmed instead of
+    # borrowing the planned model.
+    # @spec RUNNER-FALLBACK-023
     def harness_identity_for(response)
-      return { harness_model_status: "unconfirmed", harness_reasoning_effort_status: "unconfirmed" } unless response
-
-      metadata = response.metadata.respond_to?(:to_h) ? response.metadata.to_h : {}
-      effort = metadata[:reasoning_effort] || metadata["reasoning_effort"]
+      metadata = harness_response_metadata(response)
+      reported_model = metadata[:model]
+      reported_effort = metadata[:reasoning_effort]
       {
-        harness_model_id: response.model.presence,
-        harness_model_status: "unconfirmed",
-        harness_reasoning_effort: effort.presence,
-        harness_reasoning_effort_status: effort.present? ? "confirmed" : "unconfirmed"
+        harness_model_id: reported_model.presence,
+        harness_model_status: reported_model.present? ? "confirmed" : "unconfirmed",
+        harness_reasoning_effort: reported_effort.presence,
+        harness_reasoning_effort_status: reported_effort.present? ? "confirmed" : "unconfirmed"
       }.compact
+    end
+
+    def harness_response_metadata(response)
+      return {} unless response.respond_to?(:metadata)
+
+      metadata = response.metadata
+      return {} unless metadata.respond_to?(:to_h)
+
+      metadata.to_h.symbolize_keys
     end
 
     def token_usage_scope_for_attempt(agent_run, execution_started_at)

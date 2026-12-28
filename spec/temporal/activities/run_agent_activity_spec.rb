@@ -3909,7 +3909,47 @@ RSpec.describe Activities::RunAgentActivity do
           expect(agent_run.runners_attempted.first).to include(
             "success" => false,
             "error_type" => "error",
+            "request_model_id" => "requested-model",
             "harness_model_status" => "unconfirmed"
+          )
+        end
+
+        # @spec RUNNER-FALLBACK-023
+        it "records the requested model instead of the configured model the harness echoes back" do
+          allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
+          allow(activity).to receive(:selected_runner_runtime).and_return(
+            AgentHarness::ProviderRuntime.new(model: "requested-model")
+          )
+
+          activity.execute(agent_run_id: agent_run.id)
+
+          attempt = agent_run.reload.runners_attempted.first
+          expect(attempt).to include(
+            "request_model_id" => "requested-model",
+            "harness_model_status" => "unconfirmed"
+          )
+          expect(attempt).not_to have_key("harness_model_id")
+          expect(agent_run.token_usages.map(&:llm_model).uniq).to eq([ "requested-model" ])
+        end
+
+        # @spec RUNNER-FALLBACK-023
+        it "confirms the harness-reported model the CLI output supplies" do
+          allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
+          allow(activity).to receive(:parse_harness_response).and_return(
+            AgentHarness::Response.new(
+              output: "Done", exit_code: 0, duration: 0.0, provider: :kilocode,
+              model: "configured-model", tokens: { input: 1200, output: 300, total: 1500 },
+              metadata: { model: "reported-model", reasoning_effort: "high" }
+            )
+          )
+
+          activity.execute(agent_run_id: agent_run.id)
+
+          expect(agent_run.reload.runners_attempted.first).to include(
+            "harness_model_id" => "reported-model",
+            "harness_model_status" => "confirmed",
+            "harness_reasoning_effort" => "high",
+            "harness_reasoning_effort_status" => "confirmed"
           )
         end
 
