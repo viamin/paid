@@ -14,6 +14,10 @@ module Runners
     def call
       request = Models::RequestPolicy.call(project: project, model_id: model_id, explicit: true)
       return failure(request.error, :policy) unless request.success?
+      if runner.free_model_policy? && !request.model.free?
+        error = "Model '#{request.model.model_id}' is not a free-pricing model; runner '#{runner.runner_key}' is free-model-policy"
+        return failure(error, :policy)
+      end
 
       compatibility = ModelCompatibility.call(runner_key: runner.runner_key, model_id: request.model.model_id, auth_type: runner.auth_type)
       return failure(compatibility.reason || "Requested model is incompatible with this runner", :incompatible) if compatibility.unsupported?

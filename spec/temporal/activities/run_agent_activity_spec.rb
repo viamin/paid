@@ -1351,6 +1351,23 @@ RSpec.describe Activities::RunAgentActivity do
       end.to raise_error(described_class::RunnerExecutionError, /excluded by project policy/)
     end
 
+    # @spec RUNNER-FALLBACK-022
+    it "rejects a paid explicit request for a free-model-policy runner" do
+      free_model = create(:llm_model, :free, model_id: "openrouter/free-model", tier: "mid")
+      paid_model = create(:llm_model, model_id: "openrouter/paid-model", provider: "openrouter", pricing_tier: "paid")
+      openrouter_key = create(:runner_api_key, user: user, api_service_type: "openrouter")
+      runner = create(:runner, user: user, runner_key: "opencode", auth_type: "api_key",
+        provider_api_key: openrouter_key,
+        config: { "opencode" => { "api_provider" => "openrouter", "model_policy" => "free" } },
+        tier_model_ids: { "mid" => free_model.model_id })
+      explicit_run = create(:agent_run, project: project,
+        requested_model: paid_model.model_id, requested_model_source: "explicit")
+
+      expect do
+        activity.send(:selected_runner_runtime, runner.routing_key, user, explicit_run)
+      end.to raise_error(described_class::RunnerExecutionError, /is not a free-pricing model/)
+    end
+
     it "keeps the configured runtime for direct-outbound runners with a different selected model" do
       opencode_context = build_opencode_context(user)
       create(:model_selection, agent_run: agent_run, llm_model: create(:llm_model, model_id: "different-model", provider: "openrouter"))
@@ -1660,7 +1677,7 @@ RSpec.describe Activities::RunAgentActivity do
 
     # @spec RUNNER-FALLBACK-002
     it "pins the resolved subscription model in fallback and preflight commands for a bare key" do
-      model = create(:llm_model, :openai, model_id: "gpt-6-astra", tier: "mid")
+      model = create(:llm_model, :openai, model_id: "gpt-5.4", tier: "mid")
       create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
         tier_model_ids: { "mid" => model.model_id })
       create(:model_selection, agent_run: agent_run,
@@ -1670,7 +1687,7 @@ RSpec.describe Activities::RunAgentActivity do
       [ "Reply with exactly OK.", "Implement the requested change." ].each do |prompt|
         command = activity.send(:build_command, context, prompt, agent_run: agent_run)
 
-        expect(command[2]).to include("--model gpt-6-astra", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
+        expect(command[2]).to include("--model gpt-5.4", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
         expect(command.last).to eq("-")
         expect(activity.send(:command_stdin_options, context, prompt, agent_run: agent_run)).to eq(stdin_data: prompt)
       end

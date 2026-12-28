@@ -1078,8 +1078,9 @@ module Activities
       )
 
       resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user)
-      if resolved_model&.failure? && !runner_entry&.free_model_policy? &&
-          (agent_run&.explicit_model_request? || !direct_outbound_runner?(runner_candidate, user))
+      if resolved_model&.failure? &&
+          (agent_run&.explicit_model_request? ||
+            (!runner_entry&.free_model_policy? && !direct_outbound_runner?(runner_candidate, user)))
         raise RunnerExecutionError, resolved_model.error
       end
 
