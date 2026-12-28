@@ -753,6 +753,28 @@ class ChatControllerNodeHarness
       }
     }
 
+    // @spec ONBOARD-CHAT-016 — a custom first message uses the same send path
+    // and must retire the empty-state prompts once ActionCable accepts it.
+    function testCustomFirstMessageHidesStarterQuestions() {
+      const classNames = new Set();
+      const { controller } = makeController({
+        streaming: false,
+        subscription: { perform: () => true },
+        setBusy: () => {},
+        hasStarterQuestionsTarget: true,
+        starterQuestionsTarget: { classList: {
+          add: (name) => classNames.add(name),
+          remove: (name) => classNames.delete(name)
+        } }
+      });
+
+      controller.sendMessage({ detail: { content: "My own first question" } });
+
+      if (!classNames.has("hidden")) {
+        throw new Error("Expected a custom first message to hide starter questions");
+      }
+    }
+
     // @spec ONBOARD-CHAT-016 — starter questions are just another entry point
     // into the normal ActionCable submission, with the existing streaming lock
     // preventing duplicate turns.
@@ -783,7 +805,7 @@ class ChatControllerNodeHarness
       }
       if (!classNames.has("hidden")) throw new Error("Expected starter questions to hide while submitting");
 
-      controller.handleError({ message: "Submission failed" });
+      controller.handleError({ message_id: "test-id", message: "Submission failed", limit_type: "session" });
       if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
     }
 
@@ -2487,6 +2509,7 @@ class ChatControllerNodeHarness
       testMessageCompleteReleasesFallbackWithoutActiveStreamId();
       testMessageChunksRequireContiguousSequence();
       testSendMessageTracksPendingContentForRestoration();
+      testCustomFirstMessageHidesStarterQuestions();
       testStarterQuestionSubmitsOnceAndReturnsAfterFailure();
       testStarterQuestionTransportFailureKeepsRetryAffordance();
       testHandleErrorRestoresPendingContentIntoInput();

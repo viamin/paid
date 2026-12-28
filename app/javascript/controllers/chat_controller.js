@@ -172,7 +172,11 @@ export default class extends Controller {
     // retry affordance. Recover locally so the send stays retryable instead
     // of stranding the UI until a reload.
     const delivered = this.subscription.perform("send_message", { content }) !== false
-    if (!delivered) this.recoverUndeliveredSend()
+    if (delivered) {
+      this.hideStarterQuestions()
+    } else {
+      this.recoverUndeliveredSend()
+    }
     return delivered
   }
 
@@ -192,9 +196,7 @@ export default class extends Controller {
     const content = event.currentTarget.dataset.chatStarterQuestionContent
     if (!content || this.streaming) return
 
-    // Only retire the prompts once the command actually reached the server; a
-    // client-side transport failure keeps them visible so the pick is retryable.
-    if (this.sendMessage({ detail: { content } })) this.hideStarterQuestions()
+    this.sendMessage({ detail: { content } })
   }
 
   // @spec CHAT-API-025
@@ -507,14 +509,16 @@ export default class extends Controller {
     this.streaming = false
     this.currentStreamId = null
     this.setBusy(false)
-    if (!data.message_id) this.showStarterQuestions()
     this.toggleTyping(false)
     // Only a token-limit rejection (carrying limit_type) happens before
     // persist_user_message — every other error path (provider fallback
     // exhaustion, rate limits, unexpected errors) fires after the user
     // message was already persisted and rendered via its own
     // message_created broadcast, so restoring here would duplicate it.
-    if (data.limit_type) this.restorePendingContent()
+    if (data.limit_type) {
+      this.showStarterQuestions()
+      this.restorePendingContent()
+    }
     this.setStatus(data.message || "An unexpected error occurred")
     this.showFailure(data.message || "Response stopped. Please send a new message.")
   }
