@@ -16,6 +16,24 @@ class LlmModelPrice < ApplicationRecord
   DEFAULT_CURRENCY = "USD"
   DEFAULT_UNITS = "per_million_tokens"
   CASH_BILLING_KINDS = %w[api overage].freeze
+  # Conflict-update clause for an evidence row that already exists under the
+  # same identity: republish the observed values, keep an established
+  # retention restriction, and never overwrite an operator-pinned row. Every
+  # writer of llm_model_prices uses it, so the evidence-identity update
+  # rules cannot drift between the scheduled sync and the reviewed import.
+  UPSERT_CLAUSE = <<~SQL.squish.freeze
+    billing_kind = EXCLUDED.billing_kind,
+    currency = EXCLUDED.currency,
+    units = EXCLUDED.units,
+    input_price = EXCLUDED.input_price,
+    cached_input_price = EXCLUDED.cached_input_price,
+    output_price = EXCLUDED.output_price,
+    pricing_conditions = EXCLUDED.pricing_conditions,
+    expires_at = EXCLUDED.expires_at,
+    retention_restriction = COALESCE(EXCLUDED.retention_restriction, llm_model_prices.retention_restriction),
+    updated_at = EXCLUDED.updated_at
+    WHERE llm_model_prices.operator_override = FALSE
+  SQL
 
   belongs_to :llm_model
 

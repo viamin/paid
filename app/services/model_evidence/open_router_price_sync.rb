@@ -21,19 +21,6 @@ module ModelEvidence
       cached_input_price: "cache_read",
       output_price: "completion"
     }.freeze
-    UPSERT_CLAUSE = <<~SQL.squish
-      billing_kind = EXCLUDED.billing_kind,
-      currency = EXCLUDED.currency,
-      units = EXCLUDED.units,
-      input_price = EXCLUDED.input_price,
-      cached_input_price = EXCLUDED.cached_input_price,
-      output_price = EXCLUDED.output_price,
-      pricing_conditions = EXCLUDED.pricing_conditions,
-      expires_at = EXCLUDED.expires_at,
-      retention_restriction = COALESCE(EXCLUDED.retention_restriction, llm_model_prices.retention_restriction),
-      updated_at = EXCLUDED.updated_at
-      WHERE llm_model_prices.operator_override = FALSE
-    SQL
 
     Result = Data.define(:prices_recorded, :observations_pruned)
 
@@ -49,7 +36,8 @@ module ModelEvidence
     def call
       rows = price_rows
       if rows.any?
-        LlmModelPrice.upsert_all(rows, unique_by: %i[llm_model_id route source observed_at], on_duplicate: Arel.sql(UPSERT_CLAUSE))
+        LlmModelPrice.upsert_all(rows, unique_by: %i[llm_model_id route source observed_at],
+          on_duplicate: Arel.sql(LlmModelPrice::UPSERT_CLAUSE))
       end
       Result.new(prices_recorded: rows.size, observations_pruned: prune_stale_observations)
     end
@@ -92,10 +80,10 @@ module ModelEvidence
     end
 
     # Carries the newest observed retention restriction for the model and
-    # route forward onto appended rows, matching the COALESCE in
-    # UPSERT_CLAUSE: a restriction set on an earlier observation (for
-    # example an operator-pinned zero-data-retention row) survives later
-    # syncs even though each run appends a fresh row.
+    # route forward onto appended rows, matching the coalesce in
+    # LlmModelPrice::UPSERT_CLAUSE: a restriction set on an earlier
+    # observation (for example an operator-pinned zero-data-retention row)
+    # survives later syncs even though each run appends a fresh row.
     def prior_retention_restrictions(models)
       LlmModelPrice.where(llm_model_id: models.map(&:id), route: ROUTE)
         .where.not(retention_restriction: nil)
@@ -106,17 +94,18 @@ module ModelEvidence
 
     # Deletes this source's observations older than the retention window,
     # keeping the newest row per (model, route, source) so a model's last
-    # price evidence never disappears. Rows from other sources (operator,
-    # imports) are never pruned here.
+    # price evidence never disappears. Operator-pinned rows and rows from
+    # other sources (operator, imports) are never pruned here.
     def prune_stale_observations
-      stale = LlmModelPrice.where(source: SOURCE).where(observed_at: ...RETENTION_WINDOW.ago)
+      stale = LlmModelPrice.where(source: SOURCE, operator_override: false)
+        .where(observed_at: ...RETENTION_WINDOW.ago)
       newest_stale_ids = stale.select("DISTINCT ON (llm_model_id, route, source) id")
         .order(:llm_model_id, :route, :source, observed_at: :desc, id: :desc)
       stale.where.not(id: newest_stale_ids).delete_all
     end
 
     def price_attributes(payload)
-      pricing = payload["pricing"].to_h
+      pricing = published_pricing(payload)
       {
         billing_kind: free_route?(pricing) ? "free" : "api",
         currency: LlmModelPrice::DEFAULT_CURRENCY,
@@ -145,6 +134,14 @@ module ModelEvidence
       return nil if parsed.nil? || parsed.negative?
 
       (parsed * TOKENS_PER_UNIT).round(6)
+    end
+
+    # A payload without a usable pricing object publishes no prices: every
+    # component stays missing (recorded incomplete evidence) instead of
+    # aborting the sync on an unexpected upstream payload shape.
+    def published_pricing(payload)
+      pricing = payload["pricing"]
+      pricing.is_a?(Hash) ? pricing : {}
     end
 
     def parsed_expiration(value)

@@ -113,8 +113,12 @@ module ModelEvidence
       end
       return 0 if rows.empty?
 
+      # Same evidence identity and same conflict rules as the scheduled
+      # sync: a re-import updates the row it already wrote, keeps an
+      # established retention restriction, and never overwrites an
+      # operator-pinned row.
       LlmModelPrice.upsert_all(rows, unique_by: %i[llm_model_id route source observed_at],
-        on_duplicate: Arel.sql(ModelEvidence::OpenRouterPriceSync::UPSERT_CLAUSE))
+        on_duplicate: Arel.sql(LlmModelPrice::UPSERT_CLAUSE))
       rows.size
     end
 
@@ -175,13 +179,23 @@ module ModelEvidence
         effort: result["effort"], evaluated_at: evaluated_at
       }
       row = ModelBenchmarkResult.find_by(identity) || ModelBenchmarkResult.new(identity)
-      row.score = BigDecimal(result.fetch("score").to_s)
+      row.score = benchmark_score(result, model)
       row.test_conditions = benchmark["test_conditions"]
       if reviewed_by
         row.reviewed_by = reviewed_by
         row.reviewed_at = Time.current
       end
       row.save!
+    end
+
+    # A score is a percentage on one benchmark: a fixture that carries no
+    # numeric score fails here, naming the fixture and the model, instead of
+    # surfacing an opaque numeric conversion error.
+    def benchmark_score(result, model)
+      score = BigDecimal(result["score"].to_s, exception: false)
+      return score if score
+
+      raise ArgumentError, "model evidence fixture #{File.basename(path)} has no numeric score for #{model.model_id}"
     end
 
     def upsert_aliases(payload)

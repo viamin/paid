@@ -55,7 +55,7 @@ RSpec.describe ModelEvidence::Lookup do
 
   describe "price verification" do
     it "reports unavailable when no price row exists for the route" do
-      model = create(:llm_model, model_id: "openai/unpriced", provider: "openai")
+      create(:llm_model, model_id: "openai/unpriced", provider: "openai")
 
       result = described_class.call(model_id: "openai/unpriced", as_of: as_of, route: "openrouter")
 

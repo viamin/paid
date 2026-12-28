@@ -117,6 +117,17 @@ RSpec.describe ModelEvidence::Import do
       }.not_to change { [ LlmModel.count, LlmModelPrice.count, ModelBenchmarkResult.count, LlmModelAlias.count ] }
     end
 
+    it "logs the catalog rows it created, not the fixture's model count" do
+      allow(Rails.logger).to receive(:info).and_call_original
+
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+      described_class.call(path: fixture_path, reviewed_by: reviewer)
+
+      expect(Rails.logger).to have_received(:info).with(
+        hash_including(message: "model_evidence.import_completed", models_created: 0)
+      )
+    end
+
     it "reproduces the same lookup fingerprint when re-imported after a full teardown" do
       described_class.call(path: fixture_path, reviewed_by: reviewer)
       first = ModelEvidence::Lookup.call(model_id: "google/gemini-helium", as_of: Time.utc(2026, 12, 28),
@@ -167,6 +178,16 @@ RSpec.describe ModelEvidence::Import do
 
       expect { described_class.call(path: bad_path, reviewed_by: reviewer) }
         .to raise_error(ArgumentError, /invalid price row for openai\/first.*Input price/)
+    end
+
+    it "rejects a fixture carrying a non-numeric benchmark score" do
+      bad_path = Rails.root.join("tmp/invalid-score-fixture.json")
+      File.write(bad_path, mixed_component_fixture do |payload|
+        payload["models"].first["benchmarks"] = [ { "evaluated_model" => "openai/first", "score" => "not-a-score" } ]
+      end)
+
+      expect { described_class.call(path: bad_path, reviewed_by: reviewer) }
+        .to raise_error(ArgumentError, /no numeric score for openai\/first/)
     end
 
     it "leaves an existing catalog row untouched and attaches evidence to it instead" do

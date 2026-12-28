@@ -102,6 +102,16 @@ RSpec.describe ModelEvidence::OpenRouterPriceSync do
       expect(row.output_price).to be_nil
     end
 
+    it "records missing components when a payload publishes no usable pricing object" do
+      model = create(:llm_model, model_id: "weird/malformed-pricing", provider: "openrouter")
+
+      described_class.call(payloads: [ { "id" => "weird/malformed-pricing", "pricing" => "not-a-pricing-object" } ],
+        observed_at: observed_at)
+
+      row = model.llm_model_prices.sole
+      expect(row).to have_attributes(billing_kind: "api", input_price: nil, cached_input_price: nil, output_price: nil)
+    end
+
     it "carries OpenRouter expiration dates as row expiry" do
       model = create(:llm_model, model_id: "moonshotai/temporary", provider: "moonshotai")
       payloads = [ payload("moonshotai/temporary", "prompt" => "0.000001", "completion" => "0.000002").merge("expiration_date" => "2027-01-15T00:00:00Z") ]
@@ -218,6 +228,17 @@ RSpec.describe ModelEvidence::OpenRouterPriceSync do
 
         expect(result.observations_pruned).to eq(0)
         expect(model.llm_model_prices.sole.input_price).to eq(4)
+      end
+
+      it "never prunes an operator-pinned row" do
+        model = create(:llm_model, model_id: "openai/paid-model", provider: "openai")
+        create(:llm_model_price, :operator_pinned, llm_model: model, source: "openrouter_sync", route: "openrouter",
+          observed_at: described_class::RETENTION_WINDOW.ago - 30.days, input_price: 4, output_price: 20)
+
+        result = described_class.call(payloads: [], observed_at: observed_at)
+
+        expect(result.observations_pruned).to eq(0)
+        expect(model.llm_model_prices.sole).to have_attributes(input_price: 4, operator_override: true)
       end
     end
   end

@@ -87,8 +87,8 @@ appended rows, so an operator-set restriction survives later syncs.
 The append-only table is bounded: each sync prunes its own
 `openrouter_sync` observations older than a 365-day retention window,
 keeping the newest observation per (model, route, source) so a model's
-last price evidence never disappears. Rows from other sources (operator,
-reviewed imports) are never pruned by the sync.
+last price evidence never disappears. Operator-pinned rows and rows from
+other sources (operator, reviewed imports) are never pruned by the sync.
 
 ### Reviewed imports and the reproducible fixture
 
@@ -98,6 +98,11 @@ benchmark, and alias rows. When a `reviewed_by` user is supplied, imported
 benchmark rows are stamped `reviewed_by` / `reviewed_at`. Re-importing the
 same fixture is idempotent (unique evidence identities), so the fixture is
 reproducible: same file, same rows, same lookup fingerprints.
+
+The fixture file is a trust boundary: a price entry may carry only the
+known price keys, every price row is validated through `LlmModelPrice`
+before the upsert, and a malformed fixture fails with the offending file
+and model named instead of reaching the bulk insert.
 
 The worked example from #6559 ships as dated sample data only
 (`db/fixtures/model_evidence/worked-example-2026-12-27.json`, observed

@@ -30,7 +30,8 @@
   observed `retention_restriction` when a sync updates the same evidence
   identity or appends a newer observation, and SHALL bound its own
   observation history (pruning sync-sourced rows older than a retention
-  window while keeping the newest observation per evidence identity).
+  window while keeping the newest observation per evidence identity and
+  never pruning an operator-pinned row).
   *Code:* `ModelEvidence::OpenRouterPriceSync`, `FreeModels::Sync`,
   `ModelEvidence::PriceEvidence`.
 
