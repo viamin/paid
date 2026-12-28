@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Detect mutation inputs
         id: changes
         env:
@@ -57,6 +57,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          git fetch --no-tags --depth=2 origin "$BASE_SHA" "$HEAD_SHA"
           changed_files=$(mktemp)
           trap 'rm -f "$changed_files"' EXIT
           git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$changed_files"
@@ -108,8 +109,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Fetch mutation comparison base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=2 origin "$BASE_SHA:refs/remotes/origin/$BASE_REF"
 
       - name: Normalize test master key
         if: env.RAILS_TEST_KEY == ''
