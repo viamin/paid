@@ -49,6 +49,18 @@ RSpec.describe ConflictRepairs::AssessScope do
     expect(result).to have_attributes(status: "approved", base_imported_paths: [ "app/new.rb", "app/old.rb" ], repair_authored_paths: [])
   end
 
+  it "requires classification for a repair that changes only a file mode" do
+    regular_file = { sha: "deploy-blob", mode: "100644" }
+    executable_file = { sha: "deploy-blob", mode: "100755" }
+    allow_assessment(approved: true, base_imported_paths: [], repair_authored_paths: [ "bin/deploy" ])
+
+    result = assess(pre_run_tree: { "bin/deploy" => regular_file },
+      integration_base_tree: { "bin/deploy" => regular_file }, result_tree: { "bin/deploy" => executable_file },
+      repair_files: [ file("bin/deploy") ])
+
+    expect(result).to have_attributes(status: "approved", repair_authored_paths: [ "bin/deploy" ])
+  end
+
   context "with an eligible verification fallback" do
     let(:owner) { agent_run.project.effective_owner }
     let(:primary) { owner.runners.find_by!(runner_key: "claude") }

@@ -337,7 +337,8 @@
   integration-base-to-result comparison only for repair-side diff text. Every
   path changed from the pre-run tree to the result tree SHALL be accounted for;
   unchanged pre-run PR paths SHALL not become candidates. A path present in the
-  integration-base tree whose result blob SHA equals that tree's blob SHALL be
+  integration-base tree whose result tree identity (blob SHA and Git mode)
+  equals that tree's entry SHALL be
   a mechanically verified base import requiring no diff text or model
   classification. A path absent from both trees SHALL remain unverified because
   tree data alone cannot distinguish a base-side deletion from a repair-side

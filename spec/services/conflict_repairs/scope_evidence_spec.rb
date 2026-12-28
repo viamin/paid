@@ -38,4 +38,19 @@ RSpec.describe ConflictRepairs::ScopeEvidence do
     expect(evidence.coverage_failure).to be_nil
     expect(evidence.prompt_variables[:result_inventory]).to include("no paths require classification")
   end
+
+  it "accounts for a repair that changes only a file mode" do
+    regular_file = { sha: "deploy-blob", mode: "100644" }
+    executable_file = { sha: "deploy-blob", mode: "100755" }
+    evidence = described_class.new(
+      pre_run_tree: { "bin/deploy" => regular_file },
+      integration_base_tree: { "bin/deploy" => regular_file },
+      result_tree: { "bin/deploy" => executable_file },
+      repair_comparison: { files: [ { filename: "bin/deploy", status: "modified" } ] }
+    )
+
+    expect(evidence.result_paths).to eq([ "bin/deploy" ])
+    expect(evidence.verified_base_import_paths).to be_empty
+    expect(evidence.prompt_variables[:result_inventory]).to eq("- bin/deploy [authored-candidate]")
+  end
 end

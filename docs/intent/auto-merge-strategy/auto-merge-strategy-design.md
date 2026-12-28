@@ -325,7 +325,7 @@ without persisting prompts or raw provider output.
 The assessment input itself is complete-or-explicit, never silently partial
 (#5312). Complete Git trees for the pre-run, integration base, and result
 identify every path changed by the repair run. A path present in the
-integration-base tree whose result blob equals that tree's blob is a
+integration-base tree whose result blob and Git mode equal that tree's entry is a
 mechanically verified base import and needs neither prompt space nor model
 classification. A path absent from both trees remains unverified because tree
 data alone cannot distinguish a base-side deletion from a repair-side deletion;

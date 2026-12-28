@@ -602,7 +602,9 @@ class GithubClient
       tree = client.tree(repo, sha, recursive: true)
       raise IncompleteTreeError, "Git tree for #{sha} was truncated" if tree.truncated
 
-      Array(tree.tree).reject { |entry| entry.type == "tree" }.to_h { |entry| [ entry.path.to_s, entry.sha.to_s ] }
+      Array(tree.tree).reject { |entry| entry.type == "tree" }.to_h do |entry|
+        [ entry.path.to_s, { sha: entry.sha.to_s, mode: entry.mode.to_s } ]
+      end
     end
   end
 

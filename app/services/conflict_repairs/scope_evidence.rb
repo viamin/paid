@@ -2,7 +2,7 @@
 
 module ConflictRepairs
   # Builds complete, bounded classification evidence from immutable Git trees.
-  # Paths whose result blobs match the integration base are proven base imports;
+  # Paths whose result tree identities match the integration base are proven base imports;
   # only the remaining paths need model classification and repair-side patches.
   # @spec AUTO-MERGE-013 AUTO-MERGE-015
   class ScopeEvidence
