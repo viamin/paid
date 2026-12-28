@@ -1239,9 +1239,7 @@ module Activities
       required = preferences["required_model_id"]
       provider_blocked = project.llm_provider_routing_restricted? &&
         (model.nil? || project.llm_provider_blocked?(model.provider))
-      reason = if model && Models::RequestPolicy.reserved?(model)
-        "#{resolved.model_id} requires an explicit per-run request"
-      elsif model && !model.active? && resolved.source != "verified_recovery"
+      reason = if model && !model.active? && resolved.source != "verified_recovery"
         "configured model is inactive"
       elsif excluded || (required.present? && required != resolved.model_id) || provider_blocked
         "configured model violates project model policy"

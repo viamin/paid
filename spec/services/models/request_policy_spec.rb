@@ -23,6 +23,16 @@ RSpec.describe Models::RequestPolicy do
     expect(described_class.call(project: project, model_id: model.model_id, explicit: true).error).to include("blocked")
   end
 
+  it "rejects an explicit request that differs from the project required model" do
+    required_model = create(:llm_model)
+    requested_model = create(:llm_model)
+    project.update!(model_preferences: { "required_model_id" => required_model.model_id })
+
+    result = described_class.call(project: project, model_id: requested_model.model_id, explicit: true)
+
+    expect(result.error).to eq("Model '#{requested_model.model_id}' violates project required model policy")
+  end
+
   it "fails closed for a qualified request whose provider does not own the model" do
     create(:llm_model, model_id: "claude-fable-5", display_name: "Claude Fable", provider: "anthropic")
 

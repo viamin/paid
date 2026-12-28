@@ -32,6 +32,7 @@ module Models
       return Result.new(model: nil, error: "Model '#{model.model_id}' is inactive") unless model.active?
       return Result.new(model: nil, error: "Model '#{model.model_id}' is blocked by project provider policy") if project.llm_provider_blocked?(model.provider)
       return Result.new(model: nil, error: "Model '#{model.model_id}' is excluded by project policy") if Array(project.model_preferences["excluded_model_ids"]).include?(model.model_id)
+      return Result.new(model: nil, error: "Model '#{model.model_id}' violates project required model policy") if violates_required_model?(model)
       return Result.new(model: nil, error: "Model '#{model.model_id}' requires an explicit per-run request") if self.class.reserved?(model) && !explicit
 
       Result.new(model: model, error: nil)
@@ -40,6 +41,11 @@ module Models
     private
 
     attr_reader :project, :model_id, :explicit
+
+    def violates_required_model?(model)
+      required_model_id = project.model_preferences["required_model_id"]
+      explicit && required_model_id.present? && required_model_id != model.model_id
+    end
 
     def catalog_model
       exact = LlmModel.find_by(model_id: model_id)
