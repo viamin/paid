@@ -302,7 +302,7 @@ module Activities
           runner_state_name = state_key_for(runner_candidate, runner, user_settings.user)
           resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
           if resolved_model&.failure?
-            if direct_outbound_runner?(runner_candidate, user_settings.user)
+            if direct_outbound_runner?(runner_candidate, user_settings.user) && !agent_run.explicit_model_request?
               # Direct-outbound runners run their own configured model regardless of
               # the requested tier, so a tier-resolution failure is not fatal for
               # them — treat it as no resolved model and proceed to the attempt.
@@ -1075,7 +1075,8 @@ module Activities
       )
 
       resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user)
-      if resolved_model&.failure? && !runner_entry&.free_model_policy? && !direct_outbound_runner?(runner_candidate, user)
+      if resolved_model&.failure? && !runner_entry&.free_model_policy? &&
+          (agent_run&.explicit_model_request? || !direct_outbound_runner?(runner_candidate, user))
         raise RunnerExecutionError, resolved_model.error
       end
 
@@ -1209,6 +1210,12 @@ module Activities
         project: agent_run&.project,
         goal: agent_run&.goal
       )
+      if resolved.success? && Models::RequestPolicy.reserved?(LlmModel.find_by(model_id: resolved.model_id))
+        resolved = Runners::ResolveTierModel::Result.new(
+          error: "#{resolved.model_id} requires an explicit per-run request",
+          error_type: :policy
+        )
+      end
       if resolved.error_type == :policy && agent_run && requested_tier_for(agent_run).blank?
         raise Temporalio::Error::ApplicationError.new(resolved.error,
           type: "ModelSelectionPolicyViolation", non_retryable: true)
@@ -1224,13 +1231,12 @@ module Activities
       project = agent_run.project
       preferences = project.model_preferences
       model = LlmModel.find_by(model_id: resolved.model_id)
-      request_policy = Models::RequestPolicy.call(project: project, model_id: resolved.model_id, explicit: false)
       excluded = Array(preferences["excluded_model_ids"]).include?(resolved.model_id)
       required = preferences["required_model_id"]
       provider_blocked = project.llm_provider_routing_restricted? &&
         (model.nil? || project.llm_provider_blocked?(model.provider))
-      reason = if !request_policy.success?
-        request_policy.error
+      reason = if model && Models::RequestPolicy.reserved?(model)
+        "#{resolved.model_id} requires an explicit per-run request"
       elsif model && !model.active? && resolved.source != "verified_recovery"
         "configured model is inactive"
       elsif excluded || (required.present? && required != resolved.model_id) || provider_blocked
@@ -4207,7 +4213,10 @@ module Activities
       return false if Runner.routing_key?(runner_candidate) && runner_entry.nil?
       return false if runner_entry && !runner_entry.enabled_for_agent_runs?
       resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
-      return false if resolved_model&.failure? && !direct_outbound_runner?(runner_candidate, user_settings.user)
+      if resolved_model&.failure? &&
+          (agent_run.explicit_model_request? || !direct_outbound_runner?(runner_candidate, user_settings.user))
+        return false
+      end
 
       runner = runner_command_key(runner_candidate, nil, user_settings.user)
       runner_state_name = state_key_for(runner_candidate, runner, user_settings.user)

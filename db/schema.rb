@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_044252) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -407,6 +407,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
     t.datetime "queue_entered_at", comment: "Most recent time this run entered queued status so queue latency metrics reflect the current queue episode."
     t.datetime "rate_limited_until"
     t.jsonb "reconciliation", default: {}, null: false, comment: "Durable replay state for partial PR closeout gap reconciliation."
+    t.string "requested_model", comment: "Explicit per-run model request; distinct from selected and executed models"
+    t.string "requested_model_source", default: "automatic", null: false, comment: "Whether the run model request was automatic or explicitly authorized"
     t.string "result_commit_sha", limit: 40
     t.string "review_depth_snapshot", limit: 32, default: "balanced", null: false, comment: "Effective review_depth preset snapshotted at run creation. Focused/Balanced/Thorough."
     t.jsonb "review_execution_diagnostics", default: {}, null: false, comment: "Sanitized review execution receipt: selected route, terminal agent result, publication attempt and proxy/upstream outcome. Retained after cleanup to diagnose missing review publication (#5396)."

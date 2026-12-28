@@ -1314,7 +1314,7 @@ RSpec.describe Activities::RunAgentActivity do
   describe "#selected_runner_runtime" do
     # @spec RUNNER-FALLBACK-002
     it "passes the configured tier model for Codex subscription-auth runs" do
-      model = create(:llm_model, :openai, model_id: "gpt-6-astra", tier: "mid")
+      model = create(:llm_model, :openai, model_id: "gpt-5.4", tier: "mid")
       runner = create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
         tier_model_ids: { "mid" => model.model_id })
       create(:model_selection, agent_run: agent_run,
@@ -1322,7 +1322,33 @@ RSpec.describe Activities::RunAgentActivity do
 
       runtime = activity.send(:selected_runner_runtime, runner, user, agent_run)
 
-      expect(runtime).to have_attributes(model: "gpt-6-astra")
+      expect(runtime).to have_attributes(model: "gpt-5.4")
+    end
+
+    # @spec MODEL-SELECTION-007
+    it "rejects a reserved runner tier model for an automatic run" do
+      model = create(:llm_model, :openai, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "mid")
+      runner = create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
+        tier_model_ids: { "mid" => model.model_id })
+      create(:model_selection, agent_run: agent_run,
+        llm_model: create(:llm_model, model_id: "gpt-5.4", provider: "openai", tier: "mid"))
+
+      expect do
+        activity.send(:selected_runner_runtime, runner, user, agent_run)
+      end.to raise_error(described_class::RunnerExecutionError, /requires an explicit per-run request/)
+    end
+
+    # @spec RUNNER-FALLBACK-022
+    it "rejects an unavailable explicit request for a direct-outbound runner" do
+      requested = create(:llm_model, :openai, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "mid")
+      opencode_context = build_opencode_context(user)
+      explicit_run = create(:agent_run, project: project,
+        requested_model: requested.model_id, requested_model_source: "explicit")
+      project.update!(model_preferences: { "excluded_model_ids" => [ requested.model_id ] })
+
+      expect do
+        activity.send(:selected_runner_runtime, opencode_context.runner_candidate, user, explicit_run)
+      end.to raise_error(described_class::RunnerExecutionError, /excluded by project policy/)
     end
 
     it "keeps the configured runtime for direct-outbound runners with a different selected model" do

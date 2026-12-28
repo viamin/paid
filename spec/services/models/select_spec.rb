@@ -200,6 +200,24 @@ RSpec.describe Models::Select do
       end
     end
 
+    context "when the first preferred model is reserved" do
+      let!(:reserved_model) { create(:llm_model, model_id: "claude-fable-5", display_name: "Claude Fable", tier: "mid") }
+      let!(:permitted_model) { create(:llm_model, model_id: "claude-sonnet-5", display_name: "Claude Sonnet", tier: "mid") }
+
+      before do
+        project.update!(model_preferences: {
+          "preferred_model_ids" => [ reserved_model.model_id, permitted_model.model_id ]
+        })
+      end
+
+      # @spec MODEL-SELECTION-007
+      it "skips the reserved preference and selects the next permitted model" do
+        selection = described_class.call(agent_run: agent_run)
+
+        expect(selection.llm_model).to eq(permitted_model)
+      end
+    end
+
     context "when preferred model is inactive" do
       before do
         create(:llm_model, model_id: "gpt-4o", active: false)

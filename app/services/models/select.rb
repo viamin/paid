@@ -145,8 +145,8 @@ module Models
 
       excluded = project.model_preferences["excluded_model_ids"]
       runner_model = runner_tier_model(tier)
-      runner_model = nil if runner_model && disallowed_model?(runner_model, excluded)
-      scope = LlmModel.active.by_tier(tier).by_capability
+      runner_model = nil if runner_model && (disallowed_model?(runner_model, excluded) || Models::RequestPolicy.reserved?(runner_model))
+      scope = Models::RequestPolicy.without_reserved(LlmModel.active).by_tier(tier).by_capability
       scope = compatible_model_scope(scope)
       scope = scope.where.not(model_id: excluded) if excluded.present?
       model = runner_model || scope.first
@@ -174,7 +174,8 @@ module Models
         .map { |id| models_by_id[id] }
         .compact
         .find do |candidate|
-          project.llm_provider_allowed?(candidate.provider) && runner_compatible?(candidate)
+          !Models::RequestPolicy.reserved?(candidate) &&
+            project.llm_provider_allowed?(candidate.provider) && runner_compatible?(candidate)
         end
       return nil unless model
 
@@ -187,6 +188,7 @@ module Models
 
       model = LlmModel.active.find_by(model_id: model_id)
       return nil unless model
+      return nil if Models::RequestPolicy.reserved?(model)
       return nil if project.llm_provider_blocked?(model.provider)
       return nil unless runner_compatible?(model)
 

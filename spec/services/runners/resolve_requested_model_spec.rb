@@ -5,7 +5,9 @@ require "rails_helper"
 # @spec RUNNER-FALLBACK-022
 RSpec.describe Runners::ResolveRequestedModel do
   let(:project) { create(:project) }
-  let(:runner) { create(:runner, runner_key: "claude", auth_type: "api_key") }
+  let(:user) { project.effective_owner }
+  let(:api_key) { create(:runner_api_key, user: user, api_service_type: "anthropic") }
+  let(:runner) { create(:runner, user: user, runner_key: "claude", auth_type: "api_key", provider_api_key: api_key) }
 
   it "does not substitute a tier-equivalent model when the requested model is incompatible" do
     model = create(:llm_model, model_id: "gpt-6-astra", display_name: "GPT Astra", provider: "openai")

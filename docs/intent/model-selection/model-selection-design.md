@@ -23,11 +23,11 @@ order:
 
 1. explicit per-run model request,
 2. explicit project-required model,
-2. quality-recovery escalation,
-3. project preferred models,
-4. tenant-level model preference,
-5. meta-agent selection,
-6. rules-based fallback.
+3. quality-recovery escalation,
+4. project preferred models,
+5. tenant-level model preference,
+6. meta-agent selection,
+7. rules-based fallback.
 
 If no compatible selection survives policy and runner-compatibility checks,
 Paid records a no-selection decision log instead of persisting an invalid

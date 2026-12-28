@@ -7,6 +7,19 @@ module Models
 
     def self.call(...) = new(...).call
 
+    def self.reserved?(model)
+      return false unless model
+
+      RESERVED_FAMILIES.any? do |family|
+        model.model_id.to_s.downcase.include?(family) || model.display_name.to_s.downcase.include?(family)
+      end
+    end
+
+    def self.without_reserved(scope)
+      patterns = RESERVED_FAMILIES.map { |family| "%#{family}%" }
+      scope.where.not("LOWER(model_id) LIKE ANY (ARRAY[:patterns]) OR LOWER(display_name) LIKE ANY (ARRAY[:patterns])", patterns: patterns)
+    end
+
     def initialize(project:, model_id:, explicit:)
       @project = project
       @model_id = model_id.to_s.strip
@@ -15,13 +28,13 @@ module Models
 
     def call
       model = catalog_model
-      return Result.new(error: "Unknown model request '#{model_id}'") unless model
-      return Result.new(error: "Model '#{model.model_id}' is inactive") unless model.active?
-      return Result.new(error: "Model '#{model.model_id}' is blocked by project provider policy") if project.llm_provider_blocked?(model.provider)
-      return Result.new(error: "Model '#{model.model_id}' is excluded by project policy") if Array(project.model_preferences["excluded_model_ids"]).include?(model.model_id)
-      return Result.new(error: "Model '#{model.model_id}' requires an explicit per-run request") if reserved?(model) && !explicit
+      return Result.new(model: nil, error: "Unknown model request '#{model_id}'") unless model
+      return Result.new(model: nil, error: "Model '#{model.model_id}' is inactive") unless model.active?
+      return Result.new(model: nil, error: "Model '#{model.model_id}' is blocked by project provider policy") if project.llm_provider_blocked?(model.provider)
+      return Result.new(model: nil, error: "Model '#{model.model_id}' is excluded by project policy") if Array(project.model_preferences["excluded_model_ids"]).include?(model.model_id)
+      return Result.new(model: nil, error: "Model '#{model.model_id}' requires an explicit per-run request") if self.class.reserved?(model) && !explicit
 
-      Result.new(model: model)
+      Result.new(model: model, error: nil)
     end
 
     private
@@ -29,14 +42,13 @@ module Models
     attr_reader :project, :model_id, :explicit
 
     def catalog_model
+      exact = LlmModel.find_by(model_id: model_id)
+      return exact if exact
+
       provider, bare_id = model_id.split("/", 2)
-      return LlmModel.find_by(model_id: model_id) unless bare_id && provider.present?
+      return unless bare_id && provider.present?
 
       LlmModel.find_by(model_id: bare_id, provider: provider)
-    end
-
-    def reserved?(model)
-      RESERVED_FAMILIES.any? { |family| model.model_id.downcase.include?(family) || model.display_name.downcase.include?(family) }
     end
 
     Result = Data.define(:model, :error) do

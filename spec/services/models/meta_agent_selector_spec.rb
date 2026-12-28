@@ -113,6 +113,15 @@ RSpec.describe Models::MetaAgentSelector do
       expect(result[:candidates]).to contain_exactly(capable_model, cheap_model)
     end
 
+    # @spec MODEL-SELECTION-007
+    it "excludes reserved models from the meta-agent candidate pool" do
+      create(:llm_model, model_id: "claude-fable-5", display_name: "Claude Fable", tier: "low", capability_score: 10.0)
+
+      result = described_class.call(agent_run: agent_run)
+
+      expect(result[:candidates]).to all(satisfy { |model| !Models::RequestPolicy.reserved?(model) })
+    end
+
     it "sends a prompt to AgentHarness with the correct parameters" do
       described_class.call(agent_run: agent_run)
 
