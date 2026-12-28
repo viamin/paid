@@ -12,7 +12,7 @@ module ModelEvidence
     SOURCE = "openrouter_sync"
     ROUTE = "openrouter"
     TOKENS_PER_UNIT = BigDecimal("1000000")
-    FREE_PRICE = "0"
+    REQUIRED_FREE_PRICE_COMPONENTS = %w[prompt completion].freeze
     PRICE_COMPONENTS = {
       input_price: "prompt",
       cached_input_price: "cache_read",
@@ -81,7 +81,12 @@ module ModelEvidence
     end
 
     def free_route?(pricing)
-      pricing["prompt"].to_s == FREE_PRICE && pricing["completion"].to_s == FREE_PRICE
+      return false unless REQUIRED_FREE_PRICE_COMPONENTS.all? { |component| per_million(pricing[component]) == 0 }
+
+      PRICE_COMPONENTS.values.all? do |component|
+        price = per_million(pricing[component])
+        price.nil? || price.zero?
+      end
     end
 
     # OpenRouter publishes per-token USD prices. "-1" and absent keys mean

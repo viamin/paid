@@ -117,6 +117,15 @@ RSpec.describe ModelEvidence::Lookup do
       expect(evidence.flags).to include(:free_route)
     end
 
+    it "does not treat a cached-input charge as zero cost" do
+      model = create(:llm_model, model_id: "openai/cached-input-charge", provider: "openai")
+      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 0, cached_input_price: 1, output_price: 0)
+
+      evidence = described_class.call(model_id: "openai/cached-input-charge", as_of: as_of, route: "openrouter").route_price("openrouter")
+
+      expect(evidence.zero_cost?).to be(false)
+    end
+
     it "returns evidence for every route when no route is requested" do
       model = create(:llm_model, model_id: "openai/multi-route", provider: "openai")
       create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "openrouter")
@@ -158,6 +167,17 @@ RSpec.describe ModelEvidence::Lookup do
       expect(evidence.row).to be_nil
       expect(evidence.zero_cost?).to be(false)
     end
+
+    it "excludes expired overage evidence from a valid subscription quota" do
+      model = create(:llm_model, model_id: "openai/expired-overage", provider: "openai")
+      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: 1.day.ago)
+      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 1.day, expires_at: as_of - 1.hour, input_price: 2, output_price: 8)
+
+      evidence = described_class.call(model_id: "openai/expired-overage", as_of: as_of, route: "subscription").route_price("subscription")
+
+      expect(evidence.potential_overage_row).to be_nil
+      expect(evidence.flags).not_to include(:potential_overage)
+    end
   end
 
   describe "benchmark verification" do
@@ -178,6 +198,17 @@ RSpec.describe ModelEvidence::Lookup do
       create(:model_benchmark_result, :unreviewed, llm_model: model, effort: "high")
 
       result = described_class.call(model_id: "google/unreviewed", as_of: as_of, effort: "high", route: "openrouter")
+
+      expect(result.benchmark.unreviewed).to be(true)
+      expect(result.flags).to include(:benchmark_unreviewed)
+    end
+
+    it "reports unreviewed evidence when it is mixed with reviewed results" do
+      model = create(:llm_model, model_id: "google/mixed-review-status", provider: "google")
+      create(:model_benchmark_result, llm_model: model, effort: "high")
+      create(:model_benchmark_result, :unreviewed, llm_model: model, effort: "high", source: "unreviewed_import")
+
+      result = described_class.call(model_id: "google/mixed-review-status", as_of: as_of, effort: "high", route: "openrouter")
 
       expect(result.benchmark.unreviewed).to be(true)
       expect(result.flags).to include(:benchmark_unreviewed)

@@ -47,7 +47,7 @@ module ModelEvidence
         rows: rows,
         conflicting_versions: rows.map(&:benchmark_version).uniq.size > 1,
         stale: stale?(rows),
-        unreviewed: rows.present? && rows.none?(&:reviewed?),
+        unreviewed: rows.any? { |row| !row.reviewed? },
         effort_status: effort_status
       )
     end

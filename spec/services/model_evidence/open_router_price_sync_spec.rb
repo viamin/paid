@@ -48,6 +48,23 @@ RSpec.describe ModelEvidence::OpenRouterPriceSync do
       expect(model.llm_model_prices.sole).to have_attributes(billing_kind: "free", input_price: 0, cached_input_price: 0, output_price: 0)
     end
 
+    it "records a free route when its cached-input price is missing" do
+      model = create(:llm_model, model_id: "deepseek/free-without-cache-price", provider: "deepseek")
+
+      described_class.call(payloads: [ payload("deepseek/free-without-cache-price", "prompt" => "0", "completion" => "0") ], observed_at: observed_at)
+
+      expect(model.llm_model_prices.sole).to have_attributes(billing_kind: "free", cached_input_price: nil)
+    end
+
+    it "keeps a route with charged cached input as API evidence" do
+      model = create(:llm_model, model_id: "deepseek/cached-input-charge", provider: "deepseek")
+
+      described_class.call(payloads: [ payload("deepseek/cached-input-charge", "prompt" => "0", "completion" => "0", "cache_read" => "0.0000001") ],
+        observed_at: observed_at)
+
+      expect(model.llm_model_prices.sole).to have_attributes(billing_kind: "api", cached_input_price: 0.1)
+    end
+
     it "records a model whose prices are entirely missing as incomplete evidence, not as zero" do
       model = create(:llm_model, model_id: "weird/no-prices", provider: "openrouter")
 

@@ -20,12 +20,13 @@ module ModelEvidence
       end
 
       # True only for an explicit zero: a free route, or observed zero rates
-      # on both required components. Never true because prices are missing.
+      # on required components with no charged cached-input component. Never
+      # true because prices are missing.
       def zero_cost?
         return true if free?
         return false unless row
 
-        row.input_price == 0 && row.output_price == 0
+        row.input_price == 0 && row.output_price == 0 && [ nil, 0 ].include?(row.cached_input_price)
       end
 
       def subscription_route?
@@ -80,6 +81,7 @@ module ModelEvidence
     def resolve_subscription
       quota = newest_row(model.llm_model_prices.by_route(route).where(billing_kind: "subscription_quota"))
       overage = newest_row(model.llm_model_prices.by_route(route).where(billing_kind: "overage"))
+      overage = nil if overage&.expired?(as_of)
       return Evidence.new(route: route, status: "unavailable", row: nil, potential_overage_row: overage, missing_components: []) if quota.nil?
 
       return expired(quota) if quota.expired?(as_of)
