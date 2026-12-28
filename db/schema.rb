@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3117,7 +3117,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
     t.datetime "updated_at", null: false
     t.index ["llm_model_id", "route", "observed_at"], name: "index_llm_model_prices_on_model_route_observed_at"
     t.index ["llm_model_id", "route", "source", "observed_at"], name: "index_llm_model_prices_evidence_identity", unique: true
-    t.index ["llm_model_id"], name: "index_llm_model_prices_on_llm_model_id"
     t.check_constraint "(input_price IS NULL OR input_price >= 0::numeric) AND (cached_input_price IS NULL OR cached_input_price >= 0::numeric) AND (output_price IS NULL OR output_price >= 0::numeric)", name: "llm_model_prices_nonnegative"
     t.check_constraint "billing_kind::text = ANY (ARRAY['api'::character varying, 'free'::character varying, 'subscription_quota'::character varying, 'overage'::character varying]::text[])", name: "llm_model_prices_billing_kind"
     t.check_constraint "route::text = ANY (ARRAY['openrouter'::character varying, 'direct'::character varying, 'subscription'::character varying]::text[])", name: "llm_model_prices_route"
