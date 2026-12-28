@@ -103,7 +103,7 @@ module CloseoutVerifications
       return records if rows.empty?
 
       issues_by_id = issues.index_by(&:id)
-      mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project).index_by(&:id)
+      mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project, :policy_amendments).index_by(&:id)
       preparations = ImmutableInputs.builds_for(rows, issues:)
       auxiliary_project_ids = preparations.empty? ? [] : ImmutableInputs.projects_with_auxiliary_inputs(issues.map(&:project_id).uniq)
       merged_shas = merged_shas_for(issues_by_id, rows)

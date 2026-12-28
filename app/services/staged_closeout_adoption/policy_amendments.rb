@@ -91,13 +91,20 @@ module StagedCloseoutAdoption
         goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true)
     end
 
+    # Counts only the admission identity that will consume the amended allowance: AdmitLiveTarget
+    # scopes to the current target revision, Admit to one source PR and merge commit.
     def history_scope
-      return mapping_runs if mapping.stage == "live_environment"
+      return live_target_runs if mapping.stage == "live_environment"
 
       latest = mapping_runs.order(id: :desc).first
       return mapping_runs.none unless latest
 
       mapping_runs.where(source_pull_request_number: latest.source_pull_request_number, base_commit_sha: latest.base_commit_sha)
+    end
+
+    def live_target_runs
+      mapping_runs.where(closeout_environment: mapping.environment_class,
+        closeout_target_revision: TrustedMeasurements::DeploymentSignal.current.to_s)
     end
 
     def proposed_mapping

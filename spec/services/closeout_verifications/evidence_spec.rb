@@ -535,6 +535,26 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(records.map { |record| record["criterion_key"] }).to contain_exactly("Merged evidence", "Second check")
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "resolves every mapping's effective allowance with one amendment query" do
+    persist_assessment!(criterion_keys: %w[Merged\ evidence Second\ check])
+    mappings = [ approve_mapping(criterion_key: "Merged evidence"), approve_mapping(criterion_key: "Second check") ]
+    mappings.each { |mapping| create_verification_run(mapping:, outcome: "passed") }
+    amendment_queries = []
+    callback = lambda do |*, payload|
+      next if payload[:name] == "SCHEMA"
+
+      amendment_queries << payload[:sql] if payload[:sql].include?("staged_closeout_policy_amendments")
+    end
+
+    records = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      described_class.records_for(source_issue)
+    end
+
+    expect(records.size).to eq(2)
+    expect(amendment_queries.size).to eq(1)
+  end
+
   it "marks a record stale when the pinned mapping has since been revoked" do
     persist_assessment!
     mapping = approve_mapping
