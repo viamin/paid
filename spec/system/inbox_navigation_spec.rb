@@ -34,6 +34,10 @@ RSpec.describe "Inbox member navigation", system_driver: :paid_cuprite, type: :s
   before do
     skip "Chromium is not available for Cuprite" unless chromium_path
 
+    allow(RunnerSupport).to receive_messages(
+      supported_runner_keys: [ "claude" ],
+      container_executable_runner_keys: [ "claude" ]
+    )
     allow(GithubClient).to receive(:new).and_return(github_client)
     Warden.test_mode!
     login_as(user, scope: :user)
