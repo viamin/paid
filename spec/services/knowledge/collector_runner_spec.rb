@@ -34,13 +34,16 @@ RSpec.describe Knowledge::CollectorRunner do
     end
   end
 
+  around do |example|
+    original_registry = described_class.registry.dup
+    example.run
+  ensure
+    described_class.replace_registry!(original_registry)
+  end
+
   before do
     described_class.reset_registry!
     described_class.register("test_collector", test_collector_class)
-  end
-
-  after do
-    described_class.reset_registry!
   end
 
   describe ".replace_registry!" do
