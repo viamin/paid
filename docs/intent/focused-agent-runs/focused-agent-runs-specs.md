@@ -29,7 +29,8 @@
 ## Focused prompt scoping
 
 - [x] **FOCUSED-RUN-003** — When a run is focused (non-`general`), the PR
-  prompt builder SHALL include only the section for that focus, collapse the
+  prompt builder SHALL include only the section for that focus except as
+  defined in FOCUSED-RUN-019, collapse the
   priority list to the single scoped task, and append an "Other Issues
   (Deferred)" section instructing the agent to ignore fix-forward for the
   other present problem classes; `general` and `label_action` runs SHALL
@@ -41,6 +42,31 @@
   `#scoped_section_for_focus`, `#focused_priority_list`,
   `#other_issues_section`, `#deferred_issue_descriptions`.
   *Test:* `spec/services/prompts/build_for_pr_spec.rb`.
+
+- [x] **FOCUSED-RUN-019** — When a project enables paired PR repairs and an
+  automatic CI or review repair has a single trusted inline finding and
+  a failing diagnostic at the same file and line on its admitted head, the
+  prompt SHALL ask the agent to verify a shared cause and supply separate
+  evidence for each outcome even with custom templates. Check names and
+  truncated or conflicting diagnostics SHALL NOT establish a match.
+  The preparation phase SHALL record the check
+  and thread identities and head. Missing, stale, ambiguous or conflicting
+  evidence SHALL retain the original scope. Technical acceptance follow-ups
+  SHALL remain separate. A pilot CI repair that omits review feedback SHALL
+  hand no threads to assessment. Deferred summaries SHALL use check status
+  without fetching logs or workflow files. CI and review gates SHALL
+  independently verify their outcomes. Paired review assessment SHALL
+  require the captured trusted thread version and the run's resulting
+  head (the admitted head for no changes). When GitHub clears the current
+  line after a repair, assessment SHALL accept the original line only
+  if it reproduces the captured finding and trusted thread version.
+  No-change paired CI runs
+  SHALL use the same bounded review recovery as review runs.
+  *Code:* `Prompts::BuildForPr`, `Activities::PreparePrPromptActivity`,
+  `ReviewThreads::FollowupAssessment`.
+  *Test:* `spec/temporal/activities/prepare_pr_prompt_activity_spec.rb`,
+  `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 ## Focus-scoped quality scoring
 
