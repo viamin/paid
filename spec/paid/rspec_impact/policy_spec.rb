@@ -15,6 +15,8 @@ RSpec.describe Paid::RspecImpact::Policy, :no_db do
     contracts = %w[
       spec/services/llm/request_trace_lifetime_spec.rb
       spec/services/automation/operations/contract_catalog_spec.rb
+      spec/services/config/production_validator_spec.rb
+      spec/requests/apple_verification/setup_guide_spec.rb
       spec/services/screenshots/detect_ui_changes_spec.rb
       spec/services/apple_verification/live_validation/suite_plan_spec.rb
       spec/services/review_dependency_images/prepare_spec.rb

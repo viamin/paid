@@ -15,6 +15,21 @@ code/test links must be supplied during delivery, with failing-first tests.
 - [ ] **OUTCOME-FEEDBACK-002** — When recording feedback, Paid SHALL preserve
   author, target scope, timestamp, and known implementation/acceptance
   revisions, distinguish unknown context, and retain change/withdrawal history.
+  Resubmission after withdrawal SHALL use a later retained generation;
+  concurrent submissions SHALL serialize generation allocation without
+  duplicating identical votes or replacing the withdrawn evidence snapshot.
+  Distinct criterion key/revision pairs SHALL remain distinct even when their
+  fields contain delimiter characters. Criterion keys/revisions and optional
+  implementation revision, acceptance revision, and explanatory details SHALL
+  be strings when provided; other input types SHALL be rejected before
+  persistence or retry comparison. History SHALL reject direct updates/deletes
+  and individual feedback removal while retaining normal project/account
+  teardown cascades. Author-only deletion SHALL remain restricted.
+  Database constraints SHALL keep feedback and history references within the
+  same account and project on raw tenant writes and referenced-row changes,
+  including optional feature targets. Invalid legacy references SHALL prevent
+  constraint validation; normal nullable targets and parent teardown SHALL
+  retain their existing behavior.
 - [ ] **OUTCOME-FEEDBACK-003** — Paid SHALL offer a browsable list of
   user-visible acceptance criteria with quick feedback controls, and SHALL
   NOT extend feature approval to every criterion or carry approval to a later

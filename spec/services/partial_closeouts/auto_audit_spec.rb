@@ -10,7 +10,7 @@ RSpec.describe PartialCloseouts::AutoAudit do
     TenantContext.with_system_access { create(:user, account:) }
   end
   let_it_be(:project, refind: true) do
-    TenantContext.with_system_access { create(:project, account:, created_by: owner, auto_pick_enabled: true) }
+    TenantContext.with_system_access { create(:project, acceptance_audit_max_attempts: 3, account:, created_by: owner, auto_pick_enabled: true) }
   end
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "completed") }
 
@@ -26,6 +26,59 @@ RSpec.describe PartialCloseouts::AutoAudit do
     create(:notification, :error, account:, subject: issue,
       source: PartialCloseouts::PREREQUISITE_NOTIFICATION_SOURCE, blocking: true,
       title: "Record the independent acceptance decision")
+  end
+
+  def recorded_inventory
+    revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    names = [ "Retain native evidence", "Retain release evidence" ]
+    inventory = names.map do |name|
+      { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
+    end
+    create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", reconciliation: { "assessment" => {
+      "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+      "criterion_inventory" => inventory,
+      "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }
+    } })
+    [ revision, names, inventory ]
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes an incomplete recorded scope within the existing evidence-generation allowance" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    expect(first).to be_scheduled
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory.first(1),
+        "criteria" => [ { "criterion" => names.first, "state" => "satisfied" } ], "gaps" => []
+      }) })
+
+    second = described_class.call(issue:)
+
+    expect(second).to be_scheduled
+    expect(second.agent_run.goal).to eq("analyze_issue")
+    expect(described_class.attempt_count(issue, first.agent_run.continuation_request.evidence.fetch("source_revision"))).to eq(2)
+    expect(described_class.maximum_attempts(issue)).to eq(project.acceptance_audit_max_attempts)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "shares one recorded-scope lookup across a current automatic sweep" do
+    revision, names, inventory = recorded_inventory
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory_source_revision" => revision, "criterion_inventory" => inventory,
+        "criteria" => names.map { |name| { "criterion" => name, "state" => "unknown" } }, "gaps" => []
+      }) })
+    queries = []
+    subscriber = ->(*args) { queries << ActiveSupport::Notifications::Event.new(*args).payload[:sql] }
+
+    result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      described_class.call(issue:)
+    end
+
+    expect(result.code).to eq(:assessment_current)
+    expect(queries.grep(/jsonb_path_query_array/).size).to eq(1)
   end
 
   # @spec PARTIAL-CLOSEOUT-037
@@ -85,13 +138,28 @@ RSpec.describe PartialCloseouts::AutoAudit do
     request = first.agent_run.continuation_request
     old_intent = request.evidence.fetch("intent_revision")
     request.update!(evidence: request.evidence.except("intent_revision"))
+    inventory = [ { "id" => "delivery", "criterion" => "Delivered the source scope" } ]
     first.agent_run.update!(status: "completed", completed_at: Time.current,
       reconciliation: { "assessment" => { "source_revision" => request.evidence.fetch("source_revision"),
-        "intent_revision" => old_intent, "gaps" => [] } })
+        "intent_revision" => old_intent, "criterion_inventory" => inventory,
+        "criterion_inventory_source_revision" => old_intent,
+        "criteria" => [ { "criterion" => "Delivered the source scope", "state" => "unknown" } ], "gaps" => [] } })
 
     expect(described_class.call(issue:).code).to eq(:assessment_current)
 
     issue.update!(body: "Changed acceptance criteria")
+    expect(described_class.call(issue:)).to be_scheduled
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "refreshes a current assessment whose inventory lacks revision provenance" do
+    first = described_class.call(issue:)
+    first.agent_run.update!(status: "completed", completed_at: Time.current,
+      reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(first.agent_run, {
+        "criterion_inventory" => [ { "id" => "delivery", "criterion" => "Delivered the source scope" } ],
+        "criteria" => [ { "criterion" => "Delivered the source scope", "state" => "satisfied" } ], "gaps" => []
+      }) })
+
     expect(described_class.call(issue:)).to be_scheduled
   end
 

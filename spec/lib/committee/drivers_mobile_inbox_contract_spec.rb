@@ -20,6 +20,9 @@ RSpec.describe Committee::Drivers do
       "/feature_intents/{id}/cancel",
       "/feature_intents/{id}/reopen",
       "/projects/{project_id}/delegation",
+      # @spec OUTCOME-FEEDBACK-009
+      "/projects/{project_id}/outcome_feedback",
+      "/projects/{project_id}/outcome_feedback/{id}/withdraw",
       "/projects/{project_id}/automation_phases",
       "/projects/{project_id}/automation_phases/continuation_grants/{id}",
       "/projects/{project_id}/layered_verification_review_packages",
@@ -194,6 +197,8 @@ RSpec.describe Committee::Drivers do
       "/feature_intents/{id}/cancel" => { "post" => [ "inbox" ] },
       "/feature_intents/{id}/reopen" => { "post" => [ "inbox" ] },
       "/projects/{project_id}/delegation" => { "get" => [ "inbox" ] },
+      "/projects/{project_id}/outcome_feedback" => { "post" => [ "inbox" ] },
+      "/projects/{project_id}/outcome_feedback/{id}/withdraw" => { "post" => [ "inbox" ] },
       "/projects/{project_id}/automation_phases" => { "get" => [ "inbox" ], "patch" => [ "inbox" ] },
       "/projects/{project_id}/automation_phases/continuation_grants/{id}" => {
         "delete" => [ "inbox" ], "patch" => [ "inbox" ]

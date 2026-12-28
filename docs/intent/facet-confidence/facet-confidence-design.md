@@ -12,6 +12,17 @@ numerical judgments of evolving intent and feasibility. New claims are planned,
 not implemented. Extend feature/question records; do not replace the canonical
 repository design with a score database.
 
+## Autonomous operation
+
+Human reference judgments are optional feedback. Their absence does not block
+factory operation, automated corpus assessment, delivery or RDR closeout. An
+operator may elect the reference-evaluation workflow to improve outcomes; only
+that voluntary evaluation requires its genuine human judge before it can be
+reported as a completed human evaluation. Machine-generated judgments must
+never be presented as independent human evidence. Missing human measurements
+remain unmeasured; thresholds remain provisional policy judgments. The owner
+withdrew #4662's mandatory collection requirement on 2026-12-17.
+
 ## Domain model
 
 The implementation needs these responsibilities, not necessarily one table per
@@ -197,7 +208,7 @@ and reachable from the originating Inbox item. Judgments and the report are
 evidence only: they never close the source issue, enable delivery, or change
 the 80/80 defaults.
 
-When a partial-closeout escalation specifically requires this evaluation, its
+When an operator elects this optional evaluation, its
 durable workflow marker and resolved subject-or-parent source give the Action
 Required list and detail shared plain-language copy, current-generation judgment
 progress, and a state-specific action. The action starts, resumes, continues,

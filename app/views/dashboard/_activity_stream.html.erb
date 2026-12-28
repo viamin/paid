@@ -21,8 +21,8 @@
                 <span><%= time_ago_in_words(item.completed_at || item.created_at) %> ago</span>
               </div>
             </div>
-            <% if item.error_message == "no_changes" && ReviewThreads::FollowupAssessment.summary_for(item) %>
-              <p class="mt-1 text-sm text-gray-500">No code changes.</p>
+            <% if ReviewThreads::FollowupAssessment.outcome_for(item) %>
+              <p class="mt-1 text-sm text-gray-500">No Git changes.</p>
             <% elsif item.error_message.present? %>
               <p class="mt-1 truncate text-sm text-red-600"><%= item.error_message %></p>
             <% end %>

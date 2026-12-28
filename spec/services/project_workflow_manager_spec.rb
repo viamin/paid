@@ -113,6 +113,33 @@ RSpec.describe ProjectWorkflowManager do
       expect(described_class.workflow_status(project)[:last_activity_heartbeat_at]).to eq(heartbeat_at)
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-026
+    it "reports the latest time the workflow scheduled a pending activity" do
+      scheduled_at = Time.current.change(usec: 0)
+      raw_description.pending_activities << Temporalio::Api::Workflow::V1::PendingActivityInfo.new(
+        scheduled_time: Google::Protobuf::Timestamp.from_time(scheduled_at - 5.minutes)
+      )
+      raw_description.pending_activities << Temporalio::Api::Workflow::V1::PendingActivityInfo.new(
+        scheduled_time: Google::Protobuf::Timestamp.from_time(scheduled_at)
+      )
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
+      allow(workflow_handle).to receive(:describe).and_return(desc)
+
+      expect(described_class.workflow_status(project)[:last_activity_scheduled_at]).to eq(scheduled_at)
+    end
+
+    # @spec TEMPORAL-ORCHESTRATION-026
+    it "reports when the current run started" do
+      started_at = Time.current.change(usec: 0)
+      raw_description.workflow_execution_info = Temporalio::Api::Workflow::V1::WorkflowExecutionInfo.new(
+        start_time: Google::Protobuf::Timestamp.from_time(started_at)
+      )
+      desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::RUNNING, raw_description:) # rubocop:disable RSpec/VerifiedDoubles
+      allow(workflow_handle).to receive(:describe).and_return(desc)
+
+      expect(described_class.workflow_status(project)[:started_at]).to eq(started_at)
+    end
+
     it "returns not running for a failed workflow" do
       desc = double("description", status: Temporalio::Client::WorkflowExecutionStatus::FAILED) # rubocop:disable RSpec/VerifiedDoubles
       allow(workflow_handle).to receive(:describe).and_return(desc)

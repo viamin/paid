@@ -47,6 +47,13 @@ RSpec.describe Automation::Strategies::AutoReview do
     expect(result[:decisions]).to include(hash_including(type: "queue_create_pr_run", focus_evidence: evidence))
   end
 
+  it "holds without queuing a follow-up for an owner-approved contract hold" do # @spec TDD-PR-011
+    result = evaluate(scan: { issue_id: pull_request.id, pr_number: 42, phase: "draft",
+      focus: "general", triggers: [ { type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true } ] })
+
+    expect(result.to_h).to eq(decisions: [ { type: "noop" } ])
+  end
+
   describe "trigger routing" do
     # @spec PR-ESCALATION-032
     it "carries failure-streak recovery provenance into the dismissal decision" do

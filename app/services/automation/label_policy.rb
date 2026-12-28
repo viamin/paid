@@ -227,6 +227,7 @@ module Automation
       Automation::LabelPolicy.trusted_user_added_label?(project, record, label)
     end
 
+    # @spec CONTAINER-RUNTIME-073
     def label_decision_for(project, record)
       return Result.noop unless actionable_state?(record)
 
@@ -234,6 +235,9 @@ module Automation
       return Result.noop unless trigger
       return Result.noop unless authorized_trigger?(project, record, trigger)
       return Result.noop if blocked_by_dependencies?(project, record)
+      if trigger[:action].in?(%w[queue_create_pr_run queue_analyze_issue_run]) && terminal_coding_blocked?(project, record)
+        return Result.noop
+      end
 
       decision = case trigger[:action]
       when "queue_create_pr_run"
@@ -244,12 +248,33 @@ module Automation
       when "queue_analyze_issue_run"
         Decision.queue_analyze_issue_run(issue_id: record.id)
       when "start_planning"
-        Decision.start_planning(issue_id: record.id)
+        Decision.start_planning(issue_id: record.id, **planning_host_selection(project))
       else
         Decision.noop
       end
 
       Result.new(decisions: [ decision ])
+    end
+
+    # @spec AUTOMATION-ACTIVATION-004
+    def terminal_coding_blocked?(project, record)
+      return false if record.is_pull_request?
+      return false unless Issues::CloseoutEvidence.call(record.reload).present?
+
+      !Automation::Strategies::AutoPick::DefaultCandidateSource
+        .eligible_for_dequeue?(project, record.id, excluding_run_id: nil)
+    end
+
+    def planning_host_selection(project)
+      preferred_host = project.effective_preferred_docker_host_identifier.presence || Containers.host_registry.default_host
+      fallback = project.account.tenant_setting&.docker_host_fallback_behavior
+      return { container_host: preferred_host } unless fallback == Containers::HostRegistry::FALLBACK_CAPACITY_AWARE
+
+      candidates = [ preferred_host, *Containers.host_registry.fallback_candidates_for(preferred_host) ].uniq
+      eligible_hosts = project.account.docker_hosts.placement_ready_for_agent_runs
+        .where(identifier: candidates)
+        .pluck(:identifier)
+      { container_hosts: candidates & eligible_hosts }
     end
 
     def authorized_trigger?(project, record, trigger)

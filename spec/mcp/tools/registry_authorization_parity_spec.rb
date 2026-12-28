@@ -9,6 +9,10 @@ RSpec.describe Tools::Registry do
   let(:pull_request) { create(:issue, :pull_request, project: project) }
   let(:agent_run) { create(:agent_run, :running, project: project, issue: issue) }
   let(:other_account) { create(:account) }
+  let(:outcome_feedback) do
+    FeatureFlags.enable!(:outcome_feedback, project:)
+    OutcomeFeedbacks::Record.call(account:, project:, author: create(:user, account:), vote: "negative", target_kind: "project")
+  end
 
   let(:scenarios) do
     [
@@ -66,6 +70,24 @@ RSpec.describe Tools::Registry do
         ui_call: ->(user) {
           project_record = Pundit.policy_scope!(user, Project).find(project.id)
           authorize_record!(user, project_record, :show?)
+        }
+      },
+      {
+        tool_name: "record_outcome_feedback", # @spec OUTCOME-FEEDBACK-009
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { project_id: project.id, vote: "negative", target_kind: "project", confirmed: true } },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :show?, policy_class: ProjectPolicy)
+        }
+      },
+      {
+        tool_name: "withdraw_outcome_feedback", # @spec OUTCOME-FEEDBACK-009
+        denied_user: -> { create(:user, :member, account: other_account) },
+        arguments: -> { { public_id: outcome_feedback.public_id, confirmed: true } },
+        ui_call: ->(user) {
+          feedback = OutcomeFeedback.for_tenant(user.account).find_by!(public_id: outcome_feedback.public_id)
+          authorize_record!(user, feedback.project, :show?, policy_class: ProjectPolicy)
         }
       },
       {

@@ -22,6 +22,16 @@ RSpec.describe SystemWorkflowFile, :no_db do
     system_job.fetch("steps").find { |step| step["name"] == name }
   end
 
+  # Docker Hub rejects the anonymous pulls this required job makes, so the
+  # service image resolves through Google's public Docker Hub cache instead.
+  # The version it carries stays governed by the shared PostgreSQL pin
+  # registry, which preserves the prefix on rewrite.
+  #
+  # @spec TOOLCHAIN-PIN-036
+  it "routes the PostgreSQL service image through the public cache" do
+    expect(system_job.dig("services", "postgres", "image")).to start_with("mirror.gcr.io/library/postgres:")
+  end
+
   # @spec TEST-SUITE-021
   it "supersedes system-test runs per PR without cancelling in-progress main runs" do
     expect(workflow.fetch("concurrency")).to eq(

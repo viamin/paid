@@ -57,6 +57,7 @@ RSpec.describe Issues::AutoResolveCloseout do
       "criterion" => source_criterion } ]
     audit.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(audit, {
       "criterion_inventory" => inventory,
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => [ { "criterion" => criterion_key, "state" => state,
         "evidence" => [ { "label" => "Simulated unit audit", "url" => source_pr.github_html_url } ] } ],
       "gaps" => [], "input_coverage" => { "complete" => true, "reasons" => [] }

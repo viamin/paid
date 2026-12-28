@@ -44,7 +44,40 @@ RSpec.describe PartialCloseouts::AutoAudit do
     threads&.each { |thread| thread.kill.join if thread.alive? }
   end
 
+  # @spec PARTIAL-CLOSEOUT-CONFIG-003 PARTIAL-CLOSEOUT-CONFIG-004
+  it "observes a committed limit change from another connection despite a populated query cache" do
+    run = Issues::RequestAcceptanceAudit.call(issue:, actor: owner).agent_run
+    run.update!(status: "failed", completed_at: 2.hours.ago,
+      reconciliation: { "acceptance_audit_failure" => { "category" => "transport_error" } })
+    account_id = account.id
+    project_id = project.id
+    writer = nil
+
+    Project.cache do
+      # Populate the same lookup cache a prior UI or eligibility read can leave.
+      expect(Project.find(project_id).effective_acceptance_audit_max_attempts).to eq(5)
+      writer = update_limit_on_separate_connection(account_id, project_id, 1)
+      raise "Settings update timed out" unless writer.join(10)
+      writer.value
+
+      expect(described_class.maximum_attempts(issue)).to eq(1)
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+      expect(issue.agent_runs.count).to eq(1)
+    end
+  ensure
+    writer&.kill&.join if writer&.alive?
+  end
+
   private
+
+  def update_limit_on_separate_connection(account_id, project_id, maximum)
+    Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        tenant = TenantContext.with_system_access { Account.find(account_id) }
+        TenantContext.with(tenant) { Project.find(project_id).update!(acceptance_audit_max_attempts: maximum) }
+      end
+    end
+  end
 
   def sweep_on_separate_connection(ready, account_id, issue_id)
     Thread.new do

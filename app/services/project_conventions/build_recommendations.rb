@@ -83,7 +83,7 @@ module ProjectConventions
         convention_key: key,
         action_type: "apply_github_side",
         title: "Adopt explicit dependency wording templates",
-        description: "Issue dependency wording detected (e.g. \"#{detected_value["depends_on_prefix"]} #123\"). Adopt this format in issue templates so Paid can parse dependency blocks reliably.",
+        description: "Dependency wording detected. Use paid:dependencies:start/end HTML-comment bounds with Implementation of, Acceptance of, or Deployment of list items; keep related work outside the block.",
         evidence: evidence.merge("confidence" => confidence, "detected_value" => detected_value),
         generated_at: Time.current
       }

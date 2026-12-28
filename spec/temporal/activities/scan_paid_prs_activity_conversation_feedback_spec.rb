@@ -18,6 +18,11 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
       created_at: 30.minutes.ago
     )
   end
+  let!(:pull_request) do
+    create(:issue, :pull_request,
+      project: project, github_number: 42,
+      labels: [ "paid-generated", "paid-automation" ], paid_state: "completed")
+  end
 
   before do
     allow(GithubClient).to receive(:new).and_return(github_client)
@@ -25,9 +30,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     allow(github_client).to receive_messages(remove_label_from_issue: nil, add_labels_to_issue: nil)
     allow(github_client).to receive(:issue_events).and_return([])
     allow(Github::ReviewBotInstallationToken).to receive(:configured?).and_return(true)
-    create(:issue, :pull_request,
-      project: project, github_number: 42,
-      labels: [ "paid-generated", "paid-automation" ], paid_state: "completed")
     # The completed run that admitted the no-change follow-up; it predates
     # the comment's consumption window only once the follow-up consumes it.
     create(:agent_run, :completed,
@@ -86,15 +88,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     let(:operator) { create(:user, :owner, account: project.account) }
 
     it "retains genuine feedback through the legacy call without a supplied revision snapshot" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
-
       triggers = activity.send(:check_conversation_comments, github_client, project, pull_request, nil)
 
       expect(triggers.map { |trigger| trigger[:type] }).to include("conversation_comments")
     end
 
     it "records an explicitly selected current operator report without queueing coding work" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
       event = PullRequests::RecordOperatorAcceptanceReport.call(
         pull_request:, actor: operator, comment_id: comment.id,
         environment: "devcontainer", results: "63/0 source acceptance", unrun_capabilities: [ "CI" ]
@@ -110,7 +109,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     end
 
     it "loads recorded report receipts once per conversation evaluation instead of once per comment" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
       PullRequests::RecordOperatorAcceptanceReport.call(
         pull_request:, actor: operator, comment_id: comment.id,
         environment: "devcontainer", results: "63/0 source acceptance"
@@ -134,7 +132,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     end
 
     it "keeps a later actionable comment distinct from a recorded operator report" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
       PullRequests::RecordOperatorAcceptanceReport.call(
         pull_request:, actor: operator, comment_id: comment.id,
         environment: "devcontainer", results: "63/0 source acceptance"
@@ -157,7 +154,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     end
 
     it "does not admit a recorded report when the current revision cannot be verified" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
       stub_pr_signals
       PullRequests::RecordOperatorAcceptanceReport.call(
         pull_request:, actor: operator, comment_id: comment.id,
@@ -177,7 +173,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     end
 
     it "keeps an edited report actionable until that exact body is recorded" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
       PullRequests::RecordOperatorAcceptanceReport.call(
         pull_request:, actor: operator, comment_id: comment.id,
         environment: "devcontainer", results: "63/0 source acceptance"
@@ -188,7 +183,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     end
 
     it "keeps an old-revision report actionable after the PR head changes" do # @spec FOCUSED-RUN-016
-      pull_request = project.issues.find_by!(github_number: 42)
       PullRequests::RecordOperatorAcceptanceReport.call(
         pull_request:, actor: operator, comment_id: comment.id,
         environment: "devcontainer", results: "63/0 source acceptance"
@@ -201,7 +195,6 @@ RSpec.describe Activities::ScanPaidPrsActivity do # @spec FOCUSED-RUN-010
     describe "operator report admission and prepared context" do
       include ActiveJob::TestHelper
 
-      let(:pull_request) { project.issues.find_by!(github_number: 42) }
       let(:later_comment) do
         OpenStruct.new(id: 7157569293, user: OpenStruct.new(login: "viamin"),
           body: "Please correct the parser retry regression", created_at: Time.current)

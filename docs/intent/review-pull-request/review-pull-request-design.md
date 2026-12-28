@@ -154,7 +154,20 @@ agent's output to the rest of the review loop:
   retry request alone cannot override the unavailable environment.
   CONTAINER-RUNTIME-081 permits one ordinary fallback attempt for historical
   stops at the current head. A limited fallback at an unchanged head remains
-  stopped unless a new compatible image permits bounded recovery.
+  stopped unless a new compatible image or a newly usable, authenticated
+  current-head CI attempt permits bounded recovery. CI recovery records the
+  exact head and successful validation-attempt context on the admitted review
+  run, so repeated polling cannot re-admit the same evidence. It is admission
+  evidence only: it neither declares the review clean nor changes merge policy,
+  counters, cost limits, or human holds.
+  Queue admission rechecks the durable claim under its existing project/issue
+  locks, so a delayed decision cannot repeat the same context after the first
+  review finishes. Under those same locks it validates the context shape and
+  fingerprint against the issue's project, PR number and current scanned head;
+  a delayed head-A decision cannot admit work after the scanner records head B.
+  The scanner shares check results only within the current
+  pass and exact project, PR, head and draft state; the next pass fetches fresh
+  results, and unavailable results remain distinct from empty results.
 - **`event: COMMENT` only.** The reviewer must use `"event": "COMMENT"`
   and never `"event": "REQUEST_CHANGES"` or `"event": "APPROVE"`.
   Change requests are expressed through inline comments in the

@@ -30,6 +30,11 @@ module Containers
     CODEGRAPH_INIT_TIMEOUT = 120
     CODEGRAPH_INSTALL_TIMEOUT = 30
     RTK_INIT_TIMEOUT = 30
+    # Reserved between the command's own deadline and the container watchdog,
+    # which stops the whole container. A loaded host can take seconds to tear
+    # down a killed exec; a one-second margin let the watchdog win that race
+    # and destroy the workspace mid-run.
+    WATCHDOG_MARGIN = 10
 
     # Initializes rtk hooks for the specific runner inside an already-started
     # container. For hook-based runners, --hook-only skips RTK.md (zero added
@@ -93,7 +98,7 @@ module Containers
     def self.execute_optional(container_service, command, timeout:, **options)
       # Finish process termination before the outer watchdog stops the container.
       result = container_service.execute(
-        [ "timeout", "--kill-after=1s", "#{timeout - 2}s", *command ],
+        [ "timeout", "--kill-after=1s", "#{timeout - WATCHDOG_MARGIN}s", *command ],
         timeout: timeout, **options
       )
       raise Provision::ExecutionError, result.error unless result.success?

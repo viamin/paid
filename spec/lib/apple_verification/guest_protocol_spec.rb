@@ -37,6 +37,13 @@ RSpec.describe AppleVerification::GuestProtocol do # @spec APPLE-VERIFY-003, APP
         .to raise_error(described_class::InvalidManifestError, "Xcode operation must not contain both project and workspace")
     end
 
+    it "does not admit Xcode generation before the guest executor ships it" do # @spec APPLE-VERIFY-006
+      manifest = { "version" => 1, "operations" => [ { "type" => "generate_xcode_project", "payload" => { "spec" => "project.yml" } } ] }
+
+      expect { described_class.validate!(manifest) }
+        .to raise_error(described_class::UnsupportedOperationError, /unsupported guest operation/)
+    end
+
     it "rejects unsupported protocol versions, operations, malformed payloads, and shell text" do
       expect { described_class.validate!("version" => 2, "operations" => []) }.to raise_error(described_class::UnsupportedVersionError)
       expect { described_class.validate!("version" => 1, "operations" => [ { "type" => "shell", "payload" => {} } ]) }.to raise_error(described_class::UnsupportedOperationError)

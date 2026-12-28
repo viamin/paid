@@ -12,7 +12,6 @@ RSpec.describe Capacity::DockerSnapshot do
       :agent_run,
       :running,
       project: project,
-      id: 2731,
       container_id: "agent-run-2731",
       container_host: "local",
       mcp_sidecar_container_ids: [ "mcp-sidecar-2731" ]
@@ -36,7 +35,12 @@ RSpec.describe Capacity::DockerSnapshot do
     )
   end
   let(:system_info) { load_fixture("system_info.json") }
-  let(:container_rows) { load_fixture("containers.json") }
+  let(:container_rows) do
+    load_fixture("containers.json").each do |row|
+      labels = row.fetch("info").fetch("Labels")
+      labels["paid.agent_run_id"] = agent_run.id.to_s if labels.key?("paid.agent_run_id")
+    end
+  end
   let(:containers) do
     container_rows.map do |row|
       instance_double(

@@ -5,6 +5,8 @@ require "psych"
 require "pathname"
 require "json"
 require "open3"
+require "tmpdir"
+require "fileutils"
 
 class RspecImpactWorkflow < Pathname; end
 
@@ -40,7 +42,29 @@ RSpec.describe RspecImpactWorkflow do
     end
     gate = ci.fetch("jobs").fetch("test")
     expect(gate.fetch("steps").find { |step| step["name"] == "Check combined coverage" }.fetch("run"))
-      .to eq("bin/rspec-coverage tmp/rspec-shards/rspec-shard-*/coverage/.resultset.json")
+      .to include('bin/rspec-coverage "${reports[@]}"')
+  end
+
+  [ "Check combined coverage", "Report selected coverage" ].each do |step_name|
+    [ "coverage/.resultset.json", "rspec-shard-0/coverage/.resultset.json" ].each do |report_path|
+      # @spec TEST-SUITE-004 TEST-SUITE-048
+      it "discovers #{report_path} when running #{step_name}" do
+        run = ci.fetch("jobs").fetch("test").fetch("steps")
+          .find { |step| step["name"] == step_name }.fetch("run")
+        Dir.mktmpdir("workflow-coverage-") do |directory|
+          FileUtils.mkdir_p(File.join(directory, "bin"))
+          command = File.join(directory, "bin/rspec-coverage")
+          File.write(command, "#!/usr/bin/env ruby\nrequire 'json'\nputs JSON.generate(ARGV)\n")
+          File.chmod(0o755, command)
+          report = File.join("tmp/rspec-shards", report_path)
+          FileUtils.mkdir_p(File.dirname(File.join(directory, report)))
+          File.write(File.join(directory, report), "{}")
+          stdout, stderr, status = Open3.capture3("bash", "-e", "-c", run, chdir: directory)
+          expect(status.success?).to be(true), stderr
+          expect(JSON.parse(stdout)).to eq([ report ])
+        end
+      end
+    end
   end
 
   # @spec TEST-SUITE-032 TEST-SUITE-033

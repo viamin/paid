@@ -11,7 +11,8 @@ RSpec.describe "chat_messages/_tool_call", :no_db, type: :view do
       tool_status: nil,
       tool_result: { "total_count" => 3 },
       tool_arguments: nil,
-      content: nil
+      content: nil,
+      metadata: {}
     }
 
     Struct.new(*defaults.keys, keyword_init: true) do
@@ -199,6 +200,23 @@ RSpec.describe "chat_messages/_tool_call", :no_db, type: :view do
 
     expect(rendered).to include("awaiting confirmation")
     expect(rendered).to include("No action has run yet")
+  end
+
+  # @spec CHAT-TOOL-CONFIRMATION-006
+  it "names the destination repository on a pending issue confirmation" do
+    render partial: "chat_messages/tool_call", locals: {
+      message: tool_message(
+        role: "assistant",
+        tool_status: "pending",
+        tool_name: "create_issue",
+        tool_arguments: { "project_id" => 2, "title" => "Improve settings" },
+        tool_result: nil,
+        metadata: { "destination_repository" => "paid/paid" }
+      )
+    }
+
+    expect(rendered).to include("Destination repository:")
+    expect(rendered).to include("paid/paid")
   end
 
   it "renders field from/to diffs for configuration profile plans" do

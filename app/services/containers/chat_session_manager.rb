@@ -3,6 +3,7 @@
 require "docker-api"
 require "base64"
 require "shellwords"
+require "stringio"
 
 module Containers
   # Manages the lifecycle of a chat session's Docker container.
@@ -73,11 +74,7 @@ module Containers
       exec_options = { wait: timeout.to_i }
       exec_options[:Env] = plan.env.map { |k, v| "#{k}=#{v}" } if plan.env.present?
 
-      exec_result = Containers.backend.exec_in_container(
-        container,
-        command,
-        **exec_options
-      ) do |stream_type, chunk|
+      exec_result = execute_plan(command, plan.stdin_data, exec_options) do |stream_type, chunk|
         case stream_type
         when :stdout then stdout_buffer << chunk
         when :stderr then stderr_buffer << chunk
@@ -220,6 +217,20 @@ module Containers
           prompt: prompt,
           options: options
         )
+      end
+    end
+
+    # Frames the prompt with a declared byte count (Containers::Provision::STDIN_COMMAND)
+    # so the EOF-driven CLI's own stdin closes once that many bytes are read,
+    # instead of relying on DockerExecWithStdin's deadline-only socket close.
+    # @spec AGENT-HARNESS-006
+    def execute_plan(command, stdin_data, options, &)
+      if stdin_data.nil?
+        Containers.backend.exec_in_container(container, command, **options, &)
+      else
+        framed_command = [ "python3", "-c", Containers::Provision::STDIN_COMMAND, stdin_data.bytesize.to_s, *command ]
+        Containers.backend.exec_in_container_with_stdin(container, framed_command,
+          stdin: StringIO.new(stdin_data.b), **options, &)
       end
     end
 

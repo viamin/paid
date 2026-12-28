@@ -20,11 +20,16 @@ RSpec.describe Paid::RspecImpact do
 
   # @spec TEST-SUITE-035
   it "requires full verification for passive and shared inputs" do
-    %w[db/schema.rb config/routes.rb Gemfile.lock spec/factories/projects.rb app/views/show.html.erb
-      app/javascript/app.js docs/design.md scripts/check.rb].each do |path|
+    %w[db/schema.rb config/routes.rb Gemfile.lock spec/factories/projects.rb spec/fixtures/items.json spec/support/fixture.json
+      app/javascript/app.js app/views/README.md docs/design.md scripts/check.rb].each do |path|
       expect(policy.conservative?([ path ])).to be(true), path
     end
     expect(policy.conservative?(%w[app/models/project.rb lib/query.rb spec/models/project_spec.rb])).to be(false)
+  end
+
+  # @spec TEST-SUITE-060
+  it "maps application templates and Ruby test support through prediction" do
+    expect(policy.conservative?(%w[app/views/items/show.html.erb app/views/layouts/mailer.text.erb spec/support/item_helpers.rb])).to be(false)
   end
 
   def proof_client(overrides = {})

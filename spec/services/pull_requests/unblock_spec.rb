@@ -35,7 +35,7 @@ RSpec.describe PullRequests::Unblock do
     }.not_to change(AgentRun, :count)
 
     pull_request.reload
-    expect(pull_request.pr_review_phase).to eq("ready")
+    expect(pull_request.pr_review_phase).to eq("restarted")
     expect(pull_request.pr_escalation_reason).to be_nil
     expect(pull_request.labels).not_to include("paid-escalated")
     expect(pull_request.draft_review_count).to eq(0)
@@ -53,7 +53,7 @@ RSpec.describe PullRequests::Unblock do
     described_class.call(pull_request: pull_request)
 
     expect(pull_request.reload.auto_continue_paused).to be(true)
-    expect(pull_request.pr_review_phase).to eq("ready")
+    expect(pull_request.pr_review_phase).to eq("restarted")
   end
 
   # @spec PR-ESCALATION-014
@@ -89,21 +89,10 @@ RSpec.describe PullRequests::Unblock do
 
     expect(result).to be_success
     pull_request.reload
-    expect(pull_request.pr_review_phase).to eq("ready")
+    expect(pull_request.pr_review_phase).to eq("restarted")
     expect(pull_request.draft_review_count).to eq(0)
     expect(Rails.logger).to have_received(:warn)
       .with(hash_including(message: "pr_escalation.label_removal_failed"))
-  end
-
-  context "when the pull request is a draft" do
-    before { pull_request.update!(pr_review_phase: "escalated") }
-
-    # @spec PR-ESCALATION-014
-    it "returns the pull request to the restarted phase" do
-      described_class.call(pull_request: pull_request, draft: true)
-
-      expect(pull_request.reload.pr_review_phase).to eq("restarted")
-    end
   end
 
   context "when the escalation was a token-cap escalation" do

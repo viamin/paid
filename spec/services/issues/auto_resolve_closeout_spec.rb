@@ -26,6 +26,7 @@ RSpec.describe Issues::AutoResolveCloseout do
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue", continuation_request: request)
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run,
       { "criterion_inventory" => [ { "id" => "delivered-feature", "criterion" => "Delivered feature" } ],
+        "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
         "criteria" => [ { "criterion" => "Delivered feature", "state" => "satisfied",
         "evidence" => [ { "label" => "Merged implementation", "url" => "https://github.com/acme/alpha/pull/1234" } ] } ], "gaps" => [] }) })
     run
@@ -118,6 +119,17 @@ RSpec.describe Issues::AutoResolveCloseout do
     run = audit_run(captured_signature: authorize_closeout)
     assessment = run.reconciliation.fetch("assessment")
     assessment["criterion_inventory"] << { "id" => "release-v1", "criterion" => "Publish a containing release" }
+    run.update!(reconciliation: { "assessment" => assessment })
+
+    expect(described_class.call(agent_run: run, client:)).to eq(:blocked)
+    expect(issue.reload.github_state).to eq("open")
+    expect(client).not_to have_received(:update_issue)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "does not close a legacy assessment whose only inventory is a native subset" do
+    run = audit_run(captured_signature: authorize_closeout)
+    assessment = run.reconciliation.fetch("assessment").except("criterion_inventory_source_revision")
     run.update!(reconciliation: { "assessment" => assessment })
 
     expect(described_class.call(agent_run: run, client:)).to eq(:blocked)

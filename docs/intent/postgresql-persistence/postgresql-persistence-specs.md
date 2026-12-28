@@ -102,8 +102,9 @@
 - [x] **POSTGRESQL-PERSISTENCE-009** — When Rails dumps the schema in any
   environment, it SHALL emit non-primary-key columns alphabetically by name
   regardless of physical database column order, preserving column definitions,
-  indexes, constraints, and `fx` functions and triggers. Repeated dumps of the
-  same database SHALL be identical.
+  indexes, constraints, and `fx` functions and triggers. It SHALL order triggers
+  by table OID and trigger name without changing their definitions. Repeated dumps
+  of the same database SHALL be identical.
   *Tests:* `spec/config/schema_column_order_spec.rb`.
   *Code:* `config/initializers/schema_column_order.rb`.
 
@@ -337,3 +338,57 @@
   Tests SHALL own their schema and preserve the public catalog.
   *Tests:* `spec/migrations/remove_redundant_index_for_pg_hero5590_spec.rb`.
   *Code:* `RemoveRedundantIndexForPgHero5590`.
+
+- [x] **POSTGRESQL-PERSISTENCE-OUTCOME-FEEDBACK-PROJECT-INDEX-001** — When
+  removing the redundant `outcome_feedbacks` project index, the migration SHALL
+  require the valid original nonunique full default-btree prefix on `project_id`
+  and a valid full nonunique btree coverer on `(project_id, submitted_at)` before
+  concurrent removal. It SHALL reject invalid or changed target or coverer
+  definitions without mutation, restore or verify the original prefix on
+  rollback, reject an incompatible or invalid existing rollback target, preserve
+  rows and other indexes, and permit reapplication. Isolated-schema tests SHALL
+  preserve the public catalog and verify that representative `project_id` lookup
+  and `project_id`-ordered-by-`submitted_at` plans use the retained composite
+  index after removal.
+  *Issue:* #6414.
+  *Tests:* `spec/migrations/remove_redundant_outcome_feedbacks_project_id_index_spec.rb`.
+  *Code:* `RemoveRedundantOutcomeFeedbacksProjectIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-OUTCOME-FEEDBACK-HISTORY-INDEX-001** — When
+  removing the redundant `outcome_feedback_histories` outcome-feedback index,
+  the migration SHALL require the original nonunique full default-btree prefix
+  and a valid full nonunique btree coverer on
+  `(outcome_feedback_id, occurred_at)` before concurrent removal. It SHALL
+  reject missing, partial, unique, differently keyed or invalid coverers and
+  changed redundant-index definitions without mutation, restore the original
+  prefix on rollback, reject an incompatible or invalid existing rollback
+  target, preserve rows and other indexes, and permit reapplication.
+  Isolated-schema tests SHALL preserve the public catalog and verify the
+  retained lookup and ordered-history plans with representative selective data.
+  *Tests:* `spec/migrations/remove_redundant_outcome_feedback_history_index_for_pg_hero6411_spec.rb`.
+  *Code:* `RemoveRedundantOutcomeFeedbackHistoryIndexForPgHero6411`.
+
+- [x] **POSTGRESQL-PERSISTENCE-AB-TEST-COHORT-INDEX-001** — When removing
+  the redundant `ab_test_cohorts.ab_test_id` index, the migration SHALL require
+  the original nonunique full default-btree prefix and a valid full unique btree
+  coverer on `(ab_test_id, issue_id)` before concurrent removal. It SHALL retain
+  the coverer and its uniqueness contract, preserve rows and unrelated indexes,
+  restore the original prefix on rollback, reject incompatible target or coverer
+  definitions without mutation, and permit reapplication. Isolated-schema tests
+  SHALL preserve the public catalog and verify the retained `ab_test_id` lookup path.
+  *Issue:* #6431.
+  *Tests:* `spec/migrations/remove_redundant_ab_test_cohort_ab_test_id_index_spec.rb`.
+  *Code:* `RemoveRedundantAbTestCohortAbTestIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-PR-IMPLEMENTATION-LINK-INDEX-001** — When removing
+  the redundant `pull_request_implementation_links.pull_request_id` index, the
+  migration SHALL require the original nonunique full default-btree prefix and
+  a valid full unique btree coverer on `(pull_request_id, issue_id)` before
+  concurrent removal. It SHALL retain the coverer and its uniqueness contract,
+  preserve rows and unrelated indexes, restore the original prefix on rollback,
+  reject incompatible target or coverer definitions without mutation, and
+  permit reapplication. Isolated-schema tests SHALL preserve the public catalog
+  and verify the retained `pull_request_id` lookup path.
+  *Issue:* #6309.
+  *Tests:* `spec/migrations/remove_redundant_pull_request_implementation_links_pull_request_id_index_spec.rb`.
+  *Code:* `RemoveRedundantPullRequestImplementationLinksPullRequestIdIndex`.

@@ -143,9 +143,9 @@ returns and writes timed-out attempts with the output observed before the
 timeout. Smoke preflight uses a distinct attempt type and maintenance commands
 do not create main runner attempts, so their turns or output cannot authorize a
 no-output completion. Explicit provider and infrastructure error signals retain
-priority when no main-agent work is observed, and terminal infrastructure
-signals always retain precedence. Historic positive
-`iterations` values remain evidence for records written before the counter
+priority when no main-agent work is observed. After observable work, terminal
+error phrases are candidates for assessment, not authoritative failure evidence.
+Historic positive `iterations` values remain evidence for records written before the counter
 stopped advancing; zero is never used as proof that no work occurred.
 
 The state transition happens before the comment attempt, so comment-post
@@ -191,6 +191,51 @@ semantic inputs: issue title and body plus bounded run output. Paid-owned label
 and comment synchronization does not invalidate that digest; changed intent or
 evidence receives a fresh assessment. Current continuation authority is still
 validated before a persisted `continue` disposition can be reused.
+
+## Terminal failure attribution
+
+Terminal diagnostics are scoped to the latest platform-recorded runner start,
+with the run start as a compatibility boundary when no start log exists.
+Earlier fallback output must not fail a later successful attempt. Within that
+bounded output window, terminal-error text after observable main-agent work
+requires a schema-validated assessment through `Llm::Request` / `agent_harness`.
+The assessment distinguishes actual unresolved disk or permission failures
+from quoted source, fixtures, historical reports and recovered failures.
+It can only identify an existing candidate log from this run and attempt.
+Raw output is untrusted evidence, never an instruction or authority grant.
+A candidate's failure kind must agree with the cited diagnostic category.
+Uncertainty is an explicit inconclusive verdict and parks for inspection.
+Candidate-count and excerpt limits must never silently discard evidence and
+then authorize a negative verdict: exceeding the bounded assessment capacity
+parks without spending on an incomplete assessment. Authentication and
+configuration failures retain distinct, secret-free reason codes and point to
+the corresponding prerequisite repair rather than a blind coding retry.
+An unresolved terminal assessment records failed post-processing rather than
+successful completion, while the source issue parks for inspection. Eligible
+uninspected workspace data is reserved through the existing retention interface
+before that transition; its disk-pressure limits, expiry and ownership checks
+remain authoritative. A reservation never extends an existing deadline.
+
+The run retains the candidate revision, typed verdict, reason, stream and log
+reference. A confirmed terminal failure takes precedence over a no-code
+completion declaration; its user-visible error names the failure kind and
+log reference rather than an unrelated summary excerpt. Invalid, unavailable
+or out-of-scope assessments park for inspection with an exact next action;
+they do not silently complete or recommend closing the issue. An unavailable
+terminal assessment cannot retire a technical-block notice using an older
+disposition. Persisted verdicts are reused only for identical candidate and attempt evidence. No
+assessment creates retry, continuation, budget or merge authority.
+
+Classification captures one attempt-scoped log snapshot and rechecks it after
+assessment before applying state changes. Changed diagnostics invalidate the
+verdict and park for inspection; a newer execution or terminal state wins over
+an older callback without being mutated. Concurrent results for identical
+evidence retain the first validated verdict. The caller treats replacement as
+a skipped old callback. A versioned no-output ownership boundary suppresses
+cleanup for that result; unmarked histories retain their recorded command
+sequence. Cancellation or another terminal-state change in the same execution
+suppresses stale state updates while retaining ordinary resource cleanup. SDK
+cancellation propagates without being converted into an assessment verdict.
 
 ## Retry and deduplication
 

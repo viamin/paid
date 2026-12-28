@@ -6,7 +6,7 @@ require "rails_helper"
 RSpec.describe AgentRuns::AcceptanceAuditRetryPolicy do
   let(:account) { create(:account) }
   let(:owner) { create(:user, account:) }
-  let(:project) { create(:project, account:, created_by: owner) }
+  let(:project) { create(:project, acceptance_audit_max_attempts: 3, account:, created_by: owner) }
   let(:issue) { create(:issue, project:, github_state: "open", paid_state: "completed") }
   let(:policy) { described_class.new }
 
@@ -119,7 +119,7 @@ RSpec.describe AgentRuns::AcceptanceAuditRetryPolicy do
 
       expect(policy.attempt_count(second)).to eq(2)
       expect(policy.next_attempt(second)).to eq(3)
-      expect(policy.maximum_attempts).to eq(3)
+      expect(policy.maximum_attempts(second)).to eq(3)
     end
   end
 end

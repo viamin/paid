@@ -26,8 +26,11 @@ The macOS host service is a separate, authenticated execution boundary. The
 control plane submits only fixed lifecycle requests; it never supplies project
 paths, mounts, commands, or executable text. `AppleVerification::HostService`
 authenticates versioned requests and delegates provider-specific Tart and
-Softnet operations to `AppleVerification::TartProvider`. The API uses only
-provider-neutral handles and immutable, allowlisted images.
+Softnet operations to `AppleVerification::TartProvider`. Lifecycle operations
+require the reviewed deployment declaration; clone and start additionally
+require admission to be `accepting`, so a drain can finish owned work without
+creating new guests. The API uses only provider-neutral handles and immutable,
+allowlisted images.
 
 `AppleVerification::Lifecycle` records provisioning intent and an
 external-resource ledger entry before cloning, then persists an opaque handle
@@ -50,7 +53,11 @@ durable external VM identity.
 into a typed `AppleVerification::Configuration`: one or more named profiles,
 each with a platform, an optional compatible worker constraint, an Xcode
 project or workspace with scheme, application bundle identifier, and optional test plan, an optional
-dependency bootstrap declaration limited to Swift Package Manager, a tests
+dependency bootstrap declaration limited to Swift Package Manager. The
+`xcodegen` worker capability is reserved for coordinated guest-executor rollout;
+a profile advertising it must reference an image with a pinned XcodeGen version.
+Repository configuration cannot select that capability until the guest
+executor implements and verifies the closed generation operation. A tests
 block, and declarative UI-flow captures built from an allowlisted operation
 vocabulary. An unknown flow operation or an unsupported bootstrap system
 (CocoaPods, Carthage, Bazel, Tuist) raises a deterministic diagnostic before

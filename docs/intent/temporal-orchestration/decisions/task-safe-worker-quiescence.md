@@ -91,8 +91,13 @@ The updater consumer in `bin/dev-update` supplies the expected workspace,
 role identities, target revision, and its existing finite drain budget. The
 acknowledgement deadline includes cohort discovery and controller startup and
 uses `DEV_UPDATE_WORKER_DRAIN_POLL_COUNT` times
-`DEV_UPDATE_OVERMIND_POLL_INTERVAL` (defaults 120 and 1 second). Invalid or
-nonpositive budgets fail before requesting admission. The
+`DEV_UPDATE_OVERMIND_POLL_INTERVAL` (defaults 2700 and 1 second). The normal
+45-minute grace accommodates agent activities that run for 20–30 minutes.
+Configured drain and recovery budgets must be finite, positive, and at most
+one hour; invalid budgets fail before requesting admission. This waiting
+budget does not extend stop/start health checks, force cancellation, or the
+separate 120-second historical-generation retirement bound. A timeout before
+acknowledgement aborts the owned request and leaves current work running. The
 default `both` worker mode has two SDK workers in one process: their distinct
 slot capacities share one boot identity and admission inode. The controller
 coalesces that physical path while acknowledging both logical roles; it must

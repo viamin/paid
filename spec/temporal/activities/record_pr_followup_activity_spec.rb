@@ -202,6 +202,16 @@ RSpec.describe Activities::RecordPrFollowupActivity do
         expect(issue.reload.pr_followup_count).to eq(1)
       end
 
+      it "preserves actionable labels when a stale decision loses the counter check" do
+        allow(github_client).to receive(:remove_label_from_issue)
+
+        result = activity.execute(project_id: project.id, issue_id: issue.id,
+          expected_followup_count: 0, labels_to_remove: [ "paid-rework" ])
+
+        expect(result).to eq(recorded: false)
+        expect(github_client).not_to have_received(:remove_label_from_issue)
+      end
+
       it "is idempotent on double execution with same expected_count" do
         activity.execute(
           project_id: project.id,

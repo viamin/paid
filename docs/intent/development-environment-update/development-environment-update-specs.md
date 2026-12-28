@@ -172,7 +172,11 @@
   Temporal worker cohort, the standalone updater SHALL resolve the actual
   supervisor descendants' PID/start-time, workspace and launch mode, reject
   uncovered or changing workers, and obtain complete two-stage public-SDK
-  quiescence for both roles within the existing drain budget. It SHALL retain
+  quiescence for both roles within the configured finite drain budget. Normal
+  drains SHALL default to 45 minutes and accept at most one hour; invalid
+  budgets SHALL fail before discovery or admission requests. Timeout SHALL
+  preserve active work and release only the controller's unacknowledged
+  requests. Stop/start and retirement bounds SHALL remain separate. It SHALL retain
   the controller's exclusive locks through stop, setup and target boot
   verification, bind an effective mode before readiness publication, coalesce
   both-mode roles through the canonical

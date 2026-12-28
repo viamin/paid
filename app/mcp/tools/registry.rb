@@ -59,6 +59,8 @@ module Tools
       "Tools::PresentChatDiagram",
       "Tools::ListExplicitPreferences",
       "Tools::SaveExplicitPreference",
+      "Tools::RecordOutcomeFeedback",
+      "Tools::WithdrawOutcomeFeedback",
       "Tools::ChallengeFacetAssessment",
       "Tools::DeleteExplicitPreference",
       "Tools::CreateIssue",

@@ -13,7 +13,7 @@ module Projects
     before_action :set_project
     before_action :set_agent_run, only: [
       :show, :cancel, :retry, :retry_source_closure, :refresh_auth, :diagnose_error, :resume, :terminate, :provenance,
-      :promote_session_summary, :reassess_conflict_repair_scope
+      :promote_session_summary, :reassess_conflict_repair_scope, :grant_time_limit_recovery
     ]
 
     def index
@@ -481,6 +481,35 @@ module Projects
         alert: "A prerequisite validation is already in progress for this issue."
     end
 
+    # @spec PARTIAL-CLOSEOUT-072
+    def validate_local_snapshot
+      authorize @project, :run_agent?
+
+      issue = @project.issues.find_by(id: params[:issue_id])
+      requirement = PreCommitRequirement.resolve(project: @project, user: current_user)
+        .find { |candidate| candidate.id == params[:requirement_id].to_i }
+      unless issue && requirement
+        redirect_to safe_return_target || dashboard_path, alert: "Select an issue and enabled validation recipe."
+        return
+      end
+
+      result = TechnicalPrerequisites::StartLocalSnapshotValidation.call(
+        project: @project, issue:, actor: current_user, requirement:,
+        parent_revision: params[:parent_revision], patch: params[:patch], patch_sha256: params[:patch_sha256],
+        criterion: params[:criterion], prepared_image_id: params[:prepared_image_id]
+      )
+      if result.success?
+        redirect_to project_agent_run_path(@project, result.agent_run), notice: result.message
+      else
+        redirect_to safe_return_target || dashboard_path, alert: result.message
+      end
+    rescue ActiveRecord::RecordInvalid => e
+      redirect_to safe_return_target || dashboard_path, alert: e.message
+    rescue ActiveRecord::RecordNotUnique
+      redirect_to safe_return_target || dashboard_path,
+        alert: "A prerequisite validation is already in progress for this issue."
+    end
+
     # Records the operator's attestation that the recorded closeout evidence
     # completes the issue (evidence-gated; see Issues::ResolveCloseout).
     # @spec PARTIAL-CLOSEOUT-007
@@ -771,7 +800,7 @@ module Projects
         alert: "Another agent run is already queued or in progress for this target."
     end
 
-    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065
+    def retry_source_closure # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-066
       authorize @agent_run, :retry?
       unless @agent_run.waiting_recovery?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
@@ -785,6 +814,11 @@ module Projects
       end
       if result.enqueue_failed?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "Source-closure recovery could not be queued. Please try again."
+        return
+      end
+      if result.not_admitted?
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Source-closure recovery was not admitted: #{result.reason.to_s.humanize}."
         return
       end
       if result.queued_without_audit?
@@ -810,6 +844,37 @@ module Projects
       end
       audit_event("agent_run.conflict_repair_scope_reassessment_requested", metadata: { agent_run_id: @agent_run.id, project_name: @project.name })
       redirect_to project_agent_run_path(@project, @agent_run), notice: "Conflict-repair scope reassessment was queued without rerunning coding."
+    end
+
+    # Lets a project owner delegate one bounded fresh attempt for this
+    # run's issue after a time-limit stop (#6532). Distinct from the
+    # ordinary #retry action: it is restricted to the owner role and only
+    # succeeds when no recoverable work, active owner, explicit stop, or
+    # exhausted budget blocks it.
+    # @spec TIME-LIMIT-RECOVERY-001
+    def grant_time_limit_recovery
+      authorize @agent_run, :grant_time_limit_recovery?
+
+      unless @agent_run.issue
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Time-limit recovery requires an issue-attached run."
+        return
+      end
+
+      result = AgentRuns::GrantTimeLimitRecovery.call(issue: @agent_run.issue, agent_run: @agent_run, actor: current_user)
+      if result.granted?
+        audit_event("agent_run.time_limit_recovery_granted",
+          metadata: { agent_run_id: result.grant.agent_run_id, successor_agent_run_id: result.grant.successor_agent_run_id,
+                      project_name: @project.name })
+        redirect_to project_agent_run_path(@project, result.grant.successor_agent_run),
+          notice: "Granted one fresh attempt as a time-limit recovery of run ##{result.grant.agent_run_id}."
+      else
+        redirect_to project_agent_run_path(@project, @agent_run),
+          alert: "Time-limit recovery was not granted: #{result.reason.to_s.humanize}."
+      end
+    rescue ActiveRecord::RecordNotUnique
+      redirect_to project_agent_run_path(@project, @agent_run),
+        alert: "An agent run is already queued or in progress for this issue."
     end
 
     def terminate
@@ -2239,6 +2304,9 @@ module Projects
     end
 
     def managed_subscription_credential_for(runner_key, require_active: true)
+      preferred = Runners::ManagedCredentialLifecycle.credential_for(account: current_account, runner_key:)
+      return preferred if preferred
+
       scope = current_account.runner_credentials.for_runner(runner_key)
       scope = scope.where(auth_kind: "oauth_token") if %w[claude codex gemini copilot].include?(runner_key.to_s)
       scope = scope.active if require_active

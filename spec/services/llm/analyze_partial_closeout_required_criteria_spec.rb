@@ -30,7 +30,8 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
   def persisted_assessment(keys)
     run = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
-    payload = response(keys).merge("criterion_inventory" => inventory_for(keys))
+    payload = response(keys).merge("criterion_inventory" => inventory_for(keys),
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue))
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, payload) })
     run
   end
@@ -40,6 +41,72 @@ RSpec.describe Llm::AnalyzePartialCloseout do
       { "id" => PartialCloseouts::Assessment.inventory_id(issue: source_issue,
         intent_revision: PartialCloseouts::Assessment.intent_revision_for(source_issue), criterion: key), "criterion" => key }
     end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  context "with unchanged intent across recorded assessments" do
+    let(:with_mapping) { false }
+    let(:obligations) { [ "Retain native contract evidence", "Retain release evidence" ] }
+    let(:issue) { create(:issue, project:, body: "## Acceptance\n" + obligations.map { |key| "- #{key}" }.join("\n")) }
+
+    it "retains obligations from equal-sized historical inventories" do
+      persisted_assessment(obligations.first(1))
+      persisted_assessment(obligations.last(1))
+
+      expect(service.send(:valid_inventory_payload?, "criteria" => obligations.last(1))).to be(false)
+    end
+
+    it "accepts the unchanged complete historical inventory" do
+      persisted_assessment(obligations)
+
+      expect(service.send(:valid_inventory_payload?, "criteria" => obligations)).to be(true)
+    end
+
+    it "reuses an older complete inventory instead of a newer narrowed one" do
+      persisted_assessment(obligations)
+      persisted_assessment(obligations.first(1))
+
+      expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory_for(obligations))
+    end
+
+    it "requires extraction when no single recorded inventory covers the whole history" do
+      persisted_assessment(obligations.first(1))
+      persisted_assessment(obligations.last(1))
+
+      expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
+    end
+
+    context "when combined scope exceeds extraction capacity" do
+      let(:obligations) { Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Preserve obligation #{index}" } }
+
+      before do
+        persisted_assessment(obligations[0...-1])
+        persisted_assessment(obligations.last(1))
+      end
+
+      it "rejects the widest single inventory that drops another obligation" do
+        expect(service.send(:valid_inventory_payload?, "criteria" => obligations[0...-1])).to be(false)
+      end
+
+      it "reports unavailable scope before requesting an impossible extraction" do
+        expect(service).not_to receive(:parse_response)
+        expect { service.send(:extract_inventory) }
+          .to raise_error(described_class::AssessmentFailure, /recorded scope exceeds the extraction limit/)
+      end
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "retains the omitted criterion in the persisted bounded scope diagnostic" do
+    keys = [ criterion, "Publish the containing release" ]
+    persisted_assessment(keys)
+    fields = service.send(:inventory_invalid_fields, "criteria" => [ criterion ])
+
+    diagnostic = PartialCloseouts::AcceptanceAuditFailure.safe_diagnostic(
+      "category" => "invalid_assessment", "invalid_fields" => fields)
+
+    scope = diagnostic.fetch("invalid_fields").find { |field| field["path"] == "criteria.recorded_scope" }
+    expect(scope.fetch("actual")).to include("Publish the containing release")
   end
 
   it "accepts the exact required identity without deciding satisfaction" do
@@ -108,7 +175,10 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     presented_ids = PartialCloseouts::Assessment.call(issue).criteria.filter_map { |entry| entry["criterion_id"] }
     expect(presented_ids).to be_empty
 
-    refreshed = response(native + [ release ]).merge("criterion_inventory" => inventory_for(native + [ release ]))
+    refreshed = response(native + [ release ]).merge(
+      "criterion_inventory" => inventory_for(native + [ release ]),
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue)
+    )
     expect(service.send(:valid_assessment?, refreshed)).to be(true)
 
     agent_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(agent_run, refreshed) })
@@ -179,6 +249,110 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
 
     # @spec PARTIAL-CLOSEOUT-066
+    it "rejects a completion that reuses a newer narrowed provenance-bound inventory" do
+      persisted_assessment(source_criteria)
+      persisted_assessment(native_criteria)
+
+      expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+    end
+
+    context "with unchanged unstructured four-requirement source scope" do
+      let(:native_criteria) { [ "Idempotent offline migration preserves identity and provenance" ] }
+      let(:source_criteria) do
+        native_criteria + [ "Reconcile migration-window issue changes", "Cut consumers over without dual-write",
+          "Keep the rollout guard until validation" ]
+      end
+      let(:returned_criteria) { native_criteria }
+
+      before do
+        issue.update!(body: "Scope: migrate offline with provenance; reconcile the migration window; cut consumers over; retain the rollout guard.")
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects a one-criterion native verdict after legacy inventory loss" do
+        legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        legacy.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(native_criteria),
+          "criteria" => [ { "criterion" => native_criteria.first, "state" => "unknown" } ], "gaps" => []
+        } })
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects a fresh extraction smaller than a recorded inventory for the same intent" do
+        historical = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        historical.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(source_criteria),
+          "criteria" => response(source_criteria).fetch("criteria"), "gaps" => []
+        } })
+        latest = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        latest.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(native_criteria),
+          "criteria" => [ { "criterion" => native_criteria.first, "state" => "satisfied" } ], "gaps" => []
+        } })
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => native_criteria }.to_json)
+        )
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "gives a bounded refresh its recorded scope and rejects same-size substitutions" do
+        historical = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        historical.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criterion_inventory" => inventory_for(source_criteria),
+          "criteria" => response(source_criteria).fetch("criteria"), "gaps" => []
+        } })
+        substitutions = source_criteria.map.with_index { |_criterion, index| "Substituted requirement #{index + 1}" }
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => substitutions }.to_json)
+        )
+
+        expect(service.send(:inventory_prompt)).to include(
+          "at least #{source_criteria.size}",
+          '"minItems":' + source_criteria.size.to_s,
+          source_criteria.to_json
+        )
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "rejects a fresh extraction smaller than a recorded scope without an inventory" do
+        legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+        legacy.update!(reconciliation: { "assessment" => {
+          "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+          "criteria" => response(source_criteria).fetch("criteria"), "gaps" => []
+        } })
+        allow(Llm::Request).to receive(:call).and_return(
+          Struct.new(:output).new({ "criteria" => native_criteria }.to_json)
+        )
+
+        expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
+    it "re-establishes unchanged source scope instead of accepting a legacy native subset" do
+      legacy = create(:agent_run, :completed, project:, issue:, goal: "analyze_issue")
+      legacy.update!(reconciliation: { "assessment" => {
+        "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
+        "criterion_inventory" => inventory_for([ native_criteria.first ]),
+        "criteria" => [ { "criterion" => native_criteria.first, "state" => "satisfied" } ], "gaps" => []
+      } })
+
+      expect { service.call }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure, /invalid fields/)
+      expect(Llm::Request).to have_received(:call).with(hash_including(
+        prompt: a_string_starting_with("Inventory source criteria")
+      )).once
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
     it "rejects an incomplete first verdict after approved intent changes" do
       persisted_assessment([ "Original criterion" ])
       issue.update!(body: "Revised approved intent includes all native contracts and a containing release")
@@ -218,6 +392,32 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
         expect(result.fetch("criterion_inventory")).to eq(inventory)
         expect(Llm::Request).to have_received(:call).once
+        agent_run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(agent_run, result) })
+        snapshot = agent_run.reconciliation.fetch("assessment")
+
+        expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(true)
+        expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory)
+      end
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "keeps reused inventory bound to the captured intent during a source edit" do
+        persisted_assessment(source_criteria)
+        captured_intent = PartialCloseouts::Assessment.intent_revision_for(issue)
+        inventory = PartialCloseouts::Assessment.current_inventory_for(issue)
+        allow(Llm::Request).to receive(:call) do
+          issue.update!(body: "Changed while the assessment request was in flight")
+          payload = { "gaps" => [], "criteria" => inventory.map { |entry|
+            { "criterion" => entry.fetch("criterion"), "criterion_id" => entry.fetch("id"), "state" => "satisfied" }
+          } }
+          Struct.new(:output).new(payload.to_json)
+        end
+
+        result = service.call
+        snapshot = PartialCloseouts::Assessment.snapshot(agent_run, result)
+
+        expect(result.fetch("criterion_inventory_source_revision")).to eq(captured_intent)
+        expect(snapshot.fetch("intent_revision")).to eq(captured_intent)
+        expect(snapshot.fetch("intent_revision")).not_to eq(PartialCloseouts::Assessment.intent_revision_for(issue))
       end
     end
 
@@ -263,7 +463,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     # @spec PARTIAL-CLOSEOUT-066
     it "does not fabricate a closure inventory from a raw initial verdict" do
       snapshot = PartialCloseouts::Assessment.snapshot(agent_run,
-        "gaps" => [], "criteria" => native_criteria.map { |key| { "criterion" => key, "state" => "satisfied" } })
+        { "gaps" => [], "criteria" => native_criteria.map { |key| { "criterion" => key, "state" => "satisfied" } } })
 
       expect(PartialCloseouts::Assessment.inventory_complete?(snapshot)).to be(false)
     end

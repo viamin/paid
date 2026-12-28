@@ -32,6 +32,94 @@ RSpec.describe CloseoutVerifications::Execute do
     } })
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  context "with retained version-bound receipt integrity" do
+    let(:mapping) do
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
+        criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+        target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
+        target_key: recipe.id, freshness_seconds: 60, environment_class: Rails.env.to_s,
+        retry_policy: { "max_attempts" => 1, "evidence_validity" => "version_bound" }
+      })
+    end
+
+    def verified_prepared_environment
+      dependency_build = create(:review_dependency_build, project:, status: "succeeded",
+        receipt: { "cleanup_verified" => true, "build_exit_code" => 0, "local_image_id" => "sha256:#{'a' * 64}" })
+      dependency_build.update!(dependency_key: ReviewDependencyImages::Manifest.new(dependency_build.manifest).key)
+      image = create(:agent_image, account: project.account, architecture: dependency_build.manifest.fetch("architecture"),
+        provenance: { "review_dependencies" => dependency_build.manifest })
+      dependency_build.update!(agent_image: image)
+      snapshot = ReviewDependencyImages::Selection.snapshot(project:, image_id: image.id).merge("selection_mode" => "closeout")
+      capability = { "status" => "available", "bundle_exit_code" => 0, "native_load_exit_code" => 0,
+                     "exit_code" => 0, "checked_at" => Time.current.utc.iso8601(6) }
+      selection = { "status" => "selected", "run_id" => agent_run.id, "mapping_id" => mapping.id,
+                    "mapping_revision" => mapping.revision, "recipe_digest" => mapping.target_digest,
+                    "target_revision" => source_pr.merged_commit_sha, "dependency_key" => dependency_build.dependency_key }
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge(
+        ReviewDependencyImages::Selection::KEY => snapshot, "review_dependency_capability" => capability))
+      snapshot.slice("agent_image_id", "build_id", "image", "local_image_id", "host", "selection_mode")
+        .merge("selection" => selection, "capability" => capability)
+    end
+
+    before do
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call) do
+        validation_result("completed", { "checkout" => source_pr.merged_commit_sha,
+          "prepared_environment" => verified_prepared_environment,
+          "tool_identity" => [], "tool_endpoints" => [], "tool_sidecars" => [],
+          "mcp_identity" => [], "mcp_sidecars" => [],
+          "native" => { "exit_code" => 0, "stdout" => "original result" }, "cleanup" => { "completed" => true } })
+      end
+    end
+
+    it "retains currentness for an unchanged terminal receipt after persistence" do
+      execute_verification(agent_run:)
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include("current" => true)
+    end
+
+    it "refuses a queued version-bound check after enrollment withdrawal before invoking the native verifier" do
+      queued = agent_run
+      reviewed = mapping.attributes
+      StagedCloseoutAdoption::Enroll.call(project: Project.find(project.id), actor: maintainer, enabled: false)
+
+      expect { described_class.call(agent_run: queued) }.not_to change(AgentRun, :count)
+
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+      expect(queued.reload).to have_attributes(status: "failed", closeout_verification_generation: 0)
+      expect(queued.verification_result.fetch("closeout_verification"))
+        .to include("outcome" => "stale", "error" => include("project_not_enrolled"))
+      expect(mapping.reload.attributes).to eq(reviewed)
+    end
+
+    it "invalidates a terminal receipt when retained native output changes" do
+      execute_verification(agent_run:)
+      result = agent_run.reload.verification_result.deep_dup
+      result.fetch("closeout_verification").fetch("technical_evidence").fetch("native")["stdout"] = "mutated result"
+      agent_run.update!(verification_result: result)
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
+        "current" => false, "stale_reasons" => include("receipt_integrity_unavailable_or_changed"))
+    end
+
+    it "invalidates a version-bound receipt without its retained digest" do
+      execute_verification(agent_run:)
+      agent_run.update!(verification_result: agent_run.reload.verification_result.except("closeout_verification_digest"))
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
+        "current" => false, "stale_reasons" => include("receipt_integrity_unavailable_or_changed"))
+    end
+
+    it "refuses version-bound currentness when no native artifact was retained" do
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call).and_return(
+        validation_result("completed", { "cleanup" => { "completed" => true } }))
+      execute_verification(agent_run:)
+
+      expect(CloseoutVerifications::Evidence.records_for(issue).sole).to include(
+        "current" => false, "stale_reasons" => include("native_evidence_unavailable"))
+    end
+  end
+
   it "uses the limit bound into the reviewed staged target" do
     recipe.update!(native_timeout_seconds: 600)
     expect(TechnicalPrerequisites::ValidateExecution).to receive(:call)
@@ -76,6 +164,47 @@ RSpec.describe CloseoutVerifications::Execute do
       described_class.call(agent_run:, dispatch_id:)
       expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).once
     end
+  end
+
+  # @spec NATIVE-CLOSEOUT-VALIDATION-001 NATIVE-CLOSEOUT-VALIDATION-004
+  it "records the actionable unavailable outcome when the prepared environment is rejected" do
+    FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
+    allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+      .and_return(validation_result("unavailable", { "error" => "No compatible registered image for the merged target inputs" }))
+    allow(PartialCloseouts::AutoAudit).to receive(:call)
+
+    execute_verification(agent_run:)
+
+    expect(agent_run.reload.status).to eq("failed")
+    expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("unavailable")
+    expect(agent_run.reload.error_message).to eq("No compatible registered image for the merged target inputs")
+    expect(PartialCloseouts::AutoAudit).to have_received(:call).with(issue:).once
+  end
+
+  # @spec NATIVE-CLOSEOUT-VALIDATION-004 STAGED-CLOSEOUT-ADOPTION-019
+  it "defers a project-paused run without pinning a prepared closeout selection" do
+    FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
+    project.update!(scheduler_paused_at: Time.current)
+
+    expect_paused_run_to_remain_unselected
+  end
+
+  it "defers an issue-paused run without pinning a prepared closeout selection" do
+    FeatureFlags.enable!(:prepared_closeout_dependencies, project:)
+    issue.update_column(:paused, true)
+
+    expect_paused_run_to_remain_unselected
+  end
+
+  def expect_paused_run_to_remain_unselected
+    allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+
+    execute_verification(agent_run:)
+
+    expect(agent_run.reload.status).to eq("queued")
+    expect(agent_run.reload.external_metadata.dig("closeout_capacity", "reason")).to eq("project authority is paused")
+    expect(agent_run.reload.external_metadata).not_to have_key(ReviewDependencyImages::Selection::KEY)
+    expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
   end
 
   def execute_verification(agent_run:, host: "local")

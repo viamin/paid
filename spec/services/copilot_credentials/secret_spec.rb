@@ -3,6 +3,7 @@
 require "rails_helper"
 require "json"
 
+# @spec SUBSCRIPTION-RUNNER-AUTH-021
 RSpec.describe CopilotCredentials::Secret do
   let(:fixture_path) { file_fixture("copilot_config.json").to_s }
   let(:fixture_payload) { JSON.parse(File.read(fixture_path)) }
@@ -31,7 +32,7 @@ RSpec.describe CopilotCredentials::Secret do
       expect(described_class.parse(JSON.generate("foo" => "bar"))).to be_blank
     end
 
-    it "recognizes token under any historically used key" do
+    it "recognizes each supported top-level token key" do
       %w[oauth_token oauthToken token].each do |key|
         parsed = described_class.parse(JSON.generate(key => "copilot-token"))
         expect(parsed.oauth_token).to eq("copilot-token")

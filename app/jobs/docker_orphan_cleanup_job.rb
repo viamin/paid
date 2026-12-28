@@ -82,6 +82,7 @@ queue_as :within_5_minutes
     retained_ids = agent_runs_for_backend(backend, AgentRun.all)
       .where(id: numeric_ids)
       .where("container_retained_until > ?", Time.current)
+      .where("COALESCE(external_metadata->'failed_workspace_retention'->>'workspace_only', 'false') != 'true'")
       .pluck(:id)
       .map(&:to_s)
       .to_set
@@ -106,25 +107,43 @@ queue_as :within_5_minutes
     containers.each do |container|
       entry_id = container.info.dig("Labels", "paid.container_pool_entry_id")
       entry = pool_entries_for_backend(backend).find_by(id: entry_id) if entry_id.present?
-      next if entry&.status.in?(%w[warm warming claimed]) && pool_entry_active?(entry)
+      if entry&.status.in?(%w[warm warming claimed]) && pool_entry_active?(entry)
+        next unless entry.status == "claimed" && entry.agent_run&.workspace_only_retention?
+      end
 
-      removed += 1 if stop_and_remove_container(container, "pool", entry_id, backend: backend)
-      entry&.destroy!
+      if entry&.status == "claimed" && entry.agent_run
+        removed += 1 if cleanup_owned_pool_container(container, entry, backend:)
+      else
+        removed += 1 if stop_and_remove_container(container, "pool", entry_id, backend: backend)
+        entry&.destroy!
+      end
     end
     removed
   end
 
-  # Phase 3: Remove orphaned collector containers that are stopped or stale.
+  def cleanup_owned_pool_container(container, entry, backend:)
+    owner = entry.agent_run
+    owner.with_lock do
+      return false if owner.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
+      return false if owner.container_retained? && !owner.workspace_only_retention?
+
+      Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run: owner, volume_name: entry.workspace_volume, backend:)
+      removed = stop_and_remove_container(container, "pool", entry.id, backend:)
+      entry.destroy! unless owner.container_retained?
+      removed
+    end
+  end
+
+  # Phase 3: remove collectors whose exact persisted ownership lease expired
+  # after its worker disappeared, and stale stopped collectors with no owner.
   def cleanup_collector_containers(backend:)
     containers = list_containers_by_label(COLLECTOR_CONTAINER_LABEL, backend: backend)
     return 0 if containers.empty?
 
     removed = 0
     containers.each do |container|
-      next if collector_container_active?(container)
-
       project_id = container.info.dig("Labels", "paid.project_id")
-      removed += 1 if stop_and_remove_container(container, "collector", project_id, backend: backend)
+      removed += 1 if cleanup_abandoned_collector_container(container, project_id:, backend: backend)
     end
     removed
   end
@@ -184,24 +203,10 @@ queue_as :within_5_minutes
 
   # Phase 5: Remove orphaned workspace volumes.
   # Skips volumes for runs with an unexpired retention TTL.
+  # @spec CONTAINER-RUNTIME-091
   def cleanup_volumes(backend:)
     volumes = list_all_managed_volumes(backend: backend)
     return { found: 0, removed: 0, failed: 0, active: 0, retained: 0 } if volumes.empty?
-
-    numeric_agent_run_ids = volumes
-                              .map { |v| v.id.delete_prefix(VOLUME_PREFIX) }
-                              .select { |id| id.match?(/\A\d+\z/) }
-    active_ids = agent_runs_for_backend(backend, AgentRun.capacity_inflight)
-      .where(id: numeric_agent_run_ids)
-      .pluck(:id)
-      .map(&:to_s)
-      .to_set
-    retained_ids = agent_runs_for_backend(backend, AgentRun.all)
-      .where(id: numeric_agent_run_ids)
-      .where("container_retained_until > ?", Time.current)
-      .pluck(:id)
-      .map(&:to_s)
-      .to_set
 
     removed = 0
     failed = 0
@@ -243,23 +248,33 @@ queue_as :within_5_minutes
         next
       end
 
-      agent_run_id = volume.id.delete_prefix(VOLUME_PREFIX)
-      if active_ids.include?(agent_run_id)
-        active += 1
-        next
-      end
-      if retained_ids.include?(agent_run_id)
-        retained += 1
-        next
-      end
-
-      if remove_volume(volume, agent_run_id, backend: backend)
-        removed += 1
-      else
-        failed += 1
+      case cleanup_agent_workspace(volume, backend: backend)
+      when :active then active += 1
+      when :retained then retained += 1
+      when :removed then removed += 1
+      when :failed then failed += 1
       end
     end
     { found: volumes.size, removed: removed, failed: failed, active: active, retained: retained }
+  end
+
+  def cleanup_agent_workspace(volume, backend:)
+    run_id = volume.id.delete_prefix(VOLUME_PREFIX)
+    run = AgentRun.find_by(id: run_id)
+    return remove_volume(volume, run_id, backend: backend) ? :removed : :failed unless run
+
+    # Keep the owner locked through deletion so a resume cannot race the check.
+    run.with_lock do
+      host = run.workspace_volume_host
+      owns_workspace = host.blank? || backend.all_host_identifiers.include?(host) || backend.owns_host?(host)
+      if owns_workspace
+        return :active if run.status.in?(AgentRun::DEDUP_BLOCKING_STATUSES)
+        Containers::RetainFailedWorkspace.before_workspace_cleanup(agent_run: run, volume_name: volume.id, backend:) unless run.container_retained?
+        return :retained if run.container_retained?
+      end
+
+      remove_volume(volume, run_id, backend: backend) ? :removed : :failed
+    end
   end
 
   def cleanup_preview_tunnel_reservations(backend:)
@@ -372,7 +387,7 @@ queue_as :within_5_minutes
     @active_collector_volume_names ||= {}
     @active_collector_volume_names[backend.identifier] ||= begin
       list_containers_by_label(COLLECTOR_CONTAINER_LABEL, backend: backend)
-        .select { |container| collector_container_active?(container) }
+        .select { |container| collector_container_active?(container, backend:) }
         .flat_map { |container| collector_volume_names_for(container) }
         .to_set
     end
@@ -380,13 +395,71 @@ queue_as :within_5_minutes
 
   # `State` shape differs by backend: Docker's list API (local/remote) returns a
   # string ("running", "exited", ...), while the swarm backend builds a nested
-  # hash ({ "Running" => true, ... }). Tolerate both so a live collector is never
-  # misread as inactive — which would delete its in-use volume.
-  def collector_container_active?(container)
-    state = container.info["State"]
-    return state["Running"] == true if state.is_a?(Hash)
+  # hash ({ "Running" => true, ... }); both are tolerated. A running collector
+  # is active unless its owner resolves and its matching lease has expired, so
+  # an expired-lease collector's volume is not protected here. In-use volume
+  # protection for that case relies on Docker refusing to remove a volume that
+  # a live container still mounts.
+  def collector_container_active?(container, backend:)
+    return false unless collector_running?(container)
 
-    state == "running"
+    collector_run = collector_run_for(container)
+    return true unless collector_run
+
+    lease = collector_container_lease_for(container, backend:, collector_run:)
+    lease.present? && lease.expires_at > Time.current
+  end
+
+  # @spec KNOWLEDGE-019
+  def cleanup_abandoned_collector_container(container, project_id:, backend:)
+    collector_run = collector_run_for(container)
+    return cleanup_unowned_collector_container(container, project_id:, backend:) unless collector_run
+
+    collector_run.with_lock do
+      lease = collector_container_lease_for(container, backend:, collector_run:)
+      return unknown_collector_ownership!(container, backend:) unless lease
+      return false if collector_running?(container) && lease.expires_at > Time.current
+
+      removed = stop_and_remove_container(container, "collector", project_id, backend:)
+      collector_run.remove_container_lease!(token: lease.token) if removed
+      removed
+    end
+  end
+
+  # A container with no resolvable owner was created before lease labels
+  # existed, or its CollectorRun was destroyed with its project. No lease can
+  # be verified, so a stopped one keeps the pre-lease age rule and a running
+  # one is retained for an operator.
+  # @spec KNOWLEDGE-019
+  def cleanup_unowned_collector_container(container, project_id:, backend:)
+    return unknown_collector_ownership!(container, backend:) if collector_running?(container)
+    return false if container_created_at(container) > COLLECTOR_STALE_AFTER.ago
+
+    stop_and_remove_container(container, "collector", project_id, backend:)
+  end
+
+  def collector_container_lease_for(container, backend:, collector_run:)
+    labels = container.info.fetch("Labels", {})
+    return unless labels["paid.collector_lease_token"].present? && labels["paid.collector_host"] == backend.identifier
+
+    collector_run.container_lease_for(token: labels["paid.collector_lease_token"], host: backend.identifier)
+  end
+
+  def collector_run_for(container)
+    id = container.info.dig("Labels", "paid.collector_run_id")
+    CollectorRun.find_by(id: id) if id.present?
+  end
+
+  def collector_running?(container)
+    state = container.info["State"]
+    state.is_a?(Hash) ? state["Running"] == true : state == "running"
+  end
+
+  def unknown_collector_ownership!(container, backend:)
+    Rails.logger.warn(message: "container_manager.collector_ownership_unknown",
+      container_id: container.id, backend: backend.identifier,
+      project_id: container.info.dig("Labels", "paid.project_id"))
+    false
   end
 
   def container_created_at(container)

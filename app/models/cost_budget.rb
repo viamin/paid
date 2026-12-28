@@ -106,6 +106,28 @@ class CostBudget < ApplicationRecord
     update!(alert_sent_at: Time.current)
   end
 
+  # Usage that applies to the budget's current period. An expired period
+  # counts as zero because the next rollover resets it, so a read-only
+  # evaluation reaches the same disposition without persisting the rollover.
+  def current_period_usage_cents
+    return 0 if period_expired?
+
+    current_usage_cents
+  end
+
+  def period_expired?
+    return false if budget_type == "per_run"
+
+    period_started_at.nil? || period_started_at < current_period_start
+  end
+
+  def current_period_start
+    case budget_type
+    when "daily" then Time.current.beginning_of_day
+    when "monthly" then Time.current.beginning_of_month
+    end
+  end
+
   # Resets usage counters if the current period (daily/monthly) has expired.
   # No-op for per_run budgets. Called by CostBudgets::Check before evaluating
   # the exceeded scope to avoid blocking runs based on stale period data.
@@ -123,19 +145,12 @@ class CostBudget < ApplicationRecord
   end
 
   def rollover_period_if_needed!
-    return if budget_type == "per_run"
+    return unless period_expired?
 
-    period_start = case budget_type
-    when "daily" then Time.current.beginning_of_day
-    when "monthly" then Time.current.beginning_of_month
-    end
-
-    if period_started_at.nil? || period_started_at < period_start
-      self.current_usage_cents = 0
-      self.period_started_at = period_start
-      self.alert_sent_at = nil
-      save!
-    end
+    self.current_usage_cents = 0
+    self.period_started_at = current_period_start
+    self.alert_sent_at = nil
+    save!
   end
 
   def alert_recently_sent?

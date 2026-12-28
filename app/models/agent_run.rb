@@ -55,6 +55,8 @@ class AgentRun < ApplicationRecord
   # its dedicated, feature-gated entry points.
   CYCLE_ANALYSIS_GOAL = "cycle_analysis"
   CLOSEOUT_VERIFICATION_GOAL = "closeout_verification"
+  # Three failed checks and three successful renewals can follow generation zero.
+  MAX_CLOSEOUT_VERIFICATION_GENERATION = 6
   NON_TRIGGERABLE_GOALS = (LAYERED_VERIFICATION_GOALS + [ TECHNICAL_PREREQUISITE_VALIDATION_GOAL,
     CLOSEOUT_VERIFICATION_GOAL, CYCLE_ANALYSIS_GOAL, MAINTENANCE_GOAL ]).freeze
   TRIGGERABLE_GOALS = (GOALS - NON_TRIGGERABLE_GOALS).freeze
@@ -68,6 +70,10 @@ class AgentRun < ApplicationRecord
   # land on heavy-exploration runners that consume 15-20x more tokens.
   # @spec RUNNER-SCHED-011
   LIGHTWEIGHT_GOALS = %w[enhance_issue analyze_issue].freeze
+  # The only lightweight goal executed through StandaloneTextExecutor. Unlike
+  # enhancement, it cannot use capacity on another container backend.
+  # @spec LLM-ROUTING-015
+  TEXT_ONLY_GOALS = %w[analyze_issue].freeze
   TRIGGER_TYPES = %w[manual automatic].freeze
   EXECUTION_ORIGINS = %w[paid_native external].freeze
   ACTIVE_STATUSES = %w[running].freeze
@@ -344,6 +350,9 @@ class AgentRun < ApplicationRecord
   after_commit :update_agent_run_counter_caches, on: [ :create, :update, :destroy ]
   after_commit :reload_project_counter_cache_association, on: [ :create, :update, :destroy ]
   after_commit :broadcast_project_updates, on: [ :create, :update ]
+  # Enrollment shares the creation transaction, before any dispatch can observe the run.
+  after_create { AbTests::AssignIssueCohort.call(agent_run: self) }
+
   after_commit :update_project_last_agent_run_at, on: :create, unless: :synthetic_operational_run?
   after_commit :invalidate_runner_options_cache_on_change, on: [ :create, :update ]
   after_commit :invalidate_filter_options_cache_on_change, on: [ :create, :update, :destroy ]
@@ -357,6 +366,7 @@ class AgentRun < ApplicationRecord
   after_commit :record_dispatch_circuit_breaker_outcome, on: :update, if: :real_run_just_finished?
   after_commit :close_finished_continuation_request, on: :update, if: :continuation_run_just_finished?
   after_commit :enqueue_project_readiness_evaluation, on: :update, if: :project_readiness_refresh_needed?
+  after_commit :reconcile_source_closure_recovery_inbox, on: :update, if: :source_closure_recovery_visibility_changed?
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
     if: :partial_closeout_projection_input_changed?
 
@@ -369,7 +379,10 @@ class AgentRun < ApplicationRecord
   validates :agent_type, presence: true, inclusion: { in: AGENT_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :goal, presence: true, inclusion: { in: GOALS }
-  validates :closeout_verification_generation, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: 3 }
+  # @spec STAGED-CLOSEOUT-ADOPTION-020
+  validates :closeout_verification_generation, numericality: {
+    only_integer: true, greater_than_or_equal_to: 0
+  }
   validates :originating_audit_run, presence: true, if: :layered_verification_repair?
   validate :originating_audit_run_is_audit, if: :layered_verification_repair?
   # @spec MAINT-011 — scope alone is not an investigation objective.
@@ -544,6 +557,10 @@ class AgentRun < ApplicationRecord
   # because `internal_agent` is shared with legitimate externally-ingested runs
   # (AgentRuns::IngestExternal). See `synthetic_operational_run?`.
   scope :excluding_synthetic, -> { where(synthetic: false) }
+  # @spec DASHBOARD-LIVE-STATS-004
+  scope :including_queued_checks, -> {
+    excluding_synthetic.or(waiting.where(goal: [ CLOSEOUT_VERIFICATION_GOAL, TECHNICAL_PREREQUISITE_VALIDATION_GOAL ]))
+  }
   scope :with_execution_usage, -> { joins(:execution_usages).distinct }
   scope :by_runner_backend, ->(backend) { where(runner_backend: backend.to_s) }
 
@@ -774,16 +791,19 @@ class AgentRun < ApplicationRecord
     end
   end
 
-  def self.filter_options_cache_key_for(account_id:, project_id: nil)
+  def self.filter_options_cache_key_for(account_id:, project_id: nil, show_checks: false)
     scope = project_id ? "project/#{project_id}" : "account"
+    scope += "/queued_checks" if show_checks
     "agent_runs/filter_options/v#{FILTER_OPTIONS_CACHE_VERSION}/account/#{account_id}/#{scope}"
   end
 
   def self.invalidate_filter_options_cache(account_id:, project_id: nil)
-    Rails.cache.delete(filter_options_cache_key_for(account_id: account_id))
-    return unless project_id
-
-    Rails.cache.delete(filter_options_cache_key_for(account_id: account_id, project_id: project_id))
+    keys = [
+      filter_options_cache_key_for(account_id: account_id),
+      filter_options_cache_key_for(account_id: account_id, show_checks: true)
+    ]
+    keys << filter_options_cache_key_for(account_id: account_id, project_id: project_id) if project_id
+    Rails.cache.delete_multi(keys)
   end
 
   def self.preload_final_runner_records(runs)
@@ -2289,7 +2309,7 @@ class AgentRun < ApplicationRecord
   # has already spent implementation effort that a blind replacement would
   # duplicate.
   def implementation_work_produced?
-    unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
+    failed_workspace_retained? || unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
   end
 
   # A reconciliation that failed after recording gaps preserves the partial
@@ -2800,6 +2820,15 @@ class AgentRun < ApplicationRecord
     container_retained_until.present? && container_retained_until > Time.current
   end
 
+  # @spec CONTAINER-RUNTIME-092
+  def failed_workspace_retained?
+    container_retained? && started_at.present? && external_metadata.dig("failed_workspace_retention", "execution_started_at") == started_at&.utc&.iso8601(6)
+  end
+
+  def workspace_only_retention?
+    failed_workspace_retained? && external_metadata.dig("failed_workspace_retention", "workspace_only") == true
+  end
+
   def rate_limit!(error: nil, reset_at: nil)
     update!(
       status: "rate_limited",
@@ -3288,7 +3317,6 @@ class AgentRun < ApplicationRecord
 
     (attempt["success"] || attempt["error_type"] == "timeout") && attempt["output_chars"].to_i.positive?
   end
-  private :observable_main_agent_execution?
 
   # Logs a runner switch and increments the switch counter.
   #
@@ -3347,6 +3375,7 @@ class AgentRun < ApplicationRecord
   # @raise [Containers::Provision::ProvisionError] When container creation fails
   def provision_execution_environment(restart_provisioning_cycle: false, **options)
     ReviewDependencyImages::AutomaticSelection.call(run: self, container_host: options[:container_host])
+    ReviewDependencyImages::CloseoutSelection.call(run: self, container_host: options[:container_host])
     options = ReviewDependencyImages::Selection.provision_options(self, options)
     networking_policy = nil
     if authority_grants.blank? || authority_grants["grants"].blank?
@@ -3424,35 +3453,46 @@ class AgentRun < ApplicationRecord
   # @param preserve_workspace_volume [Boolean] Skip removing the shared
   #   workspace volume — see Containers::Provision#cleanup for why a caller
   #   tearing down a stale container reference needs this.
+  # @param target_container_id [String, nil] Park-time container identifier to
+  #   remove without changing a possibly redispatched row.
   # @param persist [Boolean] Record cleanup lifecycle state when the run row
   #   remains available; false permits an in-memory resource handle to clean up
   #   after the row was deleted.
   # @return [void]
-  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, persist: true)
+  # @spec EXEC-DISABLE-006, CONTAINER-RUNTIME-092
+  def cleanup_execution_environment(force: false, preserve_workspace_volume: false, target_container_id: nil, persist: true)
     # Snapshot up front: a caller operating on a stale id (e.g.
-    # ExecutionControlParkCleanupJob, which assigns a park-time snapshot
+    # ExecutionControlParkCleanupJob, which supplies a park-time snapshot
     # before calling this method) must tear down *that* container without
     # the row write below clobbering a container_id the run may have picked
     # up in the meantime via redispatch.
-    target_container_id = container_id
+    target_container_id ||= container_id
     target_runner_handle = runner_handle.presence
     rehydrate_runner_handle_for_cleanup(target_runner_handle)
     target_container_host = workspace_volume_host
+    persist_cleanup_state = persist && (container_id.blank? || container_id == target_container_id)
 
     # Safety net for a worker killed mid-provision: the workspace volume
     # may exist with no container_id to drive a normal cleanup. Run before
     # the early-return so it covers all paths (worktree-based runs are no-ops).
-    cleanup_orphaned_workspace_volume if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
+    cleanup_orphaned_workspace_volume if !preserve_workspace_volume && target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
     return if target_container_id.blank? && @container_service.nil? && @current_handle.nil?
 
-    ExecutionResource.schedule_cleanup_for!(agent_run: self) if persist
+    pool_cleanup = Containers::PoolManager.cleanup_claimed_container(
+      agent_run: self,
+      force: force,
+      container_id: target_container_id
+    )
+    return false if pool_cleanup.in?(%i[retained superseded])
 
-    if Containers::PoolManager.cleanup_claimed_container(agent_run: self, force: force)
+    ExecutionResource.schedule_cleanup_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
+
+    if pool_cleanup
       @container_service = nil
       @current_handle = nil
       clear_execution_environment_reference_if_unchanged!(target_container_id) if persist
-      ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+      ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
       record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
       return
     end
@@ -3465,7 +3505,7 @@ class AgentRun < ApplicationRecord
         persist:
       )
     else
-      ensure_container_service!
+      ensure_container_service!(container_id: target_container_id)
       cleaned = @container_service.cleanup(force: force, preserve_workspace_volume: preserve_workspace_volume)
       unless cleaned
         cleanup_failed!(target_container_id, target_container_host)
@@ -3481,7 +3521,7 @@ class AgentRun < ApplicationRecord
       return finalize_unconfirmed_cleanup!(target_container_id, preserve_workspace_volume, persist)
     end
 
-    ExecutionResource.mark_cleaned_for!(agent_run: self) if persist
+    ExecutionResource.mark_cleaned_for!(agent_run: self, identifier: target_container_id) if persist_cleanup_state
     record_execution_usage_after_cleanup!(container_id: target_container_id, container_host: target_container_host) if persist
     true
   rescue Containers::Provision::Error, ExecutionRunners::Error => e
@@ -3820,7 +3860,7 @@ class AgentRun < ApplicationRecord
     return reuse_or_reconcile_container(restart_provisioning_cycle: restart_provisioning_cycle, **options) if container_id.present?
 
     planned_container_host = options.delete(:container_host)
-    pool_host_scope = planned_container_host.presence || container_host.presence
+    pool_host_scope = planned_container_host.presence || workspace_volume_host
 
     # Resolved up front (not left to RunSpec.from_agent_run) so a warm-pool
     # claim honors the same owner-setting/profile timeout precedence as a
@@ -3839,6 +3879,12 @@ class AgentRun < ApplicationRecord
 
     pooled_result = acquire_pooled_container(pool_host_scope: pool_host_scope, **options)
     return pooled_result if pooled_result
+
+    if planned_container_host.present?
+      with_lock do
+        update!(external_metadata: external_metadata.merge("planned_container_host" => planned_container_host))
+      end
+    end
 
     runner = ExecutionRunners.resolve_for(self)
     resolved_policy = networking_policy || Containers::Provision.networking_policy_for(
@@ -4373,15 +4419,19 @@ class AgentRun < ApplicationRecord
   # falls back to the planned admission host — to avoid probing the local
   # backend and leaking a remote volume when a worker died mid-provision.
   def cleanup_orphaned_workspace_volume
-    return if worktree_path.present? # bind-mount runs don't use named volumes
+    return if ExecutionRunners::WorkspaceStrategy.from_agent_run(self).bind_mount?
 
-    ExecutionRunners.resolve_for(self)
-      .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    with_lock do
+      return if container_retained? || container_id.present?
+
+      ExecutionRunners.resolve_for(self)
+        .cleanup_workspace_reference(agent_run: self, host: workspace_volume_host)
+    end
   end
 
   # Ensures @container_service is available, reconnecting from persisted
   # container_id if needed (e.g., when called from a different Temporal activity).
-  def ensure_container_service!
+  def ensure_container_service!(container_id: self.container_id)
     return if @container_service
 
     raise Containers::Provision::ProvisionError, "Container not provisioned" if container_id.blank?
@@ -4447,7 +4497,7 @@ class AgentRun < ApplicationRecord
     # warm-pool scoping and backend selection; the persisted container_host
     # is only updated from the actual provision/pool result below.
     planned_container_host = options.delete(:container_host)
-    pool_host_scope = planned_container_host.presence || container_host.presence
+    pool_host_scope = planned_container_host.presence || workspace_volume_host
 
     # Restamped before the pooled claim (not just the fresh-provision branch
     # below) so a reprovision that claims a warm container still starts a new
@@ -4460,13 +4510,10 @@ class AgentRun < ApplicationRecord
     pooled_result = acquire_pooled_container(pool_host_scope: pool_host_scope, **options)
     return pooled_result if pooled_result
 
-    backend_host = pool_host_scope.presence
-    backend_host ||= container_host if container_host.present?
-
     @container_service = Containers::Provision.new(
       agent_run: self,
       worktree_path: worktree_path.presence,
-      backend: Containers.backend_for(backend_host),
+      backend: Containers.backend_for(pool_host_scope),
       networking_policy: networking_policy,
       **options
     )
@@ -4683,6 +4730,17 @@ class AgentRun < ApplicationRecord
 
   def enqueue_resource_profile_refresh
     AgentRunResourceProfileRefreshJob.perform_later(id) if resource_profile_runner_key.present?
+  end
+
+  def source_closure_recovery_visibility_changed?
+    return false unless saved_change_to_status? || saved_change_to_reconciliation?
+
+    reconciliation.to_h.key?(PartialCloseouts::SourceClosureRecovery::KEY) ||
+      reconciliation_before_last_save.to_h.key?(PartialCloseouts::SourceClosureRecovery::KEY)
+  end
+
+  def reconcile_source_closure_recovery_inbox
+    PartialCloseouts::SourceClosureRecoveryInbox.reconcile!(agent_run: self)
   end
 
   def enqueue_partial_closeout_projection

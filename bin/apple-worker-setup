@@ -22,6 +22,7 @@ Dir.chdir(APP_ROOT)
 require "bundler/setup"
 
 require "optparse"
+require "json"
 require "securerandom"
 require "time"
 
@@ -35,6 +36,10 @@ def usage
       --plan                  Render the manual operator action plan
       --smoke                 Run the automated smoke scenarios
       --all                   Preflight + plan + smoke in one pass
+
+    Options:
+      --deployment-declaration PATH
+                             Reviewed JSON declaration used by preflight
 
     Smoke options (used with --smoke or --all):
       --project ID            Paid project id used for smoke provisioning
@@ -107,6 +112,27 @@ def require_smoke_environment!
 
   warn "--smoke requires APPLE_VERIFICATION_HOST_URL and APPLE_VERIFICATION_HOST_TOKEN."
   warn usage
+  exit 2
+end
+
+def load_deployment_declaration(path)
+  return unless path
+
+  resolved = File.expand_path(path, APP_ROOT)
+  unless resolved.start_with?("#{APP_ROOT}/")
+    warn "--deployment-declaration must name a JSON file inside this checkout."
+    exit 2
+  end
+
+  resolved = File.realpath(resolved)
+  unless resolved.start_with?("#{APP_ROOT}/") && File.file?(resolved)
+    warn "--deployment-declaration must name a JSON file inside this checkout."
+    exit 2
+  end
+
+  AppleVerification::Deployment::Declaration.new(JSON.parse(File.read(resolved)))
+rescue JSON::ParserError, SystemCallError, AppleVerification::Deployment::Declaration::InvalidDeclarationError => error
+  warn "Invalid deployment declaration: #{error.message}"
   exit 2
 end
 
@@ -191,6 +217,7 @@ parser = OptionParser.new do |opts|
   opts.on("--profile ID") { |value| options[:profile_id] = value }
   opts.on("--source-digest SHA") { |value| options[:source_digest] = value }
   opts.on("--guest-diagnostics URL") { |value| options[:guest_diagnostics_url] = value }
+  opts.on("--deployment-declaration PATH") { |value| options[:deployment_declaration_path] = value }
   opts.on("--report PATH") { |value| options[:report_path] = value }
   opts.on("--stdout") { |_value| options[:report_path] = nil }
   opts.on("-h", "--help") { puts usage; exit 0 }
@@ -218,7 +245,8 @@ end
 
 preflight_report = AppleVerification::Setup::Preflight.call(
   profile_id: options[:profile_id], account_id: smoke_project&.account_id,
-  approved_image_digests: Array(options[:image_digest])
+  approved_image_digests: Array(options[:image_digest]),
+  deployment_declaration: load_deployment_declaration(options[:deployment_declaration_path])
 )
 plan_actions = preflight_report.gapped? ? AppleVerification::Setup::Plan.new(preflight_report).call : []
 

@@ -52,6 +52,16 @@ RSpec.describe "Apple verification persistence", type: :model do
     expect(profile.errors[:base]).to include(/not a valid version constraint/)
   end
 
+  it "requires an XcodeGen-capable profile to reference an image with a pinned XcodeGen version" do # @spec APPLE-WORKER-014
+    image = create(:apple_verification_image)
+    image.update_column(:toolchain, image.toolchain.except("xcodegen_version"))
+    profile = build(:apple_worker_profile, account: image.account, image_digest: image.digest,
+      capabilities: { "capabilities" => %w[build test xcodegen] })
+
+    expect(profile).not_to be_valid
+    expect(profile.errors[:image_digest]).to include("must reference an image with a pinned XcodeGen version")
+  end
+
   it "binds and freezes approval inputs while superseding the prior approval" do # @spec APPLE-WORKER-004
     project = create(:project)
     actor = create(:user, account: project.account)

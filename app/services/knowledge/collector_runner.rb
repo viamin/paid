@@ -32,6 +32,18 @@ module Knowledge
       @registry = {}
     end
 
+    # Replacing the registry avoids exposing a partially rebuilt registry to
+    # collector jobs while Rails runs its reload preparation callbacks.
+    # @spec KNOWLEDGE-018
+    def self.replace_registry!(registrations)
+      @registry = registrations.each_with_object({}) do |(type, klass), registry|
+        raise ArgumentError, "collector type must be provided" if type.nil?
+        raise ArgumentError, "collector class must be provided" if klass.nil?
+
+        registry[type.to_s] = klass
+      end
+    end
+
     # Finalize a successful collector chain without running collectors again.
     # @spec KNOWLEDGE-014
     def self.finalize_collection(project:, commit_sha:, collector_types:, preserved_collector_types: [])

@@ -19,6 +19,7 @@ class AccountDockerHostPreferencesController < ApplicationController
   private
 
   def account_docker_host_preferences_params
-    params.require(:tenant_setting).permit(:preferred_docker_host_identifier, :docker_host_fallback_behavior)
+    params.require(:tenant_setting).permit(:preferred_docker_host_identifier, :docker_host_fallback_behavior,
+      :api_runner_docker_host_identifier)
   end
 end

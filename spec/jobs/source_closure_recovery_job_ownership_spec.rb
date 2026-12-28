@@ -43,6 +43,53 @@ RSpec.describe SourceClosureRecoveryJob do
       execution_timeout: Workflows::SourceClosureRecoveryWorkflow::EXECUTION_TIMEOUT)
   end
 
+  it "keeps a scheduled automatic retry while the previous execution is finishing" do
+    PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "timeout", attempts: 3)
+    retry_at = run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")
+
+    expect { described_class.perform_now(run.id, expected_retry_at: retry_at) }
+      .to have_enqueued_job(described_class).with(run.id, expected_retry_at: retry_at)
+    expect(client).not_to have_received(:start_workflow)
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "recovery_attempt")).to eq(1)
+  end
+
+  it "ignores a stale job after another recovery is scheduled" do
+    PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "timeout", attempts: 3)
+
+    described_class.perform_now(run.id, expected_retry_at: 1.minute.ago.iso8601)
+
+    expect(handle).not_to have_received(:describe)
+    expect(client).not_to have_received(:start_workflow)
+  end
+
+  it "rechecks the retry marker under the claim lock after checking workflow ownership" do
+    PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "timeout", attempts: 3)
+    retry_at = run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")
+    allow(description).to receive(:status).and_return(Temporalio::Client::WorkflowExecutionStatus::COMPLETED)
+    allow(handle).to receive(:describe) do
+      state = run.reload.reconciliation.deep_dup
+      state.fetch("source_closure_recovery")["next_retry_at"] = 20.minutes.from_now.iso8601
+      run.update!(reconciliation: state)
+      description
+    end
+
+    described_class.perform_now(run.id, expected_retry_at: retry_at)
+
+    expect(client).not_to have_received(:start_workflow)
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "recovery_attempt")).to eq(1)
+  end
+
+  it "releases its retry marker when a pre-claim error terminates the job" do
+    PartialCloseouts::SourceClosureRecovery.park!(agent_run: run, category: "timeout", attempts: 3)
+    retry_at = run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")
+    allow(handle).to receive(:describe).and_raise(IOError, "connection lost")
+
+    expect { described_class.perform_now(run.id, expected_retry_at: retry_at) }.to raise_error(IOError)
+    expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
+      "recovery_attempt" => 1, "next_retry_at" => nil
+    )
+  end
+
   it "permits recovery after a crash before the previous workflow started" do
     allow(handle).to receive(:describe).and_raise(rpc_error(Temporalio::Error::RPCError::Code::NOT_FOUND))
 

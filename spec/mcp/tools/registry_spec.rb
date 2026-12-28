@@ -42,6 +42,8 @@ RSpec.describe Tools::Registry do
       resolve_issue_closeout
       resolve_reopen_review
       record_change_intent
+      record_outcome_feedback
+      withdraw_outcome_feedback
       invite_account_member
       update_account_membership
       remove_account_membership

@@ -12,8 +12,10 @@ module Runners
   #
   # Claude, Codex, Gemini, and Copilot each have a concrete adapter. Gemini and
   # Copilot materialize the minimal native CLI config from a managed
-  # RunnerCredential (#2964); their refresh/harvest ownership is deferred until
-  # telemetry proves reliability, so those methods return unsupported.
+  # RunnerCredential (#2964). Gemini's refresh/harvest is blocked on the
+  # agent-harness release that adds the Google OAuth2 refresh-token exchange
+  # (viamin/agent-harness#636) and Copilot's refreshability is still unverified
+  # (#5947), so those methods return unsupported.
   # @spec SUBSCRIPTION-RUNNER-AUTH-001
   # @spec SUBSCRIPTION-RUNNER-AUTH-002
   # @spec SUBSCRIPTION-RUNNER-AUTH-003
@@ -338,8 +340,8 @@ module Runners
     # delegated to the provisioner, which holds a per-credential lease through
     # the run and writes rotated state back into the canonical `RunnerCredential`.
     #
-    # Remote placement stays gated by the materializer registry (`remote_safe?
-    # == false`) until refresh/writeback is proven by tests and telemetry.
+    # The remote-safe native materializer uses the same canonical generation-
+    # and identity-checked lifecycle as local managed Codex execution.
     class Codex < Base
       AUTH_PATH = "/home/agent/.codex/auth.json"
 
@@ -527,9 +529,13 @@ module Runners
     # the CLI reads for authentication, so a managed credential can carry a run
     # to a remote Docker backend without a host bind mount.
     #
-    # Refresh and harvest are deferred until a provider login flow and
-    # lease-through-run harvest land (#2964 follow-up), so those methods return
-    # the unsupported contract result.
+    # Refresh and harvest are blocked on the agent-harness release that adds the
+    # Google OAuth2 refresh-token exchange for the `gemini` provider
+    # (viamin/agent-harness#636): the pinned release advertises
+    # `exchange_refresh_token_supported?(:gemini) == false`, so Paid does not
+    # implement a Google OAuth2 token exchange itself. Those methods return the
+    # unsupported contract result until that release ships.
+    # @spec SUBSCRIPTION-RUNNER-AUTH-020
     class Gemini < Base
       CREDS_PATH = "/home/agent/.gemini/oauth_creds.json"
 
@@ -608,15 +614,18 @@ module Runners
     end
 
     # Copilot managed subscription auth (RDR-041 / #2964). The stored secret is
-    # the Copilot CLI's native `~/.copilot/config.json`, whose OAuth token may
-    # live under any of the keys the CLI has used across versions. The adapter
+    # the Copilot CLI's native `~/.copilot/config.json`. Current Copilot CLI
+    # stores OAuth credentials in the system keychain by default and uses that
+    # file only when no keychain is available; the authorized plaintext-session
+    # field contract is unverified (#5947), so these payload shapes do not
+    # establish a provider refresh contract. The adapter
     # regenerates a minimal config carrying only the OAuth token plus non-secret
     # lifecycle hints, so a managed credential can carry a run to a remote
     # Docker backend without a host bind mount.
     #
-    # Refresh and harvest are deferred until a provider login flow and
-    # lease-through-run harvest land (#2964 follow-up), so those methods return
-    # the unsupported contract result.
+    # Refresh and harvest remain unsupported until #5947 verifies the provider
+    # contract and agent-harness exposes an exchange capability.
+    # @spec SUBSCRIPTION-RUNNER-AUTH-021
     class Copilot < Base
       CONFIG_PATH = "/home/agent/.copilot/config.json"
 

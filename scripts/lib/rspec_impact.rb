@@ -131,11 +131,15 @@ module Paid
       def age = data.fetch("max_age_seconds")
       def workflows = data.fetch("required_workflows")
 
-      # @spec TEST-SUITE-035 TEST-SUITE-057
+      # @spec TEST-SUITE-035 TEST-SUITE-057 TEST-SUITE-060
       def conservative?(paths, known_inputs: [])
-        paths.any? do |path|
-          !(RspecShards.eligible?(path) || (path.end_with?(".rb") && path.start_with?("app/", "lib/")) || known_inputs.include?(path))
-        end
+        paths.any? { |path| !(RspecShards.eligible?(path) || mapped_input?(path) || known_inputs.include?(path)) }
+      end
+
+      # Inputs whose per-example execution project-call collection records.
+      def mapped_input?(path)
+        (path.end_with?(".rb") && path.start_with?("app/", "lib/", "spec/support/")) ||
+          (path.end_with?(".erb") && path.start_with?("app/"))
       end
 
       def always_run(scope)

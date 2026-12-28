@@ -2,6 +2,7 @@
 
 require "rails_helper"
 require "open3"
+require "io/nonblock"
 require "shellwords"
 require "timeout"
 

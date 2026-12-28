@@ -9,17 +9,68 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   let(:other_thread) { { id: "thread_2", is_resolved: false, comments: [ { author: "viamin", body: "Fix output", path: "output.rb" } ] } }
   let(:versions) { described_class.versions_for([ thread ], project: project) }
 
-  # @spec LLM-ROUTING-014
+  # @spec FOCUSED-RUN-018
+  it "derives no-change presentation from persisted execution and assessment evidence" do
+    run.update!(runners_attempted: [ { "success" => true, "execution_kind" => "main_agent", "output_chars" => 12 } ])
+
+    expect(described_class.outcome_for(run)).to include(
+      git_changes: "none", agent_answer: "recorded", verification: "not_run",
+      review_reconciliation: { status: "not_run", resolved_count: 0, failed_count: 0 }
+    )
+
+    run.update!(runners_attempted: [ { "success" => true, "execution_kind" => "main_agent" } ],
+      external_metadata: { "review_thread_assessment" => { "status" => "unavailable" } })
+
+    expect(described_class.outcome_for(run)).to include(git_changes: "none", agent_answer: "missing", verification: "unavailable")
+  end
+
+  # @spec FOCUSED-RUN-018
+  it "retains skipped, inconclusive, and unrecognized verification evidence without inferring a result" do
+    %w[skipped inconclusive unexpected].each do |status|
+      run.update_columns(external_metadata: { "review_thread_assessment" => { "status" => status } })
+
+      expected = status == "unexpected" ? "unknown" : status
+      expect(described_class.outcome_for(run).fetch(:verification)).to eq(expected)
+    end
+  end
+
+  # @spec FOCUSED-RUN-018
+  it "counts output preserved by a timed-out main-agent attempt as a recorded answer" do
+    run.update!(runners_attempted: [
+      { "success" => false, "error_type" => "timeout", "execution_kind" => "main_agent", "output_chars" => 400 },
+      { "success" => true, "execution_kind" => "main_agent" }
+    ])
+
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("recorded")
+
+    run.update!(runners_attempted: [ { "success" => false, "error_type" => "timeout", "execution_kind" => "main_agent" } ])
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("missing")
+
+    run.update!(runners_attempted: [ { "success" => false, "error_type" => "provider_error", "execution_kind" => "main_agent", "output_chars" => 1 } ])
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("missing")
+
+    run.update!(runners_attempted: [])
+    expect(described_class.outcome_for(run).fetch(:agent_answer)).to eq("unknown")
+  end
+
+  # @spec LLM-ROUTING-014 LLM-ROUTING-016
   it "persists process and memory diagnostics without retaining unknown trace fields" do
     requests = [ { category: "provider_unsuccessful", exit_code: 247,
       trace: { attempts: [ { termination_signal: 9, process_exit_code: -9, oom_killed: true,
-        memory_peak_bytes: 1_073_741_824, diagnostic_status: "available", stderr: "private provider output" } ] } } ]
+        memory_peak_bytes: 1_073_741_824, memory_baseline_bytes: 12_345,
+        memory_observed_peak_anon_bytes: 900_000, memory_observed_peak_file_bytes: 80_000,
+        memory_observed_peak_shmem_bytes: 7_000, command_bytes: 123, argv_bytes: 126,
+        environment_bytes: 456, preparation_bytes: 456, stdin_bytes: 789,
+        diagnostic_status: "available", stderr: "private provider output" } ] } } ]
 
     state = described_class.record!(run, status: "unavailable", reason: "provider_unsuccessful",
       head_sha: "head", thread_versions: versions, requests: requests)
 
     attempt = state.fetch("requests").sole.fetch("trace").fetch("attempts").sole
-    expect(attempt).to include("termination_signal" => 9, "oom_killed" => true, "process_exit_code" => -9)
+    expect(attempt).to include("termination_signal" => 9, "oom_killed" => true, "process_exit_code" => -9,
+      "memory_baseline_bytes" => 12_345, "memory_observed_peak_anon_bytes" => 900_000,
+      "command_bytes" => 123, "argv_bytes" => 126, "environment_bytes" => 456,
+      "preparation_bytes" => 456, "stdin_bytes" => 789)
     expect(state.to_json).not_to include("private provider output", "stderr")
   end
 
@@ -43,16 +94,39 @@ RSpec.describe ReviewThreads::FollowupAssessment do
   end
 
   # @spec FOCUSED-RUN-014
-  it "blocks only the same head and trusted feedback scope" do
+  it "blocks only the trusted feedback scope" do
     state = described_class.record!(run, status: "inconclusive", reason: "no_supported_resolution",
       head_sha: "head", thread_versions: versions)
 
     expect(described_class.blocks?(state, head_sha: "head", threads: [ thread ], project: project)).to be(true)
-    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ thread ], project: project)).to be(false)
     changed = thread.merge(comments: [ { author: "viamin", body: "New evidence" } ])
     expect(described_class.blocks?(state, head_sha: "head", threads: [ changed ], project: project)).to be(false)
     expect(described_class.blocks?(state, head_sha: "head", threads: [ thread, thread.merge(id: "new") ], project: project)).to be(false)
     expect(described_class.blocks?(state, head_sha: "head", threads: [], project: project)).to be(false)
+  end
+
+  # @spec FOCUSED-RUN-014
+  it "keeps an inconclusive scope parked across a push that leaves its threads untouched" do
+    anchored = thread.merge(comments: [ thread[:comments].first.merge(line: 10) ])
+    state = described_class.record!(run, status: "inconclusive", reason: "no_supported_resolution",
+      head_sha: "head", thread_versions: described_class.versions_for([ anchored ], project: project))
+
+    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ anchored ], project: project)).to be(true)
+    moved = anchored.merge(comments: [ anchored[:comments].first.merge(line: 14) ])
+    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ moved ], project: project)).to be(false)
+    outdated = anchored.merge(comments: [ anchored[:comments].first.merge(line: nil) ])
+    expect(described_class.blocks?(state, head_sha: "new-head", threads: [ outdated ], project: project)).to be(false)
+  end
+
+  # @spec FOCUSED-RUN-014
+  it "keeps failed and pending assessments bound to their observed head" do
+    %w[unavailable pending].each do |status|
+      state = described_class.record!(run, status: status, reason: "provider_unsuccessful",
+        head_sha: "head", thread_versions: versions)
+
+      expect(described_class.blocks?(state, head_sha: "head", threads: [ thread ], project: project)).to be(true)
+      expect(described_class.blocks?(state, head_sha: "new-head", threads: [ thread ], project: project)).to be(false)
+    end
   end
 
   # @spec FOCUSED-RUN-014
@@ -81,7 +155,8 @@ RSpec.describe ReviewThreads::FollowupAssessment do
 
     expect(run.reload.external_metadata).to include("other" => "retained")
     record = run.external_metadata.fetch(described_class::KEY)
-    expect(record.fetch("release_condition")).to include("explicit normal retry")
+    expect(record.fetch("release_condition"))
+      .to include("explicit normal retry", "changed trusted thread evidence", "not merely a new head")
     expect(record.to_json).not_to include("Fix input")
     expect(run.status).to eq("no_output")
   end

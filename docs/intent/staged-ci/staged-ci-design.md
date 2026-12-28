@@ -106,6 +106,10 @@ default setup and the rehearsal flag while correcting the replacement workflow.
 Default scans must remain available throughout rehearsal; never use rehearsal
 as a permanent substitute for published security results.
 
+Every `github/codeql-action` step in a workflow runs one release; mixing
+releases fails analysis with a version mismatch. Pin all steps to a single
+commit and group the dependency updates so the pins move together.
+
 ## Artifact scope
 
 The artifact check resolves the named PR base from the full checkout's fetched

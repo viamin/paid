@@ -768,6 +768,63 @@ paths:
                       status: {type: string, enum: [queued, running, paused]}
         default:
           $ref: '#/components/responses/Error'
+  /projects/{project_id}/outcome_feedback:
+    parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema: {type: integer}
+    post:
+      operationId: createOutcomeFeedback
+      security:
+        - bearerAuth: []
+      x-required-pat-scopes: [inbox]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vote, target_kind]
+              properties:
+                vote: {type: string, enum: [positive, negative]}
+                target_kind: {type: string, enum: [project, feature, criterion]}
+                feature_intent_id: {type: integer}
+                criterion_key: {type: string}
+                criterion_revision: {type: string}
+                implementation_revision: {type: string}
+                acceptance_revision: {type: string}
+                expected_behavior: {type: string}
+                observed_behavior: {type: string}
+      responses:
+        '201':
+          description: Recorded outcome feedback.
+          content:
+            application/json:
+              schema: {type: object}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/outcome_feedback/{id}/withdraw:
+    parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema: {type: integer}
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      operationId: withdrawOutcomeFeedback
+      security:
+        - bearerAuth: []
+      x-required-pat-scopes: [inbox]
+      responses:
+        '200':
+          description: Withdrawn outcome feedback.
+          content:
+            application/json:
+              schema: {type: object}
+        default: {$ref: '#/components/responses/Error'}
   /projects/{project_id}/maintenance_runs:
     parameters:
       - name: project_id

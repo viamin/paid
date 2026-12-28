@@ -12,11 +12,11 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(claude_provider.rotation_risk).to eq("server_refresh_only")
     end
 
-    it "returns a Codex provider adapter that is not yet remote-safe (#2962)" do
+    it "returns a remote-safe Codex native-file provider adapter" do
       codex_provider = described_class.for_runner("codex")
 
       expect(codex_provider).not_to be_nil
-      expect(codex_provider.remote_safe?).to be(false)
+      expect(codex_provider.remote_safe?).to be(true)
       expect(codex_provider.rotation_risk).to eq("container_may_rotate")
       expect(codex_provider.materialization_mode).to eq("native_file")
     end
@@ -226,7 +226,7 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(status.refreshable?).to be(true)
       expect(status.expires_at).to eq(Time.at(4_102_444_800, in: "UTC"))
       expect(status.materialization_mode).to eq("native_file")
-      expect(status.remote_safe?).to be(false)
+      expect(status.remote_safe?).to be(true)
       expect(materialization.supported?).to be(true)
       expect(materialization.mode).to eq("native_file")
       expect(materialization.files.keys).to contain_exactly("/home/agent/.codex/auth.json")
@@ -496,13 +496,15 @@ RSpec.describe Runners::SubscriptionAuthProviders, :no_db do # @spec SUBSCRIPTIO
       expect(serialized).not_to include("managed-gemini-refresh-token")
     end
 
-    it "returns unsupported refresh and harvest until the provider lifecycle lands" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-020
+    it "keeps Gemini refresh gated on the pinned harness Google OAuth exchange (#5946)" do
       provisioner = instance_double(Containers::Provision)
 
       refresh_result = gemini_provider.refresh(provisioner: provisioner)
       harvest_result = gemini_provider.harvest(provisioner: provisioner)
 
-      expect(refresh_result.supported?).to be(false)
+      expect(refresh_result.supported?).to be(AgentHarness::Authentication.exchange_refresh_token_supported?(:gemini))
+      expect(refresh_result.performed?).to be(false)
       expect(harvest_result.supported?).to be(false)
     end
   end

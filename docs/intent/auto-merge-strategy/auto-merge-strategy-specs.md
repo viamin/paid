@@ -259,11 +259,13 @@
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
 
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
-  SHALL use one finite 45-second monotonic deadline, including provider metadata,
+  SHALL use one finite 90-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable
   publication. Provider work SHALL reduce the remaining semantic allocation;
-  publication SHALL retain a bounded reserve within the same deadline. Exhaustion
-  SHALL never start a fallback or publish approval, and ordinary adapter rescues
+  cleanup and publication SHALL retain separate bounded reserves within the same
+  deadline. Container teardown SHALL be able to use its reserve after the
+  semantic deadline expires. Exhaustion SHALL never start a fallback or publish
+  approval, and ordinary adapter rescues
   SHALL not swallow the enclosing deadline or cancellation. Bounded phase timing
   SHALL identify setup, comparison, semantic and publication costs without prompts,
   credentials or raw provider output. Unavailable timeout evidence SHALL retain
@@ -287,7 +289,14 @@
   SHAs instead of re-assessing, so retries add no LLM spend. The current
   provider head SHALL match the
   producer result before reuse or assessment, and the current base ref SHALL
-  supply the integration comparison. Missing refs, a moved head or failed ref
+  supply the integration comparison. When a post-push read reports a different
+  head, Paid SHALL retry the uncached ref read at most twice within the same
+  deadline and use only the base paired with the matching head. When an eligible
+  configured fallback is available, Paid SHALL reserve half the remaining
+  semantic budget for alternatives under the existing runner policy. A malformed
+  response may use that fallback, but a valid rejection SHALL end adjudication.
+  Each concurrent completion SHALL keep its own refs, deadline, and phase record.
+  Missing refs, a persistently moved head or failed ref
   reads SHALL produce an unavailable assessment without an LLM request. When no
   assessment budget remains after the reserve — or a bounded PR metadata or
   comparison read exhausts it — the activity SHALL record an
@@ -357,7 +366,9 @@
   SHALL NOT create a human-approval Inbox item, grant approval, or change labels.
   Existing human holds SHALL remain enforced until explicitly released.
   An otherwise idle authorized ready PR SHALL offer ordinary same-PR follow-up
-  work for valid explicit blockers, carrying current head, exact versions and
+  work for valid explicit blockers except `tdd_review_capability`, which SHALL
+  remain a technical wait with only the bounded `test_contract` recovery in
+  TDD-PR-010. Follow-up work SHALL carry current head, exact versions and
   release conditions. Missing/paused owners and unavailable/pending checks SHALL
   defer work. Identical started attempts SHALL NOT repeat on each poll; material
   head, entry or check changes MAY be reconsidered within existing limits.
@@ -402,24 +413,33 @@
 - [x] **AUTO-MERGE-015** — PR scanning SHALL admit at most one automatic
   artifact-only scope reassessment per failed automatic conflict-repair producer,
   or timed-out producer satisfying AUTO-MERGE-011, when the current exact range
-  has unavailable evidence. Admission SHALL reserve
+  has unavailable evidence or the original assessment of the unchanged result
+  was unavailable on a previous base or an initial ref read failed. A missing
+  base requires a matching recorded pre-run SHA and a fresh base. The latter SHALL admit only the current
+  range and preserve the original assessment. Admission SHALL reserve
   one existing follow-up allowance and atomically persist its job identity and
   range. Current actor authorization, conflict-repair and continuation policy,
   trusted unpaused work, cost and PR token limits SHALL remain enforced at
   admission and execution, with authorization checked again before evidence
   publication. Reassessment SHALL use the existing harness scope assessor,
-  fence both provider revisions, and have a 45-second ceiling. A completed
+  fence both provider revisions, and have a 90-second ceiling. A completed
   assessment allowance SHALL be consumed only by a valid approved or rejected
   decision. Before each external execution, recovery SHALL durably reserve one
   attempt from a finite default budget of three attempts within fifteen minutes
-  of admission; timeout and classified transient provider or transport failures
-  consume an attempt and actual cost, then use bounded backoff with jitter for a
-  successor delivery. Harness and provider retry classification SHALL use error type, HTTP
+  of admission. Each attempt SHALL use the lesser of the remaining execution
+  window and the job ceiling. Timeout and classified transient provider or
+  transport failures consume an attempt and actual cost, then use bounded
+  backoff with jitter for a successor delivery. Harness and provider retry classification SHALL use error type, HTTP
   status or a typed transport cause; missing resources, other non-transient API
   failures and unclassified errors SHALL be terminal. Generic explanation text
   SHALL NOT grant retry authority.
-  Before persisting or enqueueing any successor, recovery SHALL recheck fresh
-  compatible protocol-2 consumer evidence. Lost compatibility SHALL refuse
+  A fresh merge conflict SHALL take priority over reassessing the old artifact.
+  If the base changes after admission or during verification with the producer
+  head unchanged, Paid SHALL discard the stale range and use the existing
+  attempt budget for a successor bound to the newly read base. Each attempt
+  SHALL retain its base. A changed head or substantive rejection SHALL NOT
+  trigger this retry. Before persisting or enqueueing any successor, recovery SHALL recheck fresh
+  compatible protocol-4 consumer evidence. Lost compatibility SHALL refuse
   further automatic delivery with an actionable restoration reason, preserving
   the original job identity, deadline, consumed attempts and follow-up allowance.
   Legacy queued deliveries SHALL retain their original admission time,
@@ -433,12 +453,16 @@
   failed delivery range, recheck current authority and budgets, and bind the
   unchanged producer head to the current base. Replacement delivery identity SHALL
   prevent replay of the failed job from executing the reserved assessment.
-  Started assessments and other
+  When the exact GoodJob delivery has finished but its request is still running,
+  scanning SHALL reconcile the request to its durable range evidence or record
+  a failed delivery if evidence is absent, without repeating work or charging
+  another allowance. Started assessments and other
   delivery failures SHALL NOT be retried through this exception.
   Before initial reservation or replacement delivery, admission SHALL verify
-  fresh compatible GoodJob consumer advertisements and an available scheduler
-  for the recovery queue. Expanded retries SHALL require loaded protocol-2
-  bounded-attempt and typed assessor failure support. Missing, mixed-version, stale or partial capability
+  compatible GoodJob consumer advertisements refreshed within GoodJob's process
+  expiry interval and an available scheduler
+  for the recovery queue. Expanded retries SHALL require loaded protocol-4
+  bounded-attempt, newer-base recovery and typed assessor failure support. Missing, mixed-version, stale or partial capability
   evidence SHALL enqueue no job and consume no new allowance. Advertisements
   SHALL originate from the consumer process and prove loaded timeout-artifact
   and replacement-range support; another process SHALL NOT stamp that identity.
@@ -448,13 +472,15 @@
   only complete current approved evidence may release the scope gate, without
   granting review, CI or merge credit.
   *Code:* `app/services/conflict_repairs/automatic_scope_recovery.rb`,
+  `app/services/llm/assessment_fallback.rb`,
   `app/services/conflict_repairs/assess_scope.rb`,
   `app/jobs/reassess_automatic_conflict_scope_job.rb`,
   `app/services/conflict_repairs/scope_recovery_consumers.rb`,
   `config/initializers/scope_recovery_consumer.rb`.
   *Tests:* `spec/services/conflict_repairs/automatic_scope_recovery_spec.rb`,
   `spec/services/conflict_repairs/assess_scope_spec.rb`,
-  `spec/models/good_job/process_scope_consumer_spec.rb`.
+  `spec/models/good_job/process_scope_consumer_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **AUTO-MERGE-016** — When the repository administrator has explicitly
   disabled a known optional screenshot workflow in `viamin/paid`, Paid MAY exclude
@@ -483,3 +509,27 @@
   trigger SHALL remain and no successful-request cooldown SHALL be recorded.
   *Code:* `app/temporal/activities/scan_paid_prs_activity.rb`.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **AUTO-MERGE-019** — When the workflow records an automatic ready-phase
+  coding follow-up, Paid SHALL require admission or a retry of the same
+  admission before consuming the follow-up allowance or removing actionable
+  labels. Refusals and cross-goal duplicates SHALL preserve both.
+  *Code:* `app/services/automation/workflow_decision_executor.rb`.
+  *Test:* `spec/services/automation/workflow_decision_executor_spec.rb`.
+
+- [x] **AUTO-MERGE-020** — When an automatic Actions rerun is requested, Paid
+  SHALL suppress stale failure triggers for the exact head and requested
+  workflow attempts while those attempts are pending or within the bounded
+  observation window. It SHALL allow new terminal failures and unrelated
+  failures to trigger repair and SHALL NOT rerun the same tracked identity
+  repeatedly on the unchanged head.
+  *Code:* `app/services/ci/retry_receipt.rb`.
+  *Test:* `spec/services/ci/retry_receipt_spec.rb`.
+
+- [x] **AUTO-MERGE-021** — When two consecutive automatic coding follow-ups for
+  the same PR revision and focus terminate with the same classified
+  validation or infrastructure failure, Paid SHALL park that focused work
+  until its revision changes, a manual attempt succeeds, or an explicit
+  operational reset supersedes the failures.
+  *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
+  *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.

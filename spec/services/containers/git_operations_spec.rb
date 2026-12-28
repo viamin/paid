@@ -508,6 +508,40 @@ RSpec.describe Containers::GitOperations do
     end
   end
 
+  # @spec PARTIAL-CLOSEOUT-072
+  describe "#apply_unified_patch" do
+    let(:patch) { "diff --git a/example.txt b/example.txt\n--- a/example.txt\n+++ b/example.txt\n@@ -1 +1 @@\n-old\n+new \n" }
+
+    it "accepts an applicable patch that adds trailing whitespace" do
+      expect(container_service).to receive(:execute)
+        .with([ "git", "apply", "--check" ], timeout: described_class::DEFAULT_CLONE_TIMEOUT,
+          stream: false, stdin_data: patch)
+        .and_return(success_result)
+        .ordered
+      expect(container_service).to receive(:execute)
+        .with([ "git", "apply" ], timeout: described_class::DEFAULT_CLONE_TIMEOUT,
+          stream: false, stdin_data: patch)
+        .and_return(success_result)
+        .ordered
+
+      expect(git_ops.apply_unified_patch(patch)).to be(true)
+    end
+
+    it "includes git output when the patch check fails" do
+      allow(container_service).to receive(:execute).and_return(failure_result)
+
+      expect { git_ops.apply_unified_patch(patch) }
+        .to raise_error(described_class::Error, /does not apply.*git failed.*error/m)
+    end
+
+    it "includes git output when applying the checked patch fails" do
+      allow(container_service).to receive(:execute).and_return(success_result, failure_result)
+
+      expect { git_ops.apply_unified_patch(patch) }
+        .to raise_error(described_class::Error, /could not be applied.*git failed.*error/m)
+    end
+  end
+
   # @spec PARTIAL-CLOSEOUT-032
   describe "#checkout_commit" do
     let(:pinned_sha) { "abc123def456789012345678901234567890abcd" }

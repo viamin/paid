@@ -4,7 +4,7 @@ module ConflictRepairs
   # @spec AUTO-MERGE-015
   class ScopeRecoveryConsumers
     CAPABILITY_KEY = "paid_scope_recovery_consumer"
-    PROTOCOL = 3
+    PROTOCOL = 4
     CAPABILITY = {
       "protocol" => PROTOCOL,
       "timeout_artifacts" => true,
@@ -13,7 +13,10 @@ module ConflictRepairs
       "typed_failures" => true,
       "shared_deadline" => true
     }.freeze
-    MAX_AGE = 1.minute
+    # GoodJob renews process heartbeats on a 30-second task that a busy worker
+    # can delay for minutes; a tighter bound silently disabled scope recovery
+    # on loaded hosts. Freshness follows GoodJob's own liveness window.
+    MAX_AGE = GoodJob::Process::EXPIRED_INTERVAL
 
     def self.capability
       components = [ ReassessConflictRepairScopeJob, ReassessAutomaticConflictScopeJob,

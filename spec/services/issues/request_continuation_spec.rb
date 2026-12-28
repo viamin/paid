@@ -38,6 +38,7 @@ RSpec.describe Issues::RequestContinuation do # @spec PARTIAL-CLOSEOUT-003 @spec
     end
     run.update!(reconciliation: { "assessment" => PartialCloseouts::Assessment.snapshot(run, {
       "criterion_inventory" => inventory,
+      "criterion_inventory_source_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
       "criteria" => criteria, "gaps" => gaps
     }) })
   end
@@ -61,6 +62,33 @@ RSpec.describe Issues::RequestContinuation do # @spec PARTIAL-CLOSEOUT-003 @spec
       expect(run.trigger_type).to eq("manual")
       expect(run.continuation_request_id).to eq(request.id)
       expect(run.initiating_user).to eq(user)
+    end
+
+    # @spec PARTIAL-CLOSEOUT-075
+    it "refuses supplemental evidence that would supply continuation authority" do
+      merged_partial_pr(number: 12)
+
+      expect {
+        described_class.call(
+          issue:, actor: user, reason:,
+          evidence_context: { "remaining_work" => { "criterion" => "dispatch" }, closeout_policy_signature: "forged" }
+        )
+      }.to raise_error(ArgumentError, /closeout_policy_signature/)
+      expect(IssueContinuationRequest.where(issue:)).to be_empty
+    end
+
+    # @spec PARTIAL-CLOSEOUT-075
+    it "retains supplemental evidence beside the derived continuation authority" do
+      merged_partial_pr(number: 12)
+
+      result = described_class.call(
+        issue:, actor: user, reason:, evidence_context: { remaining_work: { criterion: "dispatch" } }
+      )
+
+      expect(result.request.evidence).to include(
+        "continuation_mode" => "implementation", "remaining_work" => { "criterion" => "dispatch" }
+      )
+      expect(result.request.evidence["merged_prs"].map { |pr| pr["number"] }).to contain_exactly(12)
     end
 
     it "enqueues ProcessRunQueueJob" do

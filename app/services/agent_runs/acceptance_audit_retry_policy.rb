@@ -31,15 +31,16 @@ module AgentRuns
       end
     end
 
+    # @spec PARTIAL-CLOSEOUT-CONFIG-004
     def assess(agent_run, retry_number: next_attempt(agent_run))
       return Assessment.new(false, :not_acceptance_audit, retry_number) unless self.class.acceptance_audit_run?(agent_run)
       return Assessment.new(false, :already_retried, retry_number) if agent_run.status == "retried"
-      return Assessment.new(false, :retry_budget_exhausted, retry_number) if attempt_count(agent_run) >= maximum_attempts
 
       classification = PartialCloseouts::AcceptanceAuditFailure.classify(agent_run)
       unless classification == :transient_transport
         return Assessment.new(false, SKIP_REASONS.fetch(classification, :non_transient_failure), retry_number)
       end
+      return Assessment.new(false, :retry_budget_exhausted, retry_number) if attempt_count(agent_run) >= maximum_attempts(agent_run)
       return Assessment.new(false, :evidence_changed, retry_number) if evidence_changed?(agent_run)
       return Assessment.new(false, :open_request_present, retry_number) if IssueContinuationRequest.open_for_issue(agent_run.issue).present?
 
@@ -50,8 +51,8 @@ module AgentRuns
       attempt_count(agent_run) + 1
     end
 
-    def maximum_attempts
-      PartialCloseouts::AutoAudit::MAX_ATTEMPTS
+    def maximum_attempts(agent_run)
+      PartialCloseouts::AutoAudit.maximum_attempts(agent_run.issue)
     end
 
     def attempt_class
@@ -67,7 +68,7 @@ module AgentRuns
         status: "noop",
         signals: {
           attempt: retry_number,
-          max_attempts: maximum_attempts,
+          max_attempts: maximum_attempts(agent_run),
           source_revision: logical_source_revision(agent_run),
           reason: reason.to_s
         },

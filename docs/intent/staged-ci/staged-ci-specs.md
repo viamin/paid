@@ -22,3 +22,5 @@ prefix: STAGED-CI
 
 - [x] **STAGED-CI-011** — Artifact validation SHALL compare the immutable event head against the named base resolved from the complete checkout's fetched origin refs, reject missing or invalid reference objects, and exclude accepted base imports from the PR delta while preserving file-count, forbidden-path, binary and deletion-remediation checks.
 - [x] **STAGED-CI-012** — When a non-draft CI ready gate evaluates specialist jobs, it SHALL accept a skipped job only when the corresponding lint detector explicitly reports it irrelevant; absent detector evidence, a failed selected job, or a selected job that did not execute SHALL fail readiness.
+
+- [x] **STAGED-CI-013** — When the repository pins `github/codeql-action` steps, every pin SHALL resolve to the same release and dependency updates SHALL move all such pins together, so a partial bump cannot fail analysis with a version mismatch.

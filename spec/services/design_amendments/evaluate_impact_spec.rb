@@ -171,7 +171,7 @@ RSpec.describe DesignAmendments::EvaluateImpact do
     expect(DesignAmendmentPause.where(issue: in_progress)).to exist
   end
 
-  it "routes confidence-driven assessment findings into completion-blocking forward work" do # @spec CONFIDENCE-DELIVERY-007 @spec CONFIDENCE-DELIVERY-008
+  it "routes confidence-driven assessment findings into completion-blocking forward work" do # @spec CONFIDENCE-DELIVERY-007 @spec CONFIDENCE-DELIVERY-008 DEPENDENCY-DECLARATIONS-014
     confidence_amendment, completion_issue, affected_issue = confidence_delivery_setup
     remote_bodies = stub_confidence_client(completion_issue, affected_issue)
     stub_review(mapping_for({ affected_issue => "affected" }))
@@ -181,7 +181,7 @@ RSpec.describe DesignAmendments::EvaluateImpact do
     expect(result.paused).to eq({})
     expect(result.follow_ups).to eq([ affected_issue.id ])
     expect(FeatureIntentForwardWorkItem.find_by!(affected_issue: affected_issue).status).to eq("applied")
-    expect(remote_bodies.fetch(700)).to include("Depends on #701")
+    expect(remote_bodies.fetch(700)).to include("<!-- paid:dependencies:start -->\n- Acceptance of #701\n<!-- paid:dependencies:end -->")
     expect(DesignAmendmentPause.where(issue: affected_issue)).not_to exist
   end
 

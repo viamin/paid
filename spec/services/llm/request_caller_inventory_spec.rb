@@ -48,6 +48,7 @@ RSpec.describe Llm::Request do
     app/services/knowledge/session_summaries/capture.rb
     app/services/llm/analyze_partial_closeout.rb
     app/services/llm/assess_no_output_disposition.rb
+    app/services/llm/assess_terminal_failure.rb
     app/services/llm/generate_agent_update_summary.rb
     app/services/llm/generate_issue_title.rb
     app/services/llm/generate_pr_description.rb

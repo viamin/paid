@@ -366,12 +366,14 @@ RSpec.describe ChatSessions::AgentLoop do
         end.new([
           {
             content: "I'll file a new issue.",
-            tool_calls: [ { id: "issue_call", name: "create_issue", arguments: { "project_id" => 1, "title" => "Bug" } } ],
+            tool_calls: [ { id: "issue_call", name: "create_issue", arguments: { "project_id" => issue_project.id, "title" => "Bug" } } ],
             tokens_input: 40, tokens_output: 15, model: "gpt-4o"
           },
           { content: "Filed.", tool_calls: [], tokens_input: 4, tokens_output: 2, model: "gpt-4o" }
         ])
       end
+
+      let(:issue_project) { create(:project, account:) }
 
       let(:malformed_auto_approve_client) do
         Class.new do
@@ -431,7 +433,11 @@ RSpec.describe ChatSessions::AgentLoop do
         expect(Tools::Registry).to have_received(:dispatch).with(
           hash_including(
             name: "create_issue",
-            arguments: hash_including("confirmed" => true, "title" => "Bug"),
+            arguments: hash_including(
+              "confirmed" => true,
+              "confirmed_repository" => issue_project.full_name,
+              "title" => "Bug"
+            ),
             user: user,
             session: chat_session
           )

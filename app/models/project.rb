@@ -91,6 +91,8 @@ class Project < ApplicationRecord
   # @spec PR-TARGET-001
   PR_TARGETS = %w[own_repo upstream].freeze
   DEFAULT_PR_TARGET = "own_repo".freeze
+  DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS = 5
+  DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS = 5
   # Field set disabled in the settings UI whenever pr_target=upstream because
   # Paid no longer owns or trusts the host repository. Server-side enforcement
   # lives in a follow-up issue. This list intentionally excludes
@@ -381,6 +383,9 @@ class Project < ApplicationRecord
   has_many :chat_session_projects, dependent: :destroy
   has_many :chat_sessions, through: :chat_session_projects
   has_many :explicit_preferences, dependent: :destroy
+  # Database cascades preserve immutable history until parent teardown.
+  has_many :outcome_feedback
+  has_many :outcome_feedback_histories
   has_many :api_usage_attempts, dependent: :destroy
   has_many :context_intake_questions, dependent: :destroy
   has_many :context_intake_sessions, dependent: :destroy
@@ -439,6 +444,16 @@ class Project < ApplicationRecord
     numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validates :max_issue_runner_failures,
     numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1000 },
+    allow_nil: true
+
+  # @spec PARTIAL-CLOSEOUT-CONFIG-001
+  validates :acceptance_audit_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
+    allow_nil: true
+
+  # @spec PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-061
+  validates :source_closure_automatic_max_attempts, :source_closure_operator_max_attempts,
+    numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 },
     allow_nil: true
 
   validates :code_scanning_interval_hours, numericality: { greater_than_or_equal_to: 24 }
@@ -658,6 +673,11 @@ class Project < ApplicationRecord
 
   def github_url
     "https://github.com/#{full_name}"
+  end
+
+  # @spec DEPENDABOT-COVERAGE-002
+  def github_security_settings_url
+    "https://github.com/#{full_name}/settings/security_analysis"
   end
 
   def header_external_links(tracker_configuration:)
@@ -958,6 +978,21 @@ class Project < ApplicationRecord
   # use AgentRun#effective_max_tokens_per_run instead.
   def project_level_max_tokens_per_run
     account.tenant_max_tokens_per_run(max_tokens_per_run || account.default_max_tokens_per_run)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-CONFIG-001
+  def effective_acceptance_audit_max_attempts
+    acceptance_audit_max_attempts || DEFAULT_ACCEPTANCE_AUDIT_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
+  def effective_source_closure_automatic_max_attempts
+    source_closure_automatic_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
+  end
+
+  # @spec PARTIAL-CLOSEOUT-060
+  def effective_source_closure_operator_max_attempts
+    source_closure_operator_max_attempts || DEFAULT_SOURCE_CLOSURE_MAX_ATTEMPTS
   end
 
   # Returns the effective per-issue per-provider retry cap for this project.

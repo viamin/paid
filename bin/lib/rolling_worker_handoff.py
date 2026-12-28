@@ -118,7 +118,9 @@ def cohort_check(snapshots):
             continue
         try:
             record = process_record(Path('/proc'), int(path.name))
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # A process can exit after /proc yields its PID but before its
+            # metadata is read. It cannot be an uncovered live worker.
             continue
         if record.get('worker_roles') and record.get('workspace') in workspaces and int(path.name) not in expected:
             raise HandoffError('source generation has an uncovered worker process')

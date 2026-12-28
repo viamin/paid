@@ -139,6 +139,8 @@ OpenCode version. CodeGraph setup and provider-owned planning remain independent
 ## Optional token optimizations
 
 RTK and CodeGraph setup must not stop the agent container. Their process deadlines
-expire before the container execution watchdog; a failed or timed-out setup logs a
-warning and leaves coding available. The container watchdog remains the outer
+expire before the container execution watchdog, with a ten-second margin: a loaded
+host can take seconds to tear down a killed exec, and a one-second margin let the
+watchdog stop the container mid-clone. A failed or timed-out setup logs a warning
+and leaves coding available. The container watchdog remains the outer
 bound for an unresponsive transport.

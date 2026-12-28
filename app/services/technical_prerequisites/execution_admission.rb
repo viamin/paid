@@ -20,7 +20,7 @@ module TechnicalPrerequisites
       false
     end
 
-    def self.dispatch(agent_run:, host:)
+    def self.dispatch(agent_run:, host:, requested_resources: nil)
       raise ArgumentError, "Not a native queue run" unless agent_run.native_queue_run?
 
       agent_run.with_lock(requires_new: true) do
@@ -33,6 +33,13 @@ module TechnicalPrerequisites
           capacity_key(agent_run) => { "host" => host, "observed_at" => now.utc.iso8601 },
           DISPATCH_KEY => { "id" => identifier, "state" => "queued", "host" => host }
         )
+        if requested_resources.present?
+          metadata["requested_resources"] = requested_resources.stringify_keys.merge(
+            "workload_requested" => Capacity::RequestedResources.workload_requested?(
+              agent_run.external_metadata["requested_resources"]
+            )
+          )
+        end
         agent_run.update!(status: "running", started_at: nil, provisioning_started_at: now,
           container_host: nil, external_metadata: metadata)
         job_class = agent_run.technical_prerequisite_validation_goal? ? TechnicalPrerequisiteValidationJob : CloseoutVerificationJob

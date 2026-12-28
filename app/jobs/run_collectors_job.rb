@@ -18,8 +18,17 @@ queue_as :within_5_minutes
     job.notify_terminal_failure(error)
     raise error
   end
-  # @spec KNOWLEDGE-017
-  retry_on Knowledge::ContainerizedRunner::ProvisionError, wait: :polynomially_longer, attempts: 5 do |job, error|
+  # A retained collector lease can live for ten minutes after worker loss. Five
+  # minute retries give a replacement attempt time to acquire that lease before
+  # the bounded retry policy can terminally fail the collection.
+  # @spec KNOWLEDGE-017 KNOWLEDGE-019
+  retry_on Knowledge::ContainerizedRunner::ProvisionError, wait: 5.minutes, attempts: 5 do |job, error|
+    job.mark_terminal_collection_failure
+    job.notify_terminal_failure(error)
+    raise error
+  end
+  # @spec KNOWLEDGE-016
+  retry_on Knowledge::ContainerizedRunner::CloneTimeoutError, wait: :polynomially_longer, attempts: 5 do |job, error|
     job.mark_terminal_collection_failure
     job.notify_terminal_failure(error)
     raise error
@@ -41,6 +50,15 @@ queue_as :within_5_minutes
 
   def notification_project_id
     arguments.first
+  end
+
+  # The collector implementation is Paid control-plane code even though it
+  # runs against an external repository. Keep that repository as incident
+  # evidence while routing platform failures through the account's explicit
+  # platform destination.
+  # @spec EXCEPTION-NOTIFY-006
+  def exception_notification_context
+    { platform_defect_route: "knowledge_collection" }
   end
 
   # retry_on intercepts transient failures before ApplicationJob's rescue_from
@@ -95,6 +113,8 @@ queue_as :within_5_minutes
   rescue Knowledge::ArtifactStore::LockUnavailable
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue Knowledge::ContainerizedRunner::ProvisionError
+    raise # Keep the project collecting while retry_on schedules a new attempt.
+  rescue Knowledge::ContainerizedRunner::CloneTimeoutError
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue ActiveRecord::ConnectionNotEstablished
     raise # Keep the project collecting while retry_on schedules a new attempt.

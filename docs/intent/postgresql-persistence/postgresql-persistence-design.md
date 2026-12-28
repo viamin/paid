@@ -26,6 +26,9 @@ than the checked-in canonical copy. Schema dumps sort columns alphabetically
 by name in every environment, independent of their physical PostgreSQL order.
 A dump-only connection wrapper supplies sorted columns to Rails while preserving
 its rendering of definitions, constraints, and the existing `fx` integration.
+The `fx` trigger query orders triggers by table OID and trigger name, making
+same-table trigger serialization stable across schema load/dump round trips
+without changing trigger definitions.
 It omits the development-only `pg_stat_statements` extension from schema dumps
 so local query monitoring does not become a production schema dependency.
 The primary and cable databases own disjoint table sets. A static regression
@@ -127,7 +130,10 @@ The browser regression server handles one request at a time because transactiona
 fixtures pin a single PostgreSQL session across threads. Its Rack boundary and
 ActionCable worker callbacks share a reentrant fixture-session lock: an entire
 HTTP request or Cable unit, including tenant cleanup, completes before another
-can change that session's tenant settings. This applies only to the test harness.
+can change that session's tenant settings. Each unit then returns the
+connection its tenant cleanup leased outside the Rails executor, so a persistent
+server or Cable thread checks out the next example's pinned session instead of
+reusing one an earlier teardown unpinned. This applies only to the test harness.
 System teardown closes browser transports and drains Cable workers before Rails
 unpins the fixture connection and removes its thread lock, preventing late Cable
 cleanup from racing the example's tenant restoration or the next fixture.
@@ -227,6 +233,26 @@ Changed prefix or coverer definitions fail before removal. Rollback restores
 or verifies a valid exact original prefix. Tests own their schema, preserve
 shared tables and retain a selective lookup-plan check over representative data.
 
+Outcome-feedback history cleanup removes the redundant single-column
+`outcome_feedback_id` index only while the valid full nonunique composite
+coverer on `(outcome_feedback_id, occurred_at)` is present in the catalog, so
+the feedback lookup and its ordered history keep their access path. A missing,
+partial, unique, differently keyed or invalid coverer fails before mutation, as
+does a changed redundant-index definition. Rollback restores the original
+prefix or verifies an existing valid exact definition. Tests own their schema,
+preserve the public catalog and check the retained lookup and ordered-history
+plans over representative selective data.
+
+Pull-request implementation-link cleanup removes the redundant single-column
+`pull_request_id` index only while the valid full unique composite coverer on
+`(pull_request_id, issue_id)` is present in the catalog, so the PR lookup keeps
+its access path and the uniqueness contract is retained. A missing, partial,
+nonunique, differently keyed or invalid coverer fails before mutation, as does
+a changed redundant-index definition. Rollback restores the original prefix or
+verifies an existing valid exact definition. Tests own their schema, preserve
+the public catalog and check the retained lookup plan over representative
+selective data.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning
@@ -266,6 +292,15 @@ The review-dependency build identity index is a valid unique btree on
 the redundant nonunique project-id index is removed. The migration refuses to
 remove a changed or invalid index definition and uses concurrent operations in
 both directions.
+
+Outcome feedback keeps a valid nonunique btree on
+`(project_id, submitted_at)`, whose leading `project_id` key supplies the
+project-scoped feedback lookup the redundant single-column project index
+provided. The migration removes only the redundant prefix, requires the retained
+composite coverer to be a valid full nonunique btree before it touches the
+catalog, and restores the original prefix on rollback. Representative plans
+confirm that project-scoped lookups and project-scoped submissions ordered by
+`submitted_at` both use the retained composite index afterwards.
 
 ### Retained constraint validation
 

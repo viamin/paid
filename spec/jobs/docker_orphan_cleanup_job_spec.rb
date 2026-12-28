@@ -16,6 +16,7 @@ RSpec.describe DockerOrphanCleanupJob do
       Containers::Backends::Base,
       identifier: identifier,
       remote?: remote,
+      owns_host?: false,
       all_host_identifiers: [ identifier ],
       list_containers: [],
       list_preview_containers: [],
@@ -94,8 +95,32 @@ RSpec.describe DockerOrphanCleanupJob do
     allow(target_backend).to receive_messages(list_preview_containers: preview, list_volumes: volumes)
   end
 
+  def stub_remote_volume_transport(runs)
+    remote_connection = Docker::Connection.allocate
+    default_connection = Docker::Connection.allocate
+    allow(Docker::Connection).to receive(:new).and_return(remote_connection)
+    allow(Docker).to receive(:connection).and_return(default_connection)
+    allow(default_connection).to receive(:delete)
+    allow(remote_connection).to receive(:delete)
+    allow(remote_connection).to receive(:get) do |path, *_arguments|
+      case path
+      when "/containers/json" then "[]"
+      when "/volumes"
+        { "Volumes" => runs.map { |run| { "Name" => "paid-workspace-#{run.id}" } } }.to_json
+      else raise "Unexpected Docker read: #{path}"
+      end
+    end
+    remote_backend = Containers::Backends::RemoteDocker.new(
+      host: "worker-1.internal", identifier: "worker-1",
+      tls_config: { client_cert: "/test/cert.pem", client_key: "/test/key.pem", ssl_ca_file: "/test/ca.pem" }
+    )
+    allow(Containers).to receive(:all_backends).and_return([ remote_backend ])
+    [ remote_connection, default_connection ]
+  end
+
   describe "#perform" do
     before do
+      allow(Containers).to receive(:all_backends).and_return([ backend ])
       allow(backend).to receive(:list_containers).and_return([])
     end
 
@@ -198,6 +223,19 @@ RSpec.describe DockerOrphanCleanupJob do
         job.perform
 
         expect(container).not_to have_received(:delete)
+      end
+
+      # @spec CONTAINER-RUNTIME-092
+      it "does not retain a failed container solely because its workspace is reserved" do
+        run = create(:agent_run, :failed, started_at: 1.minute.ago, container_id: "owner")
+        Containers::RetainFailedWorkspace.call(agent_run: run, container_id: "owner", reason: "timeout")
+        container = make_container(labels: { "paid.agent_run_id" => run.id.to_s })
+        stub_agent_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
+        expect(run.reload).to be_container_retained
       end
 
       it "removes containers for agent runs with expired retention" do
@@ -477,10 +515,45 @@ RSpec.describe DockerOrphanCleanupJob do
         stub_service_containers
       end
 
-      it "removes stopped collector containers" do
+      # @spec KNOWLEDGE-019
+      it "removes stale stopped legacy collector containers without lease labels" do
+        container = make_container(
+          labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
+          running: false,
+          created_at: 2.hours.ago
+        )
+        stub_collector_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "retains recently stopped legacy collector containers until the stale window passes" do
         container = make_container(
           labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
           running: false
+        )
+        stub_collector_containers(container)
+
+        job.perform
+
+        expect(container).not_to have_received(:delete)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes stale stopped collector containers whose owner run was deleted" do
+        container = make_container(
+          labels: {
+            "paid.resource" => "collector_container",
+            "paid.project_id" => "42",
+            "paid.collector_run_id" => "0",
+            "paid.collector_lease_token" => "deleted-owner-token",
+            "paid.collector_host" => backend.identifier
+          },
+          running: false,
+          created_at: 2.hours.ago
         )
         stub_collector_containers(container)
 
@@ -518,10 +591,11 @@ RSpec.describe DockerOrphanCleanupJob do
         expect(container).not_to have_received(:delete)
       end
 
-      it "removes stopped collector containers reported with list-API string state" do
+      it "removes stale stopped legacy collector containers reported with list-API string state" do
         container = make_container(
           labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
           running: false,
+          created_at: 2.hours.ago,
           state_shape: :string
         )
         stub_collector_containers(container)
@@ -590,6 +664,124 @@ RSpec.describe DockerOrphanCleanupJob do
       before do
         stub_no_containers
         stub_collector_containers
+      end
+
+      # @spec CONTAINER-RUNTIME-091
+      context "with recoverable remote workspaces" do
+        let(:remote_backend) { build_backend(identifier: "worker-1", remote: true) }
+
+        before do
+          allow(Containers).to receive(:all_backends).and_return([ remote_backend ])
+          stub_backend_resources(remote_backend)
+        end
+
+        %w[queued running paused waiting_recovery rate_limited].each do |status|
+          it "protects a #{status} owner after container references were cleared" do
+            run = create(:agent_run, status: status, container_host: nil, worktree_path: "/workspace",
+              external_metadata: { "planned_container_host" => "worker-1" })
+            volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+            allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+            job.perform
+
+            expect(remote_backend).not_to have_received(:delete_volume)
+          end
+        end
+
+        it "preserves an unfinished owner whose placement is unknown" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: nil)
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "preserves retained evidence using the planned host" do
+          run = create(:agent_run, :failed, container_host: nil, container_retained_until: 1.hour.from_now,
+            external_metadata: { "planned_container_host" => "worker-1" })
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "recognizes an owning backend alias" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: "worker-alias")
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive_messages(all_host_identifiers: %w[worker-1 worker-alias], list_volumes: [ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "uses recorded ownership ahead of stale planned placement" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: "worker-1",
+            external_metadata: { "planned_container_host" => "local" })
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "preserves an owner using the backend's legacy host identity" do
+          run = create(:agent_run, status: "waiting_recovery", container_host: "legacy-worker")
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive_messages(owns_host?: true, list_volumes: [ volume ])
+
+          job.perform
+
+          expect(remote_backend).not_to have_received(:delete_volume)
+        end
+
+        it "cleans an unowned remote copy when the current owner is on another backend" do
+          run = create(:agent_run, status: "running", container_host: "local",
+            external_metadata: { "planned_container_host" => "worker-1" })
+          volume = instance_double(Docker::Volume, id: "paid-workspace-#{run.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ volume ])
+
+          job.perform
+
+          expect(remote_backend).to have_received(:delete_volume).with(volume).once
+        end
+
+        it "rechecks an owner that enters recovery after volume inventory" do
+          first = create(:agent_run, :completed, container_host: "worker-1")
+          second = create(:agent_run, :failed, container_host: "worker-1")
+          first_volume = instance_double(Docker::Volume, id: "paid-workspace-#{first.id}")
+          second_volume = instance_double(Docker::Volume, id: "paid-workspace-#{second.id}")
+          allow(remote_backend).to receive(:list_volumes).and_return([ first_volume, second_volume ])
+          allow(remote_backend).to receive(:delete_volume).with(first_volume) do
+            second.update!(status: "waiting_recovery", completed_at: nil)
+          end
+
+          job.perform
+
+          expect(remote_backend).to have_received(:delete_volume).with(first_volume).once
+          expect(remote_backend).not_to have_received(:delete_volume).with(second_volume)
+        end
+      end
+
+      # @spec CONTAINER-RUNTIME-091
+      it "deletes only the terminal workspace through the real remote adapter and volume handle" do
+        terminal = create(:agent_run, :completed, container_host: "worker-1")
+        recovery = create(:agent_run, status: "waiting_recovery", container_host: nil,
+          external_metadata: { "planned_container_host" => "worker-1" })
+        remote_connection, default_connection = stub_remote_volume_transport([ terminal, recovery ])
+        allow(Rails.logger).to receive(:info).and_call_original
+
+        job.perform
+
+        expect(remote_connection).to have_received(:delete).with("/volumes/paid-workspace-#{terminal.id}").once
+        expect(remote_connection).not_to have_received(:delete).with("/volumes/paid-workspace-#{recovery.id}")
+        expect(default_connection).not_to have_received(:delete)
+        expect(Rails.logger).to have_received(:info).with(hash_including(volumes_removed: 1, volumes_active: 1))
       end
 
       it "returns a complete empty summary when no paid volumes exist" do
@@ -788,6 +980,22 @@ RSpec.describe DockerOrphanCleanupJob do
         expect(volume2).to have_received(:remove)
       end
 
+      # @spec CONTAINER-RUNTIME-092
+      it "continues sweeping after a failed workspace reservation probe" do
+        failed_run = create(:agent_run, :failed, started_at: 1.minute.ago, container_host: "local")
+        completed_run = create(:agent_run, :completed)
+        failed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{failed_run.id}")
+        completed_volume = instance_double(Docker::Volume, id: "paid-workspace-#{completed_run.id}", remove: true)
+        allow(backend).to receive(:get_volume).with(failed_volume.id, host: "local")
+          .and_raise(Docker::Error::ServerError, "daemon unavailable")
+        allow(failed_volume).to receive(:remove).and_raise(Docker::Error::ServerError, "daemon unavailable")
+        allow(backend).to receive(:list_volumes).and_return([ failed_volume, completed_volume ])
+
+        expect { job.perform }.not_to raise_error
+
+        expect(completed_volume).to have_received(:remove)
+      end
+
       it "handles Docker errors when listing volumes" do
         allow(backend).to receive(:list_volumes).and_raise(Docker::Error::DockerError, "daemon error")
 
@@ -811,6 +1019,69 @@ RSpec.describe DockerOrphanCleanupJob do
 
         expect(local_backend).to have_received(:delete_volume).with(local_volume)
         expect(remote_backend).not_to have_received(:delete_volume)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes a running collector only after its matching owner lease expires" do
+        run = create(:collector_run)
+        token = run.acquire_container_lease!(host: backend.identifier, now: 11.minutes.ago)
+        container = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.project_id" => run.project_version.project_id.to_s,
+          "paid.collector_run_id" => run.id.to_s,
+          "paid.collector_lease_token" => token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+
+        stub_collector_containers(container)
+
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(container).to have_received(:stop).with("timeout" => 10)
+        expect(container).to have_received(:delete).with(force: true, v: true)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes an abandoned container after a retry replaces its expired lease" do
+        run = create(:collector_run)
+        old_token = run.acquire_container_lease!(host: backend.identifier, now: 11.minutes.ago)
+        replacement_token = run.acquire_container_lease!(host: backend.identifier)
+        container = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.project_id" => run.project_version.project_id.to_s,
+          "paid.collector_run_id" => run.id.to_s,
+          "paid.collector_lease_token" => old_token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+
+        stub_collector_containers(container)
+
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(container).to have_received(:stop).with("timeout" => 10)
+        expect(container).to have_received(:delete).with(force: true, v: true)
+        expect(run.reload.container_lease_token).to eq(replacement_token)
+        expect(run.collector_container_leases).to be_empty
+      end
+
+      # @spec KNOWLEDGE-019
+      it "preserves a running collector with a valid lease and logs unknown legacy ownership" do
+        valid_run = create(:collector_run)
+        token = valid_run.acquire_container_lease!(host: backend.identifier)
+        active = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.collector_run_id" => valid_run.id.to_s,
+          "paid.collector_lease_token" => token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+        legacy = make_container(labels: { "paid.resource" => "collector_container" }, running: true)
+
+        stub_collector_containers(active, legacy)
+
+        expect(Rails.logger).to receive(:warn).with(hash_including(message: "container_manager.collector_ownership_unknown"))
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(active).not_to have_received(:stop)
       end
     end
   end

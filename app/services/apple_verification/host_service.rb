@@ -9,6 +9,8 @@ module AppleVerification
   class HostService
     API_VERSION = "v1"
     OPERATIONS = %w[readiness clone start inspect stop destroy inventory].freeze
+    LIFECYCLE_OPERATIONS = %w[clone start inspect stop destroy].freeze
+    WORK_CREATING_OPERATIONS = %w[clone start].freeze
     FORBIDDEN_KEYS = %w[
       command commands executable exec script shell argv
       path paths repository repository_path repo_path host_path
@@ -28,22 +30,28 @@ module AppleVerification
     AuthenticationError = Class.new(StandardError)
     UnsupportedRequestError = Class.new(ArgumentError)
     UnsafeRequestError = Class.new(ArgumentError)
+    DeploymentUnavailableError = Class.new(UnsupportedRequestError)
+    AdmissionClosedError = Class.new(UnsupportedRequestError)
 
-    def initialize(provider:, token:, approved_images:)
+    def initialize(provider:, token:, approved_images:, deployment: nil, admission: "accepting")
       @provider = provider
       @token = token.to_s
       @approved_images = Array(approved_images).map(&:to_s).freeze
+      @deployment = deployment
+      @admission = admission
     end
 
     def call(version:, operation:, payload:, token:)
       authenticate!(token)
       validate!(version:, operation:, payload:)
-      dispatch(operation.to_s, payload.stringify_keys)
+      operation = operation.to_s
+      enforce_lifecycle_availability!(operation)
+      dispatch(operation, payload.stringify_keys)
     end
 
     private
 
-    attr_reader :provider, :token, :approved_images
+    attr_reader :provider, :token, :approved_images, :deployment, :admission
 
     def authenticate!(candidate)
       valid = candidate.to_s
@@ -118,13 +126,28 @@ module AppleVerification
 
     def dispatch(operation, payload)
       case operation
-      when "readiness" then provider.readiness
+      when "readiness" then readiness
       when "clone" then provider.clone(**payload.symbolize_keys)
       when "start" then provider.start(**payload.symbolize_keys)
       when "inspect" then provider.inspect(**payload.symbolize_keys)
       when "stop" then provider.stop(**payload.symbolize_keys)
       when "destroy" then provider.destroy(**payload.symbolize_keys)
       when "inventory" then provider.inventory(**payload.symbolize_keys)
+      end
+    end
+
+    def enforce_lifecycle_availability!(operation)
+      return unless LIFECYCLE_OPERATIONS.include?(operation)
+
+      raise DeploymentUnavailableError, "Host lifecycle requires a reviewed deployment declaration" unless deployment
+      return unless WORK_CREATING_OPERATIONS.include?(operation) && admission != "accepting"
+
+      raise AdmissionClosedError, "Host admission is #{admission}"
+    end
+
+    def readiness
+      provider.readiness.merge("admission" => admission).tap do |payload|
+        payload["deployment"] = deployment.readiness if deployment
       end
     end
   end

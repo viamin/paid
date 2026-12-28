@@ -49,4 +49,34 @@ RSpec.describe ReviewDependencyImages::Verify do # @spec CONTAINER-RUNTIME-068
     expect(run.reload.external_metadata["review_dependency_capability"]).to include("status" => "unavailable")
     expect(service).not_to have_received(:execute)
   end
+
+  # @spec NATIVE-CLOSEOUT-VALIDATION-003
+  context "when the selector supplied a native closeout snapshot" do
+    before do
+      selected = run.external_metadata.fetch(ReviewDependencyImages::Selection::KEY).merge("selection_mode" => "closeout")
+      allow(ReviewDependencyImages::Selection).to receive(:current!).with(run).and_return(selected)
+    end
+
+    it "rejects a missing native dependency even when frozen bundle checking passes" do
+      allow(service).to receive(:execute).and_return(
+        Containers::Provision::Result.success(exit_code: 0), Containers::Provision::Result.success(exit_code: 1)
+      )
+
+      expect { described_class.call(run:, container_service: service) }
+        .to raise_error(ReviewDependencyImages::Selection::UnavailableError, /native/i)
+      expect(run.reload.external_metadata["review_dependency_capability"])
+        .to include("status" => "unavailable", "native_load_exit_code" => 1)
+    end
+
+    it "loads native SDK, parser and harness under frozen settings before reporting capability" do
+      described_class.call(run:, container_service: service)
+
+      expect(service).to have_received(:execute).with(
+        array_including("bundle", "exec", "ruby", "-rtemporalio/worker", "-rpg_query", "-ragent_harness"),
+        timeout: 30, stream: false, env: hash_including("BUNDLE_FROZEN" => "true", "BUNDLE_GEMFILE" => "Gemfile")
+      )
+      expect(run.reload.external_metadata["review_dependency_capability"])
+        .to include("status" => "available", "native_load_exit_code" => 0)
+    end
+  end
 end

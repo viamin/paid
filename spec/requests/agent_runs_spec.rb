@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe "AgentRuns" do
   # @spec TEST-SUITE-017
@@ -9,6 +10,77 @@ RSpec.describe "AgentRuns" do
   before do
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("PAID_DOCKER_BACKING_STORE_PROBE_PATH").and_return(nil)
+  end
+
+  describe "POST /projects/:project_id/agent_runs/validate_local_snapshot" do
+    let(:github_client) { instance_double(GithubClient) }
+
+    before do
+      sign_in user
+      allow(GithubClient).to receive(:new).and_return(github_client)
+      allow(github_client).to receive(:commit).and_return(OpenStruct.new(sha: "a" * 40))
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "queues an authorized local snapshot validation" do
+      issue = create(:issue, project: project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+      patch = "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id,
+          requirement_id: requirement.id,
+          parent_revision: "a" * 40,
+          patch: patch,
+          patch_sha256: Digest::SHA256.hexdigest(patch),
+          criterion: "Private repair QA"
+        }
+      }.to change(AgentRun, :count).by(1)
+
+      run = AgentRun.last
+      expect(run).to have_attributes(project: project, issue: issue, status: "queued",
+        goal: AgentRun::TECHNICAL_PREREQUISITE_VALIDATION_GOAL, synthetic: true)
+      expect(response).to redirect_to(project_agent_run_path(project, run))
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "rejects a parent revision that does not resolve in the project's repository" do
+      issue = create(:issue, project: project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+      patch = "diff --git a/lib/example.rb b/lib/example.rb\n--- a/lib/example.rb\n+++ b/lib/example.rb\n@@ -1 +1 @@\n-old\n+new\n"
+      allow(github_client).to receive(:commit).and_raise(GithubClient::NotFoundError)
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id,
+          requirement_id: requirement.id,
+          parent_revision: "b" * 40,
+          patch: patch,
+          patch_sha256: Digest::SHA256.hexdigest(patch),
+          criterion: "Private repair QA"
+        }
+      }.not_to change(AgentRun, :count)
+
+      expect(response).to redirect_to(dashboard_path)
+      expect(flash[:alert]).to eq("The parent revision is not available in this project's repository.")
+    end
+
+    # @spec PARTIAL-CLOSEOUT-072
+    it "rejects an issue outside the requested project" do
+      other_project = create(:project, account: account, created_by: user)
+      issue = create(:issue, project: other_project)
+      requirement = create(:pre_commit_requirement, project: project, account: account, run_before_commit: false)
+
+      expect {
+        post validate_local_snapshot_project_agent_runs_path(project), params: {
+          issue_id: issue.id, requirement_id: requirement.id
+        }
+      }.not_to change(AgentRun, :count)
+
+      expect(response).to redirect_to(dashboard_path)
+      expect(flash[:alert]).to eq("Select an issue and enabled validation recipe.")
+    end
   end
 
   describe "GET /agent_runs" do
@@ -915,6 +987,41 @@ RSpec.describe "AgentRuns" do
         expect(response.body).not_to include("Latest scheduler admission was denied")
       end
 
+      # @spec TIME-LIMIT-RECOVERY-007
+      it "shows the remaining allowance and grant action for a time-limit-stopped run" do
+        issue = create(:issue, project:)
+        agent_run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+          guardrail_violation_type: "time_limit")
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Time-limit recovery allowance: 1 of 1 remaining")
+        expect(response.body).to include("Grant one fresh attempt")
+      end
+
+      # @spec TIME-LIMIT-RECOVERY-007
+      it "shows the exhausted allowance and the recorded decision after a grant" do
+        issue = create(:issue, project:)
+        agent_run = create(:agent_run, :timeout, project:, issue:, goal: "create_pr",
+          guardrail_violation_type: "time_limit")
+        AgentRuns::GrantTimeLimitRecovery.call(issue:, agent_run:, actor: user)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("Time-limit recovery allowance: 0 of 1 remaining")
+        expect(response.body).to include("Granted by #{user.email}")
+        expect(response.body).not_to include("Grant one fresh attempt")
+      end
+
+      # @spec TIME-LIMIT-RECOVERY-007
+      it "does not show the time-limit recovery section for a run that did not stop on the guardrail" do
+        agent_run = create(:agent_run, :failed, project:)
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).not_to include("Time-limit recovery allowance")
+      end
+
       # @spec LAYERED-VERIFY-015 LAYERED-VERIFY-024
       it "shows a layered-verification audit coverage report" do
         obligation = create(:layered_verification_obligation, project:, external_identity: "PAYMENTS-017")
@@ -1533,6 +1640,22 @@ RSpec.describe "AgentRuns" do
 
         expect(identifiers).to include("", "remote-host")
         expect(labels.first).to eq("Inherit saved placement preference")
+      end
+
+      # @spec SUBSCRIPTION-RUNNER-AUTH-006
+      it "keeps remote host options when an older fresh Codex credential is usable" do
+        create_placement_ready_remote_host(project: project, identifier: "remote-host")
+        codex = configure_codex_create_pr_default!(project)
+        token = file_fixture("codex_auth_valid.json").read
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", auth_kind: "oauth_token", token: token)
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "codex", auth_kind: "oauth_token", token: token, expires_at: 1.minute.ago)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(false)
+
+        get docker_host_options_project_agent_runs_path(project, runner: codex.routing_key, format: :json)
+
+        expect(JSON.parse(response.body).fetch("options").map(&:last)).to include("remote-host")
       end
 
       # @spec CONTAINER-RUNTIME-030
@@ -2870,7 +2993,7 @@ RSpec.describe "AgentRuns" do
         }.not_to change(AgentRun, :count)
 
         escalated_pr.reload
-        expect(escalated_pr.pr_review_phase).to eq("ready")
+        expect(escalated_pr.pr_review_phase).to eq("restarted")
         expect(escalated_pr.pr_escalation_reason).to be_nil
         expect(escalated_pr.draft_review_count).to eq(0)
         expect(response).to redirect_to(dashboard_path)
@@ -4380,6 +4503,100 @@ RSpec.describe "AgentRuns" do
         post refresh_auth_project_agent_run_path(other_project, other_run), params: { auth_code: "abc" }
 
         expect(response).to have_http_status(:not_found)
+      end
+    end
+  end
+
+  describe "POST /projects/:project_id/agent_runs/:id/grant_time_limit_recovery" do
+    # @spec TIME-LIMIT-RECOVERY-001
+    def create_time_limit_stop(issue:)
+      create(:agent_run, :timeout, project:, issue:, goal: "create_pr", trigger_type: "manual",
+        guardrail_violation_type: "time_limit")
+    end
+
+    context "when authenticated as the account owner" do
+      before { sign_in user }
+
+      it "grants one fresh attempt and redirects to the successor" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        successor = TimeLimitRecoveryGrant.granted.sole.successor_agent_run
+        expect(response).to redirect_to(project_agent_run_path(project, successor))
+        expect(run.reload.status).to eq("retried")
+      end
+
+      it "does not grant when the run already pushed a commit" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:).tap { |r| r.update!(result_commit_sha: "a" * 40) }
+
+        expect {
+          post grant_time_limit_recovery_project_agent_run_path(project, run)
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(project_agent_run_path(project, run))
+        expect(flash[:alert]).to include("Recoverable work present")
+      end
+
+      it "does not evaluate a newer time-limit stop from an older run's page" do
+        issue = create(:issue, project:)
+        older_run = create_time_limit_stop(issue:).tap { |run| run.update!(result_commit_sha: "a" * 40) }
+        create_time_limit_stop(issue:)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, older_run)
+
+        expect(response).to redirect_to(project_agent_run_path(project, older_run))
+        expect(flash[:alert]).to include("No time limit stop")
+        expect(TimeLimitRecoveryGrant.granted.where(issue:)).to be_empty
+      end
+
+      it "reports an active-run conflict instead of raising" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+        allow(AgentRuns::GrantTimeLimitRecovery).to receive(:call).and_raise(ActiveRecord::RecordNotUnique)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        expect(response).to redirect_to(project_agent_run_path(project, run))
+        expect(flash[:alert]).to eq("An agent run is already queued or in progress for this issue.")
+      end
+
+      it "requires an issue-attached run" do
+        run = create(:agent_run, :timeout, project:, issue: nil, guardrail_violation_type: "time_limit",
+          custom_prompt: "do the thing")
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        expect(flash[:alert]).to include("requires an issue-attached run")
+      end
+    end
+
+    context "when authenticated as a project member who is not the account owner" do
+      it "refuses without creating a successor" do
+        member = create(:user, :member, account: account)
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+        sign_in member
+
+        expect {
+          post grant_time_limit_recovery_project_agent_run_path(project, run)
+        }.not_to change(AgentRun, :count)
+
+        expect(flash[:alert]).to eq("You are not authorized to perform this action.")
+        expect(TimeLimitRecoveryGrant.where(issue:).count).to eq(0)
+      end
+    end
+
+    context "when not authenticated" do
+      it "redirects to the sign in page" do
+        issue = create(:issue, project:)
+        run = create_time_limit_stop(issue:)
+
+        post grant_time_limit_recovery_project_agent_run_path(project, run)
+
+        expect(response).to redirect_to(new_user_session_path)
       end
     end
   end

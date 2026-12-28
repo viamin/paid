@@ -25,7 +25,7 @@ module Llm
 
     def initialize(prompt:, timeout:, agent_run: nil, project: nil, account: nil, user: nil, model: nil, runner: nil,
       fallback_runner_identifiers: [], per_runner_timeout: nil, response_validator: nil, request_id: nil, attempt_id: nil,
-      clock: Process.method(:clock_gettime), deadline: nil)
+      clock: Process.method(:clock_gettime), deadline: nil, cleanup_deadline: nil)
       @runner_identifier = runner
       @model = model
       @agent_run = agent_run
@@ -48,6 +48,7 @@ module Llm
       @attempts = []
       @clock = clock
       @enclosing_deadline = deadline
+      @cleanup_deadline = cleanup_deadline
     end
 
     def call # @spec LLM-ROUTING-001 LLM-ROUTING-002 LLM-ROUTING-003 LLM-ROUTING-005 LLM-ROUTING-006 LLM-ROUTING-008 LLM-ROUTING-009 LLM-ROUTING-012 LLM-ROUTING-013 MODEL-POLICY-015 MODEL-POLICY-016 MODEL-POLICY-024 PARTIAL-CLOSEOUT-031 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-049 PARTIAL-CLOSEOUT-058 PARTIAL-CLOSEOUT-059
@@ -389,8 +390,9 @@ module Llm
     end
 
     def executor_for(runner, timeout:, deadline:)
+      cleanup_options = @cleanup_deadline ? { cleanup_deadline: @cleanup_deadline } : {}
       Containers::StandaloneTextExecutor.new(account: @account || runner.user.account, runner: runner, timeout: timeout,
-        deadline: deadline)
+        deadline: deadline, **cleanup_options)
     end
 
     def monotonic_now
