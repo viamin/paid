@@ -238,8 +238,16 @@ class RunProvenanceBuilder
           runner_key: a["runner_key"],
           success: a["success"],
           error_type: a["error_type"],
+          requested_tier: a["requested_tier"],
+          selected_model_id: a["selected_model_id"],
+          selected_provider: a["selected_provider"],
           resolved_model_id: a["resolved_model_id"],
-          resolved_provider_id: a["resolved_provider_id"]
+          resolved_provider_id: a["resolved_provider_id"],
+          resolved_connection: a["resolved_connection"],
+          harness_model_id: a["harness_model_id"],
+          harness_model_status: a["harness_model_status"],
+          harness_reasoning_effort: a["harness_reasoning_effort"],
+          harness_reasoning_effort_status: a["harness_reasoning_effort_status"]
         }
       }
     }

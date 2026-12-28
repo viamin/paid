@@ -322,7 +322,9 @@ module Activities
             end
           end
 
-          resolved_run_info = resolved_model_info_for(resolved_model)
+          resolved_run_info = resolved_model_info_for(resolved_model).merge(
+            attempt_request_info(agent_run, runner_candidate, user_settings.user)
+          )
           heartbeat("runner_attempt", runner, index)
 
           # Skip unavailable runners, tracking rate-limited skips separately
@@ -362,7 +364,9 @@ module Activities
             last_attempted_label = attempt_label
             attempt_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
             resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
-            resolved_run_info = resolved_model_info_for(resolved_model)
+            resolved_run_info = resolved_model_info_for(resolved_model).merge(
+              attempt_request_info(agent_run, runner_candidate, user_settings.user)
+            )
             entry = resolved_runner_for(runner_candidate, user_settings.user)
             if entry.persisted? && Runners::VerifiedModels.new(entry).rejected?(resolved_model&.model_id)
               raise RunnerModelRejectedError.new("Previously rejected model #{resolved_model.model_id}", model_id: resolved_model.model_id)
@@ -377,7 +381,7 @@ module Activities
             agent_run.record_runner_attempt(attempt_label, success: true, duration_seconds: attempt_duration,
               output_chars: runner_result[:output_chars],
               execution_kind: AgentRun::MAIN_AGENT_EXECUTION_KIND,
-              **resolved_run_info)
+              **resolved_run_info.merge(runner_result.fetch(:harness_identity, {})))
             agent_run.record_review_execution_diagnostic!(
               selected_execution_route: attempt_label,
               agent_result_category: "completed"
@@ -1175,6 +1179,18 @@ module Activities
       result[:resolved_provider_id] = resolved_model.provider_id if resolved_model&.provider_id.present?
       result[:resolution_source] = resolved_model.source if resolved_model&.source.present?
       result
+    end
+
+    # @spec RUNNER-FALLBACK-023
+    def attempt_request_info(agent_run, runner_candidate, user)
+      selection = agent_run.model_selection
+      runner = runner_entry_for(runner_candidate, user)
+      {
+        requested_tier: requested_tier_for(agent_run),
+        selected_model_id: selection&.llm_model&.model_id,
+        selected_provider: selection&.llm_model&.provider,
+        resolved_connection: runner&.auth_type
+      }.compact
     end
 
     def requested_tier_for(agent_run)
@@ -2012,13 +2028,14 @@ module Activities
 
         output_present = stdout.present? || stderr.present?
         output_chars = stdout.to_s.length + stderr.to_s.length
-        track_harness_tokens(agent_run, runner_candidate, runner, user_settings.user, result, execution_started_at)
+        response = track_harness_tokens(agent_run, runner_candidate, runner, user_settings.user, result, execution_started_at)
         run_lid_coherence_check(agent_run: agent_run, execution_environment: execution_environment)
         agent_run.log!("system", "Agent execution succeeded with #{runner}")
         return {
           pre_agent_sha: pre_agent_sha,
           output_present: output_present,
           output_chars: output_chars,
+          harness_identity: harness_identity_for(response),
           execution_environment: execution_environment,
           verification_fallback_result: verification_fallback_result,
           review_threads_already_addressed: review_threads_already_addressed?(stdout: stdout, stderr: stderr, prompt: prompt)
@@ -3080,6 +3097,22 @@ module Activities
         response: response,
         proxy_scope: token_usage_scope_for_attempt(agent_run, execution_started_at)
       )
+      response
+    end
+
+    # A runtime request is not proof of provider execution. Retain a
+    # provider-reported identity only when agent-harness supplied it.
+    def harness_identity_for(response)
+      return { harness_model_status: "unconfirmed", harness_reasoning_effort_status: "unconfirmed" } unless response
+
+      metadata = response.metadata.respond_to?(:to_h) ? response.metadata.to_h : {}
+      effort = metadata[:reasoning_effort] || metadata["reasoning_effort"]
+      {
+        harness_model_id: response.model.presence,
+        harness_model_status: response.model.present? ? "confirmed" : "unconfirmed",
+        harness_reasoning_effort: effort.presence,
+        harness_reasoning_effort_status: effort.present? ? "confirmed" : "unconfirmed"
+      }.compact
     end
 
     def token_usage_scope_for_attempt(agent_run, execution_started_at)
@@ -3097,7 +3130,7 @@ module Activities
         exit_code: result[:exit_code],
         duration: harness_duration(execution_started_at)
       )
-      apply_runtime_model(response, runner_candidate, user)
+      response
     end
 
     def harness_response_provider(runner_candidate, runner_key, user)
@@ -3270,30 +3303,14 @@ module Activities
       config
     end
 
-    def apply_runtime_model(response, runner_candidate, user)
-      model = runner_runtime_model(runner_candidate, user)
-      return response if model.blank? || response.model == model
-
-      AgentHarness::Response.new(
-        output: response.output,
-        exit_code: response.exit_code,
-        duration: response.duration,
-        provider: response.provider,
-        model: model,
-        tokens: response.tokens,
-        metadata: response.metadata,
-        error: response.error
-      )
-    end
-
-    def runner_runtime_model(runner_candidate, user)
-      runner_entry_for(runner_candidate, user)&.agent_harness_runner_runtime&.model
-    end
-
     def harness_duration(execution_started_at)
       return 0.0 unless execution_started_at
 
       Time.current - execution_started_at
+    end
+
+    def runner_runtime_model(runner_candidate, user)
+      runner_entry_for(runner_candidate, user)&.agent_harness_runner_runtime&.model
     end
 
     def review_threads_already_addressed?(stdout:, stderr:, prompt:)

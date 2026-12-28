@@ -166,6 +166,24 @@ Each attempt can capture:
 This keeps fallback honest: analytics can see what actually ran, not only what
 the primary selection preferred.
 
+## Attempt execution identity
+
+Each attempt retains the original selection separately from its per-runner
+request and provider evidence. The receipt includes the requested tier, selected
+model and provider, resolved runner connection, resolved model and provider,
+and the model reported by agent-harness. A reported model or reasoning effort is
+`confirmed` only when agent-harness supplies it; absent fields remain
+`unconfirmed`. The planned model is never substituted for a missing reported
+model. Historical attempt rows remain unchanged when those facts were not
+recorded.
+
+Run details and provenance exports expose the ordered attempt history and final
+execution identity. Token summaries remain aggregate receipts: `run_summary`
+is measured harness evidence, `run_delta` is the non-overlapping billable
+remainder after proxy measurements, and no new usage is created for a replay or
+resume without a new harness response. Costs therefore stay with their recorded
+attempt evidence rather than being attributed to the initial selection.
+
 ## Provider Subscription Usage Limits
 
 Provider-state classification is owned by `agent-harness`. When it reports a
