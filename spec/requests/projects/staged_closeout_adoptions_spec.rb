@@ -33,7 +33,7 @@ RSpec.describe "Staged closeout adoption settings" do
 
     get project_staged_closeout_adoption_path(project), params: { issue_id: issue.id }
     expect(response.body).to include("The report renders", "Approve reviewed check", recipe.name, "Reviewed by", "Reviewed at", "Review history")
-    expect(response.body).not_to include("retry_policy")
+    expect_default_retry_policy_form
 
     post mappings_project_staged_closeout_adoption_path(project), params: {
       issue_id: issue.id,
@@ -80,6 +80,13 @@ RSpec.describe "Staged closeout adoption settings" do
                     target_shape: "source_pr_head", execution_path: "technical_prerequisite",
                     target_key: recipe.id, freshness_seconds: 3600 }
     )
+  end
+
+  def expect_default_retry_policy_form
+    form = Nokogiri::HTML.parse(response.body)
+    expect(form.at_css('input[name="[mapping][retry_policy][max_attempts]"]')["value"]).to eq("2")
+    expect(form.at_css('input[name="[mapping][retry_policy][max_renewals]"]')["value"]).to eq("1")
+    expect(form.at_css('input[name="[mapping][retry_policy][retryable_outcomes][]"][value="timeout"]')["checked"]).to eq("checked")
   end
 
   it "shows an inspectable default-off reason and lets an owner explicitly enroll" do
