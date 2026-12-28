@@ -169,7 +169,6 @@ module ConflictRepairs
     def harness_failure_category(error)
       case error
       when AgentHarness::AuthenticationError, AgentHarness::AuthorizationError then "authentication_failure"
-      when AgentHarness::ConfigurationError then "configuration_failure"
       when AgentHarness::TimeoutError then "transient_harness_timeout"
       when AgentHarness::RateLimitError then "transient_provider"
       else
@@ -185,9 +184,7 @@ module ConflictRepairs
     # credentials or response text and are not diagnostic evidence here.
     # @spec AUTO-MERGE-018
     def configuration_failure(error)
-      attempt = Array(Llm::Request.attempt_trace_for(error)&.fetch(:attempts, nil)).reverse.find do |candidate|
-        candidate.is_a?(Hash)
-      end
+      attempt = diagnosed_attempt(Llm::Request.attempt_trace_for(error))
       runner = assessment_runner(attempt)
 
       case attempt_value(attempt, :skip_reason)
@@ -200,6 +197,18 @@ module ConflictRepairs
       else
         [ "invalid_configuration", "Scope assessment #{runner}: configuration is invalid; correct the assessment runner setup before reassessing" ]
       end
+    end
+
+    # The re-raised permanent failure identifies its own attempt through the
+    # trace's selected_attempt_ordinal. Diagnose that attempt rather than the
+    # last recorded one, so a later skipped fallback cannot mask the real cause.
+    # Fall back to the last attempt only when no ordinal was recorded (e.g. the
+    # directly-raised missing-managed-credential or no-eligible-runner cases).
+    def diagnosed_attempt(trace)
+      attempts = Array(attempt_value(trace, :attempts)).select { |candidate| candidate.is_a?(Hash) }
+      ordinal = attempt_value(trace, :selected_attempt_ordinal)
+      selected = attempts.find { |candidate| attempt_value(candidate, :ordinal) == ordinal } unless ordinal.nil?
+      selected || attempts.last
     end
 
     def assessment_runner(attempt)
