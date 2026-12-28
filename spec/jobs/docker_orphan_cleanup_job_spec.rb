@@ -515,10 +515,45 @@ RSpec.describe DockerOrphanCleanupJob do
         stub_service_containers
       end
 
-      it "removes stopped collector containers" do
+      # @spec KNOWLEDGE-019
+      it "removes stale stopped legacy collector containers without lease labels" do
+        container = make_container(
+          labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
+          running: false,
+          created_at: 2.hours.ago
+        )
+        stub_collector_containers(container)
+
+        job.perform
+
+        expect(container).to have_received(:delete).with(force: true, v: true)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "retains recently stopped legacy collector containers until the stale window passes" do
         container = make_container(
           labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
           running: false
+        )
+        stub_collector_containers(container)
+
+        job.perform
+
+        expect(container).not_to have_received(:delete)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes stale stopped collector containers whose owner run was deleted" do
+        container = make_container(
+          labels: {
+            "paid.resource" => "collector_container",
+            "paid.project_id" => "42",
+            "paid.collector_run_id" => "0",
+            "paid.collector_lease_token" => "deleted-owner-token",
+            "paid.collector_host" => backend.identifier
+          },
+          running: false,
+          created_at: 2.hours.ago
         )
         stub_collector_containers(container)
 
@@ -556,10 +591,11 @@ RSpec.describe DockerOrphanCleanupJob do
         expect(container).not_to have_received(:delete)
       end
 
-      it "removes stopped collector containers reported with list-API string state" do
+      it "removes stale stopped legacy collector containers reported with list-API string state" do
         container = make_container(
           labels: { "paid.resource" => "collector_container", "paid.project_id" => "42" },
           running: false,
+          created_at: 2.hours.ago,
           state_shape: :string
         )
         stub_collector_containers(container)
@@ -983,6 +1019,69 @@ RSpec.describe DockerOrphanCleanupJob do
 
         expect(local_backend).to have_received(:delete_volume).with(local_volume)
         expect(remote_backend).not_to have_received(:delete_volume)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes a running collector only after its matching owner lease expires" do
+        run = create(:collector_run)
+        token = run.acquire_container_lease!(host: backend.identifier, now: 11.minutes.ago)
+        container = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.project_id" => run.project_version.project_id.to_s,
+          "paid.collector_run_id" => run.id.to_s,
+          "paid.collector_lease_token" => token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+
+        stub_collector_containers(container)
+
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(container).to have_received(:stop).with("timeout" => 10)
+        expect(container).to have_received(:delete).with(force: true, v: true)
+      end
+
+      # @spec KNOWLEDGE-019
+      it "removes an abandoned container after a retry replaces its expired lease" do
+        run = create(:collector_run)
+        old_token = run.acquire_container_lease!(host: backend.identifier, now: 11.minutes.ago)
+        replacement_token = run.acquire_container_lease!(host: backend.identifier)
+        container = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.project_id" => run.project_version.project_id.to_s,
+          "paid.collector_run_id" => run.id.to_s,
+          "paid.collector_lease_token" => old_token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+
+        stub_collector_containers(container)
+
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(container).to have_received(:stop).with("timeout" => 10)
+        expect(container).to have_received(:delete).with(force: true, v: true)
+        expect(run.reload.container_lease_token).to eq(replacement_token)
+        expect(run.collector_container_leases).to be_empty
+      end
+
+      # @spec KNOWLEDGE-019
+      it "preserves a running collector with a valid lease and logs unknown legacy ownership" do
+        valid_run = create(:collector_run)
+        token = valid_run.acquire_container_lease!(host: backend.identifier)
+        active = make_container(labels: {
+          "paid.resource" => "collector_container",
+          "paid.collector_run_id" => valid_run.id.to_s,
+          "paid.collector_lease_token" => token,
+          "paid.collector_host" => backend.identifier
+        }, running: true)
+        legacy = make_container(labels: { "paid.resource" => "collector_container" }, running: true)
+
+        stub_collector_containers(active, legacy)
+
+        expect(Rails.logger).to receive(:warn).with(hash_including(message: "container_manager.collector_ownership_unknown"))
+        described_class.new.send(:cleanup_collector_containers, backend: backend)
+
+        expect(active).not_to have_received(:stop)
       end
     end
   end

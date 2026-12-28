@@ -60,12 +60,40 @@
   *Code:* `app/services/knowledge/containerized_runner.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
+- [x] **KNOWLEDGE-019** — When a containerized knowledge collector is created,
+  it SHALL carry an exact, backend-bound, bounded lease to the persisted run of
+  a collector it executes. When container setup fails before that collector
+  starts, its run SHALL be marked failed rather than left pending. The orphan
+  cleanup path SHALL remove a running
+  collector only while holding that owner record's lock and only after its
+  matching lease expires. When a retry replaces an expired lease before cleanup,
+  the prior lease identity SHALL remain persisted until its labeled container is
+  removed. A valid lease SHALL preserve a running command;
+  mismatched ownership, or a running container without a resolvable owner,
+  SHALL be retained and logged for an operator rather than inferred from age,
+  output, or Docker state. A stopped collector container without a resolvable
+  owner SHALL be removed once older than the collector stale window. Collector
+  workspace volumes remain subject to their existing lifecycle retention path.
+  When a retry is blocked by a still-valid collector lease, the collector job
+  SHALL remain retryable long enough for that bounded lease to expire before it
+  can report terminal collection failure.
+  *Code:* `app/models/collector_run.rb`,
+  `app/services/knowledge/containerized_runner.rb`,
+  `app/jobs/docker_orphan_cleanup_job.rb`, `app/jobs/run_collectors_job.rb`.
+  *Test:* `spec/models/collector_run_spec.rb`,
+  `spec/services/knowledge/containerized_runner_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
+  `spec/jobs/run_collectors_job_spec.rb`.
+
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
-  knowledge collector container, the collector SHALL classify the failure as a
-  provisioning failure and retry it through the bounded collector-job retry
-  policy, retaining the project's `collecting` status while a retry remains.
+  knowledge collector container or while streaming the source tree into
+  it, the collector SHALL classify the failure as a provisioning failure and
+  retry it through the bounded collector-job retry policy,
+  retaining the project's `collecting` status while a retry remains.
   After that policy is exhausted, it SHALL mark the collection failed and
-  report the terminal failure through the exception-notification path.
+  report the terminal failure through the exception-notification path. When the
+  host `tar` executable is missing, the collector SHALL raise the base container
+  error without retry.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
   `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
