@@ -198,6 +198,9 @@ RSpec.describe "Runners" do
         expect(response.body).to include("Chat")
       end
 
+      # The retired-provider badge reads the runner's provider_api_key, so the
+      # index must load it for every runner in one query instead of one
+      # SELECT per API-key runner.
       it "loads provider_api_key for every API-key runner in a single query" do
         user.runners.create!(
           runner_key: "codex",
@@ -219,7 +222,8 @@ RSpec.describe "Runners" do
 
         queries = capture_queries { get runners_path }
 
-        expect(queries.count { |sql| sql.match?(/"provider_api_keys"\."id" IN/) }).to eq(1)
+        key_queries = queries.select { |sql| sql.match?(/FROM "provider_api_keys" WHERE "provider_api_keys"\."id"/) }
+        expect(key_queries.size).to eq(1)
       end
 
       # @spec RUNNER-USAGE-011

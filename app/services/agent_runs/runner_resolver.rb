@@ -154,7 +154,10 @@ module AgentRuns
       override_model_id ||= override_model_id_for(project)
       return nil if override_model_id.blank?
 
+      # The candidate scan reads each runner's provider_api_key (retired
+      # provider check), so it is preloaded instead of queried per candidate.
       scope = owner.runners.kept_only.for_agent_runs
+        .includes(:provider_api_key)
         .where(runner_key: container_executable_runner_keys)
         .where.not(id: exclude_runner_ids)
         .ordered
