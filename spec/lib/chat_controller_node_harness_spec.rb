@@ -796,7 +796,7 @@ class ChatControllerNodeHarness
         removePendingAssistantMessage: () => {}
       });
       // The rendered label carries surrounding whitespace; sendMessage trims it.
-      const event = { currentTarget: { textContent: "\n  Help me set up my first project\n" } };
+      const event = { currentTarget: { textContent: "\\n  Help me set up my first project\\n" } };
 
       controller.submitStarterQuestion(event);
       controller.submitStarterQuestion(event);
