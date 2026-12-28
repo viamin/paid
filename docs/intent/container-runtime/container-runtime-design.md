@@ -284,17 +284,10 @@ state; normal cancellation remains idempotent, and callers that already made a
 terminal lifecycle decision may request cleanup without another status update.
 
 Successful conditional cleanup marks only the persisted reference fields clean
-on the current instance, so host-auth reprovisioning can acquire its normal row
-lock. Unrelated pending changes remain dirty, and a concurrent replacement's
-persisted references remain untouched. An auth-provenance write on an instance
-that lost cleanup ownership must be refused, preserving the replacement's
-references and authentication snapshot. The write binds to the environment
-ownership and authentication snapshot captured by the provisioner before a
-replacement can intervene. Only a successful owned write advances that captured
-snapshot, so the refusal survives model reloads and also holds once the
-replacement's own cleanup clears its persisted reference while retaining its
-snapshot. A provisioner whose own cleanup succeeds remains eligible to record
-fresh provenance while no replacement has changed that snapshot.
+on the current instance. Unrelated pending changes remain dirty, a concurrent
+replacement's persisted references remain untouched, and existing telemetry
+metadata remains readable. Credential provenance is managed by the
+account-scoped credential lifecycle rather than the container cleanup path.
 
 ### Remote setup probes
 
