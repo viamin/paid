@@ -258,7 +258,7 @@
   range change during assessment SHALL retain unavailable scope evidence.
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
 
-- [x] **AUTO-MERGE-018** — When conflict-repair scope assessment cannot start
+- [x] **AUTO-MERGE-022** — When conflict-repair scope assessment cannot start
   because its LLM route is misconfigured, Paid SHALL retain a bounded,
   sanitized unavailable explanation that identifies the attempted assessment
   runner when available, the route eligibility decision, and whether the cause

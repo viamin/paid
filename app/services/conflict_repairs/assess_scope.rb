@@ -182,7 +182,7 @@ module ConflictRepairs
     # Llm::Request records only structural routing facts in its attempt trace.
     # Keep the durable scope stop equally bounded: provider messages can contain
     # credentials or response text and are not diagnostic evidence here.
-    # @spec AUTO-MERGE-018
+    # @spec AUTO-MERGE-022
     def configuration_failure(error)
       attempt = diagnosed_attempt(Llm::Request.attempt_trace_for(error))
       runner = assessment_runner(attempt)
@@ -202,13 +202,15 @@ module ConflictRepairs
     # The re-raised permanent failure identifies its own attempt through the
     # trace's selected_attempt_ordinal. Diagnose that attempt rather than the
     # last recorded one, so a later skipped fallback cannot mask the real cause.
-    # Fall back to the last attempt only when no ordinal was recorded (e.g. the
-    # directly-raised missing-managed-credential or no-eligible-runner cases).
+    # A directly-raised missing-credential failure has no selected ordinal, so
+    # prefer its skipped attempt before falling back to the final attempt.
     def diagnosed_attempt(trace)
       attempts = Array(attempt_value(trace, :attempts)).select { |candidate| candidate.is_a?(Hash) }
       ordinal = attempt_value(trace, :selected_attempt_ordinal)
       selected = attempts.find { |candidate| attempt_value(candidate, :ordinal) == ordinal } unless ordinal.nil?
-      selected || attempts.last
+      return selected if selected
+
+      attempts.reverse.find { |candidate| attempt_value(candidate, :skip_reason) == "missing_managed_credential" } || attempts.last
     end
 
     def assessment_runner(attempt)

@@ -259,7 +259,7 @@ RSpec.describe ConflictRepairs::AssessScope do
   end
 
   describe "typed unavailable failures" do
-    # @spec AUTO-MERGE-018
+    # @spec AUTO-MERGE-022
     {
       "missing_managed_credential" => [ "unavailable_credentials", "runner #42", "managed credential is unavailable" ],
       "unavailable" => [ "unsupported_route", "runner #42", "route is unsupported or unavailable" ],
@@ -280,13 +280,31 @@ RSpec.describe ConflictRepairs::AssessScope do
       end
     end
 
-    # @spec AUTO-MERGE-018
+    # @spec AUTO-MERGE-022
     it "diagnoses the re-raised attempt, not a later skipped fallback" do
       error = AgentHarness::ConfigurationError.new("missing credential")
       trace = {
         selected_attempt_ordinal: 1,
         attempts: [
           { ordinal: 1, runner_id: 42, outcome: "failed", skip_reason: "missing_managed_credential" },
+          { ordinal: 2, runner_id: 7, outcome: "skipped", skip_reason: "privacy_policy" }
+        ]
+      }
+      allow(Llm::Request).to receive(:call).and_raise(error)
+      allow(Llm::Request).to receive(:attempt_trace_for).with(error).and_return(trace)
+
+      result = described_class.call(agent_run:, base_comparison:, result_comparison:)
+
+      expect(result).to have_attributes(status: "unavailable", failure_category: "unavailable_credentials")
+      expect(result.explanation).to include("runner #42", "managed credential is unavailable")
+    end
+
+    # @spec AUTO-MERGE-022
+    it "diagnoses the missing credential attempt when no ordinal is recorded" do
+      error = AgentHarness::ConfigurationError.new("missing credential")
+      trace = {
+        attempts: [
+          { ordinal: 1, runner_id: 42, outcome: "skipped", skip_reason: "missing_managed_credential" },
           { ordinal: 2, runner_id: 7, outcome: "skipped", skip_reason: "privacy_policy" }
         ]
       }
