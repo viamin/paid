@@ -10,3 +10,5 @@ prefix: MUTATION-CI
 - [x] **MUTATION-CI-003** — When the configured mutation subject classes change, regression checks SHALL require reviewing their scope-classifier coverage.
 
 - [x] **MUTATION-CI-004** — Unavailable, failed or missing scope SHALL fail ready validation; only successful scope with explicit unrelated inputs SHALL authorize a skipped incremental job.
+
+- [x] **MUTATION-CI-005** — Both mutation jobs SHALL declare their PostgreSQL service with the shared toolchain pin group's server image and install the client package that matches the pinned server's major version, so the mutation suite cannot run against a server the rest of Paid does not pin.

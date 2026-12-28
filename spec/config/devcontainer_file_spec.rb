@@ -24,6 +24,22 @@ RSpec.describe DevcontainerFile, :no_db do
   let(:impeccable_installer) { Rails.root.join(".devcontainer/install-impeccable.sh").read }
   let(:token_optimization_setup) { Rails.root.join(".devcontainer/setup-token-optimization.sh").read }
 
+  # @spec CONTAINER-RUNTIME-093
+  it "persists remote Docker client TLS files only in the Rails devcontainer" do
+    volume = "runner-tls"
+    path = "/home/vscode/.local/share/paid/runner-tls"
+    expect(compose.fetch("volumes")).to have_key(volume)
+    services = compose.fetch("services")
+    expect(services.fetch("rails-app").fetch("volumes")).to include("#{volume}:#{path}")
+    services.except("rails-app").each_value do |service|
+      expect(service.fetch("volumes", [])).not_to include(a_string_starting_with("#{volume}:"))
+    end
+    expect(devcontainer.fetch("onCreateCommand")).to include("init-agent-volumes.sh")
+    expect(Rails.root.join(".devcontainer/init-agent-volumes.sh").read).to include(
+      '"$HOME/.local/share/paid/runner-tls"'
+    )
+  end
+
   it "installs opencode through the shared contract wrapper" do
     command = devcontainer.fetch("postCreateCommand").fetch("opencode")
 
