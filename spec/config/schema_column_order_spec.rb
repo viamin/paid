@@ -49,6 +49,49 @@ RSpec.describe SchemaColumnOrder do
     expect(dump.call).to eq(schema)
   end
 
+  # @spec POSTGRESQL-PERSISTENCE-009
+  it "orders fx triggers by table and trigger name without changing their definitions" do
+    connection = ActiveRecord::Base.connection
+    create_schema_trigger_order_probe(connection)
+    triggers = schema_trigger_order_probe_triggers(connection)
+
+    expect(triggers.map(&:name)).to contain_exactly(
+      "schema_trigger_order_alpha",
+      "schema_trigger_order_alpha_table",
+      "schema_trigger_order_zeta",
+      "schema_trigger_order_zeta_table"
+    )
+    expect(triggers.map(&:definition)).to all(include("schema_trigger_order_"))
+    schema = dump_schema
+    expect_same_table_trigger_order(schema)
+    expect(dump_schema).to eq(schema)
+  ensure
+    connection&.execute "DROP FUNCTION IF EXISTS schema_trigger_order_probe_function() CASCADE"
+    connection&.drop_table(:schema_trigger_order_probe, if_exists: true)
+    connection&.drop_table(:schema_trigger_order_zeta_table, if_exists: true)
+    connection&.drop_table(:schema_trigger_order_alpha_table, if_exists: true)
+  end
+
+  # @spec POSTGRESQL-PERSISTENCE-009
+  it "keeps changed fx trigger definitions visible in schema dumps" do
+    connection = ActiveRecord::Base.connection
+    create_schema_trigger_order_probe(connection)
+    schema = dump_schema
+    connection.execute "DROP TRIGGER schema_trigger_order_alpha ON schema_trigger_order_probe"
+    connection.execute <<~SQL
+      CREATE TRIGGER schema_trigger_order_alpha
+      AFTER UPDATE ON schema_trigger_order_probe
+      FOR EACH ROW EXECUTE FUNCTION schema_trigger_order_probe_function();
+    SQL
+
+    expect(dump_schema).not_to eq(schema)
+  ensure
+    connection&.execute "DROP FUNCTION IF EXISTS schema_trigger_order_probe_function() CASCADE"
+    connection&.drop_table(:schema_trigger_order_probe, if_exists: true)
+    connection&.drop_table(:schema_trigger_order_zeta_table, if_exists: true)
+    connection&.drop_table(:schema_trigger_order_alpha_table, if_exists: true)
+  end
+
   # @spec POSTGRESQL-PERSISTENCE-012
   it "preserves row-level security flags and policies in repeatable full dumps" do
     connection = ActiveRecord::Base.connection
@@ -108,6 +151,45 @@ RSpec.describe SchemaColumnOrder do
 
   def create_schema_rls_probe_table(connection, table)
     connection.create_table(table) { |definition| definition.bigint :account_id, null: false }
+  end
+
+  def create_schema_trigger_order_probe(connection)
+    connection.create_table(:schema_trigger_order_probe) { |table| table.integer :value }
+    connection.create_table(:schema_trigger_order_zeta_table) { |table| table.integer :value }
+    connection.create_table(:schema_trigger_order_alpha_table) { |table| table.integer :value }
+    connection.execute <<~SQL
+      CREATE FUNCTION schema_trigger_order_probe_function() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+    SQL
+    # Create zeta first: the unfixed fx query orders same-table triggers by
+    # table OID only, so catalog order decides their relative position and the
+    # reversed creation order is what makes the ordering assertion fail
+    # without the ORDER BY fix.
+    %w[zeta alpha].each do |name|
+      connection.execute <<~SQL
+        CREATE TRIGGER schema_trigger_order_#{name}
+        BEFORE INSERT ON schema_trigger_order_probe
+        FOR EACH ROW EXECUTE FUNCTION schema_trigger_order_probe_function();
+      SQL
+    end
+    %w[zeta alpha].each do |name|
+      connection.execute <<~SQL
+        CREATE TRIGGER schema_trigger_order_#{name}_table
+        BEFORE INSERT ON schema_trigger_order_#{name}_table
+        FOR EACH ROW EXECUTE FUNCTION schema_trigger_order_probe_function();
+      SQL
+    end
+  end
+
+  def schema_trigger_order_probe_triggers(connection)
+    Fx::Adapters::Postgres::Triggers.all(connection).select do |trigger|
+      trigger.name.start_with?("schema_trigger_order_")
+    end
+  end
+
+  def expect_same_table_trigger_order(schema)
+    expect(schema.index("create_trigger :schema_trigger_order_alpha")).to be <
+      schema.index("create_trigger :schema_trigger_order_zeta")
   end
 
   def dump_schema

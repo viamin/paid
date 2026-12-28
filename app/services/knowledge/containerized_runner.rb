@@ -336,6 +336,7 @@ module Knowledge
     # API socket rather than relying on filesystem path visibility.
     # The tar output is streamed directly to Docker to avoid buffering
     # the entire archive in memory.
+    # @spec KNOWLEDGE-017, KNOWLEDGE-018
     def seed_workspace!
       stream_repo_tar_to_container!
 
@@ -371,7 +372,9 @@ module Knowledge
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
     rescue ContainerError
       raise
-    rescue Docker::Error::DockerError, Errno::ENOENT => e
+    rescue Docker::Error::DockerError => e
+      raise ProvisionError, "Failed to seed workspace: #{e.message}"
+    rescue Errno::ENOENT => e
       raise ContainerError, "Failed to seed workspace: #{e.message}"
     end
 

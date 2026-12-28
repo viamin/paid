@@ -248,6 +248,26 @@ teardown, including post-exec deadline and Docker API reclassification exits.
 Smoke retries and provider fallback consume that final state before reusing
 a container; unchanged live-container retry and execution budgets still apply.
 
+## Runner failure evidence and idle deadlines
+
+The smoke preflight checks authentication on both exit paths before shortening
+diagnostics. Claude can report an authentication error in a result envelope
+with a success subtype and a nonzero exit. Record the sanitized result and
+try an eligible fallback before ending the run for expired authentication.
+An authentication failure during main execution remains terminal because the
+agent may already have changed the workspace.
+
+Only the executing runner's abort patterns apply. A matching pattern stops a
+stalled CLI, but quota backoff requires separate rate-limit evidence. OpenCode
+JSONL tool output and assistant text can quote errors from the workspace.
+Reassemble split stdout events before classification. Keep stderr separate
+and measure output before filtering so retries still see prior activity.
+
+OpenCode can spend a long time inside a tool without emitting output or
+updating its configured heartbeat file. Treat its heartbeat as coarse and
+use the existing coarse idle allowance. A missing file provides no activity
+and leaves the wall-clock deadline in force.
+
 ## Preflight heartbeats
 
 The complete runner preflight runs inside the existing periodic-heartbeat
