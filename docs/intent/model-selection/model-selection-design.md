@@ -54,7 +54,11 @@ separately from `ModelSelection` and attempt evidence. Automatic runs retain no
 model value and cannot inherit a prior pin. Astra and Fable catalog models are
 excluded from automatic selection, defaults, preferences, recovery and fallback;
 only an explicit request resolved against an active, unambiguous catalog row can
-select them. Provider-qualified IDs resolve only when their provider matches the
+select them. Runner tier menus and defaults omit reserved models. Automatic
+dispatch skips saved reserved mappings and continues in tier priority order.
+Manual creation validates the request against the catalog and project policy
+before queuing any runs. Dispatch repeats validation for each runner.
+Provider-qualified IDs resolve only when their provider matches the
 catalog row. Project provider routing, exclusions, runner compatibility, budget
 and credential admission remain in force.
 

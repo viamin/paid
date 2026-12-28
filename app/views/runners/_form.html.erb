@@ -561,10 +561,11 @@
       picker in the DOM for those runners even before the user selects Free. Hidden, disabled selects
       do not submit until the picker is actually visible. %>
   <% render_free_tier_block = free_runner || feature_flagged_model_form %>
+  <%# @spec MODEL-SELECTION-007 %>
   <% tier_models = if render_free_tier_block
-       LlmModel.openrouter_synced_free.active.order(:display_name)
+       Models::RequestPolicy.without_reserved(LlmModel.openrouter_synced_free.active).order(:display_name)
      elsif tier_model_provider
-       LlmModel.active.by_provider(tier_model_provider).order(:display_name)
+       Models::RequestPolicy.without_reserved(LlmModel.active.by_provider(tier_model_provider)).order(:display_name)
      else
        []
      end %>

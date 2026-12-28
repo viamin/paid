@@ -60,6 +60,10 @@ module Runners
     end
 
     def resolve_candidate(model_id:, provider_id:, source:, auth_type:)
+      # @spec MODEL-SELECTION-007
+      model = Models::RequestPolicy.catalog_model(model_id)
+      return if Models::RequestPolicy.reserved_id?(model_id, model: model)
+
       compat = compatibility_for(model_id, auth_type: auth_type)
       log_incompatibility_if_unsupported(compat, model_id: model_id, source: source, auth_type: auth_type)
       if compat.unsupported? && !live_auth_verification?(compat, auth_type)
@@ -67,7 +71,7 @@ module Runners
       end
 
       evidence = VerifiedModels.new(runner)
-      if @project && !evidence.permitted?(model_id, project: @project, goal: @goal) &&
+      if @project && !evidence.permitted?(model_id, project: @project, goal: @goal, model: model) &&
           DefaultTierModelIds::RUNNER_KEY_TO_MODEL_PROVIDER.key?(runner.runner_key)
         return failure_result("model '#{model_id}' violates project model policy or operator policy", error_type: :policy)
       end

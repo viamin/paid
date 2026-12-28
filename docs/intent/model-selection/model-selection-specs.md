@@ -40,11 +40,14 @@
   explicit model request, the system SHALL persist it separately from selection
   and execution evidence, select that exact active policy-permitted model, and
   expose it in run details, including the API run-creation response. Automatic
-  runs SHALL retain no inherited request.
+  runs SHALL retain no inherited request. Invalid manual requests SHALL
+  return the policy reason before any run is created.
   *Code:* `AgentRun`, `Models::RequestPolicy`, `Models::Select`.
 
 - [ ] **MODEL-SELECTION-007** — Astra and Fable catalog models, including
   versioned and provider-qualified IDs, SHALL require an explicit per-run
   request. Unknown or ambiguous aliases SHALL fail closed; defaults,
   preferences, recovery, retries and fallback SHALL not authorize them.
+  Runner tier menus SHALL omit reserved models and automatic dispatch SHALL
+  skip saved reserved mappings when resolving the tier.
   *Code:* `Models::RequestPolicy`, `Models::Select`.

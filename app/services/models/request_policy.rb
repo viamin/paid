@@ -10,15 +10,41 @@ module Models
     def self.reserved?(model)
       return false unless model
 
-      RESERVED_FAMILIES.any? do |family|
-        model.model_id.to_s.downcase.include?(family) || model.display_name.to_s.downcase.include?(family)
-      end
+      reserved_name?(model.model_id) || reserved_name?(model.display_name)
     end
+
+    def self.reserved_id?(model_id, model: catalog_model(model_id))
+      reserved_name?(model_id) || reserved?(model)
+    end
+
+    def self.reserved_name?(name)
+      RESERVED_FAMILIES.any? { |family| name.to_s.downcase.include?(family) }
+    end
+
+    private_class_method :reserved_name?
 
     def self.without_reserved(scope)
       patterns = RESERVED_FAMILIES.map { |family| "%#{family}%" }
       scope.where.not("LOWER(model_id) LIKE ANY (ARRAY[:patterns]) OR LOWER(display_name) LIKE ANY (ARRAY[:patterns])", patterns: patterns)
     end
+
+    def self.catalog_model(model_id)
+      model_id = model_id.to_s.strip
+      exact = LlmModel.find_by(model_id: model_id)
+      return exact if exact
+
+      provider, bare_id = model_id.split("/", 2)
+      return alias_model(model_id) unless bare_id && provider.present?
+
+      model = LlmModel.find_by(model_id: bare_id, provider: provider) || alias_model(bare_id)
+      model if model&.provider == provider
+    end
+
+    def self.alias_model(alias_name)
+      ModelEvidence::ResolveAlias.call(alias_name: alias_name)&.llm_model
+    end
+
+    private_class_method :alias_model
 
     def initialize(project:, model_id:, explicit:)
       @project = project
@@ -27,7 +53,7 @@ module Models
     end
 
     def call
-      model = catalog_model
+      model = self.class.catalog_model(model_id)
       return Result.new(model: nil, error: "Unknown model request '#{model_id}'") unless model
       return Result.new(model: nil, error: "Model '#{model.model_id}' is inactive") unless model.active?
       return Result.new(model: nil, error: "Model '#{model.model_id}' is blocked by project provider policy") if project.llm_provider_blocked?(model.provider)
@@ -45,21 +71,6 @@ module Models
     def violates_required_model?(model)
       required_model_id = project.model_preferences["required_model_id"]
       explicit && required_model_id.present? && required_model_id != model.model_id
-    end
-
-    def catalog_model
-      exact = LlmModel.find_by(model_id: model_id)
-      return exact if exact
-
-      provider, bare_id = model_id.split("/", 2)
-      return alias_model(model_id) unless bare_id && provider.present?
-
-      model = LlmModel.find_by(model_id: bare_id, provider: provider) || alias_model(bare_id)
-      model if model&.provider == provider
-    end
-
-    def alias_model(alias_name)
-      ModelEvidence::ResolveAlias.call(alias_name: alias_name)&.llm_model
     end
 
     Result = Data.define(:model, :error) do

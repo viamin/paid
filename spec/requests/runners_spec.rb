@@ -529,6 +529,18 @@ RSpec.describe "Runners" do
 
     before { sign_in owner_user }
 
+    # @spec MODEL-SELECTION-007
+    it "omits reserved models from the runner tier dropdown" do
+      create(:llm_model, model_id: "claude-fable-5")
+      create(:llm_model, model_id: "sonnet-x")
+
+      get edit_runner_path(runner)
+
+      values = response.parsed_body.css("#runner_tier_model_ids_mid option").pluck("value")
+      expect(values).to include("sonnet-x")
+      expect(values).not_to include("claude-fable-5")
+    end
+
     %w[server_refresh container_rotation_harvest].each do |source|
       # @spec SUBSCRIPTION-RUNNER-AUTH-017
       it "shows a completed legacy Runner Login after #{source}" do

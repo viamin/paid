@@ -17,7 +17,8 @@ module FreeModels
     private
 
     def eligible_models_by_tier
-      LlmModel.openrouter_synced_free.active.where(tier: LlmModel::TIERS)
+      # @spec MODEL-SELECTION-007
+      Models::RequestPolicy.without_reserved(LlmModel.openrouter_synced_free.active).where(tier: LlmModel::TIERS)
         .reject(&:below_quality_bar?)
         .group_by(&:tier)
     end

@@ -1109,8 +1109,14 @@ module Activities
         )
       end
 
-      return configured_runtime if configured_runtime && model_id.blank?
-      return nil if model_id.blank?
+      # @spec MODEL-SELECTION-007
+      if model_id.blank?
+        configured_id = runner_entry&.direct_outbound_model_id.presence || configured_runtime&.model
+        if configured_id.present? && Models::RequestPolicy.reserved_id?(configured_id)
+          raise RunnerExecutionError, "#{configured_id} requires an explicit per-run request"
+        end
+        return configured_runtime
+      end
 
       return AgentHarness::ProviderRuntime.new(model: model_id) unless configured_runtime
 

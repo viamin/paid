@@ -29,6 +29,16 @@ RSpec.describe Runners::ModelRecovery do
     end
   end
 
+  # @spec MODEL-SELECTION-007
+  it "skips a previously verified model when its catalog name identifies a reserved family" do
+    expect(recovery.call(rejected_model_id: old_model.model_id)).to be_success
+    replacement.update!(display_name: "GPT Astra")
+
+    result = Runners::ResolveTierModel.call(runner: runner.reload, tier: "mid", user: user, project: project)
+
+    expect(result.model_id).to eq(old_model.model_id)
+  end
+
   def recovery
     described_class.new(agent_run: run, runner: runner, tier: "mid", executor: executor)
   end

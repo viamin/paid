@@ -1333,16 +1333,16 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     # @spec MODEL-SELECTION-007
-    it "rejects a reserved runner tier model for an automatic run" do
+    it "skips a reserved runner tier model for an automatic run" do
       model = create(:llm_model, :openai, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "mid")
       runner = create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
         tier_model_ids: { "mid" => model.model_id })
       create(:model_selection, agent_run: agent_run,
         llm_model: create(:llm_model, model_id: "gpt-5.4", provider: "openai", tier: "mid"))
 
-      expect do
-        activity.send(:selected_runner_runtime, runner, user, agent_run)
-      end.to raise_error(described_class::RunnerExecutionError, /requires an explicit per-run request/)
+      runtime = activity.send(:selected_runner_runtime, runner, user, agent_run)
+
+      expect(runtime).to have_attributes(model: "gpt-5.4")
     end
 
     # @spec RUNNER-FALLBACK-024
@@ -1373,6 +1373,16 @@ RSpec.describe Activities::RunAgentActivity do
       expect do
         activity.send(:selected_runner_runtime, runner.routing_key, user, explicit_run)
       end.to raise_error(described_class::RunnerExecutionError, /is not a free-pricing model/)
+    end
+
+    # @spec MODEL-SELECTION-007
+    it "does not fall back to a reserved direct-outbound runtime" do
+      context = build_opencode_context(user, model: "openai/gpt-6-astra")
+      create(:model_selection, agent_run: agent_run, llm_model: create(:llm_model, tier: "mid"))
+
+      expect do
+        activity.send(:selected_runner_runtime, context.runner_candidate, user, agent_run)
+      end.to raise_error(described_class::RunnerExecutionError, /explicit per-run request/)
     end
 
     it "keeps the configured runtime for direct-outbound runners with a different selected model" do
