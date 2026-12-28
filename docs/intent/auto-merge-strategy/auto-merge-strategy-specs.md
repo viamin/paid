@@ -258,6 +258,17 @@
   range change during assessment SHALL retain unavailable scope evidence.
   *Tests:* `spec/services/conflict_repairs/reassess_scope_spec.rb`.
 
+- [x] **AUTO-MERGE-022** — When conflict-repair scope assessment cannot start
+  because its LLM route is misconfigured, Paid SHALL retain a bounded,
+  sanitized unavailable explanation that identifies the attempted assessment
+  runner when available, the route eligibility decision, and whether the cause
+  is unavailable credentials, an unsupported route, a policy exclusion, or
+  invalid configuration. The explanation SHALL not retain credentials, prompts,
+  or provider response text. The immutable repair revision and existing bounded
+  artifact-only reassessment rules remain authoritative.
+  *Code:* `app/services/conflict_repairs/assess_scope.rb`.
+  *Test:* `spec/services/conflict_repairs/assess_scope_spec.rb`.
+
 - [ ] **AUTO-MERGE-011** — Standalone manual and automatic artifact reassessment
   SHALL use one finite 90-second monotonic deadline, including provider metadata,
   comparisons, isolated semantic preparation/execution/cleanup, and immutable

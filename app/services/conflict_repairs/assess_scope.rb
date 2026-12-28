@@ -101,6 +101,11 @@ module ConflictRepairs
       return unavailable("Scope assessment did not complete") unless response.success?
 
       result_from(response.output) || unavailable("Scope assessment returned an invalid response")
+    rescue AgentHarness::ConfigurationError => e
+      category, explanation = configuration_failure(e)
+      Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name,
+        failure_category: category)
+      unavailable(explanation, failure_category: category)
     rescue AgentHarness::Error => e
       Rails.logger.warn(message: "conflict_repairs.scope_assessment_failed", agent_run_id: agent_run.id, error_class: e.class.name)
       unavailable("Scope assessment was unavailable (#{e.class.name})", failure_category: harness_failure_category(e))
@@ -164,7 +169,6 @@ module ConflictRepairs
     def harness_failure_category(error)
       case error
       when AgentHarness::AuthenticationError, AgentHarness::AuthorizationError then "authentication_failure"
-      when AgentHarness::ConfigurationError then "configuration_failure"
       when AgentHarness::TimeoutError then "transient_harness_timeout"
       when AgentHarness::RateLimitError then "transient_provider"
       else
@@ -173,6 +177,51 @@ module ConflictRepairs
 
         "deterministic_unavailable"
       end
+    end
+
+    # Llm::Request records only structural routing facts in its attempt trace.
+    # Keep the durable scope stop equally bounded: provider messages can contain
+    # credentials or response text and are not diagnostic evidence here.
+    # @spec AUTO-MERGE-022
+    def configuration_failure(error)
+      attempt = diagnosed_attempt(Llm::Request.attempt_trace_for(error))
+      runner = assessment_runner(attempt)
+
+      case attempt_value(attempt, :skip_reason)
+      when "missing_managed_credential"
+        [ "unavailable_credentials", "Scope assessment #{runner}: managed credential is unavailable; reconnect it before reassessing" ]
+      when "unavailable"
+        [ "unsupported_route", "Scope assessment #{runner}: route is unsupported or unavailable; select a supported assessment route before reassessing" ]
+      when "privacy_policy"
+        [ "policy_exclusion", "Scope assessment #{runner}: route is excluded by policy; select an eligible route before reassessing" ]
+      else
+        [ "invalid_configuration", "Scope assessment #{runner}: configuration is invalid; correct the assessment runner setup before reassessing" ]
+      end
+    end
+
+    # The re-raised permanent failure identifies its own attempt through the
+    # trace's selected_attempt_ordinal. Diagnose that attempt rather than the
+    # last recorded one, so a later skipped fallback cannot mask the real cause.
+    # A directly-raised missing-credential failure has no selected ordinal, so
+    # prefer its skipped attempt before falling back to the final attempt.
+    def diagnosed_attempt(trace)
+      attempts = Array(attempt_value(trace, :attempts)).select { |candidate| candidate.is_a?(Hash) }
+      ordinal = attempt_value(trace, :selected_attempt_ordinal)
+      selected = attempts.find { |candidate| attempt_value(candidate, :ordinal) == ordinal } unless ordinal.nil?
+      return selected if selected
+
+      attempts.reverse.find { |candidate| attempt_value(candidate, :skip_reason) == "missing_managed_credential" } || attempts.last
+    end
+
+    def assessment_runner(attempt)
+      runner_id = attempt_value(attempt, :runner_id)
+      return "runner ##{runner_id}" if runner_id.is_a?(Integer) || runner_id.to_s.match?(/\A\d+\z/)
+
+      "no eligible assessment runner"
+    end
+
+    def attempt_value(attempt, key)
+      attempt && (attempt[key] || attempt[key.to_s])
     end
 
     def unavailable(explanation, failure_category: "deterministic_unavailable")
