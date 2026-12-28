@@ -472,7 +472,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
     before do
       allow(GithubClient).to receive(:new).and_return(client)
-      allow(client).to receive_messages(pull_request_ref_oids: refs, compare_summary: { files: [] })
+      allow(client).to receive_messages(pull_request_ref_oids: refs, compare_summary: { files: [] }, tree_blobs: {})
       allow(ConflictRepairs::AssessScope).to receive(:call).and_return(decision)
       schedule(base_sha: refs[:base])
     end
@@ -482,6 +482,17 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
       job = ReassessAutomaticConflictScopeJob.new(run.id)
       job.job_id = request.fetch("job_id")
       job.perform_now
+    end
+
+    it "collects complete tree evidence through the label-write-suppressing client" do # @spec AUTO-MERGE-013 AUTO-MERGE-015
+      expect(project.client).to respond_to(:tree_blobs)
+      expect(client).to receive(:tree_blobs).with(project.full_name, "pre-sha").ordered.and_return({})
+      expect(client).to receive(:tree_blobs).with(project.full_name, "base-sha").ordered.and_return({})
+      expect(client).to receive(:tree_blobs).with(project.full_name, "result-sha").ordered.and_return({})
+
+      execute
+
+      expect(run.reload.external_metadata.fetch("automatic_scope_recovery")).to include("status" => "approved")
     end
 
     context "when the base advances after the failed push" do
@@ -495,7 +506,7 @@ RSpec.describe ConflictRepairs::AutomaticScopeRecovery do
 
         execute
 
-        expect(client).to have_received(:compare_summary).with(project.full_name, "pre-sha", "new-base")
+        expect(client).to have_received(:compare_summary).with(project.full_name, "new-base", "result-sha")
         expect(ConflictRepairScopeEvidence.find_by!(agent_run: run)).to have_attributes(
           status: "approved", integration_base_sha: "new-base", provider_head_sha: "result-sha")
         expect(run.reload.external_metadata.fetch("conflict_repair_scope_assessment")).to eq(original)

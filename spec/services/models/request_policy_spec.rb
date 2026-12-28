@@ -38,4 +38,15 @@ RSpec.describe Models::RequestPolicy do
 
     expect(described_class.call(project: project, model_id: "openai/claude-fable-5", explicit: true).error).to include("Unknown")
   end
+
+  it "applies reserved-family policy after resolving an alias" do
+    astra = create(:llm_model, model_id: "gpt-6-astra", display_name: "GPT Astra", provider: "openai")
+    create(:llm_model_alias, alias_name: "latest-openai", llm_model: astra)
+
+    automatic = described_class.call(project: project, model_id: "latest-openai", explicit: false)
+    explicit = described_class.call(project: project, model_id: "openai/latest-openai", explicit: true)
+
+    expect(automatic.error).to include("explicit")
+    expect(explicit.model).to eq(astra)
+  end
 end

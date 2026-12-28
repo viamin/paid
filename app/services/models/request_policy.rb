@@ -52,9 +52,14 @@ module Models
       return exact if exact
 
       provider, bare_id = model_id.split("/", 2)
-      return unless bare_id && provider.present?
+      return alias_model(model_id) unless bare_id && provider.present?
 
-      LlmModel.find_by(model_id: bare_id, provider: provider)
+      model = LlmModel.find_by(model_id: bare_id, provider: provider) || alias_model(bare_id)
+      model if model&.provider == provider
+    end
+
+    def alias_model(alias_name)
+      ModelEvidence::ResolveAlias.call(alias_name: alias_name)&.llm_model
     end
 
     Result = Data.define(:model, :error) do
