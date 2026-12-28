@@ -195,9 +195,27 @@ RSpec.describe RunProvenanceBuilder do
     expect(provenance[:costs]).to include(:tokens_input, :tokens_output, :cost_cents)
   end
 
+  # @spec RUNNER-FALLBACK-023
   it "includes runner attempt provenance" do
+    agent_run.update!(runners_attempted: [ {
+      "runner" => "runner:12", "success" => true, "requested_tier" => "high",
+      "selected_model_id" => "helium", "resolved_model_id" => "openrouter/sonoma",
+      "request_model_id" => "openrouter/sonoma", "request_reasoning_effort" => "high",
+      "harness_model_id" => "sonoma-2026-01", "harness_model_status" => "confirmed"
+    }, {
+      "provider" => "legacy-opencode", "success" => false, "error_type" => "rate_limited"
+    } ])
+
     provenance = described_class.new(agent_run).build
 
     expect(provenance[:runner_attempts]).to include(:final_runner, :runner_switches, :attempts)
+    expect(provenance[:runner_attempts][:attempts].first).to include(
+      runner_key: "runner:12",
+      requested_tier: "high", selected_model_id: "helium",
+      resolved_model_id: "openrouter/sonoma", request_model_id: "openrouter/sonoma",
+      request_reasoning_effort: "high", harness_model_id: "sonoma-2026-01",
+      harness_model_status: "confirmed"
+    )
+    expect(provenance[:runner_attempts][:attempts].second[:runner_key]).to eq("legacy-opencode")
   end
 end

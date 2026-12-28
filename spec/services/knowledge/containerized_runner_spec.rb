@@ -46,7 +46,22 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
   # Thread instance method), so a plain double stands in for it.
   let(:git_wait_thr) { double(pid: 42_001, value: git_status) }
 
+  # The runner binds the container lease to a real collector's run and picks
+  # that collector from the process-global registry. Publish a deterministic
+  # registry for these examples and restore the suite's registry afterwards,
+  # so the lease assertions never depend on what another spec file left
+  # behind.
+  around do |example|
+    original_registry = Knowledge::CollectorRunner.registry.dup
+    example.run
+  ensure
+    Knowledge::CollectorRunner.replace_registry!(original_registry)
+  end
+
   before do
+    Knowledge::CollectorRunner.reset_registry!
+    Knowledge::CollectorRunner.register("routes", Knowledge::Collectors::RoutesCollector)
+
     allow(ProjectVersion).to receive(:create_or_find_by!).and_return(instance_double(ProjectVersion))
     allow(CollectorRun).to receive(:create_or_find_by!).and_return(collector_run)
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
@@ -244,6 +259,38 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         Knowledge::ContainerizedRunner::ProvisionError,
         "Failed to provision collector container: read timeout reached"
       )
+    end
+
+    # @spec KNOWLEDGE-017
+    it "classifies Docker transport faults during provisioning as provisioning failures" do
+      allow(Docker::Container).to receive(:create)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to provision collector container: connection reset/
+      )
+    end
+
+    # @spec KNOWLEDGE-017
+    it "preserves a partial-provision transport fault when Docker cleanup also fails" do
+      socket_error = Excon::Error::Socket.new(StandardError.new("connection reset"))
+      allow(mock_container).to receive(:start).and_raise(socket_error)
+      allow(mock_container).to receive(:stop).and_raise(socket_error)
+      allow(mock_container).to receive(:delete).and_raise(socket_error)
+      allow(Docker::Volume).to receive(:get).and_raise(socket_error)
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to provision collector container: connection reset/
+      )
+
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+      expect(collector_run).not_to have_received(:release_container_lease!)
     end
 
     # @spec KNOWLEDGE-019
@@ -469,6 +516,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    # @spec KNOWLEDGE-018
+    # Regression: a dropped Docker API socket during a setup exec raises a
+    # raw Excon::Error, not a Docker::Error::DockerError. It must classify
+    # the same as a Docker fault so the collector job retries.
+    it "raises ProvisionError when an Excon fault interrupts a setup exec" do
+      allow(mock_container).to receive(:exec)
+        .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to set workspace ownership.*connection reset/
+      )
+    end
+
     # @spec KNOWLEDGE-017 KNOWLEDGE-018
     it "raises ProvisionError when chmod fails during seeding" do
       allow(mock_container).to receive(:exec)
@@ -530,7 +594,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-017
-    it "reports Docker errors while streaming the workspace as retryable ProvisionError" do
+    it "classifies Docker faults from seed_workspace! as retryable provisioning failures" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
@@ -557,6 +621,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       }.to raise_error(
         Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace ownership.*is not running/
+      )
+    end
+
+    # @spec KNOWLEDGE-017
+    # Regression: a dropped Docker API socket during archive streaming raises
+    # a raw Excon::Error, not a Docker::Error::DockerError (docker-api only
+    # wraps HTTP status failures). It must classify the same as a Docker
+    # fault so the collector job retries instead of failing terminally.
+    it "classifies Excon faults from seed_workspace! as retryable provisioning failures" do
+      allow(mock_container).to receive(:archive_in_stream)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to seed workspace.*connection reset/
       )
     end
 
@@ -718,6 +799,19 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_bridge_network).to have_received(:disconnect).with("collector123")
+    end
+
+    # @spec KNOWLEDGE-017
+    it "classifies a transport fault while disconnecting after seeding as provisioning failure" do
+      allow(mock_bridge_network).to receive(:disconnect)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to disconnect network: connection reset/
+      )
     end
 
     # Regression: the container can stop running (host memory pressure, daemon
