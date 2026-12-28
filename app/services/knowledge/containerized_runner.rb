@@ -381,6 +381,7 @@ module Knowledge
     # policy applies to transient failures during seeding. Centralizes the
     # exec+check pattern so the order and error shape of seed_workspace! is
     # easy to read at a glance.
+    # @spec KNOWLEDGE-017
     # @spec KNOWLEDGE-018
     # @spec KNOWLEDGE-019
     def exec_setup!(command, failing_action)
