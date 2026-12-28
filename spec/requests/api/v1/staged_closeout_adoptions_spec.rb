@@ -30,7 +30,7 @@ RSpec.describe "Staged closeout adoption API" do
       .to eq(CloseoutVerifications::RetryPolicy.default_policy)
   end
 
-  def one_shot_mapping_with_failed_run(stage: "pre_merge")
+  def one_shot_mapping_with_failed_run(stage: "pre_merge", outcome: "setup_failed")
     issue, recipe = mapping_dependencies
     StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: true)
     merged = stage == "merged_revision"
@@ -41,7 +41,7 @@ RSpec.describe "Staged closeout adoption API" do
     })
     run = create(:agent_run, :completed, project:, issue:, synthetic: true, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL,
       closeout_mapping_id: mapping.id, closeout_verification_generation: 0,
-      verification_result: { "closeout_verification" => { "outcome" => "setup_failed",
+      verification_result: { "closeout_verification" => { "outcome" => outcome,
         "technical_evidence" => { "cleanup" => { "completed" => true } } } })
     run.update_columns(completed_at: 61.seconds.ago)
     create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
@@ -182,7 +182,22 @@ RSpec.describe "Staged closeout adoption API" do
     expect(response).to have_http_status(:ok), response.body
     expect(response.parsed_body.fetch("preview"))
       .to include("eligible" => true, "remaining_attempts" => 1, "remaining_renewals" => 0)
-    expect(mapping.policy_amendments.sole.retry_policy).to eq("max_attempts" => 2)
+    expect(mapping.policy_amendments.sole.retry_policy).to eq(
+      "max_attempts" => 2, "retryable_outcomes" => CloseoutVerifications::RetryPolicy::RETRYABLE_OUTCOMES
+    )
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "keeps a substantive failed command blocked after a legacy allowance amendment" do
+    mapping, run = one_shot_mapping_with_failed_run(outcome: "failed")
+
+    post "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment", params: {
+      retry_policy: { max_attempts: 2 }
+    }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+    state = CloseoutVerifications::RetryPolicy.for(mapping: mapping.reload, run:, history: [ run ], current_result: false)
+    expect(state).to have_attributes(generation: nil, reason: "failure_diagnosis_required")
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-021
@@ -204,7 +219,24 @@ RSpec.describe "Staged closeout adoption API" do
 
     expect(response).to have_http_status(:ok), response.body
     expect(response.parsed_body.fetch("preview"))
-      .to include("eligible" => true, "remaining_attempts" => 1)
+      .to include("eligible" => true, "remaining_attempts" => 1,
+        "admission_identity" => { "source_pull_request_number" => 42, "base_commit_sha" => "b" * 40 })
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "accepts only reviewed amendment policy fields" do
+    mapping, = one_shot_mapping_with_failed_run
+    path = "/api/v1/projects/#{project.id}/staged_closeout_adoption/mappings/#{mapping.id}/policy_amendment"
+    policy = { max_attempts: 2, evidence_validity: "version_bound" }
+
+    post "#{path}/preview", params: { retry_policy: policy }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+
+    post path, params: { retry_policy: policy }, headers:, as: :json
+
+    expect(response).to have_http_status(:ok), response.body
+    expect(mapping.policy_amendments.sole.retry_policy).not_to have_key("evidence_validity")
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-021

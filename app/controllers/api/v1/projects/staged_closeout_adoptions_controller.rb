@@ -55,7 +55,7 @@ module Api
           authorize @project, :update?
           mapping = @project.staged_closeout_mappings.find(params[:id])
           preview = StagedCloseoutAdoption::PolicyAmendments.preview(mapping:, project: @project, actor: current_user,
-            retry_policy: params.require(:retry_policy).to_unsafe_h)
+            retry_policy: retry_policy_params)
           render json: { mapping: mapping.slice(*mapping_fields), preview: preview.summary }
         rescue StagedCloseoutAdoption::Error => error
           invalid_request(error)
@@ -66,7 +66,7 @@ module Api
           authorize @project, :update?
           mapping = @project.staged_closeout_mappings.find(params[:id])
           result = StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project: @project, actor: current_user,
-            retry_policy: params.require(:retry_policy).to_unsafe_h)
+            retry_policy: retry_policy_params)
           render json: { mapping: mapping.slice(*mapping_fields),
                          policy_amendment: result.amendment.slice(:id, :retry_policy, :reviewed_at),
                          preview: result.preview.summary }
@@ -105,6 +105,15 @@ module Api
         def mapping_params(value = params.require(:mapping))
           value.permit(:criterion_key, :stage, :phase, :target_shape, :execution_path,
             :target_key, :environment_class, :freshness_seconds, retry_policy: {}).to_h
+        end
+
+        def retry_policy_params
+          value = params.require(:retry_policy)
+          unless value.is_a?(ActionController::Parameters)
+            raise StagedCloseoutAdoption::Error, "retry_policy must be an object"
+          end
+
+          value.permit(:max_attempts, :max_renewals, retryable_outcomes: []).to_h
         end
       end
     end

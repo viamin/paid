@@ -5,12 +5,12 @@ module StagedCloseoutAdoption
   # mapping revision or its recorded verification history.
   # @spec STAGED-CLOSEOUT-ADOPTION-021
   class PolicyAmendments
-    Preview = Data.define(:eligible, :reason, :retry_state) do
+    Preview = Data.define(:eligible, :reason, :retry_state, :admission_identity) do
       def eligible? = eligible
 
       # Remaining allowance after the generations and failures already spent.
       def summary
-        { eligible:, reason:, retry_reason: retry_state&.reason,
+        { eligible:, reason:, retry_reason: retry_state&.reason, admission_identity:,
           remaining_attempts: retry_state && (retry_state.max_attempts - spent_attempts),
           remaining_renewals: retry_state && ((retry_state.max_renewals || 0) - retry_state.renewals) }
       end
@@ -58,14 +58,14 @@ module StagedCloseoutAdoption
     attr_reader :actor, :mapping, :project, :retry_policy
 
     def evaluate
-      return Preview.new(false, "retry_policy_invalid", nil) unless proposed_policy
-      return Preview.new(false, "allowance_not_increased", nil) unless increased_allowance?
+      return Preview.new(false, "retry_policy_invalid", nil, nil) unless proposed_policy
+      return Preview.new(false, "allowance_not_increased", nil, nil) unless increased_allowance?
 
       eligibility = Mappings.eligible_for(mapping:, project:, issue: mapping.issue)
-      return Preview.new(false, eligibility.reason, nil) unless eligibility.eligible?
+      return Preview.new(false, eligibility.reason, nil, nil) unless eligibility.eligible?
 
       Preview.new(true, nil, CloseoutVerifications::RetryPolicy.for(mapping: proposed_mapping,
-        run: history.last, history:, repair_ready: false))
+        run: history.last, history:, repair_ready: false), history_identity)
     end
 
     def authorize!
@@ -91,8 +91,8 @@ module StagedCloseoutAdoption
         goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true)
     end
 
-    # Counts only the admission identity that will consume the amended allowance: AdmitLiveTarget
-    # scopes to the current target revision, Admit to one source PR and merge commit.
+    # A preview has no pending source PR or merge commit. It therefore counts the latest
+    # historical identity and returns that identity to make its scope explicit to reviewers.
     def history_scope
       return live_target_runs if mapping.stage == "live_environment"
 
@@ -105,6 +105,17 @@ module StagedCloseoutAdoption
     def live_target_runs
       mapping_runs.where(closeout_environment: mapping.environment_class,
         closeout_target_revision: TrustedMeasurements::DeploymentSignal.current.to_s)
+    end
+
+    def history_identity
+      run = history.last
+      return unless run
+
+      if mapping.stage == "live_environment"
+        { environment_class: run.closeout_environment, target_revision: run.closeout_target_revision }
+      else
+        { source_pull_request_number: run.source_pull_request_number, base_commit_sha: run.base_commit_sha }
+      end
     end
 
     def proposed_mapping
@@ -123,6 +134,7 @@ module StagedCloseoutAdoption
       return @proposed_policy = nil unless retry_policy.is_a?(Hash)
 
       policy = current_policy.merge(retry_policy.slice(*AMENDABLE_FIELDS))
+      policy["retryable_outcomes"] ||= CloseoutVerifications::RetryPolicy::RETRYABLE_OUTCOMES
       @proposed_policy = policy if CloseoutVerifications::RetryPolicy.valid?(policy)
     end
 

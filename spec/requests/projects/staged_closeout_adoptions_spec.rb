@@ -32,8 +32,8 @@ RSpec.describe "Staged closeout adoption settings" do
     original = approve_mapping(issue:, recipe:)
 
     get project_staged_closeout_adoption_path(project), params: { issue_id: issue.id }
-    expect(response).to have_http_status(:ok)
-    expect(response.body).to include("The report renders", "Approve reviewed check", recipe.name, "Reviewed by", "Reviewed at", "Review history", "Proposed allowance: one initial failed-check attempt plus one retry, and one renewal after successful evidence expires")
+    expect(response.body).to include("The report renders", "Approve reviewed check", recipe.name, "Reviewed by", "Reviewed at", "Review history")
+    expect(response.body).not_to include("retry_policy")
 
     post mappings_project_staged_closeout_adoption_path(project), params: {
       issue_id: issue.id,

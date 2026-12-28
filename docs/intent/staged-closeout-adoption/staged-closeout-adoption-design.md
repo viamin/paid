@@ -75,7 +75,7 @@ retain their original combined attempt allowance until an authorized reviewer
 records a policy-only amendment. The amendment retains the mapping revision,
 all receipts, spent generations and failure counts; it revalidates the mapping's
 criterion and target. A separate read-only preview reports eligibility and
-remaining allowance before anything is recorded. A policy-only amendment does
+remaining allowance and the historical admission identity it counted before anything is recorded. A policy-only amendment does
 not invalidate otherwise usable evidence: receipt-binding checks follow the
 mapping as reviewed, not its amendments. Under a time-bound renewal policy, a
 changed recorded receipt digest makes evidence stale, while a receipt without
