@@ -30,13 +30,15 @@ RSpec.describe MutationWorkflowFile, :no_db do
   end
 
   # @spec MUTATION-CI-001 MUTATION-CI-004
-  it "fetches only the event comparison commits before classifying or mutating" do
+  it "compares the explicit event commits without requiring their merge base" do
     jobs = workflow.fetch("jobs")
     scope_steps = jobs.fetch("scope").fetch("steps")
     incremental_steps = jobs.fetch("incremental").fetch("steps")
 
     expect(scope_steps.first.fetch("with").fetch("fetch-depth")).to eq(1)
     expect(scope_script).to include('git fetch --no-tags --depth=2 origin "$BASE_SHA" "$HEAD_SHA"')
+    expect(scope_script).to include('git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA"')
+    expect(scope_script).not_to include('"$BASE_SHA...$HEAD_SHA"')
     expect(incremental_steps.first.fetch("with").fetch("fetch-depth")).to eq(2)
 
     base_fetch = incremental_steps.find { |step| step["name"] == "Fetch mutation comparison base" }
