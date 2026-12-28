@@ -44,11 +44,19 @@ queue_as :within_5_seconds
         output: assistant_message&.tokens_output
       }
     })
-  rescue ArgumentError => e
+  rescue ChatSessions::SendMessage::PrePersistRejection => e
     # Content/session-state validation runs before persist_user_message, so no
     # user turn was rendered: retryable, so the client restores the composer
     # draft and onboarding starter questions (@spec ONBOARD-CHAT-017).
     broadcast_error(chat_session_id, stream_message_id, e.message, retryable: true)
+  rescue ArgumentError => e
+    # An ArgumentError that is not a pre-persist rejection reaches here only
+    # after persist_user_message already broadcast (and rendered) the user's
+    # message — e.g. AgentLoop#invoke_llm_client re-raising a non-arity
+    # ArgumentError. It is NOT retryable: re-showing the starter questions and
+    # restoring the composer draft would duplicate the already-rendered turn on
+    # resend (@spec ONBOARD-CHAT-017).
+    broadcast_error(chat_session_id, stream_message_id, e.message)
   rescue NotImplementedError => e
     broadcast_error(chat_session_id, stream_message_id, e.message)
   rescue ChatSessions::LlmClientConfigurationError => e

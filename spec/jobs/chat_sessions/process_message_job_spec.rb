@@ -239,9 +239,11 @@ RSpec.describe ChatSessions::ProcessMessageJob, type: :job do
       .with(hash_including(type: "message_complete"))
   end
 
-  it "broadcasts error for argument errors" do
+  it "broadcasts a retryable error for pre-persist rejections" do
+    # @spec ONBOARD-CHAT-017 — content/session-state validation runs before the
+    # user message is persisted, so the client may restore the retry affordance.
     allow(ChatSessions::SendMessage).to receive(:call)
-      .and_raise(ArgumentError, "chat session must be active")
+      .and_raise(ChatSessions::SendMessage::PrePersistRejection, "chat session must be active")
 
     expect {
       described_class.perform_now(
@@ -251,6 +253,27 @@ RSpec.describe ChatSessions::ProcessMessageJob, type: :job do
       )
     }.to have_broadcasted_to(stream_name)
       .with(hash_including(type: "error", message: "chat session must be active", retryable: true))
+  end
+
+  it "broadcasts a non-retryable error for an ArgumentError raised after persist" do
+    # @spec ONBOARD-CHAT-017 — an ArgumentError re-raised from the agent loop
+    # arrives after the user message was already broadcast/rendered, so it must
+    # not carry `retryable`; restoring the composer would duplicate the turn.
+    allow(ChatSessions::SendMessage).to receive(:call)
+      .and_raise(ArgumentError, "unexpected provider argument")
+
+    expect {
+      described_class.perform_now(
+        chat_session_id: chat_session.id,
+        content: "Hello",
+        stream_message_id: stream_message_id
+      )
+    }.to have_broadcasted_to(stream_name)
+      .with(satisfy { |payload|
+        payload[:type] == "error" &&
+          payload[:message] == "unexpected provider argument" &&
+          !payload.key?(:retryable)
+      })
   end
 
   it "broadcasts error for token limit exceeded" do

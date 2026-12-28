@@ -1039,6 +1039,60 @@ class ChatControllerNodeHarness
       });
     }
 
+    // @spec ONBOARD-CHAT-017 — once a user turn has been rendered (message_created
+    // with role "user"), a later retryable rejection (e.g. a pre-persist
+    // token-limit check on a second send) must NOT resurrect the starter
+    // questions: the session now has a user message, so re-showing them would
+    // contradict the spec and invite a duplicate send. The composer draft still
+    // restores for those errors; only the prompts stay hidden.
+    function testHandleErrorKeepsQuestionsHiddenAfterUserTurn() {
+      withWindowEvent(() => {
+        const classNames = new Set();
+        let restoredValue = null;
+        const { controller } = makeController({
+          pendingContent: "A second message",
+          hasStarterQuestionsTarget: true,
+          starterQuestionsTarget: { classList: {
+            add: (name) => classNames.add(name),
+            remove: (name) => classNames.delete(name)
+          } },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { restoredValue = v; },
+            get value() { return restoredValue; },
+            dispatchEvent: () => {}
+          },
+          messagesTarget: {
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            append: () => {}
+          },
+          buildMessageElement: (html) => html ? { outerHTML: html, matches: () => false, querySelector: () => null } : null,
+          setBusy: () => {},
+          toggleTyping: () => {},
+          setStatus: () => {},
+          scrollToBottom: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+
+        // The first send rendered a user turn, which hid the prompts.
+        controller.handleMessageCreated({ html: "<article>user</article>", role: "user", message_id: "u1" });
+        classNames.add("hidden");
+        if (!controller.userTurnRendered) {
+          throw new Error("Expected a rendered user turn to set userTurnRendered");
+        }
+
+        controller.handleError({ message: "Rate limit exceeded", retryable: true });
+
+        if (!classNames.has("hidden")) {
+          throw new Error("Expected the starter questions to stay hidden once a user turn exists");
+        }
+        if (restoredValue !== "A second message") {
+          throw new Error("Expected the composer draft to still restore for a retryable error");
+        }
+      });
+    }
+
     // Success paths (turn completed, or paused for tool approval) must clear
     // pendingContent — otherwise a later, unrelated error would resurrect
     // already-sent text into the input.
@@ -2591,6 +2645,7 @@ class ChatControllerNodeHarness
       testHandleErrorNoOpsWithoutPendingContent();
       testHandleErrorDoesNotRestoreWithoutRetryable();
       testHandleErrorRestoresRetryAffordanceForChannelRejection();
+      testHandleErrorKeepsQuestionsHiddenAfterUserTurn();
       testMessageCompleteClearsPendingContent();
       testToolConfirmationClearsPendingContent();
       testToolEventsDoNotResetStreamingBeforeComplete();

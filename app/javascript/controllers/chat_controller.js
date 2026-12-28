@@ -12,6 +12,7 @@ export default class extends Controller {
     this.currentStreamId = null
     this.expectedStreamSequence = 1
     this.ignoredStreamIds = new Set()
+    this.userTurnRendered = false
     this.pendingContent = null
     this.currentAttemptToolCards = []
     this.scrollAnimationId = null
@@ -190,7 +191,7 @@ export default class extends Controller {
   // so there is no composer text to restore here.
   recoverUndeliveredSend() {
     this.setBusy(false)
-    this.showStarterQuestions()
+    this.restoreStarterQuestions()
     this.setStatus("Connection unavailable. Please try again.")
     this.showFailure("Connection unavailable. Please try again.")
   }
@@ -525,7 +526,7 @@ export default class extends Controller {
     // message_created broadcast, so they omit the flag and restoring here would
     // duplicate it.
     if (data.retryable) {
-      this.showStarterQuestions()
+      this.restoreStarterQuestions()
       this.restorePendingContent()
     }
     this.setStatus(data.message || "An unexpected error occurred")
@@ -567,6 +568,16 @@ export default class extends Controller {
 
   showStarterQuestions() {
     if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.remove("hidden")
+  }
+
+  // @spec ONBOARD-CHAT-017
+  // Re-expose the onboarding starter questions only while this session still
+  // has no rendered user turn. A failed first send is retryable through the
+  // prompts, but a rejection of a later send (e.g. a pre-persist token-limit
+  // check) must not resurrect them once a user message exists.
+  restoreStarterQuestions() {
+    if (this.userTurnRendered) return
+    this.showStarterQuestions()
   }
 
   // @spec CHAT-TURN-RECOVERY-009
@@ -857,6 +868,12 @@ export default class extends Controller {
 
   handleMessageCreated(data) {
     if (!data.html) return
+
+    // Once this session has a rendered user turn, the onboarding starter
+    // questions must stay hidden for the rest of the page view — restoring
+    // them would contradict ONBOARD-CHAT-017 and, on a post-persist rejection,
+    // invite a duplicate send (@spec ONBOARD-CHAT-017).
+    if (data.role === "user") this.userTurnRendered = true
 
     if (data.fallback_notice) {
       this.removeCurrentAttemptArtifacts()

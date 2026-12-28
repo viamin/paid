@@ -115,7 +115,9 @@ each ships.
   sessions with a user message. Activating a question SHALL submit its exact
   text once through the normal chat message path without sending on page load;
   duplicate activation while a submission is pending SHALL not create another
-  turn, and a failed submission SHALL restore a retry affordance. The
+  turn, and a failed submission SHALL restore a retry affordance only while the
+  session still has no rendered user message, so a rejection after a user turn
+  exists keeps the questions hidden. The
   onboarding interview SHALL use the existing checklist tools for project and
   remaining-setup questions and `get_product_docs` for the product question;
   existing explicit-confirmation requirements for writes remain unchanged.
