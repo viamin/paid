@@ -35,7 +35,7 @@ module MaintenanceRuns
       ensure_budget!
 
       runner_id, agent_type = AgentRuns::RunnerResolver.call(project: project, goal: AgentRun::MAINTENANCE_GOAL)
-      raise NoRunnableRunnerError, "No runnable runner could be resolved for this project." if agent_type.blank?
+      raise NoRunnableRunnerError, "No runnable runner could be resolved for this project. Add or enable a runner to start agent runs." if agent_type.blank?
 
       run = AgentRun.create!(
         project: project,

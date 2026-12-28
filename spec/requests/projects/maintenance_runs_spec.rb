@@ -89,6 +89,23 @@ RSpec.describe "Project maintenance runs" do
       expect(flash[:alert]).to include("Could not resolve")
     end
 
+    # @spec RUNNER-PROVISIONING-002
+    it "returns to the form with runner setup guidance when a restricted project's owner has no runner" do
+      # Restricted projects never fall back to runnerless agent-type routing.
+      project.update!(data_classification: "restricted")
+      allow(AgentRuns::RunnerResolver).to receive(:call).and_call_original
+
+      expect {
+        post project_maintenance_runs_path(project), params: { guidance: "Audit workflow A" }
+      }.not_to change { [ project.agent_runs.count, Runner.count ] }
+
+      expect(response).to redirect_to(new_project_maintenance_run_path(project))
+      follow_redirect!
+      expect(response.body).to include("Add or enable a runner to start agent runs.")
+      setup_link = Nokogiri::HTML(response.body).at_xpath("//a[normalize-space()='Set up a runner']")
+      expect(setup_link&.[]("href")).to eq(runners_path)
+    end
+
     # @spec MAINT-002
     it "refuses admission while the maintenance_runs guard is disabled" do
       allow(FeatureFlags).to receive(:enabled?).with(:maintenance_runs, project:).and_return(false)

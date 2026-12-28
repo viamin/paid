@@ -4,8 +4,8 @@
   create neither a Runner nor a RunnerCredential.
 - [x] **RUNNER-PROVISIONING-002** — When projects, settings, or runner
   resolution are visited or invoked without an eligible runner, the system
-  SHALL NOT create a Runner or credential and SHALL surface setup guidance for
-  attempted runs.
+  SHALL NOT create a Runner or credential and SHALL surface setup guidance,
+  including a link to runner management, for attempted runs.
 - [x] **RUNNER-PROVISIONING-003** — When an authorized user completes a Runner
   Login and has no subscription Runner with the login target key, the system
   SHALL show the saved connection and offer an Add Runner form preselected to

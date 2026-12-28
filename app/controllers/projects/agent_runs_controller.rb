@@ -319,9 +319,10 @@ module Projects
       redirect_to project_agent_run_path(@project, run), notice: "Bootstrap run queued. It will start automatically when a slot opens."
     rescue Projects::Readiness::Bootstrap::NotReadyError,
            Projects::Readiness::Bootstrap::ActiveRunError,
-           Projects::Readiness::Bootstrap::BudgetExceededError,
-           Projects::Readiness::Bootstrap::NoRunnableRunnerError => error
+           Projects::Readiness::Bootstrap::BudgetExceededError => error
       redirect_to inbox_path, alert: error.message
+    rescue Projects::Readiness::Bootstrap::NoRunnableRunnerError => error
+      redirect_to inbox_path, alert: error.message, flash: { runner_setup_required: true }
     end
 
     # @spec QUEUE-TIER-008
@@ -1435,6 +1436,7 @@ module Projects
       @agent_run.reload
     end
 
+    # @spec RUNNER-PROVISIONING-002
     def create_agent_run(issue: nil, work_item: nil, custom_prompt: nil, source_pull_request_number: nil, agent_type: nil, runner_identifier: nil, goal: nil, trigger_type: "manual", priority_tier: nil, blocked_by_issue_ids: [], plan_docs: [])
       goal ||= params[:goal].presence || "create_pr"
       goal = "create_pr" unless AgentRun::GOALS.include?(goal)
@@ -1446,7 +1448,7 @@ module Projects
         requested_runner_identifier: requested_runner_identifier,
         goal: goal
       )
-      raise NoRunnableRunnerError, "No runnable runner could be resolved for this project." unless resolved_runner
+      raise NoRunnableRunnerError, "No runnable runner could be resolved for this project. Add or enable a runner to start agent runs." unless resolved_runner
 
       resolved_agent_type = runner_key_to_agent_type(resolved_runner.runner_key)
 
@@ -1751,7 +1753,7 @@ module Projects
 
       redirect_to project_path(@project), notice: notice
     rescue NoRunnableRunnerError => e
-      redirect_to on_error_path, alert: e.message
+      redirect_to on_error_path, alert: e.message, flash: { runner_setup_required: true }
     rescue InvalidDockerHostSelectionError => e
       redirect_to on_error_path, alert: e.message
     rescue ActiveRecord::RecordInvalid => e
@@ -1994,7 +1996,7 @@ module Projects
       end
       redirect_to project_path(@project), notice: notice
     rescue NoRunnableRunnerError => e
-      redirect_to on_error_path, alert: e.message
+      redirect_to on_error_path, alert: e.message, flash: { runner_setup_required: true }
     rescue InvalidDockerHostSelectionError => e
       redirect_to on_error_path, alert: e.message
     rescue ActiveRecord::RecordNotUnique
@@ -2063,7 +2065,7 @@ module Projects
       end
       redirect_to success_path, notice: notice
     rescue NoRunnableRunnerError => e
-      redirect_to on_error_path, alert: e.message
+      redirect_to on_error_path, alert: e.message, flash: { runner_setup_required: true }
     rescue InvalidDockerHostSelectionError => e
       redirect_to on_error_path, alert: e.message
     rescue ActiveRecord::RecordNotUnique
@@ -2136,7 +2138,7 @@ module Projects
       notice = "Feature creation run queued. The agent will analyze your description and may ask clarifying questions if more detail is needed."
       redirect_to project_path(@project), notice: notice
     rescue NoRunnableRunnerError => e
-      redirect_to on_error_path, alert: e.message
+      redirect_to on_error_path, alert: e.message, flash: { runner_setup_required: true }
     rescue InvalidDockerHostSelectionError => e
       redirect_to on_error_path, alert: e.message
     rescue ActiveRecord::RecordInvalid => e

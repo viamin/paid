@@ -23,7 +23,9 @@ authorize creating a runner for any user.
 Creation, project visits, settings visits, and resolution are read-only with
 respect to runners and credentials. The API-key onboarding transaction and the
 confirmed chat tool remain explicit setup paths. When a run has no eligible
-runner, it is rejected with setup guidance rather than provisioning a fallback.
+runner, it is rejected with setup guidance rather than provisioning a fallback:
+the UI alert tells the user to add or enable a runner and links to runner
+management.
 
 After a completed Runner Login, the authorized current user sees the saved
 connection. If they do not own a subscription runner with the login's runner
