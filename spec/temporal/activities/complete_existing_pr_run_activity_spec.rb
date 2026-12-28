@@ -306,6 +306,45 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
         expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "integration_base_sha")).to eq("fresh-base")
       end
 
+      # @spec AUTO-MERGE-011
+      it "keeps the assessment diagnostics local to each execution on a shared worker" do
+        context = instance_double(Temporalio::Activity::Context, info: nil, heartbeat: nil)
+        allow(Temporalio::Activity::Context).to receive(:current_or_nil).and_return(context)
+        other_issue = create(:issue, :pull_request, project:, github_number: 43)
+        other = create(:agent_run, :running, project:, issue: other_issue, source_pull_request_number: 43,
+          focus: "merge_conflict", result_commit_sha: "other-head", external_metadata: { "pre_run_head_sha" => "pre-run-sha" })
+        allow(github_client).to receive(:pull_request).with(project.full_name, 43).and_return(pr_data)
+        allow(github_client).to receive(:pull_request_ref_oids).and_return(
+          { base: "base-branch-sha", head: agent_run.result_commit_sha }, { base: nil, head: nil })
+        allow(Llm::Request).to receive(:call) do
+          expect { activity.execute(agent_run_id: other.id) }
+            .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
+          approved_request_response(repair_paths: [ "app/models/provider.rb" ])
+        end
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(agent_run.agent_run_phases.find_by!(phase_key: "complete_existing_pr_run").metadata)
+          .to include("scope_assessment_status" => "approved")
+        expect(other.agent_run_phases.find_by!(phase_key: "complete_existing_pr_run").metadata)
+          .to include("scope_assessment_status" => "unavailable")
+      end
+
+      # @spec AUTO-MERGE-011
+      it "uses the base paired with the pushed head after a stale post-push read" do
+        allow(github_client).to receive(:pull_request_ref_oids).and_return(
+          { base: "old-base", head: "previous-head" },
+          { base: "fresh-base", head: agent_run.result_commit_sha })
+        allow(github_client).to receive(:compare_summary)
+          .with(project.full_name, "pre-run-sha", "fresh-base").and_return(files_payload([ "docs/base.md" ]))
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(github_client).to have_received(:pull_request_ref_oids).twice
+        expect(agent_run.reload.external_metadata.fetch("conflict_repair_scope_assessment")).to include(
+          "status" => "approved", "integration_base_sha" => "fresh-base")
+      end
+
       [ { base: "fresh-base", head: "another-head" }, { base: nil, head: nil } ].each do |refs|
         # @spec AUTO-MERGE-011
         it "fails unavailable without assessment when current refs are #{refs.inspect}" do
@@ -316,6 +355,7 @@ RSpec.describe Activities::CompleteExistingPrRunActivity do
           expect { activity.execute(agent_run_id: agent_run.id) }
             .to raise_error(an_object_having_attributes(type: "ConflictRepairScopeRejected"))
           expect(agent_run.reload.external_metadata.dig("conflict_repair_scope_assessment", "status")).to eq("unavailable")
+          expect(github_client).to have_received(:pull_request_ref_oids).exactly(refs[:head] ? 3 : 1).times
         end
       end
 

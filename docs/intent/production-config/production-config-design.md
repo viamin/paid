@@ -47,12 +47,28 @@ It runs from an `after_initialize` hook in
   Kamal deploy. Hard-failing on it would break existing deployments. Legacy
   worktree bind-mount execution does need it, so the warning still surfaces a
   real misconfiguration for that mode.
+- **Redis client availability.** The production bundle includes the Redis
+  client because `HealthController` loads it at boot. The image build checks
+  that the client loads without connecting to a server, and
+  `spec/config/redis_gemfile_spec.rb` keeps the declaration outside the
+  development and test groups.
 - **Redis is a warning, not a hard failure.** In production the cache is
   DB-backed (`solid_cache_store`) and `rails_performance` is development-only;
-  Redis is consumed only by optional coordination features. An unset value falls
-  back to a localhost default elsewhere, so unset and localhost both warn.
+  Redis is consumed by the readiness probe and by optional coordination
+  features. An unset value falls back to a localhost default elsewhere, so
+  unset and localhost both warn.
 - **Build commands are skipped.** The Docker image's `assets:precompile` step
   boots Rails in the production environment without runtime secrets.
+  The build creates the runtime directories before this step because a clean
+  Docker context can omit empty directories and Avo opens its log on boot, and
+  it copies the vendor tree before `bundle install` because a wildcard copy
+  flattens the bundled path gem.
+  The production-image CI workflow builds the root `Dockerfile` from a clean
+  checkout, including its Redis client load assertion. The Dockerfile's
+  `COPY . .` makes nearly every repository file a build input, so the
+  workflow's pull-request trigger carries no path filter;
+  `spec/config/production_image_workflow_file_spec.rb` asserts that filter
+  stays absent.
   `Config::ProductionValidator.build_command?` detects `assets:*` tasks (via
   Rake top-level tasks plus ARGV) and skips them, so the image build is not
   falsely blocked. Runtime processes and deploy-time `db:*` tasks carry secrets
@@ -85,3 +101,7 @@ It runs from an `after_initialize` hook in
 - `app/services/config/production_validator.rb`
 - `config/initializers/production_config.rb`
 - `spec/services/config/production_validator_spec.rb`
+- `Dockerfile`
+- `spec/config/production_dockerfile_spec.rb`
+- `spec/config/redis_gemfile_spec.rb`
+- `spec/config/production_image_workflow_file_spec.rb`

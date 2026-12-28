@@ -104,8 +104,8 @@ RSpec.describe ToolchainPins, :no_db do
   describe "consistency groups" do
     it "records one identical version across every file in a group" do
       divergent = described_class.groups.filter_map do |group|
-        values = group.current_versions(Rails.root)
-        next if values.values.uniq.size <= 1
+        values = group.current_versions(Rails.root).values.flatten.uniq
+        next if values.size <= 1
 
         "#{group.name}: #{values.inspect}"
       end
@@ -121,23 +121,30 @@ RSpec.describe ToolchainPins, :no_db do
     it "reports a group as inconsistent when its files disagree" do
       root = Pathname(Dir.mktmpdir)
       group = described_class.group("postgresql")
-      group.version_entries.each_with_index do |entry, index|
-        path = root.join(entry.path)
-        FileUtils.mkdir_p(path.dirname)
-        version = "16.#{index.zero? ? 14 : 15}"
-        contents = case entry.path
-        when "db/seeds/service_containers.rb"
-          "    image: \"postgres:#{version}\",\n"
-        when "app/services/screenshots/seed_data/paid.rb"
-          "    POSTGRES_IMAGE = \"postgres:#{version}\"\n"
-        else
-          "    image: postgres:#{version}\n"
-        end
-        path.write(contents)
-      end
+      write_version_files(group, root)
+      write_version_file(group.version_entries.first, root, "16.14")
 
       expect(group.consistent?(root)).to be(false)
-      expect(group.current_versions(root).values.uniq).to contain_exactly("16.14", "16.15")
+      expect(group.current_versions(root).values.flatten.uniq).to contain_exactly("16.14", "16.15")
+    ensure
+      FileUtils.remove_entry(root)
+    end
+
+    # A workflow can declare the pinned server in more than one service block.
+    # Reading only the first declaration would report the group as consistent
+    # while another block still runs a version nobody pinned.
+    #
+    # @spec TOOLCHAIN-PIN-003
+    it "reports a group as inconsistent when one file declares two versions" do
+      root = Pathname(Dir.mktmpdir)
+      group = described_class.group("postgresql")
+      write_version_files(group, root)
+      mutation = root.join(".github/workflows/mutation.yml")
+      mutation.write("    image: postgres:16.14\n    image: postgres:16.15\n")
+
+      expect(group.consistent?(root)).to be(false)
+      expect(group.current_versions(root).fetch(".github/workflows/mutation.yml"))
+        .to contain_exactly("16.14", "16.15")
     ensure
       FileUtils.remove_entry(root)
     end
@@ -163,6 +170,10 @@ RSpec.describe ToolchainPins, :no_db do
   describe "the postgresql group" do
     subject(:postgres) { described_class.group("postgresql") }
 
+    let(:mutation_entry) do
+      postgres.entries.find { |entry| entry.path == ".github/workflows/mutation.yml" }
+    end
+
     # bin/update rebuilds each matched line from the three captures, so the
     # registry prefix must stay inside the first one. A pattern that stops
     # carrying it would rewrite the cache-routed workflow references back to
@@ -187,7 +198,8 @@ RSpec.describe ToolchainPins, :no_db do
         ".github/workflows/test_prof.yml",
         ".github/workflows/pr-screenshots.yml",
         ".github/workflows/pr-screenshots-publish.yml",
-        ".github/workflows/ephemeral_tests.yml"
+        ".github/workflows/ephemeral_tests.yml",
+        ".github/workflows/mutation.yml"
       )
     end
 
@@ -223,11 +235,52 @@ RSpec.describe ToolchainPins, :no_db do
     end
 
     it "pins a client package whose version matches the pinned server version" do
-      server = postgres.current_versions(Rails.root).values.first
+      server = postgres.current_versions(Rails.root).values.flatten.first
 
       postgres.entries.select { |entry| entry.kind == :client_package }.each do |entry|
         expect(entry.current_value(Rails.root)).to start_with("#{server}-")
       end
+    end
+
+    # The mutation workflow declares the pinned server in two service blocks —
+    # one per job. The registry has to find every declaration, or a block that
+    # drifts keeps running a version the group no longer pins.
+    #
+    # @spec TOOLCHAIN-PIN-020
+    it "discovers every PostgreSQL declaration the mutation workflow makes" do
+      entry = mutation_entry
+      declarations = Rails.root.join(".github/workflows/mutation.yml").read
+        .scan(/^\s*image:\s*(?:[\w.\-]+\/)*postgres:/)
+
+      expect(entry).to be_present
+      expect(declarations.size).to be >= 2
+      expect(entry.occurrences(Rails.root)).to eq(declarations.size)
+    end
+
+    # @spec TOOLCHAIN-PIN-020
+    it "moves every mutation PostgreSQL declaration with the consistency group" do
+      root = Pathname(Dir.mktmpdir)
+      path = root.join(".github/workflows/mutation.yml")
+      FileUtils.mkdir_p(path.dirname)
+      path.write(<<~YAML)
+        services:
+          postgres:
+            image: mirror.gcr.io/library/postgres:16.14
+          secondary:
+            image: mirror.gcr.io/library/postgres:16.14
+      YAML
+
+      pinned = postgres.current_version(Rails.root)
+      rewritten, matched, changed = described_class.replace_version(
+        path.read, mutation_entry.pattern, pinned
+      )
+
+      expect(matched).to be(true)
+      expect(changed).to be(true)
+      expect(rewritten.scan(/postgres:#{Regexp.escape(pinned)}(?!\d)/).size).to eq(2)
+      expect(rewritten).not_to include("16.14")
+    ensure
+      FileUtils.remove_entry(root)
     end
   end
 
@@ -327,5 +380,23 @@ RSpec.describe ToolchainPins, :no_db do
     it "locates the pinned Bun runtime version" do
       expect(installer[described_class::OH_MY_PI_BUN_PATTERN, 2]).to match(/\A\d+\.\d+\.\d+\z/)
     end
+  end
+
+  # One file per group entry, each declaring the pinned version in the idiom
+  # that file uses.
+  def write_version_files(group, root, version: "16.15")
+    group.version_entries.each { |entry| write_version_file(entry, root, version) }
+  end
+
+  def write_version_file(entry, root, version)
+    path = root.join(entry.path)
+    FileUtils.mkdir_p(path.dirname)
+    path.write(
+      case entry.path
+      when "db/seeds/service_containers.rb" then "    image: \"postgres:#{version}\",\n"
+      when "app/services/screenshots/seed_data/paid.rb" then "    POSTGRES_IMAGE = \"postgres:#{version}\"\n"
+      else "    image: postgres:#{version}\n"
+      end
+    )
   end
 end
