@@ -39,6 +39,32 @@ RSpec.describe Inbox::StagedCloseoutProgress do
     described_class.call(issue:).find { |milestone| milestone.id == "closeout_verification" }
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "loads reviewed policy amendments once for all closure requirements" do
+    second_criterion = "Second live observation"
+    assessment_run = AgentRun.find_by!(issue:, goal: "analyze_issue")
+    assessment = assessment_run.reconciliation.fetch("assessment")
+    assessment_run.update!(reconciliation: { "assessment" => assessment.merge(
+      "criteria" => assessment.fetch("criteria") + [ { "criterion" => second_criterion, "state" => "unmet" } ]
+    ) })
+    StagedCloseoutAdoption::Mappings.approve(project:, actor: owner, issue:, attributes: {
+      criterion_key: second_criterion, stage: "live_environment", phase: "operations", target_shape: "live_signal",
+      execution_path: "trusted_measurement", target_key: "agent_planning_hold_reconciliation_closed_count",
+      environment_class: Rails.env.to_s, freshness_seconds: 60, retry_policy: {}
+    })
+    amendment_queries = []
+    subscriber = lambda do |event|
+      next if event.payload[:name] == "SCHEMA"
+
+      amendment_queries << event.payload[:sql] if event.payload[:sql].include?("staged_closeout_policy_amendments")
+    end
+
+    readiness = CloseoutVerifications::ClosureReadiness.new(issue:, criteria: [ criterion, second_criterion ])
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { readiness.requirements }
+
+    expect(amendment_queries.size).to eq(1)
+  end
+
   it "shows queued identity and a waiting action without enqueuing work on read" do
     run = CloseoutVerifications::AdmitLiveTarget.call(project:).runs.sole
     expect { verification }.not_to change(AgentRun, :count)

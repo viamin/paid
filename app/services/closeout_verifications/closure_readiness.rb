@@ -23,7 +23,7 @@ module CloseoutVerifications
     end
 
     def requirements
-      @requirements ||= issue.project.staged_closeout_mappings.where(issue:)
+      @requirements ||= issue.project.staged_closeout_mappings.where(issue:).includes(:policy_amendments)
         .order(:criterion_key, revision: :desc).to_a.uniq(&:criterion_key)
         .select do |mapping|
           mapping.stage.in?(%w[merged_revision live_environment]) &&

@@ -20,6 +20,7 @@ module StagedCloseoutAdoption
       def spent_attempts = retry_state.max_renewals.nil? ? retry_state.attempts : retry_state.failure_attempts
     end
     Result = Data.define(:amendment, :preview)
+    ProposedPolicy = Data.define(:retry_policy, :execution_path)
     AMENDABLE_FIELDS = %w[max_attempts max_renewals retryable_outcomes].freeze
 
     def self.preview(...) = new(...).preview
@@ -119,7 +120,7 @@ module StagedCloseoutAdoption
     end
 
     def proposed_mapping
-      Data.define(:retry_policy, :execution_path).new(proposed_policy, mapping.execution_path)
+      ProposedPolicy.new(proposed_policy, mapping.execution_path)
     end
 
     def increased_allowance?
