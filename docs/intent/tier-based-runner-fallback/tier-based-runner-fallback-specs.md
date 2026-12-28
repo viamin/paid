@@ -119,6 +119,16 @@
   *Tests:* `spec/services/containers/heartbeat_setup_spec.rb`,
   `spec/services/containers/provision_spec.rb`.
 
+- [x] **RUNNER-FALLBACK-022** — When a Claude main-agent startup deadline
+  expires with zero stdout/stderr and no readable configured heartbeat, the
+  system SHALL persist only bounded, secret-free timeout facts and the
+  `heartbeat_setup_unreadable` diagnosis, preserve the runner circuit, and
+  continue to another eligible runner. A readable heartbeat, output, or dead
+  container SHALL retain its existing timeout or infrastructure classification;
+  startup and fallback deadlines remain finite.
+  *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
 - [x] **RUNNER-FALLBACK-007** — When a provider explicitly rejects a selected
   model for the configured authentication, Paid SHALL discover alternatives
   through agent-harness in the same execution/auth context, apply explicit
