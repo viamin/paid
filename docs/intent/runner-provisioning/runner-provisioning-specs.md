@@ -9,8 +9,9 @@
 - [x] **RUNNER-PROVISIONING-003** — When an authorized user completes a Runner
   Login and has no subscription Runner with the login target key, the system
   SHALL show the saved connection and offer an Add Runner form preselected to
-  that key and subscription authentication; a login callback SHALL NOT create
-  the runner.
+  that key and subscription authentication; the user SHALL be able to decline
+  setup and return to credential management without creating a Runner, and a
+  login callback SHALL NOT create the Runner.
 - [x] **RUNNER-PROVISIONING-004** — When that user already owns a compatible
   subscription Runner, the system SHALL offer management of it instead. An
   API-key Runner alone SHALL NOT satisfy this condition.

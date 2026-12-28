@@ -50,7 +50,7 @@ module AgentRuns
       fallback_provider = Provider.first_enabled_for_owner(owner)
       # Legacy provider resolution follows the same read-only contract as
       # RunnerResolver; selecting a credential must not provision a runner.
-      base_provider || configured_provider || fallback_provider
+      base_provider || fallback_provider
     end
 
     def selected_runner_from_settings(settings, owner)

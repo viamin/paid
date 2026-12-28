@@ -30,8 +30,10 @@ connection. If they do not own a subscription runner with the login's runner
 key, the page offers the ordinary Add Runner form preselected to that key and
 subscription authentication. Form submission remains the confirmation and the
 runtime uses the saved account credential. An existing API-key runner does not
-satisfy the offer. If a compatible subscription runner exists, the offer links
-to its management page. Login callbacks never create runners.
+satisfy the offer. The user may decline setup and return to credential
+management without creating a runner. If a compatible subscription runner
+exists, the offer links to its management page. Login callbacks never create
+runners.
 
 Existing runners and credentials remain intact. Users may disable or discard
 the final runner; the UI explains that agent runs cannot start until a runner

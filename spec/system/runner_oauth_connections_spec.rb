@@ -32,6 +32,9 @@ RSpec.describe "Runner OAuth connections", system_driver: :rack_test, type: :sys
     expect(page).to have_link("Create runner",
       href: new_runner_path(runner_key: "claude", form_variant: "subscription"))
     expect(page).not_to have_content(credential.token)
+
+    expect { click_link "Not now" }.not_to change(Runner, :count)
+    expect(page).to have_current_path(integration_credentials_path(category: "llm_provider", service_key: "claude"))
   end
 
   # @spec RUNNER-PROVISIONING-004

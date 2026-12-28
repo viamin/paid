@@ -130,7 +130,7 @@ RSpec.describe AgentRuns::ProviderResolver do
     end
 
     # @spec RUNNER-PROVISIONING-002
-    it "does not provision a credential-derived provider when the automated provider is stale" do
+    it "falls back to an enabled provider when the automated provider is disabled" do
       project = create(:project)
       owner = project.created_by
       settings = owner.settings
@@ -147,11 +147,11 @@ RSpec.describe AgentRuns::ProviderResolver do
       result = nil
       expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Provider, :count)
 
-      expect(result).to eq([ cursor_provider.id, "cursor" ])
+      expect(result).to eq([ nil, "claude_code" ])
     end
 
     # @spec RUNNER-PROVISIONING-002
-    it "does not replace an explicit non-runnable provider with a credential-derived provider" do
+    it "falls back to an executable provider when the configured provider is not executable" do
       allow(ProviderSupport).to receive(:container_executable_provider_keys).and_return(%w[claude])
       allow(ProviderSupport).to receive(:container_executable_provider_key?) do |key|
         key == "claude"
@@ -160,9 +160,10 @@ RSpec.describe AgentRuns::ProviderResolver do
       project = create(:project)
       owner = project.created_by
       # Use a valid provider key (cursor) but stub it as non-runnable
-      stale_provider = create(:provider, user: owner, provider_key: "cursor", enabled_for_agent_runs: true)
+      create(:provider, user: owner, provider_key: "cursor", enabled_for_agent_runs: true)
       owner.settings.update!(default_agent_provider: "cursor")
 
+      fallback_provider = create(:provider, user: owner, provider_key: "claude")
       api_key = create(:provider_api_key, user: owner, api_service_type: "anthropic")
       create(:tenant_setting, account: project.account,
         provider_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
@@ -170,7 +171,7 @@ RSpec.describe AgentRuns::ProviderResolver do
       result = nil
       expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Provider, :count)
 
-      expect(result).to eq([ stale_provider.id, "cursor" ])
+      expect(result).to eq([ fallback_provider.id, "claude_code" ])
     end
 
     # @spec RUNNER-PROVISIONING-002

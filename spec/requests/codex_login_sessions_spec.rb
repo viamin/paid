@@ -265,12 +265,18 @@ RSpec.describe "CodexLoginSessions" do
         expires_at: 2.days.from_now, metadata: { "source" => "device_code_login" })
       session_record.update!(status: "completed", runner_credential: credential)
 
-      get codex_login_session_path(session_record.external_id)
+      expect {
+        get codex_login_session_path(session_record.external_id)
+      }.not_to change(Runner, :count)
 
       expect(response).to have_http_status(:ok)
-      expect(response.body).to include("connected", credential.name, "Create runner")
+      expect(response.body).to include("connected", credential.name, "Create runner", "Not now")
       expect(response.body).to include("/runners/new?form_variant=subscription&amp;runner_key=codex")
       expect(response.body).not_to include(credential.token)
+
+      not_now_path = Nokogiri::HTML.parse(response.body).at_xpath("//a[normalize-space()='Not now']")["href"]
+      expect(not_now_path).to eq(integration_credentials_path(category: "llm_provider", service_key: "codex"))
+      expect { get not_now_path }.not_to change(Runner, :count)
     end
 
     # @spec RUNNER-PROVISIONING-004
