@@ -259,6 +259,25 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    # @spec KNOWLEDGE-017
+    it "preserves a partial-provision transport fault when Docker cleanup also fails" do
+      socket_error = Excon::Error::Socket.new(StandardError.new("connection reset"))
+      allow(mock_container).to receive(:start).and_raise(socket_error)
+      allow(mock_container).to receive(:stop).and_raise(socket_error)
+      allow(mock_container).to receive(:delete).and_raise(socket_error)
+      allow(Docker::Volume).to receive(:get).and_raise(socket_error)
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to provision collector container: connection reset/
+      )
+
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+      expect(collector_run).not_to have_received(:release_container_lease!)
+    end
+
     # @spec KNOWLEDGE-019
     # Regression: a bounded KNOWLEDGE-017 retry (previous lease retained after a
     # failed cleanup) or a GoodJob re-perform after worker loss both re-enter
@@ -747,6 +766,19 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_bridge_network).to have_received(:disconnect).with("collector123")
+    end
+
+    # @spec KNOWLEDGE-017
+    it "classifies a transport fault while disconnecting after seeding as provisioning failure" do
+      allow(mock_bridge_network).to receive(:disconnect)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to disconnect network: connection reset/
+      )
     end
 
     it "uses a named volume instead of a host bind mount" do

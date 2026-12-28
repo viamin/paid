@@ -117,7 +117,7 @@ module Knowledge
       acquire_container_lease!
       provision_container!
       seed_workspace!
-      disconnect_network! if @network_connected
+      disconnect_network_after_seeding! if @network_connected
 
       Knowledge::CollectorRunner.call(
         project: project,
@@ -165,7 +165,7 @@ module Knowledge
       bridge = Containers.backend.get_network("bridge")
       bridge.disconnect(@container.id)
       @network_connected = false
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       return @network_connected = false if network_not_connected_error?(e)
 
       raise ContainerError, "Failed to disconnect network: #{e.message}"
@@ -367,6 +367,13 @@ module Knowledge
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
     rescue Errno::ENOENT => e
       raise ContainerError, "Failed to seed workspace: #{e.message}"
+    end
+
+    # @spec KNOWLEDGE-017
+    def disconnect_network_after_seeding!
+      disconnect_network!
+    rescue ContainerError => e
+      raise ProvisionError, e.message
     end
 
     # Runs a workspace setup command as root and raises ProvisionError on
@@ -668,14 +675,14 @@ module Knowledge
       log("containerized_runner.cleanup.start", container_id: @container.id)
       begin
         Containers.backend.stop_container(@container, timeout: 5)
-      rescue Docker::Error::DockerError
+      rescue Docker::Error::DockerError, Excon::Error
         # Container may already be stopped
       end
       begin
         Containers.backend.delete_container(@container, force: true)
       rescue Docker::Error::NotFoundError
         # Container already removed — deletion is confirmed.
-      rescue Docker::Error::DockerError => e
+      rescue Docker::Error::DockerError, Excon::Error => e
         log_container_cleanup_retained(e)
         return false
       end
@@ -707,7 +714,7 @@ module Knowledge
       Containers.backend.delete_volume(Containers.backend.get_volume(@workspace_volume), force: true)
     rescue Docker::Error::NotFoundError
       # Volume already removed
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       Rails.logger.warn(
         message: "knowledge.containerized_runner.cleanup_workspace_volume.failed",
         project_id: project.id,
