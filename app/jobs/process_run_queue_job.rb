@@ -62,6 +62,11 @@ class ProcessRunQueueJob < ApplicationJob
   # spend-driven denial from a capacity-driven one.
   SPEND_DENIAL_REASON_PATTERN = /_infra_spend_(?:hourly|daily)_limit_exceeded\z/
 
+  # Bounds how many Capacity::RunAdmission#pending_non_agent_reservations
+  # entries reach a single log line, so a host with many waiting claims
+  # cannot blow out log line size.
+  MAX_LOGGED_PENDING_NON_AGENT_RESERVATIONS = 5
+
   def perform
     # Use a PostgreSQL advisory lock to ensure only one job processes the queue at a time.
     # If another instance is already running, this job exits immediately (no-op).
@@ -1182,6 +1187,9 @@ class ProcessRunQueueJob < ApplicationJob
       available_memory_bytes: admission[:available_memory_bytes],
       estimated_memory_per_run_bytes: admission[:estimated_memory_per_run_bytes],
       reserved_agent_memory_bytes: admission[:reserved_agent_memory_bytes],
+      pending_non_agent_memory_bytes: admission[:pending_non_agent_memory_bytes],
+      pending_non_agent_reservation_count: admission[:pending_non_agent_reservations]&.size,
+      pending_non_agent_reservations: logged_pending_non_agent_reservations(admission),
       requested_cpu_quota: admission[:requested_cpu_quota],
       requested_memory_bytes: admission[:requested_memory_bytes],
       requested_disk_bytes: admission[:requested_disk_bytes],
@@ -1211,6 +1219,13 @@ class ProcessRunQueueJob < ApplicationJob
       placement_decision_mode: host_placement_decision[:decision_mode],
       placement_selected_by_capacity: host_placement_decision[:selected_by_capacity] == true
     )
+  end
+
+  # Bounded, scheduler-owned-identifier-only view of
+  # Capacity::RunAdmission#pending_non_agent_reservations for operators
+  # diagnosing a denial held by pending non-agent work (e.g. #5520).
+  def logged_pending_non_agent_reservations(admission)
+    Array(admission[:pending_non_agent_reservations]).first(MAX_LOGGED_PENDING_NON_AGENT_RESERVATIONS)
   end
 
   def log_host_selection_skip(agent_run, host_selection)

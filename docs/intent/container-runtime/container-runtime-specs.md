@@ -249,6 +249,20 @@
   `spec/jobs/process_run_queue_job_spec.rb`
   *Code:* `Capacity::RunAdmission`
 
+- [x] **CONTAINER-RUNTIME-090** — When host admission evaluates a fresh
+  capacity snapshot, it SHALL keep observed control-plane/service overhead and
+  its bounded spike margin distinct from finite scheduler-owned pending
+  execution reservations. It SHALL subtract a waiting reservation's reviewed
+  profile only in that reservation's backend host scope, exclude only the
+  candidate's own waiting claim, and expose safe pending non-agent diagnostics
+  containing owner scope, profile, age, expiry and bounded defer reason. A
+  diagnostic SHALL NOT expose source payloads or execution handles. Expiry,
+  cancellation, crash recovery and release SHALL remain governed by the
+  execution-reservation lifecycle; application status alone SHALL NOT free live
+  owned resources.
+  *Tests:* `spec/services/capacity/run_admission_spec.rb`.
+  *Code:* `Capacity::ExecutionPromises`, `Capacity::RunAdmission`.
+
 - [x] **CONTAINER-RUNTIME-055** — When a supported execution backend supplies
   a fresh, bounded physical backing-storage observation at or below the
   documented 5 GiB reserve, normal execution admission (including provisioning
@@ -1315,6 +1329,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   name SHALL be forwarded without duplicating the project-name flag.
   *Tests:* `spec/lib/dev_compose_spec.rb`.
   *Code:* `bin/dev-compose`.
+
+- [x] **CONTAINER-RUNTIME-093** — When Compose replaces the Rails devcontainer,
+  the remote Docker client TLS directory SHALL retain its contents in a
+  dedicated named volume accessible to the devcontainer user. Only the
+  Rails service SHALL mount that volume.
+  *Tests:* `spec/config/devcontainer_file_spec.rb`.
+  *Code:* `.devcontainer/compose.yaml`, `.devcontainer/init-agent-volumes.sh`.
 
 - [ ] **CONTAINER-RUNTIME-073** — When admitting work to a selected backend,
   Paid SHALL apply user manual concurrency and project parallelism to that

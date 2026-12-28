@@ -24,6 +24,7 @@ AGENT_DIRS=(
   "$HOME/.kilocode"
   "$HOME/.cursor"
   "$HOME/.omp"
+  "$HOME/.local/share/paid/runner-tls"
 )
 
 for dir in "${AGENT_DIRS[@]}"; do

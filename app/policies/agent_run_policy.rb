@@ -27,6 +27,15 @@ class AgentRunPolicy < ApplicationPolicy
     run_agent?
   end
 
+  # Restricted to the account owner role: this delegates a bounded fresh
+  # attempt that bypasses the time_limit guardrail's execution-budget
+  # refusal, a narrower and more consequential action than the ordinary
+  # run_agent? retry, so it does not extend to admin/member.
+  # @spec TIME-LIMIT-RECOVERY-001
+  def grant_time_limit_recovery?
+    has_account_role?(:owner)
+  end
+
   def refresh_auth?
     run_agent?
   end

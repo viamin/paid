@@ -104,6 +104,13 @@ GoodJob's comma-separated filters within the same thread allocation, allowing
 older producers to continue during adoption. Legacy work can still occupy those
 background slots until migrated; it cannot occupy the five-second pool.
 
+A held hourly control execution does not borrow the completion, interactive,
+or shadow pool slots. Native GoodJob/PostgreSQL verification keeps the held
+execution active while it observes completion and interactive deliveries, plus
+served legacy default and maintenance deliveries and shadow work. The check
+uses completion order rather than a new latency promise and releases the active
+control job through its normal cooperative path.
+
 Queue-monitor observations report the oldest due, unclaimed delivery's wait
 from its scheduled time, or creation time when unscheduled. Future deliveries
 and active work do not produce a waiting-latency breach. GoodJob health follows
@@ -198,6 +205,15 @@ replacement startup. Unknown inspection errors remain blocking. If a live
 session cannot be inspected or stopped,
 the updater stops before setup and reports the socket/session identity with a
 diagnostic snapshot.
+
+Overmind CLI status is not an independent liveness probe: it uses the same
+configured control endpoint as restart and quit. A failed status query leaves
+that endpoint and its ownership uncertain, so launchers retain it and capture
+diagnostics rather than unlinking it. Cleanup is permitted only when a direct
+Unix-socket connection independently reports refusal or disappearance, no
+same-workspace tmux session remains, and the socket directory-entry identity is
+unchanged immediately before removal. This keeps a transient CLI failure or
+newly replaced endpoint from authorizing a duplicate supervisor.
 
 The development web process also exposes PgHero at `/pghero` without
 authentication by default. PgHero is a development-only Rails engine that

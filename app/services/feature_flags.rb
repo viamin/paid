@@ -29,6 +29,13 @@ class FeatureFlags
 
   # @spec SETTINGS-COPY-001
   DEFINITIONS = {
+    paired_pr_repairs: Definition.new(
+      name: :paired_pr_repairs,
+      owner: "focused-agent-runs",
+      intent: "Let one automatic repair address matching CI and review findings on the same revision.",
+      rollout_plan: "Default-off. Enable per project and compare repair time, follow-ups and regressions per merged PR.",
+      cleanup_criteria: "Remove the pilot flag after evaluating separate CI and review outcomes."
+    ),
     outcome_feedback: Definition.new(
       name: :outcome_feedback,
       owner: "outcome-feedback",

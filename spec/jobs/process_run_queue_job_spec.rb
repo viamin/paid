@@ -3602,6 +3602,53 @@ RSpec.describe ProcessRunQueueJob do
           "capacity_park_reason" => "project_provisioning_rate_limit"
         )
       end
+
+      # @spec CONTAINER-RUNTIME-090
+      it "logs pending non-agent reservation headroom alongside a capacity denial" do
+        queued_run = create(:agent_run, :queued)
+        reservation_diagnostics = [ {
+          reservation_id: "rsv_1", kind: "review_dependency_image", account_id: queued_run.project.account_id,
+          project_id: queued_run.project_id, container_host: "local", capacity_class: "background",
+          profile_name: "review_dependency_image", profile_version: 1, memory_bytes: 3.gigabytes,
+          age_seconds: 12, expires_at: 1.minute.from_now, defer_reason: "capacity_wait"
+        } ]
+        admission = { reason: "insufficient_docker_capacity", selected_host: "local",
+          pending_non_agent_memory_bytes: 3.gigabytes, pending_non_agent_reservations: reservation_diagnostics }
+        allow(Rails.logger).to receive(:info)
+
+        job.send(:log_capacity_skip, queued_run, admission, host_selection: default_local_host_selection_result,
+          host_placement_decision: {})
+
+        expect(Rails.logger).to have_received(:info).with(
+          hash_including(
+            message: "process_run_queue.capacity_denied",
+            pending_non_agent_memory_bytes: 3.gigabytes,
+            pending_non_agent_reservation_count: 1,
+            pending_non_agent_reservations: reservation_diagnostics
+          )
+        )
+      end
+
+      # @spec CONTAINER-RUNTIME-090
+      it "bounds how many pending non-agent reservations reach the log line" do
+        queued_run = create(:agent_run, :queued)
+        reservation_diagnostics = Array.new(described_class::MAX_LOGGED_PENDING_NON_AGENT_RESERVATIONS + 2) do |index|
+          { reservation_id: "rsv_#{index}", kind: "review_dependency_image" }
+        end
+        admission = { reason: "insufficient_docker_capacity", selected_host: "local",
+          pending_non_agent_memory_bytes: 3.gigabytes, pending_non_agent_reservations: reservation_diagnostics }
+        allow(Rails.logger).to receive(:info)
+
+        job.send(:log_capacity_skip, queued_run, admission, host_selection: default_local_host_selection_result,
+          host_placement_decision: {})
+
+        expect(Rails.logger).to have_received(:info).with(
+          hash_including(
+            pending_non_agent_reservation_count: reservation_diagnostics.size,
+            pending_non_agent_reservations: reservation_diagnostics.first(described_class::MAX_LOGGED_PENDING_NON_AGENT_RESERVATIONS)
+          )
+        )
+      end
     end
   end
 

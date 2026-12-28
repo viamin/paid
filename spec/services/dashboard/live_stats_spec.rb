@@ -37,6 +37,16 @@ RSpec.describe Dashboard::LiveStats do # @spec DASHBOARD-LIVE-STATS-001 DASHBOAR
       )
     end
 
+    # @spec DASHBOARD-LIVE-STATS-004
+    it "counts waiting checks only in the queue for their own account" do
+      create(:agent_run, :synthetic, project: project, goal: "closeout_verification", created_at: 2.days.ago)
+      create(:agent_run, :synthetic, project: project, goal: "technical_prerequisite_validation")
+      create(:agent_run, :synthetic, project: project, goal: "create_pr", external_metadata: { "preview_session" => true })
+      create(:agent_run, :synthetic, project: create(:project, account: create(:account)), goal: "closeout_verification")
+
+      expect(described_class.call(account: account)).to include(queued_runs: 2, active_runs: 0, active_create_pr_runs: 0)
+    end
+
     # @spec LIVE-PREVIEW-003
     it "excludes synthetic operational runs from live dashboard counts" do
       create(:agent_run, project: project, status: "running", started_at: 5.minutes.ago)
