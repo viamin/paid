@@ -1197,7 +1197,7 @@ RSpec.describe Containers::Provision do
         expect(agent_run).to receive(:log!).with("system", "container.network.ready",
           metadata: hash_including(network: NetworkPolicy::NETWORK_NAME)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.ownership_batch_fixed",
-          metadata: hash_including(dirs_count: 15)).ordered
+          metadata: hash_including(dirs_count: 16)).ordered
         expect(agent_run).to receive(:log!).with("system", "container.codex_config_seeded",
           metadata: hash_including(auth_source: "api_key_proxy")).ordered
         expect(agent_run).to receive(:log!).with("system", "container.firewall.applied",
@@ -1247,6 +1247,7 @@ RSpec.describe Containers::Provision do
               script.include?("/home/agent/.gemini") &&
               script.include?("/home/agent/.cursor-agent") &&
               script.include?("chown -R agent:agent /home/agent/.omp") &&
+              script.include?("chown -R agent:agent /home/agent/.pi") &&
               script.include?("/home/agent/.config/omp") &&
               script.include?("chown agent:agent /home/agent/.codex")
           } ],
@@ -1270,14 +1271,12 @@ RSpec.describe Containers::Provision do
 
         service.provision
 
-        expect(mock_container).to have_received(:exec).with(
-          [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.claude" ],
-          hash_including(user: "root", Privileged: true)
-        )
-        expect(mock_container).to have_received(:exec).with(
-          [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/.omp" ],
-          hash_including(user: "root", Privileged: true)
-        )
+        %w[.claude .omp .pi].each do |dir|
+          expect(mock_container).to have_received(:exec).with(
+            [ "/usr/bin/chown", "-R", "agent:agent", "/home/agent/#{dir}" ],
+            hash_including(user: "root", Privileged: true)
+          )
+        end
       end
 
       # @spec CONTAINER-RUNTIME-059
@@ -1359,10 +1358,11 @@ RSpec.describe Containers::Provision do
       end
 
       # @spec CONTAINER-RUNTIME-059
-      it "provides bounded writable OMP home storage with a read-only rootfs" do
+      it "provides bounded writable Pi and OMP home storage with a read-only rootfs" do
         expect(Docker::Container).to receive(:create) do |config|
           expect(config.dig("HostConfig", "ReadonlyRootfs")).to be true
           expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.omp")).to eq("size=268435456,mode=0700")
+          expect(config.dig("HostConfig", "Tmpfs", "/home/agent/.pi")).to eq("size=67108864,mode=0700")
           expect(config["User"]).to eq("agent")
           mock_container
         end

@@ -29,6 +29,20 @@ RSpec.describe MutationWorkflowFile, :no_db do
     expect(jobs.fetch("full").fetch("if")).to eq("github.event_name == 'schedule'")
   end
 
+  # @spec MUTATION-CI-001 MUTATION-CI-004
+  it "compares the explicit event commits without requiring their merge base" do
+    jobs = workflow.fetch("jobs")
+    scope_steps = jobs.fetch("scope").fetch("steps")
+    incremental_steps = jobs.fetch("incremental").fetch("steps")
+
+    expect(scope_steps.first.fetch("with").fetch("fetch-depth")).to eq(1)
+    expect(scope_script).to include('git fetch --no-tags --depth=2 origin "$BASE_SHA" "$HEAD_SHA"')
+    expect(scope_script).to include('git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA"')
+    expect(scope_script).not_to include('"$BASE_SHA...$HEAD_SHA"')
+    expect(incremental_steps.first.fetch("with").fetch("fetch-depth")).to eq(0)
+    expect(incremental_steps).not_to include(include("name" => "Fetch mutation comparison base"))
+  end
+
   # @spec MUTATION-CI-001
   {
     "app/services/tenant_context.rb" => true,
@@ -89,7 +103,7 @@ RSpec.describe MutationWorkflowFile, :no_db do
       end
       FileUtils.mkdir_p(%w[app docs].map { |path| File.join(directory, path) })
       File.write(File.join(directory, "app/source.rb"), "# source\n")
-      git.call("init", "-q")
+      initialize_git_repo(git, directory)
       git.call("add", "--", "app/source.rb")
       git.call("-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "base")
       base = git.call("rev-parse", "HEAD")
@@ -211,11 +225,17 @@ RSpec.describe MutationWorkflowFile, :no_db do
     pinned_postgres_version.split(".").first
   end
 
+  def initialize_git_repo(git, directory)
+    git.call("init", "-q")
+    git.call("remote", "add", "origin", directory)
+  end
+
   def classify(path, fail_diff: false)
     Dir.mktmpdir do |directory|
       git = File.join(directory, "git")
       File.write(git, <<~'BASH')
         #!/usr/bin/env bash
+        [ "$1" = fetch ] && exit 0
         [ "$1" = diff ] || exit 1
         [ "$FAIL_DIFF" != true ] || exit 1
         printf '%s\0' "$MOCK_PATH"
