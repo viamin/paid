@@ -145,6 +145,24 @@ RSpec.describe FreeModels::Sync do
       end
     end
 
+    it "records an api price observation for a seeded catalog model stored under its bare id" do
+      seeded = create(:llm_model, model_id: "gpt-5.6-terra", provider: "openai",
+        pricing_tier: "paid", catalog_source: "seeded", active: true)
+      allow(FreeModels::Client).to receive(:call).and_return(free_payloads + [ paid_qualified_payload ])
+
+      described_class.call
+
+      aggregate_failures do
+        expect(seeded.llm_model_prices.sole).to have_attributes(
+          route: "openrouter",
+          billing_kind: "api",
+          input_price: 1.5,
+          output_price: 10.0
+        )
+        expect(seeded.reload.active).to be(true)
+      end
+    end
+
     def paid_deepseek_payload
       {
         "id" => "deepseek/deepseek-v4-flash",
@@ -153,6 +171,18 @@ RSpec.describe FreeModels::Sync do
         "supported_parameters" => [ "tools", "reasoning" ],
         "architecture" => { "input_modalities" => [ "text" ] },
         "top_provider" => { "max_completion_tokens" => 131_072 },
+        "pricing" => { "prompt" => "0.0000015", "completion" => "0.00001", "cache_read" => "0.0000002" }
+      }
+    end
+
+    def paid_qualified_payload
+      {
+        "id" => "openai/gpt-5.6-terra",
+        "name" => "GPT 5.6 Terra",
+        "context_length" => 400_000,
+        "supported_parameters" => [ "tools" ],
+        "architecture" => { "input_modalities" => [ "text" ] },
+        "top_provider" => { "max_completion_tokens" => 64_000 },
         "pricing" => { "prompt" => "0.0000015", "completion" => "0.00001", "cache_read" => "0.0000002" }
       }
     end

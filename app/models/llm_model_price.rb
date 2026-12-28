@@ -4,6 +4,10 @@
 # source at one observation time. Rows are versioned, not rewritten: a new
 # observation appends a row, so any past as-of resolution stays
 # reproducible. NIL components are missing prices; 0 is an observed zero.
+# A cash (api/overage) row may carry every component missing — that is a
+# recorded observation of incomplete pricing (OpenRouter publishes models
+# without usable prices), which the lookup reports as incomplete rather
+# than zero-cost, so nil-everywhere is legal evidence, not an invalid row.
 #
 # @spec MODEL-EVIDENCE-001
 class LlmModelPrice < ApplicationRecord
@@ -24,7 +28,6 @@ class LlmModelPrice < ApplicationRecord
   validates :input_price, :cached_input_price, :output_price,
     numericality: { greater_than_or_equal_to: 0 }, allow_nil: true
   validates :retention_restriction, length: { maximum: 60 }, allow_nil: true
-  validate :cash_rows_need_a_price
   validate :free_rows_have_no_charge
   validate :quota_rows_carry_no_cash_rate
 
@@ -34,23 +37,11 @@ class LlmModelPrice < ApplicationRecord
     expires_at.present? && expires_at <= as_of
   end
 
-  def operator_override?
-    operator_override
-  end
-
   def cash?
     CASH_BILLING_KINDS.include?(billing_kind)
   end
 
   private
-
-  def cash_rows_need_a_price
-    return unless cash?
-
-    return if input_price.present? || cached_input_price.present? || output_price.present?
-
-    errors.add(:base, "api/overage price rows must observe at least one price component")
-  end
 
   def free_rows_have_no_charge
     return unless billing_kind == "free"

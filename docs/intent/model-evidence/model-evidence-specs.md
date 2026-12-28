@@ -19,14 +19,20 @@
 
 - [x] **MODEL-EVIDENCE-002** — When the existing OpenRouter free-model sync
   runs, the system SHALL record price observations from the same payload for
-  models already present in the catalog (converting per-token USD prices to
-  the row's per-million units, treating OpenRouter `expiration_date` values
-  as row expiry, and recording observed free routes as `billing_kind:
-  "free"`), SHALL NOT create catalog rows for OpenRouter models missing from
-  the catalog, SHALL skip operator-overridden price rows, and SHALL preserve
-  an existing `retention_restriction` when a sync would update the same
-  evidence identity.
-  *Code:* `ModelEvidence::OpenRouterPriceSync`, `FreeModels::Sync`.
+  models already present in the catalog (matching catalog rows stored under
+  either the provider-qualified or the bare model id, converting per-token
+  USD prices to per-million units, treating OpenRouter `expiration_date`
+  values as row expiry, and recording observed free routes as
+  `billing_kind: "free"`), SHALL NOT create catalog rows for OpenRouter
+  models missing from the catalog, SHALL skip operator-overridden price
+  rows on a same-identity conflict while evidence lookup prefers the newest
+  operator-pinned row over newer scheduled observations, SHALL preserve an
+  observed `retention_restriction` when a sync updates the same evidence
+  identity or appends a newer observation, and SHALL bound its own
+  observation history (pruning sync-sourced rows older than a retention
+  window while keeping the newest observation per evidence identity).
+  *Code:* `ModelEvidence::OpenRouterPriceSync`, `FreeModels::Sync`,
+  `ModelEvidence::PriceEvidence`.
 
 ## Comparable coding benchmark evidence
 
@@ -61,8 +67,11 @@
   effort, and the identities of the price and benchmark rows), so that a
   change of alias target, observed rate, or effort produces a different
   fingerprint and any estimate recorded against the prior fingerprint is
-  stale, while re-resolving the same model at the same as-of time keeps
-  reproducing the same evidence rows and fingerprint.
+  stale, while re-resolving the same model over unchanged evidence keeps
+  reproducing the same fingerprint. The digest SHALL NOT include the
+  lookup's wall-clock as-of time (observation times live in the row
+  identities), so the fingerprint tracks the evidence rather than the
+  clock.
   *Code:* `ModelEvidence::Fingerprint`, `ModelEvidence::Lookup`.
 
 - [x] **MODEL-EVIDENCE-007** — When evidence is incomplete, incompatible,

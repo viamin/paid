@@ -15,6 +15,7 @@ module ModelEvidence
   # @spec MODEL-EVIDENCE-009
   class Import
     SAMPLE_CATALOG_SOURCE = "sample"
+    PRICE_KEYS = %w[input_price cached_input_price output_price billing_kind].freeze
     Result = Data.define(:digest, :path, :models_created, :prices_upserted, :benchmarks_upserted, :aliases_upserted)
 
     def self.call(path:, reviewed_by: nil, source: "sample_import")
@@ -32,20 +33,22 @@ module ModelEvidence
       validate_structure!(payload)
 
       models_created = 0
-      price_rows = []
-      benchmark_rows = []
-      alias_rows = []
+      price_rows = 0
+      benchmark_rows = 0
+      alias_rows = 0
 
       LlmModel.transaction do
         models_created = upsert_models(payload.fetch("models"))
-        price_rows = upsert_prices(payload)
-        benchmark_rows = upsert_benchmarks(payload)
+        catalog = catalog_models(payload)
+        price_rows = upsert_prices(payload, catalog)
+        benchmark_rows = upsert_benchmarks(payload, catalog)
         alias_rows = upsert_aliases(payload)
       end
 
-      log_summary(payload)
-      Result.new(digest: digest, path: @path.to_s, models_created:, prices_upserted: price_rows,
+      result = Result.new(digest: digest, path: @path.to_s, models_created:, prices_upserted: price_rows,
         benchmarks_upserted: benchmark_rows, aliases_upserted: alias_rows)
+      log_summary(result)
+      result
     end
 
     private
@@ -60,9 +63,30 @@ module ModelEvidence
       Digest::SHA256.hexdigest(raw_fixture)
     end
 
+    def catalog_models(payload)
+      LlmModel.where(model_id: payload.fetch("models").map { |entry| entry.fetch("model_id") }).index_by(&:model_id)
+    end
+
     def validate_structure!(payload)
       %w[observed_at models benchmark route].each do |key|
         raise ArgumentError, "model evidence fixture is missing #{key}" if payload[key].blank?
+      end
+      validate_price_shape!(payload.fetch("models"))
+    end
+
+    # The fixture file is a trust boundary: price entries may carry only the
+    # known keys, and a violation must fail here, naming the fixture, rather
+    # than surface later as an opaque bulk-insert error.
+    def validate_price_shape!(models)
+      models.each do |entry|
+        Array(entry["prices"]).each do |price|
+          raise ArgumentError, "model evidence fixture #{File.basename(path)} has a non-object price entry for #{entry['model_id']}" unless price.is_a?(Hash)
+
+          unknown_keys = price.keys - PRICE_KEYS
+          next if unknown_keys.empty?
+
+          raise ArgumentError, "model evidence fixture #{File.basename(path)} has unknown price keys #{unknown_keys.join(', ')} for #{entry['model_id']}"
+        end
       end
     end
 
@@ -79,30 +103,63 @@ module ModelEvidence
       created
     end
 
-    def upsert_prices(payload)
+    def upsert_prices(payload, catalog)
       observed_at = Time.zone.parse(payload.fetch("observed_at"))
       route = payload.fetch("route")
       conditions = { "basis" => payload["price_conditions"] }.compact
       rows = payload.fetch("models").flat_map do |entry|
-        model = LlmModel.find_by!(model_id: entry.fetch("model_id"))
-        Array(entry["prices"]).map do |price|
-          price.merge("llm_model_id" => model.id, "route" => route, "billing_kind" => price.fetch("billing_kind", "api"),
-            "currency" => LlmModelPrice::DEFAULT_CURRENCY, "units" => LlmModelPrice::DEFAULT_UNITS,
-            "pricing_conditions" => conditions, "source" => source, "observed_at" => observed_at,
-            "operator_override" => false, "created_at" => Time.current, "updated_at" => Time.current)
-        end
+        model = catalog.fetch(entry.fetch("model_id"))
+        Array(entry["prices"]).map { |price| price_row(model, price, route, conditions, observed_at) }
       end
+      return 0 if rows.empty?
+
       LlmModelPrice.upsert_all(rows, unique_by: %i[llm_model_id route source observed_at],
         on_duplicate: Arel.sql(ModelEvidence::OpenRouterPriceSync::UPSERT_CLAUSE))
       rows.size
     end
 
-    def upsert_benchmarks(payload)
+    # Builds the row from an explicit allowlist with every price component
+    # key always present (nil when the fixture omits it), so all upserted
+    # rows share one key set no matter how the fixture entries are shaped,
+    # and the fixture cannot inject unexpected columns into the insert.
+    def price_row(model, price, route, conditions, observed_at)
+      row = {
+        "llm_model_id" => model.id,
+        "route" => route,
+        "billing_kind" => price.fetch("billing_kind", "api"),
+        "currency" => LlmModelPrice::DEFAULT_CURRENCY,
+        "units" => LlmModelPrice::DEFAULT_UNITS,
+        "input_price" => price["input_price"],
+        "cached_input_price" => price["cached_input_price"],
+        "output_price" => price["output_price"],
+        "pricing_conditions" => conditions,
+        "source" => source,
+        "observed_at" => observed_at,
+        "operator_override" => false,
+        "created_at" => Time.current,
+        "updated_at" => Time.current
+      }
+      validate_price_row!(model, row)
+      row
+    end
+
+    # upsert_all bypasses validations, so the reviewed-import path checks
+    # each row through the model first: an invalid fixture price (for
+    # example a negative rate) fails here with the reason.
+    def validate_price_row!(model, row)
+      record = LlmModelPrice.new(row)
+      record.llm_model = model
+      return if record.valid?
+
+      raise ArgumentError, "model evidence fixture #{File.basename(path)} has an invalid price row for #{model.model_id}: #{record.errors.full_messages.join(', ')}"
+    end
+
+    def upsert_benchmarks(payload, catalog)
       benchmark = payload.fetch("benchmark")
       evaluated_at = Time.zone.parse(payload.fetch("observed_at"))
       count = 0
       payload.fetch("models").each do |entry|
-        model = LlmModel.find_by!(model_id: entry.fetch("model_id"))
+        model = catalog.fetch(entry.fetch("model_id"))
         Array(entry["benchmarks"]).each do |result|
           upsert_benchmark_row(model, benchmark, result, evaluated_at)
           count += 1
@@ -141,12 +198,15 @@ module ModelEvidence
       count
     end
 
-    def log_summary(payload)
+    def log_summary(result)
       Rails.logger.info(
         message: "model_evidence.import_completed",
         fixture: File.basename(path),
         digest: digest,
-        models_created: payload.fetch("models").size,
+        models_created: result.models_created,
+        prices_upserted: result.prices_upserted,
+        benchmarks_upserted: result.benchmarks_upserted,
+        aliases_upserted: result.aliases_upserted,
         reviewed: reviewed_by.present?
       )
     end

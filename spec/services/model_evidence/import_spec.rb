@@ -119,7 +119,8 @@ RSpec.describe ModelEvidence::Import do
 
     it "reproduces the same lookup fingerprint when re-imported after a full teardown" do
       described_class.call(path: fixture_path, reviewed_by: reviewer)
-      first = ModelEvidence::Lookup.call(model_id: "google/gemini-helium", effort: "high", route: "openrouter").fingerprint
+      first = ModelEvidence::Lookup.call(model_id: "google/gemini-helium", as_of: Time.utc(2026, 12, 28),
+        effort: "high", route: "openrouter").fingerprint
 
       LlmModelPrice.delete_all
       ModelBenchmarkResult.delete_all
@@ -127,7 +128,45 @@ RSpec.describe ModelEvidence::Import do
       LlmModel.where(catalog_source: "sample").delete_all
       described_class.call(path: fixture_path, reviewed_by: reviewer)
 
-      expect(ModelEvidence::Lookup.call(model_id: "google/gemini-helium", effort: "high", route: "openrouter").fingerprint).to eq(first)
+      expect(ModelEvidence::Lookup.call(model_id: "google/gemini-helium", as_of: Time.utc(2026, 12, 28),
+        effort: "high", route: "openrouter").fingerprint).to eq(first)
+    end
+
+    it "imports fixtures whose price entries carry different component key sets" do
+      variant_path = Rails.root.join("tmp/mixed-component-fixture.json")
+      File.write(variant_path, mixed_component_fixture)
+
+      result = described_class.call(path: variant_path, reviewed_by: reviewer)
+
+      aggregate_failures do
+        expect(result.prices_upserted).to eq(2)
+        expect(LlmModel.find_by!(model_id: "openai/first").llm_model_prices.sole).to have_attributes(
+          input_price: 1.0, cached_input_price: nil, output_price: 5.0
+        )
+        expect(LlmModel.find_by!(model_id: "openai/second").llm_model_prices.sole).to have_attributes(
+          input_price: 1.5, cached_input_price: 0.15, output_price: 7.5
+        )
+      end
+    end
+
+    it "rejects a fixture carrying unknown price keys" do
+      bad_path = Rails.root.join("tmp/unknown-price-keys-fixture.json")
+      File.write(bad_path, mixed_component_fixture do |payload|
+        payload["models"].first["prices"].first["operator_override"] = true
+      end)
+
+      expect { described_class.call(path: bad_path, reviewed_by: reviewer) }
+        .to raise_error(ArgumentError, /unknown price keys operator_override/)
+    end
+
+    it "rejects a fixture whose price fails LlmModelPrice validation" do
+      bad_path = Rails.root.join("tmp/invalid-price-fixture.json")
+      File.write(bad_path, mixed_component_fixture do |payload|
+        payload["models"].first["prices"].first["input_price"] = "-1"
+      end)
+
+      expect { described_class.call(path: bad_path, reviewed_by: reviewer) }
+        .to raise_error(ArgumentError, /invalid price row for openai\/first.*Input price/)
     end
 
     it "leaves an existing catalog row untouched and attaches evidence to it instead" do
@@ -149,5 +188,25 @@ RSpec.describe ModelEvidence::Import do
       expect { described_class.call(path: bad_path, reviewed_by: reviewer) }
         .to raise_error(ArgumentError, /missing observed_at/)
     end
+  end
+
+  def mixed_component_fixture
+    payload = {
+      "observed_at" => "2026-12-27T00:00:00.000Z",
+      "route" => "openrouter",
+      "benchmark" => { "name" => "Terminal-Bench", "version" => "4.1", "source" => "artificial_analysis" },
+      "models" => [
+        {
+          "model_id" => "openai/first", "display_name" => "First", "provider" => "openai",
+          "prices" => [ { "input_price" => "1.0", "output_price" => "5.0" } ]
+        },
+        {
+          "model_id" => "openai/second", "display_name" => "Second", "provider" => "openai",
+          "prices" => [ { "input_price" => "1.5", "cached_input_price" => "0.15", "output_price" => "7.5" } ]
+        }
+      ]
+    }
+    yield payload if block_given?
+    JSON.generate(payload)
   end
 end

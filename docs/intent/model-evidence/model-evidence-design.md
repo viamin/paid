@@ -51,11 +51,14 @@ as-of resolution reproducible after newer evidence arrives.
 ### Zero vs missing vs free vs quota vs overage
 
 `nil` price components are *missing* (unknown); `0` is an *explicit observed
-zero*. `billing_kind: "free"` says the route charges nothing at all (the
-zero comes from the route, not from reading a `nil` as zero). Subscription
-routes use `subscription_quota` rows for included usage and `overage` rows
-for potential beyond-quota rates; the lookup never values subscription
-usage at an unrelated API rate.
+zero*. An `api`/`overage` row may carry every component missing: that is a
+recorded observation of incomplete pricing (OpenRouter lists models without
+usable prices), which the lookup reports as incomplete — never as zero and
+never silently absent. `billing_kind: "free"` says the route charges nothing
+at all (the zero comes from the route, not from reading a `nil` as zero).
+Subscription routes use `subscription_quota` rows for included usage and
+`overage` rows for potential beyond-quota rates; the lookup never values
+subscription usage at an unrelated API rate.
 
 ### Reuse of the OpenRouter sync
 
@@ -64,15 +67,28 @@ usage at an unrelated API rate.
 observations from that same payload for models that already exist in the
 catalog — free models get `billing_kind: "free"` rows with their observed
 zero prices and `cache_read` conversions; paid models with a catalog row get
-`billing_kind: "api"` rows. Per-token USD prices are converted to
-per-million units. OpenRouter `expiration_date` values become
-`expires_at`. Models not in the catalog get no rows: creating catalog rows
-for every OpenRouter model would change live routing, and this issue is
-forbidden from doing that.
+`billing_kind: "api"` rows. OpenRouter publishes provider-qualified ids
+(`openai/gpt-5.6-terra`) while seeded catalog rows are keyed by the bare
+model id, so a payload matches the catalog row stored under either form
+(the same qualified/bare convention as `Runner#manual_direct_outbound_bare_model_id`).
+Per-token USD prices are converted to per-million units. OpenRouter
+`expiration_date` values become `expires_at`. Models not in the catalog get
+no rows: creating catalog rows for every OpenRouter model would change live
+routing, and this issue is forbidden from doing that.
 
-Operator-pinned rows (`operator_override: true`) are skipped entirely, and
-conflict updates coalesce `retention_restriction` so an operator-set
-restriction survives later syncs.
+Operator-pinned rows (`operator_override: true`) are protected on a
+same-identity conflict — the conflict update's WHERE clause skips them —
+and the lookup separately prefers the newest operator-pinned row over newer
+scheduled-sync rows, so a pinned price stays selected after later syncs.
+Conflict updates coalesce `retention_restriction`, and the sync carries the
+model/route's newest observed `retention_restriction` forward onto newly
+appended rows, so an operator-set restriction survives later syncs.
+
+The append-only table is bounded: each sync prunes its own
+`openrouter_sync` observations older than a 365-day retention window,
+keeping the newest observation per (model, route, source) so a model's
+last price evidence never disappears. Rows from other sources (operator,
+reviewed imports) are never pruned by the sync.
 
 ### Reviewed imports and the reproducible fixture
 
@@ -105,8 +121,12 @@ flags a stale alias when a newer alias row exists after the as-of time, so
 a saved estimate cannot keep using a target the alias no longer points at.
 
 `ModelEvidence::Fingerprint` digests the exact evidence behind a result:
-resolved target, route, effort, and the identities (id + observation time +
-rates / scores) of the price and benchmark rows used. When the alias
+resolved target, route, effort, and the identities (source + observation
+time + rates / scores) of the price and benchmark rows used. Row ids are
+deliberately excluded so a re-imported fixture reproduces the same
+fingerprint, and so is the lookup's wall-clock as-of time: observation
+times already live inside each row identity, so unchanged evidence keeps
+a stable fingerprint across lookups at different times. When the alias
 target, a rate, or the effort changes, the fingerprint changes, so any
 estimate recorded against the old fingerprint is stale. Because evidence
 rows are append-mostly and dated, resolving the same model and as-of again
@@ -123,8 +143,10 @@ reproduces the same rows and fingerprint.
   external calls are forbidden (external I/O stays in the sync jobs);
 - provider-specific behavior stays in `agent_harness`: the lookup accepts
   caller-provided `supported_efforts` (derived from the runner/harness
-  contract) and cross-checks the requested effort against the catalog's
-  `reasoning_effort_values` contract. It never invents a provider enum.
+  contract); when supplied, that list takes precedence over the catalog's
+  `reasoning_effort_values` declaration — the harness-derived contract is
+  the authority and a disagreement with the catalog is not flagged. It
+  never invents a provider enum.
 
 Verification outcomes the lookup reports: alias redirects and changes,
 unavailable / expired / incomplete prices, benchmark version conflicts,

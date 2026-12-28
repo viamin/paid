@@ -14,10 +14,6 @@ module ModelEvidence
     STALENESS_WINDOW = 90.days
 
     Evidence = Data.define(:rows, :conflicting_versions, :stale, :unreviewed, :effort_status) do
-      def reviewed?
-        rows.any?(&:reviewed?)
-      end
-
       def flags
         flags = []
         flags << :benchmark_conflict if conflicting_versions
@@ -45,7 +41,7 @@ module ModelEvidence
       rows = matching_rows
       Evidence.new(
         rows: rows,
-        conflicting_versions: rows.map(&:benchmark_version).uniq.size > 1,
+        conflicting_versions: conflicting_versions?(rows),
         stale: stale?(rows),
         unreviewed: rows.any? { |row| !row.reviewed? },
         effort_status: effort_status
@@ -55,6 +51,12 @@ module ModelEvidence
     private
 
     attr_reader :model, :effort, :as_of, :supported_efforts
+
+    # A version conflict is two versions of the SAME benchmark; distinct
+    # benchmarks each carry their own version line without conflicting.
+    def conflicting_versions?(rows)
+      rows.group_by(&:benchmark_name).any? { |_, group| group.map(&:benchmark_version).uniq.size > 1 }
+    end
 
     def matching_rows
       scope = model.model_benchmark_results.for_as_of(as_of)

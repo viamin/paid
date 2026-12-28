@@ -10,8 +10,10 @@ module ModelEvidence
   # so admission and selection paths can call it without network I/O.
   # Provider-specific effort verification stays with callers using the
   # agent-harness contract: pass the runner-verified efforts in
-  # `supported_efforts`, and the lookup cross-checks them against the
-  # catalog's declared reasoning effort values.
+  # `supported_efforts`; when supplied, that list takes precedence over the
+  # catalog's declared reasoning effort values (the harness-derived contract
+  # is the authority, and a disagreement with the catalog declaration is
+  # not flagged).
   #
   # @spec MODEL-EVIDENCE-006
   # @spec MODEL-EVIDENCE-007
@@ -49,7 +51,7 @@ module ModelEvidence
       benchmark = ModelEvidence::BenchmarkEvidence.for(model: model, effort: effort, as_of: as_of,
         supported_efforts: supported_efforts)
       fingerprint = ModelEvidence::Fingerprint.for(model_id: model&.model_id, route: route, effort: effort,
-        as_of: as_of, price_rows: price_rows(prices), benchmark_rows: benchmark.rows)
+        price_rows: price_rows(prices), benchmark_rows: benchmark.rows)
 
       Result.new(
         requested_model_id: model_id,

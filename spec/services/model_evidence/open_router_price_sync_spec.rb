@@ -26,6 +26,32 @@ RSpec.describe ModelEvidence::OpenRouterPriceSync do
       expect(row.pricing_conditions).to include("upstream_pricing" => { "prompt" => "0.0000015", "completion" => "0.00001", "cache_read" => "0.0000002" })
     end
 
+    it "records a versioned price row for a catalog model stored under its bare seeded-style id" do
+      model = create(:llm_model, model_id: "gpt-5.6-terra", provider: "openai", catalog_source: "seeded")
+
+      described_class.call(payloads: paid_payload("openai/gpt-5.6-terra"), observed_at: observed_at)
+
+      expect(model.llm_model_prices.sole).to have_attributes(
+        route: "openrouter",
+        billing_kind: "api",
+        input_price: 1.5,
+        cached_input_price: 0.2,
+        output_price: 10.0
+      )
+    end
+
+    it "collapses two payloads that resolve to the same catalog row onto one observation" do
+      model = create(:llm_model, model_id: "gpt-5.6-terra", provider: "openai", catalog_source: "seeded")
+
+      result = described_class.call(payloads: paid_payload("openai/gpt-5.6-terra") + paid_payload("gpt-5.6-terra"),
+        observed_at: observed_at)
+
+      aggregate_failures do
+        expect(result.prices_recorded).to eq(1)
+        expect(model.llm_model_prices.sole.input_price).to eq(1.5)
+      end
+    end
+
     it "distinguishes an observed zero, a missing component, and an unavailable marker" do
       model = create(:llm_model, model_id: "google/mixed-pricing", provider: "google")
 
@@ -125,6 +151,20 @@ RSpec.describe ModelEvidence::OpenRouterPriceSync do
         expect(model.llm_model_prices.sole).to have_attributes(input_price: 3.0, output_price: 12.0, operator_override: true)
       end
 
+      it "keeps an operator-pinned row selected over a sync run at a later observed_at" do
+        model = create(:llm_model, model_id: "openai/paid-model", provider: "openai")
+        create(:llm_model_price, :operator_pinned, :retention_restricted, llm_model: model, route: "openrouter",
+          source: "openrouter_sync", observed_at: observed_at - 1.day, input_price: 3.0, cached_input_price: nil,
+          output_price: 12.0)
+
+        described_class.call(payloads: paid_payload("openai/paid-model"), observed_at: observed_at)
+
+        evidence = ModelEvidence::PriceEvidence.for(model: model, route: "openrouter", as_of: observed_at + 1.hour)
+        expect(evidence.row).to have_attributes(input_price: 3.0, operator_override: true,
+          retention_restriction: "zero_data_retention")
+        expect(model.llm_model_prices.count).to eq(2)
+      end
+
       it "preserves an existing retention restriction when updating the same evidence identity" do
         model = create(:llm_model, model_id: "openai/paid-model", provider: "openai")
         create(:llm_model_price, :retention_restricted, llm_model: model, route: "openrouter", source: "openrouter_sync",
@@ -135,6 +175,49 @@ RSpec.describe ModelEvidence::OpenRouterPriceSync do
         row = model.llm_model_prices.sole
         expect(row.input_price).to eq(1.5)
         expect(row.retention_restriction).to eq("zero_data_retention")
+      end
+
+      it "carries a prior retention restriction forward onto a newly appended row" do
+        model = create(:llm_model, model_id: "openai/paid-model", provider: "openai")
+        create(:llm_model_price, :retention_restricted, llm_model: model, route: "openrouter", source: "operator",
+          observed_at: observed_at - 2.days, input_price: 9.0, output_price: 30.0, cached_input_price: nil)
+
+        described_class.call(payloads: paid_payload("openai/paid-model"), observed_at: observed_at)
+
+        appended = model.llm_model_prices.where(source: "openrouter_sync").sole
+        expect(appended).to have_attributes(input_price: 1.5, retention_restriction: "zero_data_retention")
+      end
+    end
+
+    describe "observation retention" do
+      it "prunes this source's observations beyond the window, keeping the newest per identity" do
+        model = create(:llm_model, model_id: "openai/paid-model", provider: "openai")
+        cutoff = described_class::RETENTION_WINDOW.ago
+        create(:llm_model_price, llm_model: model, source: "openrouter_sync", route: "openrouter",
+          observed_at: cutoff - 10.days, input_price: 2, output_price: 10)
+        create(:llm_model_price, llm_model: model, source: "openrouter_sync", route: "openrouter",
+          observed_at: cutoff - 5.days, input_price: 1, output_price: 5)
+        create(:llm_model_price, llm_model: model, source: "sample_import", route: "openrouter",
+          observed_at: cutoff - 20.days, input_price: 3, output_price: 15)
+
+        result = described_class.call(payloads: paid_payload("openai/paid-model"), observed_at: observed_at)
+
+        aggregate_failures do
+          expect(result.observations_pruned).to eq(1)
+          expect(model.llm_model_prices.where(source: "openrouter_sync").order(:observed_at).map(&:input_price)).to eq([ 1, 1.5 ])
+          expect(model.llm_model_prices.where(source: "sample_import").count).to eq(1)
+        end
+      end
+
+      it "keeps the newest observation per identity even when every row predates the window" do
+        model = create(:llm_model, model_id: "openai/paid-model", provider: "openai")
+        create(:llm_model_price, llm_model: model, source: "openrouter_sync", route: "openrouter",
+          observed_at: described_class::RETENTION_WINDOW.ago - 30.days, input_price: 4, output_price: 20)
+
+        result = described_class.call(payloads: [], observed_at: observed_at)
+
+        expect(result.observations_pruned).to eq(0)
+        expect(model.llm_model_prices.sole.input_price).to eq(4)
       end
     end
   end

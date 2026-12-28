@@ -35,8 +35,11 @@ RSpec.describe LlmModelPrice do
   end
 
   describe "billing kinds" do
-    it "rejects an api row with every price component missing" do
-      expect(build(:llm_model_price, billing_kind: "api", input_price: nil, cached_input_price: nil, output_price: nil)).not_to be_valid
+    it "accepts an api row with every price component missing as recorded incomplete evidence" do
+      row = build(:llm_model_price, billing_kind: "api", input_price: nil, cached_input_price: nil, output_price: nil)
+
+      expect(row).to be_valid
+      expect(row.cash?).to be(true)
     end
 
     it "rejects a free row that charges anything" do

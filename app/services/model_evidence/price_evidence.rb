@@ -9,10 +9,8 @@ module ModelEvidence
   # @spec MODEL-EVIDENCE-001
   # @spec MODEL-EVIDENCE-007
   class PriceEvidence
-    STATUSES = %w[available incomplete expired unavailable].freeze
     COMPONENTS = %i[input_price cached_input_price output_price].freeze
     REQUIRED_COMPONENTS = %i[input_price output_price].freeze
-    SUBSCRIPTION_KINDS = %w[subscription_quota overage].freeze
 
     Evidence = Data.define(:route, :status, :row, :potential_overage_row, :missing_components) do
       def free?
@@ -27,10 +25,6 @@ module ModelEvidence
         return false unless row
 
         row.input_price == 0 && row.output_price == 0 && [ nil, 0 ].include?(row.cached_input_price)
-      end
-
-      def subscription_route?
-        route == "subscription"
       end
 
       def flags
@@ -89,8 +83,11 @@ module ModelEvidence
       Evidence.new(route: route, status: "available", row: quota, potential_overage_row: overage, missing_components: [])
     end
 
+    # Operator-pinned rows outrank newer scheduled-sync observations: a
+    # pinned price (and its retention restriction) stays selected even
+    # after later syncs append newer rows for the route.
     def newest_row(scope)
-      scope.where(observed_at: ..as_of).order(observed_at: :desc, id: :desc).first
+      scope.where(observed_at: ..as_of).order(operator_override: :desc, observed_at: :desc, id: :desc).first
     end
 
     def unavailable

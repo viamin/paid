@@ -126,6 +126,17 @@ RSpec.describe ModelEvidence::Lookup do
       expect(evidence.zero_cost?).to be(false)
     end
 
+    it "keeps an operator-pinned price selected over a newer scheduled observation" do
+      model = create(:llm_model, model_id: "openai/operator-pinned", provider: "openai")
+      create(:llm_model_price, :operator_pinned, :retention_restricted, llm_model: model,
+        observed_at: as_of - 2.days, input_price: 3.0, cached_input_price: nil, output_price: 12.0)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 1.5, output_price: 7.5)
+
+      evidence = described_class.call(model_id: "openai/operator-pinned", as_of: as_of, route: "openrouter").route_price("openrouter")
+
+      expect(evidence.row).to have_attributes(input_price: 3.0, operator_override: true, retention_restriction: "zero_data_retention")
+    end
+
     it "returns evidence for every route when no route is requested" do
       model = create(:llm_model, model_id: "openai/multi-route", provider: "openai")
       create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "openrouter")
@@ -191,6 +202,19 @@ RSpec.describe ModelEvidence::Lookup do
       expect(result.benchmark.rows.size).to eq(2)
       expect(result.benchmark.conflicting_versions).to be(true)
       expect(result.flags).to include(:benchmark_conflict)
+    end
+
+    it "does not report a conflict for distinct benchmarks carrying their own versions" do
+      model = create(:llm_model, model_id: "google/multi-benchmark", provider: "google")
+      create(:model_benchmark_result, llm_model: model, effort: "high", score: 58.6)
+      create(:model_benchmark_result, llm_model: model, benchmark_name: "SWE-bench Verified",
+        benchmark_version: "1.0", effort: "high", score: 61.0)
+
+      result = described_class.call(model_id: "google/multi-benchmark", as_of: as_of, effort: "high", route: "openrouter")
+
+      expect(result.benchmark.rows.size).to eq(2)
+      expect(result.benchmark.conflicting_versions).to be(false)
+      expect(result.flags).not_to include(:benchmark_conflict)
     end
 
     it "reports unreviewed imports" do
@@ -282,13 +306,26 @@ RSpec.describe ModelEvidence::Lookup do
     it "changes the fingerprint when the alias target changes" do
       old_target = create(:llm_model, model_id: "google/gemini-helium", provider: "google")
       new_target = create(:llm_model, model_id: "google/gemini-helium-2", provider: "google")
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 30.days.ago, llm_model: old_target)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of - 30.days, llm_model: old_target)
 
       before = described_class.call(model_id: "gemini-helium", as_of: as_of, route: "openrouter").fingerprint
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 1.day.ago, llm_model: new_target)
-      after = described_class.call(model_id: "gemini-helium", as_of: as_of + 2.days, route: "openrouter").fingerprint
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of - 1.day, llm_model: new_target)
+      after = described_class.call(model_id: "gemini-helium", as_of: as_of, route: "openrouter").fingerprint
 
       expect(after).not_to eq(before)
+    end
+
+    it "keeps the fingerprint stable across lookups at different times when the evidence is unchanged" do
+      model = create(:llm_model, model_id: "openai/stable-evidence", provider: "openai")
+      create(:llm_model_price, llm_model: model, observed_at: 2.days.ago, input_price: 1, output_price: 5)
+      create(:model_benchmark_result, llm_model: model, effort: "high", score: 42.0)
+
+      morning = described_class.call(model_id: "openai/stable-evidence", as_of: as_of - 12.hours, effort: "high",
+        route: "openrouter").fingerprint
+      evening = described_class.call(model_id: "openai/stable-evidence", as_of: as_of + 12.hours, effort: "high",
+        route: "openrouter").fingerprint
+
+      expect(evening).to eq(morning)
     end
 
     it "changes the fingerprint when an observed rate changes" do

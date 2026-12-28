@@ -5,13 +5,16 @@ module ModelEvidence
   # that FreeModels::Sync already fetches, for models that already exist in
   # the catalog. Never creates catalog rows: pricing an OpenRouter model
   # Paid has not catalogued would change live routing, which this evidence
-  # path must not do.
+  # path must not do. Bounds its own observation history: rows older than
+  # RETENTION_WINDOW are pruned down to the newest observation per evidence
+  # identity, so a scheduled daily run cannot grow the table without limit.
   #
   # @spec MODEL-EVIDENCE-002
   class OpenRouterPriceSync
     SOURCE = "openrouter_sync"
     ROUTE = "openrouter"
     TOKENS_PER_UNIT = BigDecimal("1000000")
+    RETENTION_WINDOW = 365.days
     REQUIRED_FREE_PRICE_COMPONENTS = %w[prompt completion].freeze
     PRICE_COMPONENTS = {
       input_price: "prompt",
@@ -32,7 +35,7 @@ module ModelEvidence
       WHERE llm_model_prices.operator_override = FALSE
     SQL
 
-    Result = Data.define(:prices_recorded)
+    Result = Data.define(:prices_recorded, :observations_pruned)
 
     def self.call(payloads:, observed_at: Time.current)
       new(payloads:, observed_at:).call
@@ -45,10 +48,10 @@ module ModelEvidence
 
     def call
       rows = price_rows
-      return Result.new(prices_recorded: 0) if rows.empty?
-
-      LlmModelPrice.upsert_all(rows, unique_by: %i[llm_model_id route source observed_at], on_duplicate: Arel.sql(UPSERT_CLAUSE))
-      Result.new(prices_recorded: rows.size)
+      if rows.any?
+        LlmModelPrice.upsert_all(rows, unique_by: %i[llm_model_id route source observed_at], on_duplicate: Arel.sql(UPSERT_CLAUSE))
+      end
+      Result.new(prices_recorded: rows.size, observations_pruned: prune_stale_observations)
     end
 
     private
@@ -56,14 +59,60 @@ module ModelEvidence
     attr_reader :payloads, :observed_at
 
     def price_rows
-      catalog_models = LlmModel.where(model_id: payloads.filter_map { |payload| payload["id"] }).index_by(&:model_id)
+      catalog_models = LlmModel.where(model_id: catalog_model_ids).index_by(&:model_id)
+      restrictions = prior_retention_restrictions(catalog_models.values)
+      recorded_model_ids = {}
       payloads.filter_map do |payload|
-        model = catalog_models[payload["id"]]
-        next unless model
+        model = resolve_catalog_model(payload, catalog_models)
+        next if model.nil? || recorded_model_ids.key?(model.id)
 
+        recorded_model_ids[model.id] = true
         price_attributes(payload).merge(llm_model_id: model.id, route: ROUTE, source: SOURCE,
-          observed_at: observed_at, created_at: Time.current, updated_at: Time.current)
+          retention_restriction: restrictions[model.id], observed_at: observed_at,
+          created_at: Time.current, updated_at: Time.current)
       end
+    end
+
+    # OpenRouter publishes provider-qualified ids ("openai/gpt-5.6-terra")
+    # while the catalog keys seeded rows by the bare model id, so a payload
+    # matches the catalog row stored under either form (the same convention
+    # as Runner#direct_outbound_catalog_model_id_candidates). Two payloads
+    # that resolve to the same catalog row collapse onto the first, since
+    # one run observes one price per model at one observation time.
+    def resolve_catalog_model(payload, catalog_models)
+      catalog_model_candidates(payload["id"]).filter_map { |candidate| catalog_models[candidate] }.first
+    end
+
+    def catalog_model_candidates(model_id)
+      [ model_id.to_s, model_id.to_s.split("/", 2).last ].uniq
+    end
+
+    def catalog_model_ids
+      payloads.flat_map { |payload| catalog_model_candidates(payload["id"]) }.uniq
+    end
+
+    # Carries the newest observed retention restriction for the model and
+    # route forward onto appended rows, matching the COALESCE in
+    # UPSERT_CLAUSE: a restriction set on an earlier observation (for
+    # example an operator-pinned zero-data-retention row) survives later
+    # syncs even though each run appends a fresh row.
+    def prior_retention_restrictions(models)
+      LlmModelPrice.where(llm_model_id: models.map(&:id), route: ROUTE)
+        .where.not(retention_restriction: nil)
+        .select(:llm_model_id, :retention_restriction)
+        .order(observed_at: :desc, id: :desc)
+        .each_with_object({}) { |row, index| index[row.llm_model_id] ||= row.retention_restriction }
+    end
+
+    # Deletes this source's observations older than the retention window,
+    # keeping the newest row per (model, route, source) so a model's last
+    # price evidence never disappears. Rows from other sources (operator,
+    # imports) are never pruned here.
+    def prune_stale_observations
+      stale = LlmModelPrice.where(source: SOURCE).where(observed_at: ...RETENTION_WINDOW.ago)
+      newest_stale_ids = stale.select("DISTINCT ON (llm_model_id, route, source) id")
+        .order(:llm_model_id, :route, :source, observed_at: :desc, id: :desc)
+      stale.where.not(id: newest_stale_ids).delete_all
     end
 
     def price_attributes(payload)
