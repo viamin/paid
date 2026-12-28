@@ -47,6 +47,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
   let(:git_wait_thr) { double(pid: 42_001, value: git_status) }
 
   before do
+    Rails.application.reloader.prepare!
     allow(ProjectVersion).to receive(:create_or_find_by!).and_return(instance_double(ProjectVersion))
     allow(CollectorRun).to receive(:create_or_find_by!).and_return(collector_run)
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
