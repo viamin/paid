@@ -46,7 +46,22 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
   # Thread instance method), so a plain double stands in for it.
   let(:git_wait_thr) { double(pid: 42_001, value: git_status) }
 
+  # The runner binds the container lease to a real collector's run and picks
+  # that collector from the process-global registry. Publish a deterministic
+  # registry for these examples and restore the suite's registry afterwards,
+  # so the lease assertions never depend on what another spec file left
+  # behind.
+  around do |example|
+    original_registry = Knowledge::CollectorRunner.registry.dup
+    example.run
+  ensure
+    Knowledge::CollectorRunner.replace_registry!(original_registry)
+  end
+
   before do
+    Knowledge::CollectorRunner.reset_registry!
+    Knowledge::CollectorRunner.register("routes", Knowledge::Collectors::RoutesCollector)
+
     allow(ProjectVersion).to receive(:create_or_find_by!).and_return(instance_double(ProjectVersion))
     allow(CollectorRun).to receive(:create_or_find_by!).and_return(collector_run)
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
