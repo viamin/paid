@@ -377,7 +377,7 @@ class ChatSession < ApplicationRecord
     context.is_a?(Hash) ? context : {}
   end
 
-  # @spec ONBOARD-CHAT-016
+  # @spec ONBOARD-CHAT-017
   def onboarding_starter_questions?
     metadata.is_a?(Hash) && metadata["onboarding"] == true &&
       !account.onboarding_completed? && !archived? && messages.where(role: "user").none?

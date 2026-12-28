@@ -88,7 +88,7 @@ RSpec.describe ChatSession do
   end
 
   describe "#onboarding_starter_questions?" do
-    # @spec ONBOARD-CHAT-016
+    # @spec ONBOARD-CHAT-017
     it "uses onboarding metadata and hides questions after a user turn or completed setup" do
       account = create(:account)
       session = create(:chat_session, account:, metadata: { "onboarding" => true }, title: "Renamed welcome chat")
@@ -103,7 +103,7 @@ RSpec.describe ChatSession do
       expect(session.reload).not_to be_onboarding_starter_questions
     end
 
-    # @spec ONBOARD-CHAT-016
+    # @spec ONBOARD-CHAT-017
     it "excludes ordinary and archived sessions" do
       ordinary = create(:chat_session)
       archived = create(:chat_session, :archived, metadata: { "onboarding" => true })

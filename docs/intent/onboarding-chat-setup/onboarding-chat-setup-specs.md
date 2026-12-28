@@ -105,7 +105,7 @@ each ships.
   runner/auth compatibility contract continues to reject globally incompatible
   models before availability filtering.
 
-- [x] **ONBOARD-CHAT-016** — When an onboarding welcome `ChatSession` is
+- [x] **ONBOARD-CHAT-017** — When an onboarding welcome `ChatSession` is
   incomplete, unarchived, and has no user message, Paid SHALL show the
   keyboard-accessible starter questions “Help me set up my first project”,
   “What can Paid do?”, and “What’s left to set up?” above the normal composer,

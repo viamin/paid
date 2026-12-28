@@ -526,7 +526,7 @@ RSpec.describe "ChatSessions" do
         expect(close_form).to be_nil
       end
 
-      # @spec ONBOARD-CHAT-016
+      # @spec ONBOARD-CHAT-017
       it "renders starter questions above the composer for an empty onboarding welcome chat" do
         chat_session.update!(metadata: { "onboarding" => true }, title: "A renamed welcome chat")
 

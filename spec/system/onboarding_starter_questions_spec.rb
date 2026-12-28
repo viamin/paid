@@ -16,7 +16,7 @@ RSpec.describe "Onboarding starter questions", type: :system do
 
   after { Warden.test_reset! }
 
-  # @spec ONBOARD-CHAT-016
+  # @spec ONBOARD-CHAT-017
   it "shows an empty welcome chat's starter questions without replacing the custom-message composer" do
     session = create(:chat_session, account:, created_by: user,
       metadata: { "onboarding" => true }, title: "Welcome to Paid — let's set you up")

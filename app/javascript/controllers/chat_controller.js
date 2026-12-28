@@ -159,44 +159,48 @@ export default class extends Controller {
 
   sendMessage(event) {
     const content = event.detail.content?.trim()
-    if (!content || this.streaming) return false
+    if (!content || this.streaming) return
 
-    // Retained so a rejected send (e.g. a token-limit error) can restore the
-    // text into the input instead of silently discarding it — the textarea
-    // is already cleared optimistically by chat-input#send at this point.
+    // Retained so the async token-limit rejection (handleError, limit_type)
+    // can restore the text: that rejection fires after a delivered send, once
+    // chat-input#send has already cleared the composer.
     this.pendingContent = content
     this.setBusy(true)
-    // ActionCable's perform returns false when the socket is closed or the
-    // subscription was rejected: the command never leaves the browser, so no
-    // server error event will arrive to release the busy lock or restore the
-    // retry affordance. Recover locally so the send stays retryable instead
-    // of stranding the UI until a reload.
+    // ActionCable's perform returns false only when the socket is not open, so
+    // the command never leaves the browser and no server error event will come
+    // back to release the busy lock or restore the retry affordance. (A
+    // rejected subscription keeps an open socket and returns true, so it is not
+    // covered here.) Recover locally so the send stays retryable, and report
+    // delivery on the event so chat-input#send keeps the typed draft when the
+    // send never left the browser instead of clearing it.
     const delivered = this.subscription.perform("send_message", { content }) !== false
+    event.detail.delivered = delivered
     if (delivered) {
       this.hideStarterQuestions()
     } else {
       this.recoverUndeliveredSend()
     }
-    return delivered
   }
 
   // Nothing reached the server, so the user message was never persisted or
-  // rendered: release the streaming lock, put the text back for a retry, and
-  // re-expose any onboarding starter questions (no-op outside onboarding).
+  // rendered: release the streaming lock and re-expose any onboarding starter
+  // questions (no-op outside onboarding). The typed draft stays in the composer
+  // because chat-input#send skips its clear on an undelivered send, and the
+  // re-shown starter buttons are the retry affordance for the onboarding path,
+  // so there is no composer text to restore here.
   recoverUndeliveredSend() {
     this.setBusy(false)
-    this.restorePendingContent()
     this.showStarterQuestions()
     this.setStatus("Connection unavailable. Please try again.")
     this.showFailure("Connection unavailable. Please try again.")
   }
 
-  // @spec ONBOARD-CHAT-016
+  // @spec ONBOARD-CHAT-017
   submitStarterQuestion(event) {
-    const content = event.currentTarget.dataset.chatStarterQuestionContent
-    if (!content || this.streaming) return
-
-    this.sendMessage({ detail: { content } })
+    // The button's visible label is the single source of truth for the
+    // question; sendMessage trims it and guards empty content and in-flight
+    // sends, so no separate data attribute or guard is needed here.
+    this.sendMessage({ detail: { content: event.currentTarget.textContent } })
   }
 
   // @spec CHAT-API-025
@@ -533,7 +537,8 @@ export default class extends Controller {
   // once the limit changes, instead of being silently lost. Dispatching
   // "input" re-triggers chat-input's own resize/char-count handling.
   restorePendingContent() {
-    if (!this.pendingContent || !this.hasInputTarget) return
+    // Never clobber a draft the user has since typed into the composer.
+    if (!this.pendingContent || !this.hasInputTarget || this.inputTarget.value?.trim()) return
 
     this.inputTarget.value = this.pendingContent
     this.inputTarget.dispatchEvent(new window.Event("input", { bubbles: true }))

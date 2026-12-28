@@ -753,7 +753,7 @@ class ChatControllerNodeHarness
       }
     }
 
-    // @spec ONBOARD-CHAT-016 — a custom first message uses the same send path
+    // @spec ONBOARD-CHAT-017 — a custom first message uses the same send path
     // and must retire the empty-state prompts once ActionCable accepts it.
     function testCustomFirstMessageHidesStarterQuestions() {
       const classNames = new Set();
@@ -775,9 +775,10 @@ class ChatControllerNodeHarness
       }
     }
 
-    // @spec ONBOARD-CHAT-016 — starter questions are just another entry point
+    // @spec ONBOARD-CHAT-017 — starter questions are just another entry point
     // into the normal ActionCable submission, with the existing streaming lock
-    // preventing duplicate turns.
+    // preventing duplicate turns. The question text comes from the button's
+    // visible label, the single source of truth.
     function testStarterQuestionSubmitsOnceAndReturnsAfterFailure() {
       const performed = [];
       const classNames = new Set();
@@ -794,14 +795,15 @@ class ChatControllerNodeHarness
         setStatus: () => {},
         removePendingAssistantMessage: () => {}
       });
-      const event = { currentTarget: { dataset: { chatStarterQuestionContent: "Help me set up my first project" } } };
+      // The rendered label carries surrounding whitespace; sendMessage trims it.
+      const event = { currentTarget: { textContent: "\n  Help me set up my first project\n" } };
 
       controller.submitStarterQuestion(event);
       controller.submitStarterQuestion(event);
 
       if (performed.length !== 1 || performed[0].action !== "send_message" ||
           performed[0].data.content !== "Help me set up my first project") {
-        throw new Error("Expected one starter-question submission through send_message");
+        throw new Error("Expected one trimmed starter-question submission through send_message");
       }
       if (!classNames.has("hidden")) throw new Error("Expected starter questions to hide while submitting");
 
@@ -809,15 +811,15 @@ class ChatControllerNodeHarness
       if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
     }
 
-    // @spec ONBOARD-CHAT-016 — ActionCable's perform returns false when the
-    // socket is closed or the subscription was rejected, so the command never
-    // leaves the browser and no server error event will come back to restore
-    // the choices. The client must recover locally: release the busy lock,
-    // keep the prompts visible, and return the text so the pick is retryable.
+    // @spec ONBOARD-CHAT-017 — ActionCable's perform returns false when the
+    // socket is not open, so the command never leaves the browser and no
+    // server error event will come back to restore the choices. The client
+    // must recover locally: release the busy lock and keep the prompts visible
+    // as the retry affordance, without clobbering any draft in the composer.
     function testStarterQuestionTransportFailureKeepsRetryAffordance() {
       withWindowEvent(() => {
         const classNames = new Set();
-        let restoredValue = null;
+        let composer = "an unsent draft";
         const { controller } = makeController({
           streaming: false,
           subscription: { perform: () => false },
@@ -829,15 +831,15 @@ class ChatControllerNodeHarness
           } },
           hasInputTarget: true,
           inputTarget: {
-            set value(v) { restoredValue = v; },
-            get value() { return restoredValue; },
+            set value(v) { composer = v; },
+            get value() { return composer; },
             dispatchEvent: () => {}
           },
           toggleTyping: () => {},
           setStatus: () => {},
           removePendingAssistantMessage: () => {}
         });
-        const event = { currentTarget: { dataset: { chatStarterQuestionContent: "What can Paid do?" } } };
+        const event = { currentTarget: { textContent: "What can Paid do?" } };
 
         controller.submitStarterQuestion(event);
 
@@ -847,11 +849,8 @@ class ChatControllerNodeHarness
         if (controller.streaming) {
           throw new Error("Expected the busy lock to release so the undelivered send stays retryable");
         }
-        if (restoredValue !== "What can Paid do?") {
-          throw new Error("Expected the undelivered content to return to the composer for retry");
-        }
-        if (controller.pendingContent !== null) {
-          throw new Error("Expected pendingContent to clear once restored into the composer");
+        if (composer !== "an unsent draft") {
+          throw new Error("Expected the composer draft to survive an undelivered starter-question send");
         }
 
         // Once the socket is back, a retry reaches the server exactly once.
@@ -865,6 +864,35 @@ class ChatControllerNodeHarness
           throw new Error("Expected starter questions to hide once the retry reached the server");
         }
       });
+    }
+
+    // @spec ONBOARD-CHAT-017 — sendMessage reports delivery on the event so
+    // chat-input#send only clears the composer once the command actually left
+    // the browser, keeping a typed draft retryable after an undelivered send.
+    function testSendMessageReportsDeliveryOnEvent() {
+      const delivered = { detail: { content: "Delivered message" } };
+      const { controller: okController } = makeController({
+        streaming: false,
+        subscription: { perform: () => true },
+        setBusy: () => {}
+      });
+      okController.sendMessage(delivered);
+      if (delivered.detail.delivered !== true) {
+        throw new Error("Expected a delivered send to mark the event delivered");
+      }
+
+      const undelivered = { detail: { content: "Undelivered message" } };
+      const { controller: downController } = makeController({
+        streaming: false,
+        subscription: { perform: () => false },
+        setBusy: (busy) => { downController.streaming = busy; },
+        setStatus: () => {},
+        showFailure: () => {}
+      });
+      downController.sendMessage(undelivered);
+      if (undelivered.detail.delivered !== false) {
+        throw new Error("Expected an undelivered send to mark the event undelivered");
+      }
     }
 
     // A rejected send (e.g. a token-limit error) must not silently discard the
@@ -2512,6 +2540,7 @@ class ChatControllerNodeHarness
       testCustomFirstMessageHidesStarterQuestions();
       testStarterQuestionSubmitsOnceAndReturnsAfterFailure();
       testStarterQuestionTransportFailureKeepsRetryAffordance();
+      testSendMessageReportsDeliveryOnEvent();
       testHandleErrorRestoresPendingContentIntoInput();
       testHandleErrorNoOpsWithoutPendingContent();
       testHandleErrorDoesNotRestoreWithoutLimitType();
