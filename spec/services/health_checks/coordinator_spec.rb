@@ -205,7 +205,7 @@ RSpec.describe HealthChecks::Coordinator do
 
   def projects_with_shared_owner
     account = create(:account)
-    owner = create(:user, account: account)
+    owner = create(:user, :with_default_runner, account: account)
 
     [
       create(:project, created_by: owner, account: account),

@@ -84,6 +84,26 @@ RSpec.describe UserSetting do
       expect(setting.default_agent_runner).to eq("claude")
     end
 
+    # @spec RUNNER-PROVISIONING-001 RUNNER-PROVISIONING-006
+    it "keeps a blank default_agent_runner while the user has no enabled runners" do
+      setting = create(:user, :owner).settings
+
+      setting.default_agent_runner = ""
+
+      expect(setting.save).to be(true)
+      expect(setting.reload.default_agent_runner).to eq("")
+    end
+
+    # @spec RUNNER-PROVISIONING-001 RUNNER-PROVISIONING-006
+    it "normalizes a nil default_agent_runner to the persisted empty selection" do
+      setting = create(:user, :owner).settings
+
+      setting.default_agent_runner = nil
+
+      expect(setting.save).to be(true)
+      expect(setting.reload.default_agent_runner).to eq("")
+    end
+
     # Container Resources
     it { is_expected.to validate_numericality_of(:container_memory_bytes).only_integer.is_greater_than_or_equal_to(512 * 1024 * 1024).is_less_than_or_equal_to(described_class::MAX_CONTAINER_MEMORY_BYTES) }
     # Token & rate limits

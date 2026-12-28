@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Notifications::Rules::ProviderQuotaExhausted do
-  let(:user) { create(:user) }
+  let(:user) { create(:user, :with_default_runner) }
   let(:provider) { user.providers.find_by!(provider_key: "claude", auth_type: "subscription") }
 
   before do

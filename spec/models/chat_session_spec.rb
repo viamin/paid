@@ -47,7 +47,7 @@ RSpec.describe ChatSession do
     it "rejects a runner from a different account" do
       other_account = create(:account)
       other_user = create(:user, account: other_account)
-      other_runner = other_user.runners.first
+      other_runner = create(:runner, user: other_user)
 
       session = build(:chat_session, runner: other_runner)
       expect(session).not_to be_valid

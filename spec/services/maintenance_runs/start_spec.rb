@@ -7,13 +7,14 @@ RSpec.describe MaintenanceRuns::Start do
   let(:owner) { create(:user, :owner, account:) }
   let(:project) { create(:project, account:, created_by: owner) }
   let(:pinned_revision) { "a" * 40 }
+  let(:maintenance_runner) { create(:runner, user: owner, runner_key: "claude") }
 
   before do
     allow(FeatureFlags).to receive(:enabled?).and_call_original
     allow(FeatureFlags).to receive(:enabled?).with(:maintenance_runs, project:).and_return(true)
     allow(AgentRuns::RunnerResolver).to receive(:call)
       .with(project: project, goal: "maintenance")
-      .and_return([ nil, "claude_code" ])
+      .and_return([ maintenance_runner.id, "claude_code" ])
     allow(project.client).to receive(:ref)
       .with(project.full_name, "heads/#{project.default_branch}")
       .and_return(Struct.new(:object).new(Struct.new(:sha).new(pinned_revision)))
@@ -155,5 +156,16 @@ RSpec.describe MaintenanceRuns::Start do
 
     expect { start(guidance: "Audit workflow A") }
       .to raise_error(MaintenanceRuns::Start::NoRunnableRunnerError)
+  end
+
+  # @spec RUNNER-PROVISIONING-002
+  it "refuses to start a runnerless agent-type fallback" do
+    allow(AgentRuns::RunnerResolver).to receive(:call)
+      .with(project: project, goal: "maintenance")
+      .and_return([ nil, "claude_code" ])
+
+    expect { start(guidance: "Audit workflow A") }
+      .to raise_error(MaintenanceRuns::Start::NoRunnableRunnerError)
+    expect(project.agent_runs.where(goal: "maintenance")).to be_empty
   end
 end

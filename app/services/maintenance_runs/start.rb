@@ -34,8 +34,10 @@ module MaintenanceRuns
       ensure_type_fits_snapshot!
       ensure_budget!
 
+      # @spec RUNNER-PROVISIONING-002 — a runnerless agent-type fallback is not
+      # an eligible runner; reject it with setup guidance.
       runner_id, agent_type = AgentRuns::RunnerResolver.call(project: project, goal: AgentRun::MAINTENANCE_GOAL)
-      raise NoRunnableRunnerError, "No runnable runner could be resolved for this project. Add or enable a runner to start agent runs." if agent_type.blank?
+      raise NoRunnableRunnerError, "No runnable runner could be resolved for this project. Add or enable a runner to start agent runs." unless runner_id && agent_type
 
       run = AgentRun.create!(
         project: project,

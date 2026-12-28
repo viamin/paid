@@ -1138,7 +1138,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
     it "does not harvest non-rotating subscription runners" do
-      claude_user = create(:user, account: account)
+      claude_user = create(:user, :with_default_runner, account: account)
       claude_runner = claude_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
       credential.update!(runner_key: "claude")
       calls = []

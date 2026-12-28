@@ -75,6 +75,7 @@ RSpec.describe Runners::QuotaBalanceService do
     end
 
     it "uses provider check_quota for subscription runners when available" do
+      create(:runner, user:, runner_key: "claude")
       provider_name = RunnerSupport.harness_runner_key_for("claude").to_sym
       status = Struct.new(:remaining, :limit, :reset_at, :unit) do
         def available? = true
