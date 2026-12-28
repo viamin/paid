@@ -110,7 +110,9 @@
   Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
   by the configured non-root agent. Claude global configuration and its atomic
   replacement files SHALL use the private writable Claude directory through
-  `CLAUDE_CONFIG_DIR`. OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
+  `CLAUDE_CONFIG_DIR`. Pi home state at `/home/agent/.pi` SHALL use a 64 MiB,
+  mode-0700 tmpfs for request-scoped authentication and CLI state.
+  OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
   mode-0700 tmpfs with agent ownership established through both batched and
   fallback setup. Docker inspection SHALL report the effective restrictions,
   and ordinary agent execs SHALL NOT gain setup privileges.
@@ -422,7 +424,9 @@
   After a successful compare-and-set clears persisted environment references,
   the in-memory record SHALL acknowledge only those persisted field changes so
   subsequent authentication-provenance locking succeeds. Unrelated unsaved
-  changes and a concurrently replaced environment SHALL remain intact.
+  changes and a concurrently replaced environment SHALL remain intact,
+  including the retained authentication snapshot after that replacement's own
+  cleanup clears its persisted reference and after the stale instance reloads.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and

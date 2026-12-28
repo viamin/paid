@@ -35,7 +35,10 @@ module Tools
         branch_name: run.branch_name,
         pull_request_url: run.pull_request_url,
         pull_request_number: run.pull_request_number,
+        source_pull_request_number: run.source_pull_request_number,
+        expected_remote_head_sha: run.expected_remote_head_sha,
         error_message: run.error_message,
+        review_execution_diagnostics: review_execution_diagnostics(run),
         workspace_retention: Containers::RetainFailedWorkspace.summary_for(run),
         prepared_review_image: run.external_metadata[ReviewDependencyImages::Selection::KEY],
         prepared_review_capability: run.external_metadata["review_dependency_capability"],
@@ -54,6 +57,13 @@ module Tools
     end
 
     private
+
+    # @spec REVIEW-RESULT-004
+    def review_execution_diagnostics(run)
+      return unless run.review_goal?
+
+      run.review_execution_diagnostics.to_h.slice(*AgentRun::REVIEW_EXECUTION_RECEIPT_KEYS, "recorded_at")
+    end
 
     # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-061 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-066 PARTIAL-CLOSEOUT-072 PARTIAL-CLOSEOUT-073
     def source_closure_fields(run)
