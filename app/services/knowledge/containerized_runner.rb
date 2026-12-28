@@ -165,7 +165,7 @@ module Knowledge
       bridge = Containers.backend.get_network("bridge")
       bridge.disconnect(@container.id)
       @network_connected = false
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       return @network_connected = false if network_not_connected_error?(e)
 
       raise ContainerError, "Failed to disconnect network: #{e.message}"
@@ -264,7 +264,7 @@ module Knowledge
       Containers.backend.start_container(@container)
 
       log("containerized_runner.provision.success", container_id: @container.id)
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       cleanup!
       raise ProvisionError, "Failed to provision collector container: #{e.message}"
     end
@@ -363,9 +363,7 @@ module Knowledge
       # also re-owned to agent so Rails can rotate/truncate them.
       exec_setup!([ "chown", "-R", "agent:agent", *writable_paths ], "set Rails writable directory ownership")
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
-    rescue ContainerError
-      raise
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
     rescue Errno::ENOENT => e
       raise ContainerError, "Failed to seed workspace: #{e.message}"
@@ -379,17 +377,17 @@ module Knowledge
     end
 
     # Runs a workspace setup command as root and raises ProvisionError on
-    # non-zero exit, classifying the failure as provisioning so the collector
-    # jobs' bounded retry policy applies to transient Docker exec failures.
-    # Centralizes the exec+check pattern so the order and error shape of
-    # seed_workspace! is easy to read at a glance.
+    # non-zero exit or Docker fault, so the collector jobs' bounded retry
+    # policy applies to transient failures during seeding. Centralizes the
+    # exec+check pattern so the order and error shape of seed_workspace! is
+    # easy to read at a glance.
     # @spec KNOWLEDGE-017
     # @spec KNOWLEDGE-018
     # @spec KNOWLEDGE-019
     def exec_setup!(command, failing_action)
       renew_container_lease!
       Containers::ExecTrustedSetup.call(container: @container, command: command, backend: Containers.backend)
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       stderr = e.stderr.to_s.strip.first(200) if e.is_a?(Containers::ExecTrustedSetup::ExecutionError)
       message = "Failed to #{failing_action}: #{e.message}"
       message << " stderr: #{stderr}" if stderr.present?
@@ -678,14 +676,14 @@ module Knowledge
       log("containerized_runner.cleanup.start", container_id: @container.id)
       begin
         Containers.backend.stop_container(@container, timeout: 5)
-      rescue Docker::Error::DockerError
+      rescue Docker::Error::DockerError, Excon::Error
         # Container may already be stopped
       end
       begin
         Containers.backend.delete_container(@container, force: true)
       rescue Docker::Error::NotFoundError
         # Container already removed — deletion is confirmed.
-      rescue Docker::Error::DockerError => e
+      rescue Docker::Error::DockerError, Excon::Error => e
         log_container_cleanup_retained(e)
         return false
       end
@@ -717,7 +715,7 @@ module Knowledge
       Containers.backend.delete_volume(Containers.backend.get_volume(@workspace_volume), force: true)
     rescue Docker::Error::NotFoundError
       # Volume already removed
-    rescue Docker::Error::DockerError => e
+    rescue Docker::Error::DockerError, Excon::Error => e
       Rails.logger.warn(
         message: "knowledge.containerized_runner.cleanup_workspace_volume.failed",
         project_id: project.id,
