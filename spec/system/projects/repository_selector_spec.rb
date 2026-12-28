@@ -19,7 +19,7 @@ RSpec.describe "Project form repository selector", :js, system_driver: :paid_cup
   include Warden::Test::Helpers
 
   let(:account) { create(:account) }
-  let(:user) { create(:user, account: account) }
+  let(:user) { create(:user, :owner, account: account) }
 
   let(:repositories) do
     [

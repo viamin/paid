@@ -4,6 +4,35 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [x] **PARTIAL-CLOSEOUT-075** — When a current partial-closeout assessment
+  identifies one source-retained agent-owned gap and its normal continuation
+  prerequisites permit work, Paid SHALL record one bounded technical-choice
+  admission and queue at most one implementation continuation for the gap's
+  source and intent revisions. The admission SHALL retain the action-plan
+  evidence separately from its authority fields, supplemental continuation
+  evidence SHALL NOT supply a field the continuation service derives as
+  authority, and Paid SHALL recheck, without
+  writing another action-evaluation audit, the captured action, posture,
+  enabled action class, policy signature, lineage, revisions, and the complete
+  gap identity at dequeue. A delegated implementation continuation carrying its
+  recorded gap identity SHALL require that captured admission even when its
+  historical requester independently has ordinary run permission. A changed identity, authority withdrawal, explicit
+  hold, project opt-out, or unavailable action SHALL cancel and supersede the
+  queued continuation. It SHALL preserve the normal scoped continuation
+  admission and dequeue guards, retain the prior evidence and remaining-work
+  scope as evidence rather than an operator plan, and require one focused human
+  decision for unavailable delegation or changed revisions. A prior closed
+  owner SHALL not satisfy the criterion.
+  *Code:* `app/services/partial_closeouts/advance.rb`,
+  `app/services/partial_closeouts/implementation_authority.rb`,
+  `app/services/issues/request_continuation.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompt_assembly/sections/continuation_context.rb`.
+  *Test:* `spec/services/partial_closeouts/advance_spec.rb`,
+  `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
+  `spec/services/issues/request_continuation_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-071** — When a bounded audit input was incomplete when
   it was assessed and the packet built now delivers it complete for the same
   source and approved-intent revisions, Paid SHALL admit one report-only

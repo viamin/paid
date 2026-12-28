@@ -231,6 +231,8 @@ RSpec.describe Knowledge::Collectors::OkfCollector do
   end
 
   describe "end-to-end via CollectorRunner" do
+    let(:original_registry) { Knowledge::CollectorRunner.registry.dup }
+
     let(:stub_collector_class) do
       Class.new(Knowledge::BaseCollector) do
         def collect
@@ -244,13 +246,14 @@ RSpec.describe Knowledge::Collectors::OkfCollector do
     end
 
     before do
+      original_registry
       Knowledge::CollectorRunner.reset_registry!
       Knowledge::CollectorRunner.register("okf", described_class)
       Knowledge::CollectorRunner.register("stub_collector", stub_collector_class)
     end
 
     after do
-      Knowledge::CollectorRunner.reset_registry!
+      Knowledge::CollectorRunner.replace_registry!(original_registry)
     end
 
     def run_collector(commit_sha)
