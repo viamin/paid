@@ -86,12 +86,13 @@
   `spec/jobs/run_collectors_job_spec.rb`.
 
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
-  knowledge collector container or while streaming the source tree into
-  it, the collector SHALL classify the failure as a provisioning failure and
-  retry it through the bounded collector-job retry policy,
-  retaining the project's `collecting` status while a retry remains.
-  After that policy is exhausted, it SHALL mark the collection failed and
-  report the terminal failure through the exception-notification path. When the
+  knowledge collector container or while seeding its isolated workspace
+  (repository archive streaming or root-owned setup commands), the collector
+  SHALL classify the failure as a provisioning failure and retry it through
+  the bounded collector-job retry policy, retaining the project's
+  `collecting` status while a retry remains. After that policy is exhausted,
+  it SHALL mark the collection failed and report the terminal failure through
+  the exception-notification path. When the
   host `tar` executable is missing, the collector SHALL raise the base container
   error without retry.
   *Code:* `app/services/knowledge/containerized_runner.rb`,

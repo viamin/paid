@@ -167,6 +167,14 @@ RSpec.describe Activities::RunAgentActivity do
     }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
   end
 
+  def expect_heartbeat_setup_diagnosis(attempt)
+    expect(attempt.fetch("diagnostics")).to include(
+      "startup_diagnosis" => "heartbeat_setup_unreadable",
+      "timeout_type" => "startup",
+      "output_received" => false
+    )
+  end
+
   def expected_session_limit_reset
     reset_at = Time.now.utc.change(hour: 6, min: 10)
     reset_at += 1.day if reset_at <= Time.now.utc
@@ -659,6 +667,38 @@ RSpec.describe Activities::RunAgentActivity do
       }.to raise_error(Temporalio::Error::ApplicationError, "All runners exhausted")
 
       expect(Notifications::Rules::ZeroIterationTimeout).to have_received(:call).with(scope: agent_run)
+    end
+
+    # @spec REVIEW-RESULT-001
+    it "retains the selected route and timeout result for a failed review run" do
+      agent_run.update!(goal: "review", source_pull_request_number: 10, status: "running",
+        started_at: 1.minute.ago, iterations: 0, tokens_input: 0)
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::ApplicationError, "All runners exhausted")
+
+      expect(agent_run.reload.review_execution_diagnostics).to include(
+        "selected_execution_route" => "claude",
+        "agent_result_category" => "timed_out"
+      )
+    end
+
+    # @spec REVIEW-RESULT-001
+    it "retains the selected route and failure result for an exhausted review run" do
+      agent_run.update!(goal: "review", source_pull_request_number: 10, status: "running",
+        started_at: 1.minute.ago, iterations: 0, tokens_input: 0)
+      allow(activity).to receive(:run_agent_with_runner)
+        .and_raise(Activities::RunAgentActivity::RunnerExecutionError, "runner failed")
+
+      expect {
+        activity.execute(agent_run_id: agent_run.id)
+      }.to raise_error(Temporalio::Error::ApplicationError, "All runners exhausted")
+
+      expect(agent_run.reload.review_execution_diagnostics).to include(
+        "selected_execution_route" => "claude",
+        "agent_result_category" => "failed"
+      )
     end
   end
 
@@ -4261,6 +4301,20 @@ RSpec.describe Activities::RunAgentActivity do
         end
       end
 
+      # @spec REVIEW-RESULT-001
+      it "retains the selected route and cleanup cancellation for a review run" do
+        agent_run.update!(goal: "review", source_pull_request_number: 10)
+
+        expect {
+          activity.execute(agent_run_id: agent_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError)
+
+        expect(agent_run.reload.review_execution_diagnostics).to include(
+          "selected_execution_route" => "claude_code",
+          "agent_result_category" => "cancelled_by_cleanup"
+        )
+      end
+
       it "stops iterating runners instead of attempting fallbacks" do
         user.settings.update!(fallback_enabled: true)
 
@@ -5664,10 +5718,40 @@ RSpec.describe Activities::RunAgentActivity do
           expect(agent_run.error_message).to eq("All runners exhausted: claude_code")
           expect(agent_run.runners_attempted.first).to include("runner" => "claude_code", "error_type" => "error")
           expect(agent_run.runners_attempted.first["error_message"]).to include("known Claude heartbeat/MCP startup bug")
+          expect_heartbeat_setup_diagnosis(agent_run.runners_attempted.first)
+          expect(agent_run.runners_attempted.first.dig("diagnostics", "startup_timeout_seconds"))
+            .to eq(described_class::CREATE_PR_RUNNER_STARTUP_TIMEOUTS["claude"])
           state = user.runner_states.find_by!(runner_name: "claude")
           expect(state.failure_count).to eq(0)
           expect(state.circuit_state).to eq("closed")
         end
+      end
+
+      # @spec RUNNER-FALLBACK-022
+      it "records a bounded startup diagnosis and falls back to another eligible runner" do
+        user.runners.find_or_create_by!(runner_key: "cursor")
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ "cursor" ])
+        calls = 0
+        allow(container_service).to receive(:execute) do
+          calls += 1
+          raise Containers::Provision::StartupTimeoutError.new(
+            "No output received within 360 seconds",
+            diagnostics: heartbeat_bug_diagnostics
+          ) if calls == 1
+
+          exec_success
+        end
+        allow(git_ops).to receive_messages(commit_uncommitted_changes: false, has_changes_since?: false)
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result).to include(success: true, final_runner: "cursor")
+        attempts = agent_run.reload.runners_attempted
+        expect_heartbeat_setup_diagnosis(attempts.first)
+        expect(attempts.first).to include("runner" => "claude_code", "success" => false, "error_type" => "error")
+        expect(attempts.first.dig("diagnostics", "stdout_bytes")).to eq(0)
+        expect(attempts.first.dig("diagnostics", "stderr_bytes")).to eq(0)
+        expect(attempts.last).to include("runner" => "cursor", "success" => true)
       end
     end
 

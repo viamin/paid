@@ -378,6 +378,10 @@ module Activities
               output_chars: runner_result[:output_chars],
               execution_kind: AgentRun::MAIN_AGENT_EXECUTION_KIND,
               **resolved_run_info)
+            agent_run.record_review_execution_diagnostic!(
+              selected_execution_route: attempt_label,
+              agent_result_category: "completed"
+            )
             # Persist the routing key so multiple entries sharing the same
             # runner_key (e.g. several OpenCode API-key entries with
             # different models) remain distinguishable in UI and retry logic.
@@ -829,6 +833,7 @@ module Activities
 
         error_type = "AllRunnersExhausted"
         error_message = "All runners exhausted"
+        record_review_execution_diagnostic(agent_run, last_attempted_label, last_error)
 
         # When the only compatible runner(s) were all rate-limited or
         # circuit-open, surface the real cause instead of the generic
@@ -1728,6 +1733,24 @@ module Activities
       )
     end
 
+    # @spec REVIEW-RESULT-001
+    def record_review_execution_diagnostic(agent_run, route, last_error)
+      return if route.blank?
+
+      category = if agent_run.cancelled_by_cleanup?
+        "cancelled_by_cleanup"
+      elsif last_error == "timeout"
+        "timed_out"
+      elsif last_error == "auth_expired"
+        "auth_expired"
+      elsif last_error == "rate_limited"
+        "rate_limited"
+      else
+        "failed"
+      end
+      agent_run.record_review_execution_diagnostic!(selected_execution_route: route, agent_result_category: category)
+    end
+
     # Returns the canonical settings-level runner name for a given agent type.
     def canonical_runner(runner)
       AGENT_TYPE_TO_RUNNER.fetch(runner, runner)
@@ -2031,29 +2054,32 @@ module Activities
       when Containers::Provision::IdleTimeoutError then "idle"
       else "wall_clock"
       end
+      diagnostics = timeout_attempt_diagnostics(
+        timeout_error: e,
+        timeout_type: timeout_type,
+        heartbeat: heartbeat,
+        effective_timeout: effective_timeout,
+        startup_timeout: startup_timeout,
+        effective_idle_timeout: effective_idle_timeout
+      )
       if claude_silent_startup_heartbeat_failure?(
         runner: runner,
         timeout_type: timeout_type,
         diagnostics: e.diagnostics
       )
-        raise RunnerInfraExecutionError,
+        raise RunnerInfraExecutionError.new(
           claude_silent_startup_heartbeat_failure_message(
             timeout_type: timeout_type,
             diagnostics: e.diagnostics
-          )
+          ),
+          diagnostics: diagnostics.merge("startup_diagnosis" => "heartbeat_setup_unreadable")
+        )
       end
       raise RunnerTimeoutError.new(
         "#{timeout_type}_timeout: #{e.message}",
         timeout_type: timeout_type,
         output_chars: output_chars,
-        diagnostics: timeout_attempt_diagnostics(
-          timeout_error: e,
-          timeout_type: timeout_type,
-          heartbeat: heartbeat,
-          effective_timeout: effective_timeout,
-          startup_timeout: startup_timeout,
-          effective_idle_timeout: effective_idle_timeout
-        )
+        diagnostics: diagnostics
       )
     rescue Containers::Provision::OutputAbortError => e
       detail = e.detail.to_s

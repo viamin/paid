@@ -34,6 +34,11 @@ RSpec.describe Knowledge::CollectorRunner do
     end
   end
 
+  # The collector registry is process-global. Publish this file's test
+  # collectors for each example and restore the registry the suite booted
+  # with afterwards: leaving it empty starves every later spec file in the
+  # same shard, because the runner resolves a collector from the registry to
+  # bind the container lease.
   around do |example|
     original_registry = described_class.registry.dup
     example.run
