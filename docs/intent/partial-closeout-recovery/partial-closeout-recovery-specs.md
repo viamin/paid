@@ -4,6 +4,35 @@
 > recoverable (#4120). Status markers: `[x]` implemented · `[ ]` active gap ·
 > `[D]` deferred. Each ID is a grep target (`grep -r PARTIAL-CLOSEOUT-001`).
 
+- [x] **PARTIAL-CLOSEOUT-075** — When a current partial-closeout assessment
+  identifies one source-retained agent-owned gap and its normal continuation
+  prerequisites permit work, Paid SHALL record one bounded technical-choice
+  admission and queue at most one implementation continuation for the gap's
+  source and intent revisions. The admission SHALL retain the action-plan
+  evidence separately from its authority fields, supplemental continuation
+  evidence SHALL NOT supply a field the continuation service derives as
+  authority, and Paid SHALL recheck, without
+  writing another action-evaluation audit, the captured action, posture,
+  enabled action class, policy signature, lineage, revisions, and the complete
+  gap identity at dequeue. A delegated implementation continuation carrying its
+  recorded gap identity SHALL require that captured admission even when its
+  historical requester independently has ordinary run permission. A changed identity, authority withdrawal, explicit
+  hold, project opt-out, or unavailable action SHALL cancel and supersede the
+  queued continuation. It SHALL preserve the normal scoped continuation
+  admission and dequeue guards, retain the prior evidence and remaining-work
+  scope as evidence rather than an operator plan, and require one focused human
+  decision for unavailable delegation or changed revisions. A prior closed
+  owner SHALL not satisfy the criterion.
+  *Code:* `app/services/partial_closeouts/advance.rb`,
+  `app/services/partial_closeouts/implementation_authority.rb`,
+  `app/services/issues/request_continuation.rb`,
+  `app/services/agent_runs/recheck_issue_eligibility.rb`,
+  `app/services/prompt_assembly/sections/continuation_context.rb`.
+  *Test:* `spec/services/partial_closeouts/advance_spec.rb`,
+  `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
+  `spec/services/issues/request_continuation_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-071** — When a bounded audit input was incomplete when
   it was assessed and the packet built now delivers it complete for the same
   source and approved-intent revisions, Paid SHALL admit one report-only
@@ -474,7 +503,7 @@
   if ownership changed since its status check. Successful recovery
   SHALL run the same best-effort screenshot, decision-record, and applicable
   LID-planning post-publication steps as the primary workflow. A branch mismatch
-  SHALL remain visibly parked for authorized manual retry without scheduling
+  SHALL remain visibly parked without scheduling
   automatic retries or provisioning additional assessment environments.
   Authorized chat/MCP clients SHALL inspect bounded recovery diagnostics through
   `get_agent_run` and request the same recovery job through confirmed
@@ -492,6 +521,41 @@
   `spec/requests/projects/source_closure_recovery_spec.rb`,
   `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`.
   *Tool test:* `spec/mcp/tools/retry_source_closure_spec.rb`.
+
+- [x] **PARTIAL-CLOSEOUT-073** — When the revision-bound source-closure PR
+  publication guard rejects a recovery, Paid SHALL retain bounded expected and
+  observed head identities and classify the comparison as `verified`, `moved`,
+  `missing`, or `unavailable`. A missing ref SHALL remain distinct from a moved
+  ref, and a GitHub or transport failure SHALL be retained as an `unavailable`
+  comparison and SHALL raise through normal retry handling rather than being
+  represented as either drift or success. The
+  original run, branch, result commit, assessment and recovery counters SHALL
+  remain authoritative. A confirmed authorized recovery MAY bind a `moved`
+  observation as its publication revision under the locked claim, SHALL record
+  that disposition without replacing the original result commit, and SHALL
+  reassess that selected revision before applying the expected-head publication
+  guard again. A reassessment SHALL refuse an assessment snapshot decided for
+  another revision and SHALL bind its result to the selected revision. A
+  duplicate recovery SHALL NOT replace the claimed revision;
+  concurrent movement SHALL park with its new observation. Missing and
+  unavailable revisions SHALL NOT be selected, and an automatic claim SHALL NOT
+  select one. The run Inbox and authorized
+  run-inspection tool SHALL
+  expose the recorded comparison so a later authorized reconciliation can make
+  a revision-bound continuation or supersession decision without inferring
+  equivalence from commit messages or prior agent prose.
+  *Code:* `app/temporal/activities/create_pull_request_activity.rb`,
+  `app/temporal/workflows/source_closure_recovery_workflow.rb`,
+  `app/temporal/activities/assess_source_closure_activity.rb`,
+  `app/services/partial_closeouts/assessment.rb`,
+  `app/services/partial_closeouts/source_closure_recovery.rb`,
+  `app/jobs/source_closure_recovery_job.rb`,
+  `app/mcp/tools/get_agent_run.rb`.
+  *Test:* `spec/temporal/activities/create_pull_request_activity_spec.rb`,
+  `spec/temporal/workflows/source_closure_recovery_workflow_spec.rb`,
+  `spec/temporal/activities/assess_source_closure_activity_spec.rb`,
+  `spec/services/partial_closeouts/source_closure_recovery_spec.rb`,
+  `spec/jobs/source_closure_recovery_job_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-066** — When an authorized operator requests
   source-closure recovery, Paid SHALL inspect the original waiting run's
@@ -1887,3 +1951,19 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `app/controllers/projects/closeout_requirement_withdrawals_controller.rb`,
   `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
   `app/services/automation/strategies/auto_pick/default_candidate_source.rb`.
+- [x] **PARTIAL-CLOSEOUT-074** — When a closeout audit receives delivery
+  evidence, Paid SHALL provide each normal or shared delivery's repository,
+  pull-request number, and authoritative merged revision as a typed identity,
+  distinct from reviewed head and producer-result revisions. A missing,
+  conflicting, or unavailable merge revision SHALL remain explicitly unknown.
+  An assessment may propose a native verification target only by that typed
+  identity, which Paid SHALL structurally match to a confirmed delivery before
+  persistence; SHA prose, a PR head, a producer result, or default-branch
+  state SHALL NOT be promoted to an executable target.
+  *Code:* `app/services/issues/closeout_evidence.rb`,
+  `app/services/partial_closeouts/audit_evidence.rb`,
+  `app/services/llm/analyze_partial_closeout.rb`.
+  *Test:* `spec/services/issues/closeout_evidence_spec.rb`,
+  `spec/services/partial_closeouts/audit_evidence_spec.rb`,
+  `spec/services/llm/analyze_partial_closeout_spec.rb`.
+  *Issue:* #6100.

@@ -295,6 +295,28 @@ but the audit write fails, the boundary reports that specific partial outcome
 without retrying or representing it as a claim, started recovery, or completed
 recovery.
 
+### Publication-revision reconciliation
+
+The final PR-publication guard records the pinned expected branch head and the
+authoritatively observed head in the original recovery record. A matching ref
+is `verified`; a different ref is `moved`; a GitHub not-found response is
+`missing`; and a provider or transport failure is retained as an `unavailable`
+comparison and raised so it retries through its existing path. Observations are
+bounded identifiers, not semantic evidence. The guard continues to reject
+publication on every outcome other than a verified match. A confirmed operator
+recovery may select an observed moved head under the existing locked admission
+and finite operator budget. Paid keeps the original result commit, records the
+selected publication revision and operator disposition, reassesses that
+revision, and applies the same expected-head guard again before publication.
+The reassessment refuses an assessment snapshot decided for another revision and
+binds its result to the selected revision, so the recorded verdict describes the
+head that will be published. A duplicate request cannot
+replace the claimed revision, and movement during reassessment parks with the
+newer observation. Missing and unavailable heads cannot be selected, and an
+automatic claim selects none. The
+run-detail Inbox and authorized tool expose the observation with the retained
+branch, result commit and recovery counters.
+
 ### Recovery visibility
 
 The original run is the authoritative recovery subject. Its bounded recovery
@@ -843,6 +865,19 @@ paid_state edit and never a blanket guard lift:
   than a guessed guard, and is refused up front instead of queueing a run dequeue would
   cancel and supersede — the walk explains the authority, it never
   substitutes for it.
+
+For one source-retained agent gap, `PartialCloseouts::Advance` may use the
+project's current `bounded_delivery` policy to record a bounded technical
+choice and request one automatic implementation continuation. The identity is
+the assessed gap plus its source and intent revisions; a prior request for that
+identity suppresses replay even after its run is terminal. The continuation
+still enters only through `Issues::RequestContinuation`, so its scoped lift,
+active-run, dependency, trust, budget, pause, scanner, feature/design-release,
+manual-review, and dequeue guards remain authoritative. At dequeue, a
+gap-identified delegated implementation continuation rechecks its captured
+admission independently of its historical requester's ordinary run permission.
+Any changed revision, unsupported scope, or unavailable delegation remains a
+focused human decision.
 
 Human prerequisites carry structured policy and evidence references with stable
 keys and revisions. The prerequisite publisher derives a durable identity from

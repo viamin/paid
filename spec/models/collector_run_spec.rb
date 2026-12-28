@@ -129,4 +129,53 @@ RSpec.describe CollectorRun do
       expect(run.artifacts_count).to eq(3)
     end
   end
+
+  describe "collector container leases" do
+    # @spec KNOWLEDGE-019
+    it "refuses concurrent acquisition and lets a replacement acquire only after expiry" do
+      run = create(:collector_run)
+      token = run.acquire_container_lease!(host: "local", now: Time.zone.parse("2026-12-25 12:00:00 UTC"))
+
+      expect {
+        run.acquire_container_lease!(host: "local", now: Time.zone.parse("2026-12-25 12:05:00 UTC"))
+      }.to raise_error(CollectorRun::ContainerLeaseUnavailable)
+
+      replacement = run.acquire_container_lease!(host: "local", now: Time.zone.parse("2026-12-25 12:11:00 UTC"))
+
+      expect(replacement).not_to eq(token)
+      expect(run.reload.container_lease_expires_at).to eq(Time.zone.parse("2026-12-25 12:21:00 UTC"))
+      expect(run.collector_container_leases).to contain_exactly(have_attributes(token: token, host: "local"))
+    end
+
+    # @spec KNOWLEDGE-019
+    it "resolves current and preserved leases to the same token and expiry shape" do
+      run = create(:collector_run)
+      old_token = run.acquire_container_lease!(host: "local", now: 11.minutes.ago)
+      current_token = run.acquire_container_lease!(host: "local")
+
+      expect(run.container_lease_for(token: current_token, host: "local"))
+        .to have_attributes(token: current_token, expires_at: run.container_lease_expires_at)
+      expect(run.container_lease_for(token: old_token, host: "local"))
+        .to have_attributes(token: old_token, expires_at: be < Time.current)
+      expect(run.container_lease_for(token: current_token, host: "remote")).to be_nil
+    end
+  end
+
+  describe "#mark_failed_unless_started!" do
+    # @spec KNOWLEDGE-019
+    it "fails a run its collector never started" do
+      run = create(:collector_run)
+      run.mark_failed_unless_started!(error: "Failed to provision collector container")
+
+      expect(run.reload).to have_attributes(status: "failed", error_message: "Failed to provision collector container")
+    end
+
+    # @spec KNOWLEDGE-019
+    it "leaves a run its collector already started untouched" do
+      run = create(:collector_run, :running)
+      run.mark_failed_unless_started!(error: "Failed to provision collector container")
+
+      expect(run.reload).to have_attributes(status: "running", error_message: nil)
+    end
+  end
 end

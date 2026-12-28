@@ -39,6 +39,11 @@ module Activities
       base_sha = refs[:base].to_s
       threads = unresolved_captured_threads(client, project, agent_run, captured_ids)
       return unavailable("no_actionable_evidence", agent_run, head_sha, threads) if head_sha.blank? || base_sha.blank? || threads.empty?
+      unless ReviewThreads::FollowupAssessment.paired_scope_current?(agent_run, head_sha:, threads:)
+        # Keep the rejection scoped to the run so a concurrent push can trigger fresh work.
+        run_head = agent_run.result_commit_sha.presence || agent_run.expected_remote_head_sha
+        return unavailable("paired_scope_changed", agent_run, run_head, [])
+      end
 
       # Bind the evidence to the immutable commit range so a concurrent push
       # between reading the head and fetching the diff cannot assess a
@@ -145,6 +150,7 @@ module Activities
     # @spec FOCUSED-RUN-015
     def request_assessment(prompt, run, head_sha, threads, requests:)
       deadline = assessment_now + TIMEOUT
+      fallback_options = Llm::AssessmentFallback.call(run, timeout: TIMEOUT)
       failure = nil
       ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
         record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
@@ -153,7 +159,7 @@ module Activities
           return [ nil, "verification_timeout" ]
         end
         begin
-          response = Llm::Request.call(prompt: prompt, agent_run: run, timeout: remaining)
+          response = Llm::Request.call(prompt: prompt, agent_run: run, timeout: remaining, **fallback_options)
           metadata = response.metadata.to_h.symbolize_keys
           category = response.success? ? "success" : response_failure_reason(metadata)
           requests << request_diagnostic(response, category, exit_code: response.exit_code, retryable: metadata[:retryable])
