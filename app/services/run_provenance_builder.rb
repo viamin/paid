@@ -228,6 +228,7 @@ class RunProvenanceBuilder
     }
   end
 
+  # @spec RUNNER-FALLBACK-023
   def runner_attempt_provenance
     attempts = agent_run.runners_attempted
     {
@@ -235,7 +236,7 @@ class RunProvenanceBuilder
       runner_switches: agent_run.runner_switches,
       attempts: attempts.map { |a|
         {
-          runner_key: a["runner_key"],
+          runner_key: a["runner"] || a["provider"],
           success: a["success"],
           error_type: a["error_type"],
           requested_tier: a["requested_tier"],
@@ -244,6 +245,8 @@ class RunProvenanceBuilder
           resolved_model_id: a["resolved_model_id"],
           resolved_provider_id: a["resolved_provider_id"],
           resolved_connection: a["resolved_connection"],
+          request_model_id: a["request_model_id"],
+          request_reasoning_effort: a["request_reasoning_effort"],
           harness_model_id: a["harness_model_id"],
           harness_model_status: a["harness_model_status"],
           harness_reasoning_effort: a["harness_reasoning_effort"],

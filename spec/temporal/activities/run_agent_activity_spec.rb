@@ -250,6 +250,7 @@ RSpec.describe Activities::RunAgentActivity do
   def expect_minimax_rate_limited_fallback(agent_run:, minimax_runner:, fallback:, reset_at:)
     expect(agent_run.reload.runners_attempted).to include(
       include("runner" => minimax_runner.routing_key, "error_type" => "rate_limited",
+        "request_model_id" => "minimax/MiniMax-M3",
         "diagnostics" => {
           "error_category" => "rate_limited", "http_status" => 429, "retryable" => true,
           "retry_after_seconds" => 30, "code" => "rate_limited", "provider_stage" => "request",
@@ -1640,6 +1641,63 @@ RSpec.describe Activities::RunAgentActivity do
         expect(command.last).to eq("-")
         expect(activity.send(:command_stdin_options, context, prompt, agent_run: agent_run)).to eq(stdin_data: prompt)
       end
+    end
+  end
+
+  describe "#attempt_request_identity" do
+    # @spec RUNNER-FALLBACK-023
+    it "captures the runtime model the attempt requests when it diverges from the selection" do
+      opencode_context = build_opencode_context(user)
+      create(:model_selection, agent_run: agent_run, llm_model: create(:llm_model, model_id: "different-model", provider: "openrouter"))
+
+      identity = activity.send(:attempt_request_identity, agent_run, opencode_context.runner_candidate, user)
+
+      expect(identity).to eq(request_model_id: "openrouter/moonshotai/kimi-k2-0905")
+    end
+
+    # @spec RUNNER-FALLBACK-023
+    it "captures the free-policy model a Pi OpenRouter attempt requests instead of the paid selection" do
+      api_key = create(:runner_api_key, user: user, api_service_type: "openrouter", api_key: "sk-openrouter-secret")
+      free_model = create(:llm_model, model_id: "moonshotai/kimi-k2:free", provider: "moonshotai", tier: "mid", pricing_tier: "free",
+        catalog_source: "openrouter_sync")
+      runner = create(
+        :runner,
+        user: user,
+        runner_key: "pi",
+        auth_type: "api_key",
+        provider_api_key: api_key,
+        enabled_for_agent_runs: true,
+        enabled_for_chat: false,
+        enabled_for_fallback: false,
+        config: { "pi" => { "api_provider" => "openrouter", "model_policy" => "free" } },
+        tier_model_ids: { "mid" => free_model.model_id }
+      )
+      run = create_runner_backed_agent_run(project: project, runner: runner)
+      create(:model_selection, agent_run: run, llm_model: create(:llm_model, model_id: "selected-paid-model", provider: "anthropic", tier: "mid"))
+
+      identity = activity.send(:attempt_request_identity, run, runner.routing_key, user)
+
+      expect(identity).to include(request_model_id: "moonshotai/kimi-k2:free")
+    end
+
+    it "retains a reasoning effort carried in the runtime metadata" do
+      allow(activity).to receive(:selected_runner_runtime).and_return(
+        AgentHarness::ProviderRuntime.new(model: "model-x", metadata: { "reasoning_effort" => "high" })
+      )
+
+      identity = activity.send(:attempt_request_identity, agent_run, "codex", user)
+
+      expect(identity).to include(request_model_id: "model-x", request_reasoning_effort: "high")
+    end
+
+    it "records no request identity when no runtime pins a model" do
+      expect(activity.send(:attempt_request_identity, agent_run, "codex", user)).to eq({})
+    end
+
+    it "records no request identity when the runtime cannot be resolved" do
+      allow(activity).to receive(:selected_runner_runtime).and_raise(described_class::RunnerExecutionError, "no resolvable free model")
+
+      expect(activity.send(:attempt_request_identity, agent_run, "codex", user)).to eq({})
     end
   end
 
@@ -5445,6 +5503,28 @@ RSpec.describe Activities::RunAgentActivity do
           expect(agent_run.error_message).to include("subscription usage limit")
           expect(agent_run.rate_limited_until).to eq(described_class::SUBSCRIPTION_USAGE_LIMIT_BACKOFF.from_now)
         end
+      end
+
+      # @spec RUNNER-FALLBACK-023
+      it "records the request identity of a launched attempt separately from the original selection" do
+        provider_api_key = create(:runner_api_key, user: user, api_service_type: "openrouter", api_key: "sk-openrouter-secret")
+        opencode_runner = create_opencode_provider_entry(user: user, api_key: provider_api_key, name: nil,
+          model: "moonshotai/kimi-k2-0905", api_provider: "openrouter")
+        create(:model_selection, agent_run: agent_run, llm_model: create(:llm_model, model_id: "different-model", provider: "openrouter"))
+        agent_run.update!(agent_type: "opencode", runner: opencode_runner)
+        allow(activity).to receive(:build_runner_order).and_return([ opencode_runner.routing_key ])
+        rate_limit = described_class::ProviderRateLimitError.new("Rate limited by opencode", reset_at: 30.minutes.from_now)
+        allow(activity).to receive(:run_agent_with_runner).and_raise(rate_limit)
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /rate limited/)
+
+        attempt = agent_run.reload.runners_attempted.detect { |a| a["runner"] == opencode_runner.routing_key }
+        expect(attempt).to include(
+          "error_type" => "rate_limited",
+          "selected_model_id" => "different-model",
+          "request_model_id" => "openrouter/moonshotai/kimi-k2-0905"
+        )
       end
 
       # @spec RUNNER-FALLBACK-013

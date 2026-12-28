@@ -5815,10 +5815,11 @@ RSpec.describe AgentRun do
     end
 
     # @spec RUNNER-FALLBACK-023
-    it "preserves the planned and provider-reported execution identity separately" do
+    it "preserves the requested and provider-reported execution identity separately" do
       agent_run = create(:agent_run)
       identity = { requested_tier: "high", selected_model_id: "helium", resolved_model_id: "openrouter/sonoma",
-                   resolved_connection: "api_key", harness_model_id: "sonoma-2026-01",
+                   resolved_connection: "api_key", request_model_id: "openrouter/sonoma",
+                   request_reasoning_effort: "high", harness_model_id: "sonoma-2026-01",
                    harness_model_status: "confirmed", harness_reasoning_effort_status: "unconfirmed" }
 
       agent_run.record_runner_attempt("runner:12", success: true, **identity)

@@ -3294,7 +3294,8 @@ class AgentRun < ApplicationRecord
                             diagnostics: nil, resolved_model_id: nil, resolved_provider_id: nil,
                             resolution_source: nil, output_chars: nil, execution_kind: nil,
                             requested_tier: nil, selected_model_id: nil, selected_provider: nil,
-                            resolved_connection: nil, harness_model_id: nil, harness_model_status: nil,
+                            resolved_connection: nil, request_model_id: nil, request_reasoning_effort: nil,
+                            harness_model_id: nil, harness_model_status: nil,
                             harness_reasoning_effort: nil, harness_reasoning_effort_status: nil)
     attempt = {
       "runner" => runner,
@@ -3315,6 +3316,8 @@ class AgentRun < ApplicationRecord
     attempt["selected_model_id"] = selected_model_id if selected_model_id.present?
     attempt["selected_provider"] = selected_provider if selected_provider.present?
     attempt["resolved_connection"] = resolved_connection if resolved_connection.present?
+    attempt["request_model_id"] = request_model_id if request_model_id.present?
+    attempt["request_reasoning_effort"] = request_reasoning_effort if request_reasoning_effort.present?
     attempt["harness_model_id"] = harness_model_id if harness_model_id.present?
     attempt["harness_model_status"] = harness_model_status if harness_model_status.present?
     attempt["harness_reasoning_effort"] = harness_reasoning_effort if harness_reasoning_effort.present?

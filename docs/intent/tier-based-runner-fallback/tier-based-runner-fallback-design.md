@@ -171,11 +171,16 @@ the primary selection preferred.
 Each attempt retains the original selection separately from its per-runner
 request and provider evidence. The receipt includes the requested tier, selected
 model and provider, resolved runner connection, resolved model and provider,
-and the model reported by agent-harness. A reported model or reasoning effort is
-`confirmed` only when agent-harness supplies it; absent fields remain
-`unconfirmed`. The planned model is never substituted for a missing reported
-model. Historical attempt rows remain unchanged when those facts were not
-recorded.
+the model and reasoning effort the launched attempt actually requests from
+agent-harness, and the model reported by agent-harness. The request identity
+comes from the same runtime that builds the execution plan, so a configured
+runtime model that diverges from the selection (for example a Pi runner routed
+through OpenRouter) is attributed to the attempt that used it. Attempts skipped
+before launch record selection and resolution facts only. A reported model or
+reasoning effort is `confirmed` only when agent-harness supplies it; absent
+fields remain `unconfirmed`. The planned model is never substituted for a
+missing reported model. Historical attempt rows remain unchanged when those
+facts were not recorded.
 
 Run details and provenance exports expose the ordered attempt history and final
 execution identity. Token summaries remain aggregate receipts: `run_summary`

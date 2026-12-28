@@ -55,13 +55,17 @@
 
 - [x] **RUNNER-FALLBACK-023** — When an agent runner is attempted, the system
   SHALL preserve the original selected tier and model independently from the
-  per-attempt resolved runner, connection, provider and model. When
-  agent-harness reports a model or reasoning effort, the attempt SHALL retain
-  that value as confirmed; otherwise it SHALL retain an explicit unconfirmed
-  status without inventing a value. Run details and provenance exports SHALL
-  expose ordered attempt history and the successful final execution identity.
+  per-attempt resolved runner, connection, provider and model, and from the
+  model and reasoning effort the launched attempt actually requests from
+  agent-harness (captured from the runtime that builds the execution plan).
+  When agent-harness reports a model or reasoning effort, the attempt SHALL
+  retain that value as confirmed; otherwise it SHALL retain an explicit
+  unconfirmed status without inventing a value. Run details and provenance
+  exports SHALL expose ordered attempt history and the successful final
+  execution identity.
   *Tests:* `spec/models/agent_run_spec.rb`,
-  `spec/services/run_provenance_builder_spec.rb`.
+  `spec/services/run_provenance_builder_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
   *Code:* `AgentRun#record_runner_attempt`,
   `Activities::RunAgentActivity`, `RunProvenanceBuilder`.
 

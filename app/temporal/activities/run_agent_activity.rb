@@ -366,6 +366,8 @@ module Activities
             resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
             resolved_run_info = resolved_model_info_for(resolved_model).merge(
               attempt_request_info(agent_run, runner_candidate, user_settings.user)
+            ).merge(
+              attempt_request_identity(agent_run, runner_candidate, user_settings.user)
             )
             entry = resolved_runner_for(runner_candidate, user_settings.user)
             if entry.persisted? && Runners::VerifiedModels.new(entry).rejected?(resolved_model&.model_id)
@@ -1191,6 +1193,31 @@ module Activities
         selected_provider: selection&.llm_model&.provider,
         resolved_connection: runner&.auth_type
       }.compact
+    end
+
+    # @spec RUNNER-FALLBACK-023
+    # Identity of the request a launched attempt sends to agent-harness: the
+    # model and reasoning effort from the same ProviderRuntime that builds the
+    # execution plan. Kept separate from the selected intent and the
+    # harness-reported response so a configured runtime model that diverges
+    # from the selection is attributed to the attempt that actually used it.
+    # A runtime that cannot be resolved records nothing here; the launch path
+    # raises the same error, so receipt recording never changes control flow.
+    def attempt_request_identity(agent_run, runner_candidate, user)
+      runtime = begin
+        selected_runner_runtime(runner_candidate, user, agent_run)
+      rescue RunnerExecutionError, AgentHarness::ConfigurationError
+        nil
+      end
+      {
+        request_model_id: runtime&.model,
+        request_reasoning_effort: request_reasoning_effort_for(runtime)
+      }.compact
+    end
+
+    def request_reasoning_effort_for(runtime)
+      metadata = runtime&.metadata || {}
+      (metadata[:reasoning_effort] || metadata["reasoning_effort"]).presence
     end
 
     def requested_tier_for(agent_run)
