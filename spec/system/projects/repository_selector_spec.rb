@@ -19,7 +19,7 @@ RSpec.describe "Project form repository selector", :js, system_driver: :paid_cup
   include Warden::Test::Helpers
 
   let(:account) { create(:account) }
-  let(:user) { create(:user, account: account) }
+  let(:user) { create(:user, :owner, account: account) }
 
   let(:repositories) do
     [
@@ -65,10 +65,15 @@ RSpec.describe "Project form repository selector", :js, system_driver: :paid_cup
     all("[role='option']").map(&:text)
   end
 
+  def select_token
+    expect(page).to have_select("project_github_token_id", disabled: false)
+    select token.name, from: "project_github_token_id"
+  end
+
   it "populates the repository combobox after a successful fetch and records the selection" do
     visit new_project_path
 
-    select token.name, from: "project_github_token_id"
+    select_token
 
     expect(page).to have_text("2 repositories available.")
     find("#repository_selection").click
@@ -86,7 +91,7 @@ RSpec.describe "Project form repository selector", :js, system_driver: :paid_cup
   it "re-orders repositories by recency when the sort selection changes" do
     visit new_project_path
 
-    select token.name, from: "project_github_token_id"
+    select_token
     expect(page).to have_text("2 repositories available.")
     expect(page).to have_select("repository_sort", disabled: false)
 

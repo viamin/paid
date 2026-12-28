@@ -18,8 +18,17 @@ queue_as :within_5_minutes
     job.notify_terminal_failure(error)
     raise error
   end
-  # @spec KNOWLEDGE-017
-  retry_on Knowledge::ContainerizedRunner::ProvisionError, wait: :polynomially_longer, attempts: 5 do |job, error|
+  # A retained collector lease can live for ten minutes after worker loss. Five
+  # minute retries give a replacement attempt time to acquire that lease before
+  # the bounded retry policy can terminally fail the collection.
+  # @spec KNOWLEDGE-017 KNOWLEDGE-019
+  retry_on Knowledge::ContainerizedRunner::ProvisionError, wait: 5.minutes, attempts: 5 do |job, error|
+    job.mark_terminal_collection_failure
+    job.notify_terminal_failure(error)
+    raise error
+  end
+  # @spec KNOWLEDGE-016
+  retry_on Knowledge::ContainerizedRunner::CloneTimeoutError, wait: :polynomially_longer, attempts: 5 do |job, error|
     job.mark_terminal_collection_failure
     job.notify_terminal_failure(error)
     raise error
@@ -104,6 +113,8 @@ queue_as :within_5_minutes
   rescue Knowledge::ArtifactStore::LockUnavailable
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue Knowledge::ContainerizedRunner::ProvisionError
+    raise # Keep the project collecting while retry_on schedules a new attempt.
+  rescue Knowledge::ContainerizedRunner::CloneTimeoutError
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue ActiveRecord::ConnectionNotEstablished
     raise # Keep the project collecting while retry_on schedules a new attempt.

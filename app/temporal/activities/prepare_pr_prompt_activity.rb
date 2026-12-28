@@ -75,6 +75,8 @@ module Activities
         includes_review_threads = prompt_builder.includes_review_threads?
         review_thread_ids = prompt_builder.unresolved_review_thread_ids
         phase_metadata[:review_thread_versions] = includes_review_threads ? prompt_builder.unresolved_review_thread_versions : {}
+        pair = prompt_builder.paired_pr_repair
+        phase_metadata[:paired_pr_repair] = pair if pair
 
         prompt_version = prompt_builder.effective_prompt_version
         agent_run.update!(custom_prompt: prompt, prompt_version: prompt_version)

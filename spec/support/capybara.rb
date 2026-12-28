@@ -49,6 +49,10 @@ class CapybaraTenantContext
       TenantContext.with_system_access { yield }
     ensure
       TenantContext.apply_system_access!
+      # TenantContext leases a connection outside the Rails executor. Return it
+      # so a persistent server or Cable thread cannot keep using a connection
+      # that fixture teardown unpinned; its next unit checks out the current pin.
+      ActiveRecord::Base.connection_pool.release_connection
     end
   end
 

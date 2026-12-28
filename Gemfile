@@ -208,12 +208,15 @@ end
 
 gem "good_job", "~> 4.24"
 
+# HealthController requires the Redis client even when development gems are excluded.
+# @spec PROD-CONFIG-007
+gem "redis", "~> 6.0"
+
 # Pagination [https://github.com/ddnexus/pagy]
 gem "pagy", "~> 43.8"
 
-# PDF text extraction for knowledge imports. Versions before 2.17.0 allow
-# crafted PDFs to exhaust parser resources.
-gem "pdf-reader", ">= 2.17.0"
+# PDF text extraction for knowledge imports.
+gem "hexapdf", "~> 1.13"
 
 # Search and filtering [https://github.com/activerecord-hackery/ransack]
 gem "ransack"
