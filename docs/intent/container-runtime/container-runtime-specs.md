@@ -193,13 +193,17 @@
 
 - [x] **CONTAINER-RUNTIME-003** — When a run has been admitted to a host but no
   concrete backend resource has yet recorded `container_host`, the system SHALL
-  attribute per-host capacity accounting and workspace-volume cleanup to
-  `external_metadata["planned_container_host"]` so multi-host admission and
-  cleanup route to the owning backend instead of the local default.
+  attribute per-host capacity accounting, agent container protection and
+  workspace-volume cleanup to `external_metadata["planned_container_host"]`.
+  The orphan sweep SHALL protect containers for running and claimed runs on
+  that backend during provisioning. A recorded host SHALL take precedence.
+  The sweep SHALL log the backend, run ID and reason for orphan removal.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
   `spec/models/agent_run_spec.rb`
-  *Code:* `AgentRun.active_count_for_host`, `AgentRun#workspace_volume_host`
+  *Code:* `AgentRun.capacity_inflight_for_host`, `AgentRun#workspace_volume_host`,
+  `DockerOrphanCleanupJob`
 
 - [x] **CONTAINER-RUNTIME-004** — When an agent run needs project service
   containers, the system SHALL record `service_container_ids` before container
