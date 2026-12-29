@@ -134,7 +134,10 @@ module Activities
 
     protected
 
+    # @spec TEMPORAL-ORCHESTRATION-036
     def execute_scan(input)
+      # Replace the map on the task-local copy; dup may inherit an earlier map.
+      @pull_request_collectors = {}
       @pr_progress_states = {}
       @failure_streak_recovery_states = {}
       @failure_streak_feedback_states = {}
