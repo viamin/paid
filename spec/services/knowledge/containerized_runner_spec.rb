@@ -456,6 +456,42 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    context "when inspection exhausts the Rails directory setup deadline" do
+      before do
+        monotonic_time = 100.0
+        inspections = 0
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { monotonic_time }
+        allow(Docker::Container).to receive(:get).with("collector123", {}, anything) do
+          inspections += 1
+          monotonic_time += 30 if inspections == 2
+          mock_container
+        end
+      end
+
+      # @spec KNOWLEDGE-017
+      it "raises a retryable error without executing mkdir and cleans up" do
+        expect {
+          described_class.new(project: project, commit_sha: commit_sha).run
+        }.to raise_error(
+          Knowledge::ContainerizedRunner::ProvisionError,
+          "Failed to create Rails writable directories: Trusted setup deadline exhausted"
+        ) do |error|
+          expect(error.cause).to be_a(Docker::Error::TimeoutError)
+        end
+
+        expect(mock_container).to have_received(:exec).once.with(
+          [ "/usr/bin/chown", "-R", "root:root", "/workspace" ], anything
+        )
+        expect(Knowledge::CollectorRunner).not_to have_received(:call)
+        expect(mock_container).to have_received(:stop)
+        expect(mock_container).to have_received(:delete)
+        expect(mock_volume).to have_received(:remove)
+        expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+        expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
+      end
+    end
+
     # @spec KNOWLEDGE-017 KNOWLEDGE-018
     it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
