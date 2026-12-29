@@ -64,7 +64,7 @@ module ClaudeCredentials
       end
 
       def refreshable?
-        refresh_token.present?
+        refresh_token.is_a?(String) && refresh_token.present?
       end
 
       def redacted_metadata

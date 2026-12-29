@@ -6614,7 +6614,7 @@ RSpec.describe Containers::Provision do
         it "rejects native credential write status #{exit_status.inspect} without recording materialization success" do
         create(:runner_credential, account: project.account, created_by: project.created_by,
           runner_key: "claude", auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read)
+          token: file_fixture("claude_credentials_valid.json").read)
         backend = instance_double(Containers::Backends::Base, identifier: "local")
         allow(backend).to receive(:exec_in_container).and_return([ [], [ "Permission denied" ], exit_status ])
         provisioner = described_class.new(agent_run: agent_run, backend: backend)
@@ -6625,15 +6625,13 @@ RSpec.describe Containers::Provision do
         end
       end
 
-      it "materializes expired but refreshable managed native credentials into the container" do
-        create(
-          :runner_credential,
-          account: project.account,
-          created_by: project.created_by,
-          runner_key: "claude",
-          auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read
-        )
+      it "materializes only the renewed managed Claude credentials into the container" do # @spec RUNNER-FALLBACK-024
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude) do
+          File.write(File.join(ENV.fetch("CLAUDE_CONFIG_DIR"), ".credentials.json"),
+            file_fixture("claude_credentials_valid.json").read)
+        end
+        create(:runner_credential, account: project.account, created_by: project.created_by,
+          runner_key: "claude", auth_kind: "oauth_token", token: file_fixture("claude_credentials_expired.json").read)
         allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
         allow(service).to receive(:claude_local_config_path).and_return(nil)
         allow(service).to receive(:write_container_file)
@@ -6646,7 +6644,7 @@ RSpec.describe Containers::Provision do
         expect(service).not_to have_received(:seed_local_credentials!)
         expect(service).to have_received(:write_container_file).with(
           "/home/agent/.claude/.credentials.json",
-          include("expired-access-token")
+          include("valid-access-token")
         )
       end
 

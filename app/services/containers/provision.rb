@@ -1882,9 +1882,7 @@ module Containers
       source_files = %w[.credentials.json]
       return unless claude_subscription_auth?
 
-      if materialize_managed_claude_credentials!
-        return
-      end
+      return materialize_managed_claude_credentials! if claude_managed_runner_credential
 
       refresh_claude_credentials_if_near_expiry!
 
@@ -3996,6 +3994,7 @@ module Containers
 
     def claude_subscription_auth?
       return false unless subscription_auth_allowed_for?("claude")
+      return false if agent_run&.runner&.api_key? && agent_run.runner.runner_key == "claude"
 
       return true if claude_managed_secret && !claude_managed_secret.blank?
 
@@ -4013,8 +4012,7 @@ module Containers
     def claude_managed_runner_credential
       return @claude_managed_runner_credential if defined?(@claude_managed_runner_credential)
 
-      @claude_managed_runner_credential = managed_subscription_credential_scope_for("claude")&.active
-        &.order(created_at: :desc, id: :desc)&.first
+      @claude_managed_runner_credential = managed_subscription_credential_for("claude")
     end
 
     def claude_managed_secret
@@ -4034,9 +4032,62 @@ module Containers
         end
     end
 
+    # @spec RUNNER-FALLBACK-024
+    def prepare_managed_claude_login!(credential)
+      lifecycle = Runners::ManagedCredentialLifecycle
+      provenance = materialization_provenance_for("claude")
+      if provenance && (provenance.runner_credential_id != credential.id || !materialization_current?(provenance, credential))
+        raise ProvisionError, "Managed Claude credential changed, reprovision required"
+      end
+
+      outcome = lifecycle.refresh_if_near_expiry!(credential, runner_key: "claude")
+      if %i[refreshed refresh_failed].include?(outcome)
+        record_auth_attempt!(runner_key: "claude", attempt_stage: RunnerAuthAttempt::STAGE_REFRESH,
+          auth_source: :managed, runner_credential: credential, refresh_state: outcome.to_s, result: outcome.to_s,
+          failure_reason: outcome == :refresh_failed ? "exchange_refresh_token_failed" : nil)
+      end
+      readiness = lifecycle.readiness(credential.reload, runner_key: "claude")
+      if readiness == :fresh
+        remove_instance_variable(:@claude_managed_materialization) if defined?(@claude_managed_materialization)
+        return true
+      end
+      if outcome == :refresh_failed && readiness == :refreshable && !provenance && claude_renewal_fallback_available?
+        unless record_unmanaged_materialization!("claude", :none)
+          raise ProvisionError, "Could not confirm Claude credential state for this container"
+        end
+        log_system("container.claude_renewal_failed_fallback_available")
+        return false
+      end
+
+      raise ProvisionError, "Managed Claude renewal is temporarily unavailable"
+    end
+
+    def claude_renewal_fallback_available?
+      return false unless agent_run && !agent_run.selected_runner_only? && resolved_user_settings&.fallback_enabled?
+
+      tier = agent_run.model_selection&.tier
+      resolved_run_runner_candidates.any? do |candidate|
+        next false if candidate.id == agent_run.runner_id || candidate.blocked_by_time_window?
+        next false unless candidate.enabled_for_agent_runs? && runnable_runner?(candidate)
+        next false unless Runners::TierCapability.supports_tier?(candidate, tier, user: resolved_user_settings.user)
+        next candidate.effective_api_secret.present? if candidate.api_key?
+        next false if candidate.runner_key == "claude"
+
+        managed = managed_subscription_credential_for(candidate.runner_key)
+        next false unless managed && managed_subscription_runner_auth_enabled_for?(candidate.runner_key)
+
+        status = subscription_auth_provider_for(candidate.runner_key)&.status(secret: managed.token)
+        status&.materializable? && (backend.supports_host_paths? ||
+          Runners::SubscriptionAuthMaterializers.remote_safe?(candidate.runner_key))
+      end
+    end
+
     def materialize_managed_claude_credentials!
+      credential = claude_managed_runner_credential
+      return true unless prepare_managed_claude_login!(credential)
+
       materialization = claude_managed_materialization
-      return false unless materialization&.supported?
+      raise ProvisionError, "Managed Claude credential cannot be materialized" unless materialization&.supported?
 
       materialization.files.each do |path, content|
         write_container_file(path, content)

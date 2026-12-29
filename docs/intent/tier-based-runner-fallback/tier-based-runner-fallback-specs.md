@@ -53,6 +53,20 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
+- [x] **RUNNER-FALLBACK-024** — When initial managed Claude renewal fails and
+  the credential remains refreshable, provisioning SHALL continue without
+  writing that credential only if another configured runner is enabled,
+  container-executable, compatible with the requested tier and eligible
+  for authentication. Paid SHALL record the missing login for that run and
+  container. Dispatch SHALL skip the Claude subscription before CLI execution
+  using this record, including for the `claude_code` alias. This skip SHALL
+  leave other containers and distinct API-key runners eligible.
+  Selected-only runs and runs without an eligible fallback SHALL fail provisioning.
+  *Tests:* `spec/services/containers/provision_claude_fallback_spec.rb`,
+  `spec/services/containers/provision_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::Provision`, `Activities::RunAgentActivity`.
+
 - [x] **RUNNER-FALLBACK-023** — When an agent runner is attempted, the system
   SHALL preserve the original selected tier and model independently from the
   per-attempt resolved runner, connection, provider and model, and from the

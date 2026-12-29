@@ -35,7 +35,7 @@ module Runners
     REFRESH_WINDOW_SECONDS = 600
     DEFAULT_LOCK_TIMEOUT_SECONDS = 30
     # The harness reads CLAUDE_CONFIG_DIR from process-global ENV and does not
-    # accept request-local environment overrides, so OMP exchanges cannot overlap.
+    # accept request-local environment overrides, so Claude and OMP exchanges cannot overlap.
     OMP_REFRESH_MUTEX = Mutex.new
     LOCKFILE_BASE_PATHS = {
       "codex" => "/tmp/codex-managed-auth",
@@ -104,7 +104,7 @@ module Runners
         return :revoked if credential.revoked?
         return :fresh unless near_expiry?(credential, runner_key: runner_key)
         return :fresh if credential.active? && !refreshable?(credential, runner_key: runner_key)
-        return :unsupported_refresh unless rotating?(runner_key) && refresh_supported?(runner_key)
+        return :unsupported_refresh unless server_refresh_runner?(runner_key) && refresh_supported?(runner_key)
         return :missing_refresh_material unless refreshable?(credential, runner_key: runner_key)
 
         :refreshable
@@ -153,7 +153,7 @@ module Runners
       # callers may proceed with the existing token while it remains valid.
       def refresh_if_near_expiry!(credential, runner_key:, provision: false)
         return :no_credential unless credential
-        return :not_rotating unless rotating?(runner_key)
+        return :not_rotating unless server_refresh_runner?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
         return :unsupported_refresh unless refresh_supported?(runner_key)
 
@@ -183,7 +183,7 @@ module Runners
         end
 
         payload = case runner_key.to_s
-        when "omp"
+        when "claude", "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
@@ -296,13 +296,18 @@ module Runners
         return nil if token.blank?
 
         case runner_key.to_s
-        when "omp" then ClaudeCredentials::Secret.parse(token)
+        when "claude", "omp" then ClaudeCredentials::Secret.parse(token)
         when "codex", "opencode" then CodexCredentials::Secret.parse(token)
         end
       end
 
+      # Claude supports server renewal without opting into container harvest.
+      def server_refresh_runner?(runner_key)
+        runner_key.to_s == "claude" || rotating?(runner_key)
+      end
+
       def refreshable?(credential, runner_key:)
-        return false unless rotating?(runner_key) && refresh_supported?(runner_key)
+        return false unless server_refresh_runner?(runner_key) && refresh_supported?(runner_key)
 
         parsed = parsed_secret(credential, runner_key: runner_key)
         return false unless parsed&.refreshable?
@@ -376,8 +381,8 @@ module Runners
 
       def apply_omp_refresh_result!(credential, payload)
         parsed = ClaudeCredentials::Secret.parse(payload.to_s)
-        raise ArgumentError, "OMP refresh response is not a Claude credentials payload" unless parsed.native_credentials_json?
-        raise ArgumentError, "OMP refresh response is missing an access token" if parsed.oauth_token.blank?
+        raise ArgumentError, "Expected a Claude credentials payload" unless parsed.native_credentials_json?
+        raise ArgumentError, "Claude refresh response is missing an access token" if parsed.oauth_token.blank?
 
         credential.assign_attributes(
           token: parsed.credentials_json,

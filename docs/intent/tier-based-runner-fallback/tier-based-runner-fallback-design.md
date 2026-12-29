@@ -17,6 +17,15 @@ run to a tier and resolves the concrete model per runner attempt.
 
 ## Run-Level Contract
 
+When managed Claude renewal fails during initial provisioning, an eligible
+configured fallback can still use the container. Paid records the absence
+of a Claude login for that run and container. Dispatch checks this record
+before starting a Claude subscription attempt, including the `claude_code`
+alias. This decision survives reconnects and is independent of files the
+agent can write. Dispatch applies the normal runner order and tier checks.
+A pinned run or a run without an eligible fallback fails provisioning.
+An existing credential binding still requires its original generation.
+
 An explicitly selected runner can be pinned for a controlled run using
 `external_metadata.runner_selection_mode = "selected_only"`. This requires a
 saved runner and disables queue rerouting, execution fallback, and rate-limit

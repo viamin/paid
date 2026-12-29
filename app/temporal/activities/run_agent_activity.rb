@@ -299,6 +299,15 @@ module Activities
             next
           end
 
+          if claude_renewal_failed?(agent_run, runner, runner_entry)
+            agent_run.record_runner_attempt(attempt_label, success: false, error_type: "unavailable",
+              error_message: "Managed Claude renewal failed during provisioning")
+            last_attempted_label = attempt_label
+            last_error = "auth_expired"
+            index += 1
+            next
+          end
+
           runner_state_name = state_key_for(runner_candidate, runner, user_settings.user)
           resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
           if resolved_model&.failure?
@@ -1795,6 +1804,14 @@ module Activities
         "failed"
       end
       agent_run.record_review_execution_diagnostic!(selected_execution_route: route, agent_result_category: category)
+    end
+
+    # @spec RUNNER-FALLBACK-024
+    def claude_renewal_failed?(agent_run, runner, runner_entry)
+      return false unless canonical_runner(runner) == "claude" && !runner_entry&.api_key?
+
+      RunnerAuthMaterialization.exists?(agent_run: agent_run, runner_key: "claude",
+        container_id: agent_run.container_id, auth_source: "none")
     end
 
     # Returns the canonical settings-level runner name for a given agent type.
@@ -3593,6 +3610,7 @@ module Activities
     # @spec RUNNER-FALLBACK-002
     def build_command(command_context, prompt, agent_run: nil)
       runner_entry = runner_entry_for(command_context.runner_candidate, command_context.user)
+      runner_key = canonical_runner(command_context.runner)
 
       if runner_entry&.agent_harness_runtime?
         harness_runtime_command(runner_entry, prompt, agent_run: agent_run)
@@ -3602,9 +3620,9 @@ module Activities
       elsif runner_entry&.api_key?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
         api_key_auth_command(runner_entry, plan.command[0..-2], plan.command.last)
-      elsif RunnerSupport.subscription_auth_unset_vars_for(command_context.runner).any?
+      elsif RunnerSupport.subscription_auth_unset_vars_for(runner_key).any?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        subscription_auth_command(command_context.runner, plan.command[0..-2], plan.command.last)
+        subscription_auth_command(runner_key, plan.command[0..-2], plan.command.last)
       else
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
         plan.command[0..-2] + [ plan.command.last ]
@@ -3992,7 +4010,12 @@ module Activities
       end
       unset_str = unset_flags.map { |var| "-u #{var}" }.join(" ")
 
-      script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; else #{base} \"$1\"; fi"
+      missing_auth = if runner == "claude"
+        "printf '%s\\n' 'Managed subscription authentication unavailable. Reconnect through Runner Logins.' >&2; exit 78"
+      else
+        "#{base} \"$1\""
+      end
+      script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; else #{missing_auth}; fi"
       [ "sh", "-c", script, "--", prompt ]
     end
 
