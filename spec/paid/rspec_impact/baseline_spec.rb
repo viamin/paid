@@ -468,6 +468,21 @@ RSpec.describe Paid::RspecImpact::Baseline do
     end
 
     # @spec TEST-SUITE-047
+    it "retains full execution when the default branch advances after the tested merge" do
+      api, context = selective_candidate
+      tested_merge = git("rev-parse", "HEAD")
+      write("app/a.rb", "# advanced main\n")
+      git("add", "--", "app/a.rb")
+      git("commit", "-qm", "advance main")
+      advanced = git("rev-parse", "HEAD")
+      api.define_singleton_method(:head) { |_branch| advanced }
+      plan = Paid::RspecImpact::Plan.new(root:, client: api, candidate: tested_merge, context:).call
+
+      expect(plan).to include("status" => "fallback", "execution_scope" => "full", "full_verification_required" => true)
+      expect(plan.fetch("reasons")).to include("candidate_context_mismatch")
+    end
+
+    # @spec TEST-SUITE-047
     it "retains full execution when the PR target branch is unavailable" do
       api, context = selective_candidate
       api.define_singleton_method(:pull_request) do |_number|

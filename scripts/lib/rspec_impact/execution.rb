@@ -31,14 +31,19 @@ module Paid
       context.merge("base_sha" => nil, "policy_sha" => nil)
     end
 
+    # The live default-branch tip comparison is a freshness check: planning needs
+    # it because a candidate created before a default-branch advance omits those
+    # changes from its selected delta, and merge authorization rechecks it later.
+    # The final gate skips it because the tested merge commit is immutable.
     # @spec TEST-SUITE-047
-    def current_candidate?(root:, client:, context:)
+    def current_candidate?(root:, client:, context:, require_current_base: true)
       return false unless execution_context_valid?(context)
       return false unless git(root, "rev-parse", "HEAD").strip == context["candidate_sha"]
       return false unless git(root, "show", "-s", "--format=%P", context.fetch("candidate_sha")).split == context.values_at("base_sha", "pr_head_sha")
 
       branch = client.repository.fetch("default_branch")
-      return false unless context["base_ref"] == branch && client.head(branch) == context["base_sha"]
+      return false unless context["base_ref"] == branch
+      return false if require_current_base && client.head(branch) != context["base_sha"]
 
       pull_request = client.pull_request(context.fetch("pr_number"))
       pull_request.dig("head", "sha") == context["pr_head_sha"] && pull_request.dig("base", "ref") == branch

@@ -10,6 +10,54 @@ RSpec.describe AgentRun do
     Rails.cache.clear
   end
 
+  # @spec REVIEW-RESULT-001 REVIEW-RESULT-002
+  it "merges a proxy publication receipt with a stale runner instance" do
+    agent_run = create(:agent_run, :review_goal)
+    proxy_run = described_class.find(agent_run.id)
+    runner_run = described_class.find(agent_run.id)
+
+    proxy_run.record_review_execution_diagnostic!(
+      publication_attempted: true,
+      publication_outcome: "succeeded",
+      publication_http_status: 200
+    )
+    runner_run.record_review_execution_diagnostic!(
+      selected_execution_route: "claude_code",
+      agent_result_category: "completed"
+    )
+
+    expect(agent_run.reload.review_execution_diagnostics).to include(
+      "selected_execution_route" => "claude_code",
+      "agent_result_category" => "completed",
+      "publication_attempted" => true,
+      "publication_outcome" => "succeeded",
+      "publication_http_status" => 200
+    )
+  end
+
+  # @spec REVIEW-RESULT-002
+  it "replaces earlier publication facts when a later proxy attempt is recorded" do
+    agent_run = create(:agent_run, :review_goal)
+    agent_run.record_review_execution_diagnostic!(selected_execution_route: "claude_code", agent_result_category: "completed")
+    agent_run.record_review_execution_diagnostic!(
+      publication_attempted: true, publication_outcome: "timeout", publication_error_class: "Faraday::TimeoutError"
+    )
+    agent_run.record_review_execution_diagnostic!(
+      publication_attempted: true, publication_outcome: "upstream_error", publication_http_status: 422
+    )
+    agent_run.record_review_execution_diagnostic!(
+      publication_attempted: true, publication_outcome: "succeeded", publication_http_status: 200
+    )
+
+    expect(agent_run.reload.review_execution_diagnostics.except("recorded_at")).to eq(
+      "selected_execution_route" => "claude_code",
+      "agent_result_category" => "completed",
+      "publication_attempted" => true,
+      "publication_outcome" => "succeeded",
+      "publication_http_status" => 200
+    )
+  end
+
   describe ".ransackable_attributes" do
     # @spec AGENT-RUNS-INDEX-004
     it "limits Agent Runs index filtering to its explicitly allowlisted attributes" do
@@ -2516,6 +2564,75 @@ RSpec.describe AgentRun do
         expect(run.changes.keys).to contain_exactly("custom_prompt")
         expect(run.custom_prompt).to eq("unsaved fixture prompt")
         expect(described_class.find(run.id).custom_prompt).not_to eq("unsaved fixture prompt")
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "records Codex-auth provenance after its owned cleanup" do
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+        expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
+
+        expect(service.send(:record_codex_host_auth_digest!, "owned-digest")).to be(true)
+        expect(run.reload.external_metadata.fetch("codex_host_auth_snapshot")).to eq(
+          "container_id" => "stale-container", "digest" => "owned-digest"
+        )
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "rejects stale Codex-auth provenance after cleanup loses ownership", :aggregate_failures do
+        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
+          external_metadata: { "codex_host_auth_snapshot" => replacement })
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        service.send(:record_codex_host_auth_digest!, "stale-owner")
+        persisted = described_class.find(run.id)
+        expect(persisted).to have_attributes(container_id: "replacement", container_host: "remote")
+        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "rejects stale Codex-auth provenance after the replacement reference is cleared", :aggregate_failures do
+        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
+          external_metadata: { "codex_host_auth_snapshot" => replacement })
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+
+        run.clear_execution_environment_reference_if_unchanged!("stale-container")
+
+        # The replacement completes its own cleanup: the conditional clear drops its
+        # persisted reference while deliberately retaining its auth snapshot.
+        replacement_run = described_class.find(run.id)
+        expect(replacement_run.clear_execution_environment_reference_if_unchanged!("replacement")).to be(true)
+        run.reload
+
+        service.send(:record_codex_host_auth_digest!, "stale-owner")
+        persisted = described_class.find(run.id)
+        expect(persisted).to have_attributes(container_id: nil, container_host: nil)
+        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
+      end
+
+      # @spec CONTAINER-RUNTIME-016
+      it "rejects stale Codex-auth provenance after owned cleanup precedes a cleared replacement", :aggregate_failures do
+        service = Containers::Provision.new(agent_run: run)
+        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+        expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
+
+        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
+        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
+          external_metadata: { "codex_host_auth_snapshot" => replacement })
+        replacement_run = described_class.find(run.id)
+        expect(replacement_run.clear_execution_environment_reference_if_unchanged!("replacement")).to be(true)
+        run.reload
+
+        service.send(:record_codex_host_auth_digest!, "stale-owner")
+        persisted = described_class.find(run.id)
+        expect(persisted).to have_attributes(container_id: nil, container_host: nil)
+        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
       end
 
       # @spec CONTAINER-RUNTIME-016
@@ -5695,6 +5812,19 @@ RSpec.describe AgentRun do
       agent_run.record_runner_attempt("cursor", success: true)
 
       expect(agent_run.reload.runners_attempted.size).to eq(2)
+    end
+
+    # @spec RUNNER-FALLBACK-023
+    it "preserves the requested and provider-reported execution identity separately" do
+      agent_run = create(:agent_run)
+      identity = { requested_tier: "high", selected_model_id: "helium", resolved_model_id: "openrouter/sonoma",
+                   resolved_connection: "api_key", request_model_id: "openrouter/sonoma",
+                   request_reasoning_effort: "high", harness_model_id: "sonoma-2026-01",
+                   harness_model_status: "confirmed", harness_reasoning_effort_status: "unconfirmed" }
+
+      agent_run.record_runner_attempt("runner:12", success: true, **identity)
+
+      expect(agent_run.reload.runners_attempted.last).to include(identity.stringify_keys)
     end
   end
 

@@ -392,3 +392,17 @@
   *Issue:* #6309.
   *Tests:* `spec/migrations/remove_redundant_pull_request_implementation_links_pull_request_id_index_spec.rb`.
   *Code:* `RemoveRedundantPullRequestImplementationLinksPullRequestIdIndex`.
+
+- [x] **POSTGRESQL-PERSISTENCE-MODEL-BENCHMARK-INDEX-001** — When removing
+  the redundant `model_benchmark_results.llm_model_id` index, the migration
+  SHALL require the original nonunique full default-btree prefix, a valid full
+  nonunique btree coverer on `(llm_model_id, evaluated_at)`, and a valid unique
+  evidence-identity index before concurrent removal. It SHALL retain the
+  coverer and the evidence-identity uniqueness contract, preserve rows and
+  unrelated indexes, restore the original prefix on rollback, reject
+  incompatible target, coverer, or evidence-identity definitions without
+  mutation, and permit reapplication. Isolated-schema tests SHALL preserve the
+  public catalog and verify the retained `llm_model_id` lookup path.
+  *Issue:* #6583.
+  *Tests:* `spec/migrations/remove_redundant_model_benchmark_results_llm_model_id_index_spec.rb`.
+  *Code:* `RemoveRedundantModelBenchmarkResultsLlmModelIdIndex`.

@@ -1,15 +1,10 @@
 # frozen_string_literal: true
 
 module ConflictRepairs
-  # Builds the bounded, complete evidence sections for a conflict scope
-  # assessment. The result-path inventory is complete — every changed path is
-  # listed — Git blob SHAs mechanically verify byte-identical base imports so
-  # they need no diff text, and every unverified path keeps bounded diff
-  # evidence. When the complete evidence cannot be held within bounds, or path
-  # metadata could forge inventory lines, coverage fails closed with an
-  # explicit reason instead of silently omitting paths the response must
-  # classify (#5312). Semantic scope judgments stay with agent_harness.
-  # @spec AUTO-MERGE-013
+  # Builds complete, bounded classification evidence from immutable Git trees.
+  # Paths whose result tree identities match the integration base are proven base imports;
+  # only the remaining paths need model classification and repair-side patches.
+  # @spec AUTO-MERGE-013 AUTO-MERGE-015
   class ScopeEvidence
     MAX_INVENTORY_CHARS = 30_000
     MAX_EVIDENCE_CHARS = 30_000
@@ -17,36 +12,33 @@ module ConflictRepairs
     MIN_PATCH_CHARS = 200
     UNTRUSTWORTHY_PATH_PATTERN = /[\u0000-\u001F\u007F]/
     NO_PATCH_NOTE = "no textual patch available (binary file or omitted by the compare API)"
-    VERIFIED_MARKER = "verified-base-import"
     MODIFIED_MARKER = "base-import-modified"
     AUTHORED_MARKER = "authored-candidate"
 
-    def initialize(base_comparison:, result_comparison:)
-      @base_comparison = base_comparison
-      @result_comparison = result_comparison
+    def initialize(repair_comparison:, pre_run_tree:, integration_base_tree:, result_tree:)
+      @repair_comparison = repair_comparison
+      @pre_run_tree = pre_run_tree
+      @integration_base_tree = integration_base_tree
+      @result_tree = result_tree
     end
 
     def result_paths
-      @result_paths ||= paths_for(result_files)
+      @result_paths ||= changed_paths(pre_run_tree, result_tree)
     end
 
     def base_import_paths
-      @base_import_paths ||= paths_for(base_files)
+      @base_import_paths ||= changed_paths(pre_run_tree, integration_base_tree)
     end
 
     def verified_base_import_paths
       @verified_base_import_paths ||= result_paths.select do |path|
-        base_blobs[path].present? && base_blobs[path] == result_blobs[path]
+        integration_base_tree.key?(path) && result_tree[path] == integration_base_tree[path]
       end
     end
 
     def prompt_variables
-      {
-        result_count: result_paths.size,
-        result_inventory: result_inventory_section,
-        candidate_count: candidate_paths.size,
-        candidate_evidence: candidate_evidence_section
-      }
+      { result_count: result_paths.size, result_inventory: result_inventory_section,
+        candidate_count: candidate_paths.size, candidate_evidence: candidate_evidence_section }
     end
 
     def coverage_failure
@@ -55,36 +47,23 @@ module ConflictRepairs
 
     private
 
-    attr_reader :base_comparison, :result_comparison
+    attr_reader :integration_base_tree, :pre_run_tree, :repair_comparison, :result_tree
 
     def candidate_paths
       @candidate_paths ||= result_paths - verified_base_import_paths
     end
 
-    def base_only_paths
-      base_import_paths - result_paths
-    end
-
     def result_inventory_section
-      lines = result_paths.map { |path| "- #{path} [#{marker_for(path)}]" }
-      if base_only_paths.any?
-        lines << "(#{base_only_paths.size} additional base-import #{'path'.pluralize(base_only_paths.size)} changed only in the base-import range and need no classification)"
-      end
-      lines.join("\n").presence || "(no changed paths in the pre-run-to-result range)"
+      lines = candidate_paths.map { |path| "- #{path} [#{marker_for(path)}]" }
+      lines.join("\n").presence || "(no paths require classification; every changed path is a mechanically verified base import)"
     end
 
     def marker_for(path)
-      if verified_base_import_paths.include?(path)
-        VERIFIED_MARKER
-      elsif base_import_paths.include?(path)
-        MODIFIED_MARKER
-      else
-        AUTHORED_MARKER
-      end
+      base_import_paths.include?(path) ? MODIFIED_MARKER : AUTHORED_MARKER
     end
 
     def candidate_evidence_section
-      return "None: every result path is a mechanically verified base import." if candidate_paths.empty?
+      return "None: every changed path is a mechanically verified base import." if candidate_paths.empty?
 
       candidate_evidence_for(candidate_patch_share)
     end
@@ -94,27 +73,12 @@ module ConflictRepairs
     end
 
     def candidate_entry(path, patch_share)
-      file = result_files_by_path[path]
-      base_file = base_files_by_path[path]
-      result_budget, base_budget = patch_budgets(file, base_file, patch_share)
-      result_segment = patch_segment("result-range patch", file, result_budget)
-      base_segment = base_file ?
-        patch_segment("base-import patch", base_file, base_budget) :
-        "base-import patch: path not present in the base-import comparison"
+      file = repair_files_by_path[path] || { filename: path, sha: result_tree[path], status: status_for(path) }
       <<~ENTRY
         #{path} [#{marker_for(path)}]
         status: #{status_line(file)}#{rename_note(file)}
-        #{result_segment}
-        #{base_segment}
+        #{patch_segment("repair-side patch", file, patch_share)}
       ENTRY
-    end
-
-    def patch_budgets(result_file, base_file, budget)
-      result_length = file_value(result_file, :patch).to_s.length
-      base_length = base_file ? file_value(base_file, :patch).to_s.length : 0
-      result_budget = [ result_length, budget / 2 ].min
-      base_budget = [ base_length, budget - result_budget ].min
-      [ [ result_length, budget - base_budget ].min, base_budget ]
     end
 
     def patch_segment(label, file, budget)
@@ -147,16 +111,12 @@ module ConflictRepairs
     end
 
     def first_unfitting_patch_share
-      (minimum_patch_share..MAX_PATCH_CHARS).bsearch do |patch_share|
-        !evidence_fits?(patch_share)
-      end
+      (minimum_patch_share..MAX_PATCH_CHARS).bsearch { |patch_share| !evidence_fits?(patch_share) }
     end
 
-    # Patch labels become shorter when an excerpt reaches a patch's end, so the
-    # rendered size is not strictly monotonic at those boundaries. Confirm the
-    # binary-search estimate against the exact rendered evidence and step back
-    # if a label transition selected an oversized entry.
     def largest_fitting_patch_share
+      # Rendered size is not strictly monotonic where an excerpt reaches a patch's end, so confirm
+      # the binary-search estimate and step back if a label transition selected an oversized entry.
       patch_share = first_unfitting_patch_share - 1
       return patch_share if evidence_fits?(patch_share)
 
@@ -165,20 +125,14 @@ module ConflictRepairs
 
     def minimum_patch_share
       @minimum_patch_share ||= candidate_paths.map do |path|
-        files_for_path(path).sum { |file| [ file_value(file, :patch).to_s.length, MIN_PATCH_CHARS ].min }
+        [ file_value(repair_files_by_path[path], :patch).to_s.length, MIN_PATCH_CHARS ].min
       end.max || 0
     end
 
-    def patch_evidence_required?
-      minimum_patch_share.positive?
-    end
-
-    def files_for_path(path)
-      [ result_files_by_path[path], base_files_by_path[path] ].compact
-    end
+    def patch_evidence_required? = minimum_patch_share.positive?
 
     def untrustworthy_path_failure
-      offenders = untrustworthy_path_values.size
+      offenders = (candidate_paths + previous_filenames).count { |value| value.match?(UNTRUSTWORTHY_PATH_PATTERN) }
       return unless offenders.positive?
 
       "Scope assessment input evidence was incomplete: #{offenders} path #{'value'.pluralize(offenders)} " \
@@ -188,8 +142,8 @@ module ConflictRepairs
     def inventory_overflow_failure
       return unless result_inventory_section.length > MAX_INVENTORY_CHARS
 
-      "Scope assessment input evidence was incomplete: the complete result-path inventory " \
-        "(#{result_paths.size} #{'path'.pluralize(result_paths.size)}) exceeded the bounded " \
+      "Scope assessment input evidence was incomplete: the complete classification inventory " \
+        "(#{candidate_paths.size} #{'path'.pluralize(candidate_paths.size)}) exceeded the bounded " \
         "inventory budget of #{MAX_INVENTORY_CHARS} characters"
     end
 
@@ -202,58 +156,32 @@ module ConflictRepairs
         "#{MAX_EVIDENCE_CHARS} characters; refusing to omit path evidence the response must classify"
     end
 
-    def untrustworthy_path_values
-      (result_paths + base_import_paths + previous_filenames)
-        .select { |value| value.match?(UNTRUSTWORTHY_PATH_PATTERN) }
+    def repair_files
+      @repair_files ||= Array(repair_comparison[:files] || repair_comparison["files"])
+    end
+
+    def repair_files_by_path
+      @repair_files_by_path ||= repair_files.filter_map { |file| path_of(file) ? [ path_of(file), file ] : nil }.to_h
     end
 
     def previous_filenames
-      (base_files + result_files).filter_map { |file| file_value(file, :previous_filename).presence }
+      repair_files.filter_map { |file| file_value(file, :previous_filename).presence }
     end
 
-    def result_files
-      @result_files ||= files_for(result_comparison)
+    def changed_paths(before, after)
+      (before.keys | after.keys).select { |path| before[path] != after[path] }.sort
     end
 
-    def base_files
-      @base_files ||= files_for(base_comparison)
+    def status_for(path)
+      return "removed" unless result_tree.key?(path)
+      return "added" unless integration_base_tree.key?(path)
+
+      "modified"
     end
 
-    def files_for(comparison)
-      Array(comparison[:files] || comparison["files"])
-    end
+    def path_of(file) = file_value(file, :filename).to_s.presence
 
-    def result_files_by_path
-      @result_files_by_path ||= files_by_path(result_files)
-    end
-
-    def base_files_by_path
-      @base_files_by_path ||= files_by_path(base_files)
-    end
-
-    def files_by_path(files)
-      files.filter_map { |file| path_of(file) ? [ path_of(file), file ] : nil }.to_h
-    end
-
-    def path_of(file)
-      (file[:filename] || file["filename"]).to_s.presence
-    end
-
-    def paths_for(files)
-      files.filter_map { |file| path_of(file) }.uniq.sort
-    end
-
-    def file_value(file, key)
-      file[key] || file[key.to_s]
-    end
-
-    def base_blobs
-      @base_blobs ||= files_by_path(base_files).transform_values { |file| file_value(file, :sha).to_s }
-    end
-
-    def result_blobs
-      @result_blobs ||= files_by_path(result_files).transform_values { |file| file_value(file, :sha).to_s }
-    end
+    def file_value(file, key) = file && (file[key] || file[key.to_s])
 
     def status_line(file)
       "#{file_value(file, :status).presence || 'unknown'}, " \

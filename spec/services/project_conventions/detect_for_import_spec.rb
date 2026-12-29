@@ -12,11 +12,15 @@ RSpec.describe ProjectConventions::DetectForImport do
   before do
     original_registry
     allow(WorktreeService).to receive(:new).with(project).and_return(worktree_service)
-    Knowledge::CollectorRunner.reset_registry!
-    Knowledge::CollectorRunner.register("project_conventions", Knowledge::Collectors::ProjectConventionsCollector)
   end
 
-  after do
+  around do |example|
+    original_registry = Knowledge::CollectorRunner.registry.dup
+    Knowledge::CollectorRunner.reset_registry!
+    Knowledge::CollectorRunner.register("project_conventions", Knowledge::Collectors::ProjectConventionsCollector)
+
+    example.run
+  ensure
     Knowledge::CollectorRunner.replace_registry!(original_registry)
   end
 

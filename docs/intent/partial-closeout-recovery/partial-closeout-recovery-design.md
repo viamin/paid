@@ -27,6 +27,11 @@ delivers visibility + authorized recovery on its own.
 
 ## Design
 
+Historical prerequisite merge reconciliation (`GITHUB-SYNC-022`) refreshes the
+dependent project projection. The normal automatic audit sweep re-evaluates
+prerequisites with its existing owner, deduplication and attempt limits. Merge
+metadata alone neither satisfies source criteria nor records deployment.
+
 ### Mixed human and technical prerequisites
 
 An authorization to use a representative environment, credentials, or scope is
@@ -1576,9 +1581,12 @@ visible rather than being implied away. Current closeout-assessment freshness
 is shown on each path, and stale assessment never establishes acceptance.
 
 Traversal is account-scoped, limited to visible current lane membership, and
-bounded by node, ranked-row, and path limits. The account-scoped blocking-edge
-relation is materialized once per traversal so recursive rounds reuse its joins
-instead of repeating tenant and blocking-state work at every ancestor depth. Graph issue rows join projects for
+bounded by node, ranked-row, and path limits. Recursive rounds bind each
+discovered frontier node to the existing `issue_dependencies(issue_id,
+depends_on_issue_id)` lookup rather than materializing the account-wide
+blocking-edge relation before traversal. This bounds database work to the
+bounded discovered graph while retaining the local, resolved-external,
+deployment, tenant, and blocking-state predicates. Graph issue rows join projects for
 account filtering but preload shared project records separately, so project
 audit history is not repeated for every graph node. Canonical auto-pick admission is
 evaluated only for roots in the bounded ranked result, so projects whose roots
