@@ -598,6 +598,10 @@
   actionable, while an otherwise clear incomplete scan remains unstamped. The
   reuse is limited to that activity execution; it SHALL not introduce
   cross-scan caching or alter authentication and rate-limit propagation.
+  Each execution SHALL build collectors from its current project and resolved
+  client, reuse them only within that execution, and isolate them from other
+  projects, subsequent invocations, and overlapping Temporal tasks.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
-  *Code:* `Activities::ScanPaidPrsActivity#scan_ready_pr`,
+  *Code:* `Activities::ScanPaidPrsActivity#execute_scan`,
+  `Activities::ScanPaidPrsActivity#scan_ready_pr`,
   `Activities::ScanPaidPrsActivity#detect_ready_triggers`.

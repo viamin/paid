@@ -23,8 +23,11 @@ frontend-only changes are unrelated. These conservative groups retain shared
 Ruby dependencies without maintaining a semantic call graph in YAML. Tests derive
 each configured subject's definition file and exercise the actual classifier.
 
-The classifier uses a NUL-delimited merge-base diff with rename detection disabled,
-so deletions and both rename sides participate. An unavailable diff fails scope.
+The classifier uses a NUL-delimited diff between the event's explicit base and
+head commits with rename detection disabled, so deletions and both rename sides
+participate without requiring a local merge base. Scope fetches only the event
+base and head commits. The incremental job retains complete history because
+Mutant's diff filter resolves its own merge base. An unavailable diff fails scope.
 The ready gate accepts an incremental skip only after successful scope with an
 explicit unrelated result; failed or missing scope cannot establish readiness.
 

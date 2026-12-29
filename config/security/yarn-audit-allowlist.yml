@@ -25,16 +25,4 @@
 #   tracking_issue  GitHub issue or PR number that tracks the resolution
 #                   (for example "#1234"). The wrapper does not resolve
 #                   it; the field exists so reviewers can find context.
-exceptions:
-  - id: GHSA-vfj7-8cjw-p6xm
-    module: braces
-    reason: "No upstream patch available (patched_versions '<0.0.0'); reachable only as @tailwindcss/cli>@parcel/watcher>micromatch>braces, a dev-only build dependency. Reassess when @tailwindcss/cli ships a non-vulnerable transitive or when braces publishes a fix."
-    owner: "@viamin/paid-frontend-platform"
-    expires_on: 2026-12-31
-    tracking_issue: "#4148"
-  - id: GHSA-fc5q-39xc-vjpf
-    module: picomatch
-    reason: "No upstream patch is available; the latest published picomatch is 4.0.7 and is required transitively by @herb-tools/linter and @tailwindcss/cli. Reassess when picomatch or either parent publishes a non-vulnerable dependency."
-    owner: "@viamin/paid-frontend-platform"
-    expires_on: 2026-12-31
-    tracking_issue: "#5153"
+exceptions: []

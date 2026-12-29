@@ -7,7 +7,10 @@ class LlmModel < ApplicationRecord
   TIERS = %w[low mid high].freeze
   PRICING_TIERS = %w[paid free freemium].freeze
   DATA_TRAINING_RISKS = %w[none possible unknown].freeze
-  CATALOG_SOURCES = %w[seeded openrouter_sync openrouter_zdr_sync manual].freeze
+  # "sample" rows are dated worked-example evidence attachments imported by
+  # ModelEvidence::Import. They are created inactive so selection and
+  # dropdowns never pick them up.
+  CATALOG_SOURCES = %w[seeded openrouter_sync openrouter_zdr_sync manual sample].freeze
   # Sentinel dropdown value when a direct-outbound provider (see
   # Runner::DIRECT_OUTBOUND_API_PROVIDERS) has no active catalog rows: render
   # only this entry (e.g. labeled "Custom") so the user can still type a model
@@ -21,6 +24,9 @@ class LlmModel < ApplicationRecord
   has_many :model_selections, dependent: :restrict_with_error
   has_many :configuration_bundles, dependent: :nullify
   has_many :model_availability_checks, dependent: :destroy
+  has_many :llm_model_prices, dependent: :destroy
+  has_many :model_benchmark_results, dependent: :destroy
+  has_many :llm_model_aliases, dependent: :destroy
 
   validates :model_id, presence: true, uniqueness: true
   validates :display_name, presence: true
