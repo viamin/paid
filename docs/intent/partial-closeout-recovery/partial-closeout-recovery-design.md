@@ -1720,7 +1720,11 @@ reason, and authorization failures keep the generic not-authorized response.
 One-time design approval in the auto-merge segment may delegate follow-through
 for a single explicitly identified design issue. After authoritative merge
 observation, revision-pinned shared delivery evidence enters the normal
-report-only acceptance path even when the PR lacks a closing keyword.
+report-only acceptance path even when the PR lacks a closing keyword, and
+equally when sync has already recorded the closing keyword's closure before
+the worker attached that evidence: the association is admitted for the
+already-closed target and the delivery reports externally closed acceptance
+while the report-only audit and guarded closeout keep deciding acceptance.
 The reviewed criterion inventory is a lower bound on audit scope, never a way
 to omit other issue obligations. Only a current, cited assessment of the delivered
 revision can authorize guarded GitHub closure. Partial, ambiguous and remaining

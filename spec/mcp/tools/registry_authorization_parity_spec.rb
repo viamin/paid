@@ -201,6 +201,20 @@ RSpec.describe Tools::Registry do
         }
       },
       {
+        tool_name: "manage_design_delivery",
+        denied_user: -> {
+          project
+          create(:user, :member, account: account)
+        },
+        arguments: -> {
+          { project_id: project.id, issue_id: issue.id, action: "revoke", confirmed: true }
+        },
+        ui_call: ->(user) {
+          project_record = Pundit.policy_scope!(user, Project).find(project.id)
+          authorize_record!(user, project_record, :delegate_merge?, policy_class: ProjectPolicy)
+        }
+      },
+      {
         tool_name: "record_operator_acceptance_report",
         denied_user: -> {
           project

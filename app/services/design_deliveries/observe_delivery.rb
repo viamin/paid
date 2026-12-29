@@ -19,7 +19,13 @@ module DesignDeliveries
           existing = authorization.issue.shared_delivery_evidence_associations.find_by(revoked_at: nil)
           return existing.current? && existing.pull_request_id == pr.id if existing
 
-          Issues::AssociateSharedDeliveryEvidence.call(issue: authorization.issue, pull_request: pr, actor: authorization.authorized_by)
+          # Issue sync can record the authorized merge's closing keyword before
+          # this retry first attaches evidence, so the delegated delivery
+          # admits its already-closed named target instead of raising through
+          # the open-only operator path. The report-only audit and guarded
+          # closeout still decide acceptance.
+          Issues::AssociateSharedDeliveryEvidence.call(issue: authorization.issue, pull_request: pr,
+            actor: authorization.authorized_by, admit_closed_source: authorization.issue.github_state == "closed")
         end
       end
       true

@@ -139,4 +139,21 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:update_issue)
     expect(issue.reload).to be_closeout_resolved
   end
+
+  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-075
+  it "admits delivery evidence when sync closed the target before the first observation" do
+    allow(client).to receive(:merge_pull_request) do
+      pr.merged = true
+      pr.state = "closed"
+      issue.update!(github_state: "closed", closed_at: Time.current)
+      raise GithubClient::Error, "response lost"
+    end
+    expect { execute }.to raise_error(GithubClient::Error)
+    allow(client).to receive(:issue).and_return(OpenStruct.new(title: issue.title, body: issue.body, state: "closed"))
+
+    2.times { expect(execute).to eq(:externally_closed) }
+    expect(authorization.reload.merged_sha).to eq(merged_sha)
+    expect(issue.shared_delivery_evidence_associations.sole).to have_attributes(revision: merged_sha, pull_request_id: pull_request.id)
+    expect(client).not_to have_received(:update_issue)
+  end
 end
