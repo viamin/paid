@@ -187,6 +187,12 @@ broadened by the container sweep. A
 lease-blocked provisioning retry waits long enough for the bounded lease to
 expire before its retry policy can report terminal collection failure.
 
+Collector workspace setup seals source files as root-owned and read-only. It
+grants owner write permission to Rails `log/` and `tmp/` while root still owns
+them, then transfers those paths to the agent. This avoids requiring a
+non-owner chmod after the ownership handoff; ordinary collector execution
+retains its dropped capabilities and cannot change source permissions.
+
 After a collector container is provisioned, Docker failures while streaming the
 host clone into the workspace volume and while performing workspace setup are
 classified as provisioning failures (`ProvisionError`) rather than the base
