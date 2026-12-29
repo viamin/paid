@@ -74,6 +74,7 @@ RSpec.describe PullRequests::ProgressState, :no_db do
       :operational_failure_flag,
       :provider_unavailable_flag,
       :external_metadata,
+      :review_execution_diagnostics,
       keyword_init: true
     ) do
       def finished?
@@ -96,7 +97,8 @@ RSpec.describe PullRequests::ProgressState, :no_db do
   def build_run(goal:, status:, at:, review_posted_at: nil, operational_failure: false,
     provider_unavailable: false,
     base_commit_sha: nil, expected_remote_head_sha: nil, result_commit_sha: nil,
-    external_metadata: nil, started_at: nil, trigger_type: "automatic", id: 99)
+    external_metadata: nil, started_at: nil, trigger_type: "automatic", id: 99,
+    review_execution_diagnostics: {})
     run_class.new(
       id: id,
       goal: goal,
@@ -112,7 +114,8 @@ RSpec.describe PullRequests::ProgressState, :no_db do
       result_commit_sha: result_commit_sha,
       operational_failure_flag: operational_failure,
       provider_unavailable_flag: provider_unavailable,
-      external_metadata: external_metadata
+      external_metadata: external_metadata,
+      review_execution_diagnostics: review_execution_diagnostics
     )
   end
 
