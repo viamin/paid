@@ -8,13 +8,15 @@ module Issues
       new(...).call
     end
 
-    def initialize(project:, limit: nil, skip_project_gate: false, after_issue_id: nil, through_issue_id: nil, page_size: nil)
+    def initialize(project:, limit: nil, skip_project_gate: false, after_issue_id: nil, through_issue_id: nil,
+                   page_size: nil, recover_idle_timeout: false)
       @project = project
       @limit = limit
       @skip_project_gate = skip_project_gate
       @after_issue_id = after_issue_id
       @through_issue_id = through_issue_id
       @page_size = page_size
+      @recover_idle_timeout = recover_idle_timeout
     end
 
     def call # @spec EAGER-QUEUE-003
@@ -26,7 +28,7 @@ module Issues
       candidates = issues
 
       candidates.each do |issue|
-        run = EnqueueEligible.call(issue, project: project, skip_project_gate: true)
+        run = EnqueueEligible.call(issue, project: project, skip_project_gate: true, **recovery_options)
 
         if run.nil?
           counts[:skipped] += 1
@@ -65,6 +67,10 @@ module Issues
     attr_reader :after_issue_id
     attr_reader :through_issue_id
     attr_reader :page_size
+
+    def recovery_options
+      @recover_idle_timeout ? { recover_idle_timeout: true } : {}
+    end
 
     def issues
       return candidate_page if page_size

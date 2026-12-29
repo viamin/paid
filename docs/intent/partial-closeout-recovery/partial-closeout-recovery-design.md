@@ -27,6 +27,11 @@ delivers visibility + authorized recovery on its own.
 
 ## Design
 
+Historical prerequisite merge reconciliation (`GITHUB-SYNC-022`) refreshes the
+dependent project projection. The normal automatic audit sweep re-evaluates
+prerequisites with its existing owner, deduplication and attempt limits. Merge
+metadata alone neither satisfies source criteria nor records deployment.
+
 ### Mixed human and technical prerequisites
 
 An authorization to use a representative environment, credentials, or scope is

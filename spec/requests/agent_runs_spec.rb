@@ -953,6 +953,18 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include("Claude Code")
       end
 
+      # @spec RUNNER-FALLBACK-023
+      it "shows the model an attempt requested when agent-harness reported none" do
+        agent_run = create(:agent_run, :completed, project: project, final_runner: "codex",
+          runners_attempted: [ { "runner" => "codex", "success" => true,
+            "request_model_id" => "gpt-6-astra", "resolved_model_id" => "gpt-5-mini" } ])
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("(requested gpt-6-astra)")
+        expect(response.body).not_to include("(planned")
+      end
+
       # @spec NO-OUTPUT-ISSUE-008
       it "shows persisted main-agent executions instead of the legacy iteration counter" do
         agent_run = create(:agent_run, :completed, project: project, iterations: 0,

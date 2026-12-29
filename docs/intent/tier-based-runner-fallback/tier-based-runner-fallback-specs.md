@@ -53,6 +53,22 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
+- [x] **RUNNER-FALLBACK-023** — When an agent runner is attempted, the system
+  SHALL preserve the original selected tier and model independently from the
+  per-attempt resolved runner, connection, provider and model, and from the
+  model and reasoning effort the launched attempt actually requests from
+  agent-harness (captured from the runtime that builds the execution plan).
+  When agent-harness reports a model or reasoning effort, the attempt SHALL
+  retain that value as confirmed; otherwise it SHALL retain an explicit
+  unconfirmed status without inventing a value. Run details and provenance
+  exports SHALL expose ordered attempt history and the successful final
+  execution identity.
+  *Tests:* `spec/models/agent_run_spec.rb`,
+  `spec/services/run_provenance_builder_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `AgentRun#record_runner_attempt`,
+  `Activities::RunAgentActivity`, `RunProvenanceBuilder`.
+
 - [x] **RUNNER-FALLBACK-003** — When a container abort originates from a CLI
   streaming `error`/`turn.failed` JSONL event (e.g. a Codex
   `{"type":"error",...}`), the system SHALL inspect the event's payload and:
@@ -118,6 +134,16 @@
   *Code:* `Containers::HeartbeatSetup#idle_timeout_for`.
   *Tests:* `spec/services/containers/heartbeat_setup_spec.rb`,
   `spec/services/containers/provision_spec.rb`.
+
+- [x] **RUNNER-FALLBACK-022** — When a Claude main-agent startup deadline
+  expires with zero stdout/stderr and no readable configured heartbeat, the
+  system SHALL persist only bounded, secret-free timeout facts and the
+  `heartbeat_setup_unreadable` diagnosis, preserve the runner circuit, and
+  continue to another eligible runner. A readable heartbeat, output, or dead
+  container SHALL retain its existing timeout or infrastructure classification;
+  startup and fallback deadlines remain finite.
+  *Code:* `Activities::RunAgentActivity#run_agent_with_runner`.
+  *Test:* `spec/temporal/activities/run_agent_activity_spec.rb`.
 
 - [x] **RUNNER-FALLBACK-007** — When a provider explicitly rejects a selected
   model for the configured authentication, Paid SHALL discover alternatives
