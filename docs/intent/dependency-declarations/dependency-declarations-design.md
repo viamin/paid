@@ -113,6 +113,10 @@ contract is consumed by readiness, queue admission and dequeue rechecks,
 lifecycle reporting, partial-closeout prerequisite state, and root ranking so
 that presentation cannot contradict admission.
 
+Historical missing PR merge metadata is recovered by the bounded GitHub sync
+contract (`GITHUB-SYNC-022`). This does not weaken `DEPENDENCY-DECLARATIONS-011`:
+only verified closed-and-merged observations release a PR prerequisite.
+
 ## Blocking graph invariant
 
 Every `IssueDependency` local-edge write validates the proposed account-scoped
