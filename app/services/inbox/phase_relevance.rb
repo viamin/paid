@@ -67,6 +67,7 @@ module Inbox
 
     def relevant?(entry, ownership)
       return true unless ownership.phase_owned?
+      return true if entry.record.is_a?(Notification) && entry.record.agent_run_recovery?
 
       phase_enabled?(ownership) || grant_covers?(entry, ownership) || outstanding_manual_action?(entry, ownership)
     end

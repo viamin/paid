@@ -53,6 +53,7 @@ module Issues
       elsif hold
         @held_source = hold
         log_implementation_work_held(hold)
+        AgentRuns::AdmissionInbox.preserved_work(hold) unless @recover_idle_timeout
         return nil
       end
 
@@ -104,7 +105,10 @@ module Issues
     def recover_idle_timeout
       @recovery = AgentRuns::IdleTimeoutRecovery.new(issue:, project:)
       @verified_source = @recovery.verify(@held_source)
-      return unless @verified_source
+      unless @verified_source
+        AgentRuns::AdmissionInbox.preserved_work(@held_source)
+        return
+      end
 
       issue.with_lock do
         project.reload

@@ -3900,6 +3900,36 @@ RSpec.describe "AgentRuns" do
   end
 
   describe "POST /projects/:project_id/agent_runs/:id/retry" do
+    it "keeps in-place rate recovery as the only owner" do # @spec AGENT-RETRY-020
+      sign_in user
+      original = create(:agent_run, project:, status: "rate_limited", rate_limited_until: 10.minutes.from_now)
+      expect { post retry_project_agent_run_path(project, original) }.not_to change(AgentRun, :count)
+      expect(original.reload).to be_recoverable_rate_limited
+      expect(flash[:alert]).to include("scheduled")
+    end
+
+    it "refuses an old review retry after a newer follow-up and preserves the new result" do # @spec FOCUSED-RUN-021
+      sign_in user
+      pr = create(:issue, :pull_request, project:, github_number: 42)
+      original = create(:agent_run, project:, issue: pr, goal: "create_pr", source_pull_request_number: 42,
+        status: "no_output", error_message: "no_changes", external_metadata: {
+          "review_thread_assessment" => { "status" => "inconclusive" }
+        })
+      AgentRuns::AdmissionInbox.publish(original, "Review verification needs attention", "Review the result")
+      create(:agent_run, :completed, project:, issue: pr, source_pull_request_number: 42, goal: "create_pr")
+      expect { post retry_project_agent_run_path(project, original) }.not_to change(AgentRun, :count)
+      expect(flash[:alert]).to include("newer")
+      expect(Notification.active.blocking.exists?(subject: original)).to be false
+    end
+
+    it "refuses a second retry of the same finished source" do # @spec AGENT-RETRY-020
+      sign_in user
+      original = create(:agent_run, :failed, project:)
+      post retry_project_agent_run_path(project, original)
+      expect(original.reload).to be_retried
+      expect { post retry_project_agent_run_path(project, original) }.not_to change(AgentRun, :count)
+    end
+
     # @spec RUNNER-FALLBACK-016
     it "keeps an unavailable explicit retry host visible rather than selecting inherit" do
       sign_in user

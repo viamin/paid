@@ -9,17 +9,29 @@ queue_as :within_30_seconds
   good_job_control_concurrency_with perform_limit: 1,
     key: -> { "source_closure_recovery_#{arguments.first}" }
 
-  def perform(agent_run_id, operator_id: nil, expected_retry_at: nil)
+  # @spec AGENT-RETRY-020
+  # Older automatic deliveries have no marker. Treat them conservatively
+  # as owners, but ignore jobs for a superseded schedule or a manual request.
+  def self.pending_for?(run_id, marker)
+    GoodJob::Job.where(job_class: name, finished_at: nil)
+      .where("serialized_params -> 'arguments' ->> 0 = ?", run_id.to_s)
+      .where("serialized_params -> 'arguments' -> 1 ->> 'operator_id' IS NULL")
+      .where("COALESCE(serialized_params -> 'arguments' -> 1 ->> 'expected_retry_at', ?) = ?", marker, marker)
+      .exists?
+  end
+
+  def perform(agent_run_id, operator_id: nil, expected_retry_at: nil, observed_revision: nil)
     agent_run = AgentRun.find_by(id: agent_run_id)
     return unless agent_run&.waiting_recovery?
     return if expected_retry_at && agent_run.reconciliation.dig(PartialCloseouts::SourceClosureRecovery::KEY, "next_retry_at") != expected_retry_at
 
     operator = User.find_by(id: operator_id) if operator_id
     previous_attempt = agent_run.reconciliation.dig("source_closure_recovery", "recovery_attempt").to_i
-    return if prior_execution_active?(agent_run, attempt: previous_attempt, operator_id:, expected_retry_at:)
+    return if prior_execution_active?(agent_run, attempt: previous_attempt, operator_id:, expected_retry_at:, observed_revision:)
 
     claim_acquired = PartialCloseouts::SourceClosureRecovery.claim!(agent_run: agent_run,
-      expected_recovery_attempt: previous_attempt, expected_retry_at:, **operator_argument(operator_id, operator))
+      expected_recovery_attempt: previous_attempt, expected_retry_at:, operator_revision: operator_id ? { sha: observed_revision } : nil,
+      **operator_argument(operator_id, operator))
     return unless claim_acquired
 
     recovery_attempt = agent_run.reload.reconciliation.dig("source_closure_recovery", "recovery_attempt")
@@ -57,7 +69,7 @@ queue_as :within_30_seconds
     operator_id ? { operator: } : {}
   end
 
-  def prior_execution_active?(agent_run, attempt:, operator_id:, expected_retry_at:)
+  def prior_execution_active?(agent_run, attempt:, operator_id:, expected_retry_at:, observed_revision:)
     return false unless attempt.positive?
 
     handle = Paid.temporal_client.workflow_handle("source-closure-recovery-#{agent_run.id}-#{attempt}")
@@ -68,13 +80,13 @@ queue_as :within_30_seconds
       PartialCloseouts::SourceClosureRecovery::KEY, "next_retry_at"
     ).present?
     if waiting_for_predecessor || status != Temporalio::Client::WorkflowExecutionStatus::RUNNING
-      enqueue_retry(agent_run.id, operator_id:, expected_retry_at:)
+      enqueue_retry(agent_run.id, operator_id:, expected_retry_at:, observed_revision:)
     end
     true
   rescue Temporalio::Error::RPCError => error
     return false if error.code == Temporalio::Error::RPCError::Code::NOT_FOUND
 
-    enqueue_retry(agent_run.id, operator_id:, expected_retry_at:)
+    enqueue_retry(agent_run.id, operator_id:, expected_retry_at:, observed_revision:)
     Rails.logger.warn(message: "source_closure_recovery.status_unavailable", agent_run_id: agent_run.id, code: error.code)
     true
   end
@@ -84,8 +96,8 @@ queue_as :within_30_seconds
     [ statuses::COMPLETED, statuses::FAILED, statuses::CANCELED, statuses::TERMINATED, statuses::TIMED_OUT ].include?(status)
   end
 
-  def enqueue_retry(agent_run_id, operator_id: nil, expected_retry_at: nil)
-    options = { operator_id:, expected_retry_at: }.compact
+  def enqueue_retry(agent_run_id, operator_id: nil, expected_retry_at: nil, observed_revision: nil)
+    options = { operator_id:, expected_retry_at:, observed_revision: }.compact
     job = self.class.set(wait: PartialCloseouts::SourceClosureRecovery::RETRY_DELAY)
       .perform_later(agent_run_id, **options)
     if expected_retry_at && (!job || !job.successfully_enqueued?)

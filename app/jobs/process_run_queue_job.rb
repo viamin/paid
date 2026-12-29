@@ -236,6 +236,7 @@ class ProcessRunQueueJob < ApplicationJob
           end
 
           log_host_selection_skip(next_run, host_selection)
+          AgentRuns::AdmissionInbox.defer(next_run, reason: "no_compatible_host") unless next_run.native_queue_run?
           skipped_ids.add(next_run.id)
           next
         end
@@ -765,23 +766,8 @@ class ProcessRunQueueJob < ApplicationJob
   def park_run_for_capacity(agent_run, available_at, reason)
     return if available_at.blank?
 
-    parked = false
-    agent_run.with_lock do
-      agent_run.reload
-      next unless agent_run.status == "queued" && agent_run.temporal_workflow_id.nil?
-
-      metadata = agent_run.external_metadata.deep_dup
-      metadata["capacity_park_reason"] = reason
-      agent_run.update_columns(
-        status: "rate_limited",
-        rate_limited_until: available_at,
-        external_metadata: metadata,
-        updated_at: Time.current
-      )
-      parked = true
-    end
-
-    return unless parked
+    AgentRuns::AdmissionInbox.defer(agent_run, reason:, available_at:)
+    return unless agent_run.rate_limited?
 
     Rails.logger.info(
       message: "process_run_queue.capacity_parked",

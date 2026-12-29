@@ -46,6 +46,10 @@ module ReviewThreads
       runs.where("external_metadata -> ? ->> 'scope' = ?", RECOVERY_KEY, evidence.fetch("scope")).exists?
     end
 
+    def superseded?(run, history:)
+      history.where(goal: "create_pr").where.not(status: "cancelled").where("id > ?", run.id).exists?
+    end
+
     def record!(run, status:, reason:, head_sha:, thread_versions:, requests: nil)
       state = { "status" => status, "reason" => reason, "head_sha" => head_sha,
         "thread_versions" => thread_versions.stringify_keys, "recorded_at" => Time.current.utc.iso8601,
@@ -73,6 +77,7 @@ module ReviewThreads
         resolution = { "head_sha" => head_sha, "resolved_thread_ids" => confirmed,
           "failed_count" => failed_count, "recorded_at" => Time.current.utc.iso8601 }
         run.update!(external_metadata: run.external_metadata.merge(KEY => state.merge("resolution" => resolution)))
+        AgentRuns::AdmissionInbox.resolve(run) if failed_count.zero? && confirmed.size == state.fetch("thread_versions").size
       end
     end
 

@@ -61,13 +61,18 @@
 
     <% if entry.action_url.present? && entry.action_url != inbox_entry_path(entry) %>
       <div class="flex flex-wrap items-center gap-3">
-        <%= link_to "Open linked action",
+        <%= link_to (notification.agent_run_recovery? ? "Review run and recovery options" : "Open linked action"),
               entry.action_url,
               target: entry.action_url.start_with?("http") ? "_blank" : nil,
               rel: entry.action_url.start_with?("http") ? "noopener noreferrer" : nil,
               data: (entry.action_url.start_with?("http") ? {} : { turbo_frame: "_top" }).merge(inbox_action: "", inbox_primary_action: ""),
               class: "inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-rose-500" %>
         <% if entry.issue %>
+          <% if entry.issue.paused? && notification.agent_run_recovery? && policy(entry.issue).toggle_pause? %>
+            <%= button_to "Unpause #{entry.issue.is_pull_request? ? "pull request" : "issue"}",
+                  toggle_pause_project_issue_path(entry.project, entry.issue), method: :post, params: { resume_only: "1" },
+                  form: { data: { turbo_frame: "_top" } }, class: "text-sm font-semibold text-indigo-600" %>
+          <% end %>
           <%= link_to inbox_issue_link_label(entry.issue), entry.issue.github_url, target: "_blank", rel: "noopener noreferrer",
                 class: "inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-semibold text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50" %>
         <% elsif notification.subject.is_a?(AgentRun) %>

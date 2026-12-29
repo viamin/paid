@@ -80,9 +80,12 @@ module PartialCloseouts
       return "Recovery is inactive because the run is #{agent_run.status.humanize.downcase}. Preserved work remains on the original run; no recovery action is available." if state == "inactive"
       return "Automatic recovery is scheduled; wait for the scheduled assessment attempt." if state == "scheduled"
       return "A recovery assessment is actively claimed; wait for the owner to finish or release it." if state == "claimed"
-      return "The operator recovery allowance is exhausted. Preserved work remains on the original run." if operator_remaining.zero?
+      return "The operator recovery allowance is exhausted. Increase the operator recovery limit in project settings, then request an assessment retry on this run." if operator_remaining.zero?
       return denial_guidance if admission_reason
       return "Branch and head no longer match. Preserved work remains on the original run; an authorized operator may request an assessment retry." if state == "branch_mismatch"
+      if recovery["stop_reason"] == "automatic_recovery_delivery_missing"
+        return "The scheduled recovery job is missing. Preserved work remains on the original run. Request an assessment retry."
+      end
       if allowance_available_after_stop?
         return "No automatic retry is scheduled. The current recovery limit permits another assessment request, subject to current authorization and budget checks."
       end

@@ -807,7 +807,8 @@ module Projects
         return
       end
 
-      result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: @agent_run, actor: current_user, boundary: "ui")
+      result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: @agent_run, actor: current_user,
+        boundary: "ui", expected_revision: params[:observed_revision].to_s)
       if result.not_waiting?
         redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is not waiting for source-closure recovery."
         return
@@ -947,6 +948,11 @@ module Projects
         return
       end
 
+      if @agent_run.recoverable_rate_limited?
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "This run is already scheduled to resume when capacity becomes available."
+        return
+      end
+
       if @agent_run.selected_runner_only? && @agent_run.runner.nil? && params[:runner].blank?
         redirect_to project_agent_run_path(@project, @agent_run),
           alert: "The selected runner no longer exists. Choose a replacement runner to retry."
@@ -966,37 +972,19 @@ module Projects
         @agent_run.runner || current_retry_runner_for(@agent_run)
       end
 
-      new_run = AgentRun.create!(
-        project: @project,
-        issue: @agent_run.issue,
-        initiating_user: current_user,
-        runner: retry_runner,
-        agent_type: agent_type,
-        custom_prompt: prompt_for_retry(@agent_run),
-        source_pull_request_number: @agent_run.source_pull_request_number,
-        goal: @agent_run.goal,
-        # @spec REVIEW-DEPTH-006 — carry the original run's review_depth
-        # snapshot forward so a retry cannot revert review depth
-        # mid-review-loop when the project preset changed after the
-        # original run was queued.
-        review_depth_snapshot: @agent_run.review_depth_snapshot,
-        tdd_phase: @agent_run.tdd_phase,
-        reconciliation: Issues::NoProgressCreatePrHold.release_fact_for(@agent_run.issue),
-        # @spec MAINT-015 — retries preserve the maintenance context snapshot.
-        **@agent_run.maintenance_context_attributes,
-        **retry_container_host_attributes(runner: retry_runner),
-        trigger_type: "manual",
-        status: "queued"
-      )
+      host_attributes = retry_container_host_attributes(runner: retry_runner)
+      new_run = AgentRun.transaction do
+        @agent_run.issue&.lock!
+        @agent_run.lock!
+        next unless @agent_run.finished? && !@agent_run.retried? && !@agent_run.recoverable_rate_limited?
+        next if superseded_review_retry?
 
-      @agent_run.retry!(
-        decision_point: "manual_retry",
-        signals: {
-          selected_agent_type: agent_type,
-          selected_runner: retry_runner&.routing_key || retry_runner&.runner_key
-        },
-        result: { new_agent_run_id: new_run.id }
-      )
+        create_manual_retry(agent_type, retry_runner, host_attributes)
+      end
+      unless new_run
+        redirect_to project_agent_run_path(@project, @agent_run), alert: "A newer run already exists or this run is no longer finished. Review its status before retrying."
+        return
+      end
 
       audit_event("agent_run.retried",
         metadata: { agent_run_id: @agent_run.id, new_agent_run_id: new_run.id, project_name: @project.name })
@@ -1023,6 +1011,43 @@ module Projects
     rescue InvalidDockerHostSelectionError => e
       redirect_to project_agent_run_path(@project, @agent_run), alert: e.message
     end
+
+    def create_manual_retry(agent_type, retry_runner, host_attributes)
+      new_run = AgentRun.create!(
+        project: @project,
+        issue: @agent_run.issue,
+        initiating_user: current_user,
+        runner: retry_runner,
+        agent_type: agent_type,
+        custom_prompt: prompt_for_retry(@agent_run),
+        source_pull_request_number: @agent_run.source_pull_request_number,
+        goal: @agent_run.goal,
+        # @spec REVIEW-DEPTH-006 — carry the original run's review_depth
+        # snapshot forward so a retry cannot revert review depth
+        # mid-review-loop when the project preset changed after the
+        # original run was queued.
+        review_depth_snapshot: @agent_run.review_depth_snapshot,
+        tdd_phase: @agent_run.tdd_phase,
+        reconciliation: Issues::NoProgressCreatePrHold.release_fact_for(@agent_run.issue),
+        # @spec MAINT-015 — retries preserve the maintenance context snapshot.
+        **@agent_run.maintenance_context_attributes,
+        **host_attributes,
+        trigger_type: "manual",
+        status: "queued"
+      )
+
+      @agent_run.retry!(
+        decision_point: "manual_retry",
+        signals: {
+          selected_agent_type: agent_type,
+          selected_runner: retry_runner&.routing_key || retry_runner&.runner_key
+        },
+        result: { new_agent_run_id: new_run.id }
+      )
+
+      new_run
+    end
+    private :create_manual_retry
 
     # The dedicated retry/resume entry point for layered-verification runs: an
     # interrupted run is re-admitted through the freshness, authorization, and
@@ -1201,6 +1226,15 @@ module Projects
     # failed—means the prompt was auto-generated, so we clear it regardless of
     # phase status. User-supplied prompts (no such prepare_pr_prompt phase) are
     # preserved as-is.
+    def superseded_review_retry?
+      return false unless @agent_run.status == "no_output" && @agent_run.source_pull_request_number.present?
+      return false unless @agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::KEY)
+
+      history = AgentRun.pr_history_scope(project: @project, issue: @agent_run.issue,
+        pr_number: @agent_run.source_pull_request_number)
+      ReviewThreads::FollowupAssessment.superseded?(@agent_run, history:)
+    end
+
     def prompt_for_retry(agent_run)
       if agent_run.agent_run_phases.exists?(phase_key: "prepare_pr_prompt", phase_group: "prompt")
         nil

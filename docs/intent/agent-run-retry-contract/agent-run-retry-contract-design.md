@@ -354,6 +354,22 @@ copying, and locked recheck, so no other retry path is changed.
    `docs/intent/eager-queue-seeding/`'s own territory and is flagged here
    rather than resolved, per LID's cross-segment cascade discipline.
 
+## Progress across attempts
+
+A request can outlive its run. Preserve the producer when replacement coding
+is refused and surface the decision on that run. A retry timestamp represents
+scheduled work only while there is a live owner or the deadline is within
+the recovery grace period. Reconcile expired schedules under the original
+run lock before checking eligibility again.
+
+Repeated capacity deferrals use a counter independent of runner failures.
+Unclaimed work that cannot start needs an explicit resume path. Preserve
+queue age for a paused PR and use its existing unpause action. A revoked
+phase requires a new authorization decision before any further execution.
+The scheduler checks ownership again under the run lock before requeueing.
+The operator recovery request binds the observed revision at enqueue time.
+Its job rejects a changed observation even if the operator still has access.
+
 ## References
 
 - `docs/intent/manual-run-retry/` — first implementation slice.

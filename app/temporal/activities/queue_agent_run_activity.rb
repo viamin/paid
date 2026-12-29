@@ -123,6 +123,13 @@ module Activities
           AgentRun.transaction(requires_new: true) do
           project.lock! if automatic_authorization
           issue.lock! if issue
+          if automatic_authorization && goal == "create_pr" && issue && !issue.is_pull_request? && !pr_followup_run
+            hold = issue.auto_pick_create_pr_admission_hold
+            if hold && !hold.recoverable_rate_limited?
+              AgentRuns::AdmissionInbox.preserved_work(hold)
+              return { queued: false, skipped: true, reason: "implementation_work_produced" }
+            end
+          end
           if technical_followup_requested &&
               (!PullRequests::TechnicalMergeBlockers.followup_current?(issue:, evidence: technical_followup, head_sha: technical_head) ||
                 PullRequests::TechnicalMergeBlockers.followup_attempted?(issue, technical_followup))

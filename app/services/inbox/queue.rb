@@ -621,7 +621,7 @@ module Inbox
           tasks: recovery_guidance ? [ recovery_guidance ] : remediation_steps_for(notification),
           summary_text: recovery_guidance || escalation&.explanation || notification.metadata["recommended_action"].presence || notification.description,
           title_text: escalation&.title || notification.title,
-          action_url: notification.action_url
+          action_url: recovery_action_url(notification, project:)
         )
       end
     end
@@ -1104,6 +1104,14 @@ module Inbox
 
       PartialCloseouts::SourceClosureRecoveryStatus.for(agent_run: notification.subject,
         project_snapshot: project).guidance
+    end
+
+    # @spec AGENT-RETRY-020
+    # Older recovery alerts link back to their own Inbox entry.
+    def recovery_action_url(notification, project:)
+      return notification.action_url unless notification.agent_run_recovery? && notification.subject.is_a?(AgentRun)
+
+      Rails.application.routes.url_helpers.project_agent_run_path(project, notification.subject)
     end
 
     def remediation_steps_for(notification)

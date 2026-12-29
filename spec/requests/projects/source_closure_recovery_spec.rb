@@ -7,6 +7,37 @@ RSpec.describe "Source-closure recovery" do
   let(:project) { create(:project, source_closure_automatic_max_attempts: 3, source_closure_operator_max_attempts: 1, account: user.account, created_by: user) }
   let(:run) { create(:agent_run, project:, issue: create(:issue, project:), status: "waiting_recovery") }
 
+  it "requires the operator to confirm the observed head before queueing" do # @spec AGENT-RETRY-020
+    sign_in user
+    run.update!(reconciliation: { "source_closure_recovery" => { "failure_category" => "branch_mismatch",
+      "revision_observation" => { "comparison" => "moved", "observed_head_sha" => "b" * 40 } } })
+    get project_agent_run_path(project, run)
+    expect(response.body).to include("Assess observed revision #{'b' * 40}")
+    expect {
+      post retry_source_closure_project_agent_run_path(project, run), params: { observed_revision: "a" * 40 }
+    }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+    expect {
+      post retry_source_closure_project_agent_run_path(project, run), params: { observed_revision: "b" * 40 }
+    }.to have_enqueued_job(SourceClosureRecoveryJob).with(run.id, operator_id: user.id, observed_revision: "b" * 40)
+  end
+
+  it "offers an authorized unpause without toggling an already resumed issue" do # @spec AGENT-RETRY-020
+    sign_in user
+    labels_url = %r{\Ahttps://api\.github\.com/repos/#{Regexp.escape(project.full_name)}/issues/\d+/labels}
+    stub_request(:post, labels_url).to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
+    stub_request(:delete, labels_url).to_return(status: 204)
+    run.update!(reconciliation: { "source_closure_recovery" => { "failure_category" => "branch_mismatch" } })
+    run.issue.update!(paused: true)
+    get project_agent_run_path(project, run)
+    expect(response.body).to include("Unpause issue for recovery")
+    2.times do
+      post toggle_pause_project_issue_path(project, run.issue), params: { resume_only: "1" }
+    end
+    expect(run.issue.reload).not_to be_paused
+    get project_agent_run_path(project, run)
+    expect(response.body).to include("Request source-closure assessment retry")
+  end
+
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-065
   it "loads the run, queues recovery, and records the accepted request for an authorized operator" do
     sign_in user

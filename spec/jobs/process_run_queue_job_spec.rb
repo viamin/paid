@@ -23,6 +23,27 @@ RSpec.describe ProcessRunQueueJob do
     allow(temporal_client).to receive(:start_workflow).and_return(workflow_handle)
   end
 
+  it "parks repeated capacity denials for explicit resumption without spending runner retries" do # @spec AGENT-RETRY-020
+    run = create(:agent_run, :queued, :automatic, stale_requeue_count: 1)
+    5.times do
+      job.send(:park_run_for_capacity, run, 1.minute.from_now, "project_provisioning_rate_limit")
+      run.reload
+      next if run.paused?
+
+      run.update_columns(rate_limited_until: 1.minute.ago)
+      StaleRunDetectorJob.new.send(:recover_rate_limited_run, run)
+    end
+    expect(run.reload).to be_paused
+    expect(run.stale_requeue_count).to eq(1)
+    expect(Notification.active.blocking.exists?(subject: run)).to be true
+    run.update_columns(paused_at: 2.days.ago)
+    expect(StaleRunDetectorJob.new.send(:stale_paused_runs, 1.day.ago)).not_to include(run)
+    expect(StaleRunDetectorJob.new.send(:requeue_stale_paused_run, run)).to eq(:skip)
+    expect(run.resume!).to be true
+    expect(run.reload).to be_queued
+    expect(Notification.active.blocking.exists?(subject: run)).to be false
+  end
+
   describe "post-start provisioning bookkeeping" do
     # @spec CONTAINER-RUNTIME-027
     it "records the admitted resources before dispatch even if the host default changes" do
@@ -1027,6 +1048,10 @@ RSpec.describe ProcessRunQueueJob do
           "aws-runner-1" => a_string_including("aws down")
         )
       )
+      # @spec AGENT-RETRY-020
+      4.times { described_class.new.perform }
+      expect(queued_run.reload).to be_paused
+      expect(Notification.active.blocking.find_by!(subject: queued_run).description).to include("No compatible host")
     end
 
     it "skips a run whose runtime image selection is invalid and continues dispatching later runs" do

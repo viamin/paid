@@ -10,14 +10,15 @@ module Activities
         category: input.fetch(:category), attempts: input.fetch(:attempts, 3), auto_retry: input[:auto_retry] != false,
         revision_observation: input[:revision_observation])
       retry_at = agent_run.reload.reconciliation.dig(PartialCloseouts::SourceClosureRecovery::KEY, "next_retry_at")
-      enqueue_retry(agent_run) if input[:auto_retry] != false && retry_at.present?
+      enqueue_retry(agent_run, retry_at) if input[:auto_retry] != false && retry_at.present?
       { agent_run_id: agent_run.id, waiting: true }
     end
 
     private
 
-    def enqueue_retry(agent_run)
-      SourceClosureRecoveryJob.set(wait: PartialCloseouts::SourceClosureRecovery::RETRY_DELAY).perform_later(agent_run.id)
+    def enqueue_retry(agent_run, retry_at)
+      SourceClosureRecoveryJob.set(wait: PartialCloseouts::SourceClosureRecovery::RETRY_DELAY)
+        .perform_later(agent_run.id, expected_retry_at: retry_at)
     end
   end
 end

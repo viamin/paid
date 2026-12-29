@@ -828,7 +828,8 @@ module Activities
         trigger[:active_run] || !(paired_types + [ retry_type ]).include?(trigger[:type])
       end
 
-      history = pr_run_history_scope(project, issue).where(goal: "create_pr", status: "no_output", error_message: "no_changes")
+      pr_history = pr_run_history_scope(project, issue)
+      history = pr_history.where(goal: "create_pr", status: "no_output", error_message: "no_changes")
       paired_prompt = AgentRunPhase.where(phase_key: "prepare_pr_prompt", status: "completed")
         .where("agent_run_id = agent_runs.id").order(id: :desc).limit(1).select("metadata->'paired_pr_repair'")
       run = history.where(focus: %w[review_feedback general label_action])
@@ -839,11 +840,17 @@ module Activities
 
       state = run.external_metadata[ReviewThreads::FollowupAssessment::KEY]
       head_sha = pr_head_sha(pr_data)
-      return result unless state.is_a?(Hash) && (state["head_sha"] == head_sha || state["status"] == "inconclusive")
+      unless state.is_a?(Hash) && (state["head_sha"] == head_sha || state["status"] == "inconclusive")
+        AgentRuns::AdmissionInbox.resolve(run)
+        return result
+      end
 
       # The scanner's projected threads omit comment identities used by the digest.
       threads = client.review_threads(project.full_name, issue.github_number).reject { |thread| thread[:is_resolved] }
-      return result unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha: head_sha, threads: threads, project: project)
+      unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha: head_sha, threads: threads, project: project)
+        AgentRuns::AdmissionInbox.resolve(run)
+        return result
+      end
 
       independent = ci_failure_triggers_with_retry(fetch_check_runs(client, project, pr_data) || [],
         client: client, project: project, issue: issue)
@@ -857,7 +864,7 @@ module Activities
 
       evidence = ReviewThreads::FollowupAssessment.recovery_evidence(run)
       if evidence && evidence["head_sha"] == head_sha &&
-          !ReviewThreads::FollowupAssessment.recovery_attempted?(pr_run_history_scope(project, issue), evidence)
+          !ReviewThreads::FollowupAssessment.recovery_attempted?(pr_history, evidence)
         return result.merge(focus: "review_feedback", triggers: triggers.map do |trigger|
           next trigger unless thread_types.include?(trigger[:type])
 
@@ -865,6 +872,12 @@ module Activities
         end)
       end
 
+      # @spec FOCUSED-RUN-020 FOCUSED-RUN-021
+      if ReviewThreads::FollowupAssessment.superseded?(run, history: pr_history)
+        AgentRuns::AdmissionInbox.resolve(run)
+      else
+        ReviewThreads::RetryVerificationJob.reconcile!(run)
+      end
       logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
         issue_id: issue.id, head_sha: head_sha, reason: state["reason"],
         release_condition: state["release_condition"])

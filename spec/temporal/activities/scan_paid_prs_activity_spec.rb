@@ -3635,6 +3635,47 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         )))
       end
 
+      it "keeps the feedback guard but retires a superseded retry action" do # @spec FOCUSED-RUN-021
+        AgentRuns::AdmissionInbox.publish(no_change_run, "Review verification needs attention", "Retry")
+        create(:agent_run, project:, issue: review_pr, source_pull_request_number: 42,
+          goal: "create_pr", focus: "review_feedback", status: "failed", completed_at: 5.minutes.ago,
+          external_metadata: { ReviewThreads::FollowupAssessment::RECOVERY_KEY =>
+            ReviewThreads::FollowupAssessment.recovery_evidence(no_change_run) })
+        2.times { expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty }
+        expect(Notification.active.blocking.exists?(subject: no_change_run)).to be false
+      end
+
+      it "surfaces an authorized assessment with no resolution receipt after the grace period" do # @spec FOCUSED-RUN-021
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+        state.merge!("status" => "authorized", "reason" => "supported_resolution", "recorded_at" => 1.hour.ago.iso8601)
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
+        expect(Notification.active.blocking.find_by!(subject: no_change_run, source: AgentRuns::AdmissionInbox::SOURCE).description).to include("resolution")
+      end
+
+      it "surfaces exhausted pending verification without queuing coding" do # @spec FOCUSED-RUN-021
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+        state.merge!("status" => "pending", "reason" => "model_request", "recorded_at" => 1.hour.ago.iso8601)
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state,
+          ReviewThreads::RetryVerificationJob::RETRY_KEY => { "attempts" => 3 } })
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result)).to be_empty
+        expect(Notification.active.blocking.find_by!(subject: no_change_run).description).to include("Retry")
+      end
+
+      it "schedules verification of unavailable evidence without queuing coding" do # @spec FOCUSED-RUN-020
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+        state.merge!("status" => "unavailable", "reason" => "github_unavailable", "recorded_at" => 2.minutes.ago.iso8601)
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        allow(ReviewThreads::RetryVerificationJob).to receive(:perform_later)
+
+        result = activity.execute(project_id: project.id)
+
+        expect(ReviewThreads::RetryVerificationJob).to have_received(:perform_later).with(no_change_run.id)
+        expect(automation_scan_results(result)).to be_empty
+        expect(review_pr.reload.draft_review_count).to eq(0)
+      end
+
       # @spec FOCUSED-RUN-014
       it "offers one focused recovery for inconclusive feedback" do
         result = activity.execute(project_id: project.id)

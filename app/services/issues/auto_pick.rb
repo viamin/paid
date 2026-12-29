@@ -39,20 +39,33 @@ module Issues
       gate = Issues::AutoPickProjectGate.new(@project)
       return nil unless gate.call
 
-      result = strategy.evaluate(Automation::Context.build(record: nil, project: @project, metadata: {}))
-      decision = result.decisions.first
-      return nil if decision.nil? || decision.type == "noop"
+      issue = nil
+      agent_run = nil
+      excluded = []
+      context = Automation::Context.build(record: nil, project: @project,
+        metadata: { excluded_issue_ids: excluded, candidate_selection: {} })
+      # @spec AGENT-RETRY-020
+      loop do
+        decision = strategy.evaluate(context).decisions.first
+        return nil if decision.nil? || decision.type == "noop"
 
-      issue_id = decision.payload.fetch(:issue_id)
-      issue = Issue.find_by(id: issue_id)
-      # Race: another process may have deleted the issue between the
-      # strategy's candidate lookup and this find. Treat it like the
-      # duplicate_skipped path rather than letting RecordNotFound escape
-      # the rescues below and abort the queue-seed tick.
-      return nil unless issue
+        issue = @project.issues.find_by(id: decision.payload.fetch(:issue_id))
+        return nil unless issue && !excluded.include?(issue.id)
 
-      goal = decision.type == "queue_analyze_issue_run" ? "analyze_issue" : "create_pr"
-      agent_run = create_agent_run(issue, goal: goal)
+        goal = decision.type == "queue_analyze_issue_run" ? "analyze_issue" : "create_pr"
+        agent_run = issue.with_lock do
+          hold = issue.auto_pick_create_pr_admission_hold if goal == "create_pr"
+          if hold
+            AgentRuns::AdmissionInbox.preserved_work(hold)
+            next
+          end
+
+          create_agent_run(issue, goal:)
+        end
+        break if agent_run
+
+        excluded << issue.id
+      end
 
       Rails.logger.info(
         message: "auto_pick.issue_selected",

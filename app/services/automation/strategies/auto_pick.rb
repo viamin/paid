@@ -37,7 +37,15 @@ module Automation
         return noop_result unless auto_pick_enabled?(project)
         return noop_result if project.quality_paused?
 
-        issue = @candidate_source.next_candidate(project)
+        excluded = context.metadata_fetch(:excluded_issue_ids, [])
+        selection = context.metadata_fetch(:candidate_selection)
+        issue = if selection && @candidate_source == DefaultCandidateSource
+          @candidate_source.next_candidate(project, excluding_issue_ids: excluded, selection:)
+        elsif excluded.empty?
+          @candidate_source.next_candidate(project)
+        else
+          @candidate_source.next_candidate(project, excluding_issue_ids: excluded)
+        end
         return noop_result unless issue
 
         decision = if FeatureActivation.issue_auto_enhance_enabled?(project:, issue:)

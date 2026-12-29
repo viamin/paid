@@ -18,6 +18,7 @@ module Tools
         type: "object",
         properties: {
           agent_run_id: { type: "integer", description: "The existing waiting agent run ID" },
+          observed_revision: { type: "string", description: "Required for a moved branch. Supply the exact observed head SHA." },
           confirmed: { type: "boolean", description: "Must be true to execute this write operation" }
         },
         required: %w[agent_run_id confirmed]
@@ -25,13 +26,14 @@ module Tools
     end
 
     # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-060 PARTIAL-CLOSEOUT-065 PARTIAL-CLOSEOUT-066
-    def perform(agent_run_id:, confirmed: false)
+    def perform(agent_run_id:, confirmed: false, observed_revision: nil)
       raise ArgumentError, "Confirmation required: set confirmed=true to retry source closure" unless confirmed
 
       run = run_for(agent_run_id).reload
       raise ArgumentError, "This run is not waiting for source-closure recovery" unless run.waiting_recovery?
 
-      result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: run, actor: user, boundary: "mcp")
+      result = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: run, actor: user,
+        boundary: "mcp", expected_revision: observed_revision.to_s)
       raise ArgumentError, "This run is not waiting for source-closure recovery" if result.not_waiting?
       raise ArgumentError, "Source-closure recovery could not be queued. Please try again." if result.enqueue_failed?
       raise ArgumentError, "Source-closure recovery was not admitted: #{result.reason.to_s.humanize}." if result.not_admitted?
