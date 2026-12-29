@@ -73,6 +73,28 @@ RSpec.describe Activities::FetchIssuesActivity do
     expect(AgentRun.where(goal: "closeout_verification")).to be_empty
   end
 
+  # @spec GITHUB-SYNC-022
+  it "repairs an old closed prerequisite outside the incremental window without enrollment" do
+    project.update!(last_issue_sync_at: 5.minutes.ago, last_issue_reconciliation_at: Time.current)
+    source = create(:issue, project:, relationships_parsed_at: Time.current)
+    target = create(:issue, :pull_request, project:, github_state: "closed", pr_review_phase: "draft",
+      github_updated_at: 1.year.ago)
+    create(:issue_dependency, issue: source, depends_on_issue: target)
+    stub_issues_by_label(nil => [])
+    allow(github_client).to receive(:pull_request).with(project.full_name, target.github_number)
+      .and_return(OpenStruct.new(number: target.github_number, state: "closed", merged: true,
+        merged_at: 1.year.ago, merge_commit_sha: "a" * 40,
+        html_url: "https://github.com/#{project.full_name}/pull/#{target.github_number}",
+        base: OpenStruct.new(repo: OpenStruct.new(full_name: project.full_name))))
+
+    activity.execute(project_id: project.id)
+    activity.execute(project_id: project.id)
+
+    expect(target.reload).to have_attributes(pr_review_phase: "merged", merged_commit_sha: "a" * 40)
+    expect(source.reload.blocking_issues).to be_empty
+    expect(github_client).to have_received(:pull_request).with(project.full_name, target.github_number).once
+  end
+
   def configure_merge_observation
     owner = create(:user, :owner, account: project.account)
     StagedCloseoutAdoption::Enroll.call(project:, actor: owner, enabled: false)

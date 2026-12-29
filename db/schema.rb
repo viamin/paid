@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_003057) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -2804,6 +2804,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
     t.string "pr_ready_cycle_head_sha", limit: 40, comment: "PR head observed ready; ordinary scans do not renew owner authority"
     t.datetime "pr_ready_cycle_started_at", comment: "First provider-ready observation for the current PR head"
     t.string "pr_review_phase", default: "draft", null: false
+    t.datetime "prerequisite_merge_checked_at", comment: "Last historical prerequisite PR merge observation attempt; bounds retries and orders reconciliation batches."
     t.bigint "project_id", null: false
     t.datetime "reconciled_at", comment: "When this issue was last verified via reconciliation; null = never reconciled"
     t.datetime "relationships_parsed_at"
@@ -3119,8 +3120,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
     t.index ["llm_model_id", "route", "source", "observed_at"], name: "index_llm_model_prices_evidence_identity", unique: true
     t.index ["llm_model_id"], name: "index_llm_model_prices_on_llm_model_id"
     t.check_constraint "(input_price IS NULL OR input_price >= 0::numeric) AND (cached_input_price IS NULL OR cached_input_price >= 0::numeric) AND (output_price IS NULL OR output_price >= 0::numeric)", name: "llm_model_prices_nonnegative"
-    t.check_constraint "billing_kind::text = ANY (ARRAY['api'::character varying, 'free'::character varying, 'subscription_quota'::character varying, 'overage'::character varying]::text[])", name: "llm_model_prices_billing_kind"
-    t.check_constraint "route::text = ANY (ARRAY['openrouter'::character varying, 'direct'::character varying, 'subscription'::character varying]::text[])", name: "llm_model_prices_route"
+    t.check_constraint "billing_kind::text = ANY (ARRAY['api'::character varying::text, 'free'::character varying::text, 'subscription_quota'::character varying::text, 'overage'::character varying::text])", name: "llm_model_prices_billing_kind"
+    t.check_constraint "route::text = ANY (ARRAY['openrouter'::character varying::text, 'direct'::character varying::text, 'subscription'::character varying::text])", name: "llm_model_prices_route"
   end
 
   create_table "llm_models", force: :cascade do |t|
