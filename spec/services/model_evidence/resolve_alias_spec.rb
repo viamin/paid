@@ -4,9 +4,14 @@ require "rails_helper"
 
 # @spec MODEL-EVIDENCE-005
 RSpec.describe ModelEvidence::ResolveAlias do
+  let(:as_of) { Time.utc(2026, 12, 27) }
+
+  around do |example|
+    travel_to(as_of) { example.run }
+  end
+
   describe ".call" do
     it "returns the mapping effective at the as-of time" do
-      as_of = Time.utc(2026, 12, 27)
       current = create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 30.days.ago)
       create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 1.day.from_now)
 
@@ -14,7 +19,6 @@ RSpec.describe ModelEvidence::ResolveAlias do
     end
 
     it "returns the newest mapping when several are effective" do
-      as_of = Time.utc(2026, 12, 27)
       create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 60.days.ago)
       newest = create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 2.days.ago)
 
