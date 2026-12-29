@@ -602,7 +602,7 @@ module Containers
     # Staged artifact and lockfile guards still run before publication.
     #
     # @return [Boolean] true if a commit was created, false if working tree was clean
-    def commit_uncommitted_changes
+    def commit_uncommitted_changes # @spec CONTAINER-RUNTIME-091
       status_result = execute_git("status", "--porcelain")
       raise Error, "Failed to check git status: #{error_with_stderr(status_result)}" if status_result.failure?
       return false unless status_result[:stdout].present?
@@ -617,6 +617,8 @@ module Containers
       raise Error, "Failed to commit changes: #{error_with_stderr(commit_result)}" if commit_result.failure?
 
       true
+    rescue ValidateGitBlobs::Error => e
+      raise Error, e.message
     end
 
     # @spec CONTAINER-RUNTIME-085
@@ -1287,6 +1289,7 @@ module Containers
           "These are build artifacts that must not be committed:\n  #{sample}"
       end
 
+      ValidateGitBlobs.new(container_service: container_service).staged!
       validate_staged_lockfiles!(files.select { |path| File.basename(path).in?(%w[Gemfile.lock gems.locked]) })
     end
 
@@ -1774,9 +1777,15 @@ module Containers
       container_service.execute(cmd, timeout: timeout, stream: false)
     end
 
-    def execute_network_git(*args, timeout: nil)
+    def execute_network_git(*args, timeout: nil) # @spec PR-BRANCH-PUBLISH-015
+      if args.first == "push"
+        baseline = agent_run.result_commit_sha.presence || agent_run.expected_remote_head_sha.presence || agent_run.base_commit_sha.presence
+        ValidateGitBlobs.new(container_service: container_service).unpublished!(baseline: baseline)
+      end
       cmd = [ "git" ] + args
       container_service.execute(cmd, timeout: timeout, stream: false, env: NETWORK_GIT_ENV)
+    rescue ValidateGitBlobs::Error => e
+      raise PushError, e.message
     end
 
     def clear_shallow_lock!
