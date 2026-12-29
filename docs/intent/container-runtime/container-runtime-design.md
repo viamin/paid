@@ -1771,3 +1771,11 @@ After provider verification, refresh the staged path list before counting and
 validation so changes staged during that I/O receive the same guards.
 Recheck the incoming parent after provider I/O; a changed or unavailable parent
 retains the ordinary count.
+
+## Pre-start failure evidence
+
+Before main execution, runner fallback retains available terminal container
+state before cleanup under `RUNNER-FALLBACK-021`. Missing inspect/event receipts
+leave termination provenance unavailable. Exit status alone does not identify
+OOM or signal ownership. The review stop and release boundary are owned by
+`REVIEW-RESULT-004`; optional setup fixes do not establish a historical cause.

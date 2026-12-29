@@ -299,3 +299,16 @@
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`.
   *Code:* `Activities::RunAgentActivity#preflight_timeout_seconds_for`,
   `#run_runner_preflight!`.
+
+- [ ] **RUNNER-FALLBACK-021** — When infrastructure is unavailable before main
+  execution starts, the activity SHALL retain a sanitized `infrastructure`
+  attempt with `pre_start` stage, available container evidence and an actionable
+  repair/admission release condition, then fail non-retryably as
+  `PreStartInfrastructureFailed` rather than provider exhaustion. It SHALL NOT
+  send another provider into the unavailable environment, trip provider
+  circuits, infer a termination cause,
+  waive review, or reset history or budgets. Cancellation SHALL retain precedence;
+  supported infrastructure repair and genuine provider failures SHALL retain
+  ordinary admission and bounded fallback behavior.
+  *Code:* `Activities::RunAgentActivity`.
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`.
