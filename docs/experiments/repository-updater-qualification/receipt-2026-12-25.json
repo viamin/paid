@@ -6,12 +6,20 @@
   "scope": "Disposable repository fixtures only; no Paid service, repository, pull request, or bot configuration was changed.",
   "fixture_files": [
     { "path": "Gemfile", "sha256": "0e941be36e6a813055f3f2b53003c86d61de307d003ff3fd92b91b5152f0783b" },
-    { "path": "package.json", "sha256": "6d1b1f1bea080810f527feeb4674aade32d0e667034a8b01946921b349dda6dc" },
+    { "path": "package.json", "sha256": "0ce6168472e4257cc7ef2e4e78ab905300cb03cdb7057398fcf9d68ebe84b5bf" },
     { "path": ".tool-versions", "sha256": "630abb2a07f09483135b3d6ec48b07b739475713fbed826fc3e8dd65078c7bad" },
     { "path": "compose.yaml", "sha256": "2b84905090d518c71db420388073acbf13662df3d844fae6d841e1db26787f43" },
     { "path": ".github/workflows/ci.yml", "sha256": "c1342b5fc02199612216cfb72d7cd4d66fbb15d788df0c15aa73579161331139" },
     { "path": "renovate.json", "sha256": "a8062692f1db220f2be3e0d0c5d61f570421ec6be0251e8e42fa7c2f82e641e9" },
     { "path": "updatecli.yaml", "sha256": "f1aa54bfd9bf27e4c2a0adb680b6d2fb678e1b1f658b15cbcf2cbf8a4c56faeb" }
+  ],
+  "fixture_changes_after_execution": [
+    {
+      "path": "package.json",
+      "executed_sha256": "6d1b1f1bea080810f527feeb4674aade32d0e667034a8b01946921b349dda6dc",
+      "change": "The lodash pin moved from 4.17.20 to 4.18.1.",
+      "outcome_impact": "none; no recorded candidate outcome depends on the npm dependency version"
+    }
   ],
   "environment": {
     "ruby": "3.4.13",
