@@ -166,8 +166,8 @@ RSpec.describe ModelEvidence::Lookup do
     it "reports quota usage and potential overage separately, never an API rate" do
       model = create(:llm_model, model_id: "openai/subscription-model", provider: "openai")
       create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, route: "openrouter", input_price: 1.5, output_price: 6)
-      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: as_of - 2.days)
-      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 1.day, input_price: 2, output_price: 8)
+      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: as_of - 1.day)
+      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 1.hour, input_price: 2, output_price: 8)
 
       result = described_class.call(model_id: "openai/subscription-model", as_of: as_of, route: "subscription")
       evidence = result.route_price("subscription")

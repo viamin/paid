@@ -6,11 +6,12 @@ module Issues
       new(...).call
     end
 
-    def initialize(issue, project:, skip_project_gate: false, no_runner_retry_count: 0)
+    def initialize(issue, project:, skip_project_gate: false, no_runner_retry_count: 0, recover_idle_timeout: false)
       @issue = issue
       @project = project
       @skip_project_gate = skip_project_gate
       @no_runner_retry_count = no_runner_retry_count
+      @recover_idle_timeout = recover_idle_timeout
     end
 
     def call
@@ -28,7 +29,10 @@ module Issues
 
       return nil unless confidence_delivery_released?
 
-      issue.with_lock { enqueue_current_issue } # @spec MANUAL-RUN-RETRY-010
+      run = issue.with_lock { enqueue_current_issue } # @spec MANUAL-RUN-RETRY-010
+      return run unless @recover_idle_timeout && @held_source
+
+      recover_idle_timeout
     end
 
     private
@@ -43,12 +47,13 @@ module Issues
       end
 
       goal = seeded_goal
-      if goal == "create_pr"
-        hold = issue.auto_pick_create_pr_admission_hold
-        if hold
-          log_implementation_work_held(hold)
-          return nil
-        end
+      hold = issue.auto_pick_create_pr_admission_hold if goal == "create_pr"
+      if @verified_source
+        return unless hold && verified_recovery?(hold)
+      elsif hold
+        @held_source = hold
+        log_implementation_work_held(hold)
+        return nil
       end
 
       intended_agent_type = RunnerSupport.intended_agent_type(
@@ -66,6 +71,12 @@ module Issues
         agent_run.status = "queued"
         agent_run.trigger_type = "automatic"
         agent_run.auto_pick = true
+        if hold
+          agent_run.external_metadata = {
+            AgentRuns::IdleTimeoutRecovery::SOURCE_KEY => hold.id,
+            AgentRuns::IdleTimeoutRecovery::BRANCH_KEY => hold.branch_name
+          }
+        end
       end
 
       if run.previously_new_record?
@@ -87,6 +98,26 @@ module Issues
       else
         nil
       end
+    end
+
+    # @spec EAGER-QUEUE-020
+    def recover_idle_timeout
+      @recovery = AgentRuns::IdleTimeoutRecovery.new(issue:, project:)
+      @verified_source = @recovery.verify(@held_source)
+      return unless @verified_source
+
+      issue.with_lock do
+        project.reload
+        next unless project.id == issue.project_id && project.active?
+
+        enqueue_current_issue
+      end
+    end
+
+    def verified_recovery?(hold)
+      return false unless @verified_source&.id == hold.id && @verified_source.updated_at == hold.updated_at
+
+      @recovery.admissible?(hold)
     end
 
     def eligible?
