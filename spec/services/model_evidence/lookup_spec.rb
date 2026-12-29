@@ -9,6 +9,8 @@ require "rails_helper"
 RSpec.describe ModelEvidence::Lookup do
   let(:as_of) { Time.utc(2026, 12, 28) }
 
+  before { travel_to(as_of) }
+
   describe "alias resolution" do
     it "resolves an alias to its dated target and reports the redirect" do
       target = create(:llm_model, model_id: "google/gemini-helium", provider: "google")
@@ -167,7 +169,7 @@ RSpec.describe ModelEvidence::Lookup do
       model = create(:llm_model, model_id: "openai/subscription-model", provider: "openai")
       create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "openrouter", input_price: 1.5, output_price: 6)
       create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: 1.day.ago)
-      create(:llm_model_price, :overage, llm_model: model, observed_at: 1.day.ago, input_price: 2, output_price: 8)
+      create(:llm_model_price, :overage, llm_model: model, observed_at: 2.days.ago, input_price: 2, output_price: 8)
 
       result = described_class.call(model_id: "openai/subscription-model", as_of: as_of, route: "subscription")
       evidence = result.route_price("subscription")
@@ -195,7 +197,7 @@ RSpec.describe ModelEvidence::Lookup do
     it "excludes expired overage evidence from a valid subscription quota" do
       model = create(:llm_model, model_id: "openai/expired-overage", provider: "openai")
       create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: 1.day.ago)
-      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 1.day, expires_at: as_of - 1.hour, input_price: 2, output_price: 8)
+      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 2.days, expires_at: as_of - 1.hour, input_price: 2, output_price: 8)
 
       evidence = described_class.call(model_id: "openai/expired-overage", as_of: as_of, route: "subscription").route_price("subscription")
 
