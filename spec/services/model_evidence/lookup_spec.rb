@@ -9,12 +9,10 @@ require "rails_helper"
 RSpec.describe ModelEvidence::Lookup do
   let(:as_of) { Time.utc(2026, 12, 28) }
 
-  before { travel_to(as_of) }
-
   describe "alias resolution" do
     it "resolves an alias to its dated target and reports the redirect" do
       target = create(:llm_model, model_id: "google/gemini-helium", provider: "google")
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 30.days.ago, llm_model: target)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of - 30.days, llm_model: target)
 
       result = described_class.call(model_id: "gemini-helium", as_of: as_of, route: "openrouter")
 
@@ -26,8 +24,8 @@ RSpec.describe ModelEvidence::Lookup do
     it "flags a stale estimate when the alias target changes after the as-of time" do
       target = create(:llm_model, model_id: "google/gemini-helium", provider: "google")
       successor = create(:llm_model, model_id: "google/gemini-helium-2", provider: "google")
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 30.days.ago, llm_model: target)
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 1.day.from_now, llm_model: successor)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of - 30.days, llm_model: target)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of + 1.day, llm_model: successor)
 
       result = described_class.call(model_id: "gemini-helium", as_of: as_of, route: "openrouter")
 
@@ -38,8 +36,8 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "does not flag an alias change when a later row keeps the same target" do
       target = create(:llm_model, model_id: "google/gemini-helium", provider: "google")
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 30.days.ago, llm_model: target)
-      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: 1.day.from_now, llm_model: target)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of - 30.days, llm_model: target)
+      create(:llm_model_alias, alias_name: "gemini-helium", effective_from: as_of + 1.day, llm_model: target)
 
       result = described_class.call(model_id: "gemini-helium", as_of: as_of, route: "openrouter")
 
@@ -81,7 +79,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "reports expired when only an expired row exists" do
       model = create(:llm_model, model_id: "openai/expired-price", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 10.days.ago, expires_at: 2.days.ago, input_price: 1, output_price: 5)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 10.days, expires_at: as_of - 2.days, input_price: 1, output_price: 5)
 
       result = described_class.call(model_id: "openai/expired-price", as_of: as_of, route: "openrouter")
 
@@ -91,7 +89,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "reports incomplete with the missing components and never treats them as zero" do
       model = create(:llm_model, model_id: "openai/partial-price", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: nil, cached_input_price: nil, output_price: 5)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: nil, cached_input_price: nil, output_price: 5)
 
       evidence = described_class.call(model_id: "openai/partial-price", as_of: as_of, route: "openrouter").route_price("openrouter")
 
@@ -102,7 +100,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "reports a cached-input-only gap as missing without making the row incomplete" do
       model = create(:llm_model, model_id: "openai/no-cache-price", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 1, cached_input_price: nil, output_price: 5)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 1, cached_input_price: nil, output_price: 5)
 
       evidence = described_class.call(model_id: "openai/no-cache-price", as_of: as_of, route: "openrouter").route_price("openrouter")
 
@@ -113,7 +111,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "treats an explicit zero as zero cost" do
       model = create(:llm_model, model_id: "openai/zero-priced", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 0, cached_input_price: 0, output_price: 0)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 0, cached_input_price: 0, output_price: 0)
 
       evidence = described_class.call(model_id: "openai/zero-priced", as_of: as_of, route: "openrouter").route_price("openrouter")
 
@@ -122,7 +120,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "treats a free route as zero cost through its billing kind" do
       model = create(:llm_model, model_id: "deepseek/free-route", provider: "deepseek")
-      create(:llm_model_price, :free, llm_model: model, observed_at: 1.day.ago, cached_input_price: nil)
+      create(:llm_model_price, :free, llm_model: model, observed_at: as_of - 1.day, cached_input_price: nil)
 
       evidence = described_class.call(model_id: "deepseek/free-route", as_of: as_of, route: "openrouter").route_price("openrouter")
 
@@ -134,7 +132,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "does not treat a cached-input charge as zero cost" do
       model = create(:llm_model, model_id: "openai/cached-input-charge", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 0, cached_input_price: 1, output_price: 0)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 0, cached_input_price: 1, output_price: 0)
 
       evidence = described_class.call(model_id: "openai/cached-input-charge", as_of: as_of, route: "openrouter").route_price("openrouter")
 
@@ -154,8 +152,8 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "returns evidence for every route when no route is requested" do
       model = create(:llm_model, model_id: "openai/multi-route", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "openrouter")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "direct")
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, route: "openrouter")
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, route: "direct")
 
       result = described_class.call(model_id: "openai/multi-route", as_of: as_of)
 
@@ -167,9 +165,9 @@ RSpec.describe ModelEvidence::Lookup do
   describe "subscription routes" do
     it "reports quota usage and potential overage separately, never an API rate" do
       model = create(:llm_model, model_id: "openai/subscription-model", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "openrouter", input_price: 1.5, output_price: 6)
-      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: 1.day.ago)
-      create(:llm_model_price, :overage, llm_model: model, observed_at: 12.hours.ago, input_price: 2, output_price: 8)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, route: "openrouter", input_price: 1.5, output_price: 6)
+      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: as_of - 1.day)
+      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 1.hour, input_price: 2, output_price: 8)
 
       result = described_class.call(model_id: "openai/subscription-model", as_of: as_of, route: "subscription")
       evidence = result.route_price("subscription")
@@ -184,7 +182,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "reports an unavailable subscription route when only an API rate exists" do
       model = create(:llm_model, model_id: "openai/api-only", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, route: "openrouter", input_price: 1.5, output_price: 6)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, route: "openrouter", input_price: 1.5, output_price: 6)
 
       result = described_class.call(model_id: "openai/api-only", as_of: as_of, route: "subscription")
 
@@ -196,8 +194,8 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "excludes expired overage evidence from a valid subscription quota" do
       model = create(:llm_model, model_id: "openai/expired-overage", provider: "openai")
-      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: 1.day.ago)
-      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 12.hours, expires_at: as_of - 1.hour, input_price: 2, output_price: 8)
+      create(:llm_model_price, :subscription_quota, llm_model: model, observed_at: as_of - 2.days)
+      create(:llm_model_price, :overage, llm_model: model, observed_at: as_of - 1.day, expires_at: as_of - 1.hour, input_price: 2, output_price: 8)
 
       evidence = described_class.call(model_id: "openai/expired-overage", as_of: as_of, route: "subscription").route_price("subscription")
 
@@ -255,7 +253,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "reports stale imports beyond the staleness window" do
       model = create(:llm_model, model_id: "google/stale-bench", provider: "google")
-      create(:model_benchmark_result, llm_model: model, effort: "high", evaluated_at: 120.days.ago)
+      create(:model_benchmark_result, llm_model: model, effort: "high", evaluated_at: as_of - 120.days)
 
       result = described_class.call(model_id: "google/stale-bench", as_of: as_of, effort: "high", route: "openrouter")
 
@@ -332,7 +330,7 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "keeps the fingerprint stable across lookups at different times when the evidence is unchanged" do
       model = create(:llm_model, model_id: "openai/stable-evidence", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 2.days.ago, input_price: 1, output_price: 5)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 2.days, input_price: 1, output_price: 5)
       create(:model_benchmark_result, llm_model: model, effort: "high", score: 42.0)
 
       morning = described_class.call(model_id: "openai/stable-evidence", as_of: as_of - 12.hours, effort: "high",
@@ -345,10 +343,10 @@ RSpec.describe ModelEvidence::Lookup do
 
     it "changes the fingerprint when an observed rate changes" do
       model = create(:llm_model, model_id: "openai/rate-change", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 2.days.ago, input_price: 1, output_price: 5)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 2.days, input_price: 1, output_price: 5)
 
       before = described_class.call(model_id: "openai/rate-change", as_of: as_of, route: "openrouter").fingerprint
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 2, output_price: 10)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 2, output_price: 10)
       after = described_class.call(model_id: "openai/rate-change", as_of: as_of, route: "openrouter").fingerprint
 
       expect(after).not_to eq(before)
@@ -366,15 +364,15 @@ RSpec.describe ModelEvidence::Lookup do
     end
 
     it "keeps reproducing the same evidence at a historical as-of time after newer evidence arrives" do
-      historical_as_of = 3.hours.ago
+      historical_as_of = as_of - 3.hours
       model = create(:llm_model, model_id: "openai/historical", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 10.days.ago, input_price: 1, output_price: 5)
-      create(:model_benchmark_result, llm_model: model, effort: "high", score: 42.0, evaluated_at: 10.days.ago)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 10.days, input_price: 1, output_price: 5)
+      create(:model_benchmark_result, llm_model: model, effort: "high", score: 42.0, evaluated_at: as_of - 10.days)
 
       historical = described_class.call(model_id: "openai/historical", as_of: historical_as_of, effort: "high", route: "openrouter")
 
-      create(:llm_model_price, llm_model: model, observed_at: 1.hour.ago, input_price: 2, output_price: 10)
-      create(:model_benchmark_result, llm_model: model, effort: "high", score: 50.0, benchmark_version: "4.2", evaluated_at: 1.hour.ago)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.hour, input_price: 2, output_price: 10)
+      create(:model_benchmark_result, llm_model: model, effort: "high", score: 50.0, benchmark_version: "4.2", evaluated_at: as_of - 1.hour)
 
       replayed = described_class.call(model_id: "openai/historical", as_of: historical_as_of, effort: "high", route: "openrouter")
 
@@ -387,7 +385,7 @@ RSpec.describe ModelEvidence::Lookup do
   describe "external calls and bounded reads" do
     it "makes no external calls" do
       model = create(:llm_model, model_id: "openai/no-network", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 1, output_price: 5)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 1, output_price: 5)
 
       allow(FreeModels::Client).to receive(:call).and_raise("the lookup must not fetch anything")
       allow(AgentHarness).to receive(:send_message).and_raise("the lookup must not call the harness")
@@ -398,8 +396,8 @@ RSpec.describe ModelEvidence::Lookup do
     it "reads only the requested model's evidence" do
       model = create(:llm_model, model_id: "openai/requested", provider: "openai")
       other = create(:llm_model, model_id: "openai/other", provider: "openai")
-      create(:llm_model_price, llm_model: model, observed_at: 1.day.ago, input_price: 1, output_price: 5)
-      create(:llm_model_price, llm_model: other, observed_at: 1.day.ago, input_price: 2, output_price: 10)
+      create(:llm_model_price, llm_model: model, observed_at: as_of - 1.day, input_price: 1, output_price: 5)
+      create(:llm_model_price, llm_model: other, observed_at: as_of - 1.day, input_price: 2, output_price: 10)
       create(:model_benchmark_result, llm_model: other, effort: "high")
 
       result = described_class.call(model_id: "openai/requested", as_of: as_of, effort: "high", route: "openrouter")
