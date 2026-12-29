@@ -602,7 +602,7 @@ module Containers
     # Staged artifact and lockfile guards still run before publication.
     #
     # @return [Boolean] true if a commit was created, false if working tree was clean
-    def commit_uncommitted_changes # @spec CONTAINER-RUNTIME-091
+    def commit_uncommitted_changes # @spec CONTAINER-RUNTIME-094
       status_result = execute_git("status", "--porcelain")
       raise Error, "Failed to check git status: #{error_with_stderr(status_result)}" if status_result.failure?
       return false unless status_result[:stdout].present?

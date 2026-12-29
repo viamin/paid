@@ -1630,7 +1630,7 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.
 
-- [x] **CONTAINER-RUNTIME-091** — Before a safety-net auto-commit, Paid SHALL
+- [x] **CONTAINER-RUNTIME-094** — Before a safety-net auto-commit, Paid SHALL
   reject changed nondeleted index blobs larger than 104857600 bytes using
   bounded metadata-only inspection, without executing filters or hooks for
   inspection. Boundary-size blobs, ordinary source, deletions and small staged

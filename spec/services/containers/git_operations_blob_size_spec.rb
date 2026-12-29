@@ -37,7 +37,7 @@ RSpec.describe Containers::GitOperations do
     end
   end
 
-  it "rejects a 200 MiB binary with few files while retaining mixed source work" do # @spec CONTAINER-RUNTIME-091
+  it "rejects a 200 MiB binary with few files while retaining mixed source work" do # @spec CONTAINER-RUNTIME-094
     write_blob("tmp_build/testfile", 209_715_200)
     File.write(File.join(repository, "repair.rb"), "def repaired = true\n")
     git("add", "--", ".")
@@ -50,7 +50,7 @@ RSpec.describe Containers::GitOperations do
   end
 
   [ 104_857_599, 104_857_600 ].each do |size|
-    it "accepts a binary blob of #{size} bytes" do # @spec CONTAINER-RUNTIME-091
+    it "accepts a binary blob of #{size} bytes" do # @spec CONTAINER-RUNTIME-094
       write_blob("asset", size)
 
       expect(git_ops.commit_uncommitted_changes).to be(true)
@@ -58,7 +58,7 @@ RSpec.describe Containers::GitOperations do
     end
   end
 
-  it "rejects limit plus one through byte-safe paths without running inspection filters" do # @spec CONTAINER-RUNTIME-091
+  it "rejects limit plus one through byte-safe paths without running inspection filters" do # @spec CONTAINER-RUNTIME-094
     path = "-odd\tline\n\xFF$(touch injected)".b
     write_blob(path, 104_857_601)
     git("add", "--", path)
@@ -70,7 +70,7 @@ RSpec.describe Containers::GitOperations do
     expect(git("rev-parse", "HEAD")).to eq(agent_run.base_commit_sha)
   end
 
-  it "permits deletion of an oversized tracked blob and ordinary source with an LFS pointer" do # @spec CONTAINER-RUNTIME-091
+  it "permits deletion of an oversized tracked blob and ordinary source with an LFS pointer" do # @spec CONTAINER-RUNTIME-094
     write_blob("old", 104_857_601)
     git("add", "--", "old")
     git("commit", "-qm", "old artifact")
@@ -113,7 +113,7 @@ RSpec.describe Containers::GitOperations do
     expect(agent_run.unpublished_result_commit_sha).to be_nil
   end
 
-  it "bounds rejection to three object IDs without exposing paths or contents" do # @spec CONTAINER-RUNTIME-091
+  it "bounds rejection to three object IDs without exposing paths or contents" do # @spec CONTAINER-RUNTIME-094
     5.times do |index|
       write_blob("private-path-#{index}", 104_857_601 + index)
     end
@@ -135,7 +135,7 @@ RSpec.describe Containers::GitOperations do
     expect(agent_run.unpublished_result_commit_sha).to eq(git("rev-parse", "HEAD"))
   end
 
-  it "fails closed when the object inventory exceeds its budget" do # @spec CONTAINER-RUNTIME-091
+  it "fails closed when the object inventory exceeds its budget" do # @spec CONTAINER-RUNTIME-094
     stub_const("Containers::ValidateGitBlobs::MAX_OBJECTS", 2)
     3.times { |index| File.write(File.join(repository, "source-#{index}.rb"), "puts #{index}\n") }
 
@@ -143,7 +143,7 @@ RSpec.describe Containers::GitOperations do
     expect(git("rev-parse", "HEAD")).to eq(agent_run.base_commit_sha)
   end
 
-  it "fails closed with bounded diagnostics when metadata is unavailable" do # @spec CONTAINER-RUNTIME-091
+  it "fails closed with bounded diagnostics when metadata is unavailable" do # @spec CONTAINER-RUNTIME-094
     File.write(File.join(repository, "source.rb"), "puts :ok\n")
     failure = Containers::Provision::Result.failure(error: "secret payload", stdout: "secret payload" * 1000, stderr: "secret payload", exit_code: 1)
     allow(container_service).to receive(:execute).with(array_including("paid-git-blobs"), timeout: 30, stream: false).and_return(failure)
@@ -167,7 +167,7 @@ RSpec.describe Containers::GitOperations do
     expect(agent_run.result_commit_sha).to be_nil
   end
 
-  it "measures a staged symlink rather than following its target" do # @spec CONTAINER-RUNTIME-091
+  it "measures a staged symlink rather than following its target" do # @spec CONTAINER-RUNTIME-094
     write_blob(".git/large-target", 104_857_601)
     File.symlink(".git/large-target", File.join(repository, "link"))
 
@@ -176,7 +176,7 @@ RSpec.describe Containers::GitOperations do
   end
 
   [ "", "ok\ntruncated", "a" * 40 + " " + "9" * 1000 + "\n" ].each do |output|
-    it "rejects incomplete or malformed inspection output of #{output.bytesize} bytes" do # @spec CONTAINER-RUNTIME-091
+    it "rejects incomplete or malformed inspection output of #{output.bytesize} bytes" do # @spec CONTAINER-RUNTIME-094
       File.write(File.join(repository, "source.rb"), "puts :ok\n")
       result = Containers::Provision::Result.failure(error: "invalid", stdout: output, stderr: "", exit_code: 65)
       allow(container_service).to receive(:execute)
