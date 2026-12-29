@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_29_003057) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_103000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -3409,7 +3409,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_003057) do
     t.datetime "updated_at", null: false
     t.index "llm_model_id, benchmark_name, evaluated_model, COALESCE(effort, ''::character varying), source, benchmark_version, evaluated_at", name: "index_model_benchmark_results_evidence_identity", unique: true
     t.index ["llm_model_id", "evaluated_at"], name: "index_model_benchmark_results_on_model_evaluated_at"
-    t.index ["llm_model_id"], name: "index_model_benchmark_results_on_llm_model_id"
     t.index ["reviewed_by_id"], name: "index_model_benchmark_results_on_reviewed_by_id"
     t.check_constraint "score >= 0::numeric AND score <= 100::numeric", name: "model_benchmark_results_score_range"
   end
