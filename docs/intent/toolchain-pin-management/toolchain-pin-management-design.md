@@ -68,6 +68,23 @@ release condition. Downloads retry bounded transient transport failures before
 their pinned checksums are verified, so a one-off release-host error does not
 prevent dependency installation.
 
+### Published Temporal / JSON 3 qualification gap
+
+The JSON 3.1 compatibility follow-up (#5415) remains separate from the current
+JSON 2/source-pinned SDK operating recipe. Qualification must resolve a published
+SDK with JSON `~> 3.1` and MultiJson `>= 1.21.2` in an isolated bundle, then load
+the normal client and exercise both upstream and Paid converters before the
+runtime owner's SDK/server matrix. Published metadata excluding JSON 3 is a
+dependency failure, not a quiescence verdict. Installed gem metadata, native
+bridges and operating pins must not be rewritten to manufacture compatibility.
+
+Upstream's object-additions contract needs an explicit migration path because
+JSON 3 removed that API. Keyword forwarding alone cannot establish compatible
+decoding of existing histories. The [qualification record](../../experiments/temporal-json3/README.md)
+defines the contribution and release evidence still required. This open gap
+does not authorize upstream publication or an operating dependency change;
+Issue #5326 owns runtime acceptance and #5358 owns isolated build capability.
+
 ## Consistency Groups
 
 A single logical pin is usually written into several files with different
