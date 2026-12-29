@@ -49,6 +49,11 @@ OVERMIND_SOCKET="${PAID_DEV_UPDATE_OVERMIND_SOCKET:-${OVERMIND_SOCKET:-$DEFAULT_
 if [[ "$OVERMIND_SOCKET" != /* ]]; then
   OVERMIND_SOCKET="${APP_ROOT}/${OVERMIND_SOCKET}"
 fi
+
+# Resolve the native CLI behind the installed RubyGems launcher so the
+# stop/status commands below emit and consume strictly parseable output.
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+dev_supervisor_resolve_overmind
 SCRIPT_LOG="log/dev-update/dev-update.log"
 START_DEV_LOG="log/dev-update/dev-start.log"
 TMUX_LOG="log/dev-update/tmux.log"
@@ -347,7 +352,7 @@ overmind_available() {
 }
 
 overmind_running() {
-  overmind_available && dev_supervisor_run_overmind overmind status &>/dev/null
+  overmind_available && dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" status &>/dev/null
 }
 
 overmind_healthy() {
@@ -463,16 +468,25 @@ stop_overmind_services() {
       log "Stopping Overmind (detached)..."
       # Use setsid to run overmind quit in a new session so that stopping
       # Overmind does not kill this script (which may be a child of Overmind).
+      # The invocation keeps the same cleaned environment the supervisor
+      # runner applies, including the resolved native payload and the gem's
+      # prebuilt-tmux PATH when the RubyGems launcher was resolved.
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
       local quit_output
-      if ! quit_output="$(setsid env \
-        -u BUNDLE_BIN_PATH \
-        -u BUNDLE_GEMFILE \
-        -u BUNDLER_SETUP \
-        -u BUNDLER_VERSION \
-        -u RUBYLIB \
-        -u RUBYOPT \
-        -u RUBYGEMS_GEMDEPS \
-        overmind quit 2>&1)"; then
+      local -a quit_command=(env
+        -u BUNDLE_BIN_PATH
+        -u BUNDLE_GEMFILE
+        -u BUNDLER_SETUP
+        -u BUNDLER_VERSION
+        -u RUBYLIB
+        -u RUBYOPT
+        -u RUBYGEMS_GEMDEPS
+      )
+      if [ -n "${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX:-}" ]; then
+        quit_command+=("PATH=${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX}:${PATH}")
+      fi
+      quit_command+=("${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" quit)
+      if ! quit_output="$(setsid "${quit_command[@]}" 2>&1)"; then
         log "Warning: overmind quit returned a non-zero exit status."
       fi
       log_command_output "overmind quit" "$quit_output"

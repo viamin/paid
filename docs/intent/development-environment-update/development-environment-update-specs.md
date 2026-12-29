@@ -247,6 +247,22 @@
   *Tests:* `spec/support/worker_admission_cohort_cases.py`,
   `spec/lib/paid/dev_supervisor_status_spec.rb`, `spec/lib/dev_update_spec.rb`.
 
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-026** — When the supported Overmind
+  installation provides a RubyGems-generated launcher on PATH, the normal
+  supervisor invocation SHALL resolve the native CLI payload that launcher
+  wraps and invoke it directly with the launcher's PATH (the gem's prebuilt
+  tmux directory first when the gem ships one), so status output's first
+  line is the strict PROCESS/PID/STATUS table header. Argument passing, the
+  `OVERMIND_SOCKET` Unix control binding, exit status and error output SHALL
+  be preserved for start/status/stop/restart/quit. A command that is not the
+  generated overmind launcher, or a gem whose payload cannot be resolved,
+  SHALL keep the existing PATH invocation. No general stdout filtering or
+  host command/path selection SHALL be introduced, and unknown status output
+  SHALL remain unavailable.
+  *Code:* `bin/lib/dev_supervisor.sh`, `bin/dev`, `bin/dev-update`,
+  `bin/lib/dev_worker_admission.sh`.
+  *Tests:* `spec/lib/paid/dev_supervisor_overmind_spec.rb`.
+
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-007** — When a successful pull brings
   migration files into the live checkout, the updater SHALL apply migrations
   before post-pull worker admission can defer either a full update or a

@@ -34,6 +34,12 @@ then
   gem install overmind
 fi
 
+# Resolve the native CLI behind the installed RubyGems launcher so every
+# supervisor command below emits strictly parseable output; the launcher's
+# `which tmux` probe would otherwise pollute each command's stdout.
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+dev_supervisor_resolve_overmind
+
 # Parse our own flags before they're handed to overmind. --detach (or -D, or
 # DEV_DETACH=1) re-execs bin/dev under setsid+nohup so it survives the parent
 # terminal being hung up — important in devcontainers where the host laptop
@@ -150,11 +156,11 @@ if [ -S "$OVERMIND_SOCKET" ]; then
   elif dev_supervisor_overmind_has_dead_processes "$status_output" || dev_supervisor_tmux_has_dead_panes; then
     echo "Detected unhealthy Overmind session with dead processes. Restarting it..."
     dev_supervisor_snapshot_state "bin-dev-unhealthy-overmind"
-    if ! dev_supervisor_run_overmind overmind quit >> "$(dev_supervisor_overmind_log)" 2>&1; then
+    if ! dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" quit >> "$(dev_supervisor_overmind_log)" 2>&1; then
       echo "Warning: overmind quit returned a non-zero exit status. Continuing recovery..."
     fi
     sleep "${DEV_SUPERVISOR_QUIT_GRACE_SECONDS:-1}"
-    if [ -S "$OVERMIND_SOCKET" ] && ! dev_supervisor_run_overmind overmind status &>/dev/null; then
+    if [ -S "$OVERMIND_SOCKET" ] && ! dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" status &>/dev/null; then
       if ! dev_supervisor_remove_verified_stale_overmind_socket "$OVERMIND_SOCKET"; then
         echo "Overmind control is unavailable after unhealthy-session recovery; preserving its socket." >&2
         exit 1
@@ -163,7 +169,7 @@ if [ -S "$OVERMIND_SOCKET" ]; then
   else
     if [ "$DEV_RESTART_IF_RUNNING_FLAG" = "1" ]; then
       echo "Overmind is already running and healthy. Restarting processes..."
-      if restart_output="$(dev_supervisor_run_overmind overmind restart 2>&1)"; then
+      if restart_output="$(dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" restart 2>&1)"; then
         printf '%s\n' "$restart_output"
         exit 0
       else
@@ -230,7 +236,7 @@ DEV_SUPERVISOR_MONITOR_PID=$!
 dev_supervisor_log_line "$(dev_supervisor_overmind_log)" \
   "started overmind monitor pid=${DEV_SUPERVISOR_MONITOR_PID}"
 
-if dev_supervisor_run_overmind overmind start --timeout "$job_supervisor_timeout" --can-die "jobs,worker_poll,worker_agent,local_updates${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
+if dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" start --timeout "$job_supervisor_timeout" --can-die "jobs,worker_poll,worker_agent,local_updates${OVERMIND_CAN_DIE:+,$OVERMIND_CAN_DIE}" -f Procfile.dev -F "$(dev_supervisor_tmux_config)" "$@" \
   > >(tee -a "$(dev_supervisor_overmind_log)") \
   2> >(tee -a "$(dev_supervisor_overmind_log)" >&2); then
   :
