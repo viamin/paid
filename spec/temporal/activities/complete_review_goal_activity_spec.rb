@@ -254,6 +254,22 @@ RSpec.describe Activities::CompleteReviewGoalActivity do
         expect(agent_run.error_message).to include("proxy POST timed out")
       end
 
+      # @spec REVIEW-RESULT-005
+      it "requires qualified publication despite a pre-start receipt" do
+        agent_run = create(:agent_run, :running, :review_goal, project: project,
+          review_execution_diagnostics: { "agent_result_category" => "infrastructure_pre_start" })
+        stub_review_lookup(agent_run)
+        allow(github_client).to receive(:pull_request_reviews).and_return([])
+
+        expect {
+          activity.execute(agent_run_id: agent_run.id)
+        }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+          expect(error.type).to eq("ReviewNotPosted")
+        }
+        expect(agent_run.reload.status).to eq("failed")
+        expect(agent_run.review_posted_at).to be_nil
+      end
+
       # @spec REVIEW-RESULT-001 REVIEW-RESULT-003
       it "retains the successful agent route separately from a failed publication" do
         agent_run = create(:agent_run, :running, :review_goal, project: project,

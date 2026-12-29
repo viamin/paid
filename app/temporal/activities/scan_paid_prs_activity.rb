@@ -190,6 +190,7 @@ module Activities
         paid_prs = page.fetch(:prs)
         pr_issue_ids = paid_prs.map(&:id)
         scanned_prs = paid_prs.reject { |issue| issue.paused? || merged_issue?(issue) }
+        blocked_reviews = pre_start_review_stops(project, scanned_prs)
         scanned_prs.each_with_index do |issue, index|
           heartbeat("scan_paid_prs.pr", project_id: project_id, issue_id: issue.id, pr_number: issue.github_number, index: index, total: scanned_prs.size)
 
@@ -222,7 +223,7 @@ module Activities
             next
           end
 
-          result = scan_pr(project, client, issue)
+          result = scan_pr(project, client, issue, pre_start_stop: blocked_reviews.include?(issue.github_number))
           apply_head_resolution_to_progress_state!(project, issue, result)
           lifecycle_signals = build_lifecycle_signals(project, issue)
           if result == :skipped
@@ -725,7 +726,33 @@ module Activities
       issue.respond_to?(:pr_review_phase) && issue.pr_review_phase == "merged"
     end
 
-    def scan_pr(project, client, issue)
+    # @spec REVIEW-RESULT-005
+    # Select the latest admission before filtering by outcome. A new head
+    # alone cannot restore the review environment.
+    def pre_start_review_stops(project, issues)
+      return Set.new unless project.review_enabled? && project.review_method_enabled?("paid_agent")
+
+      project.agent_runs.where(goal: "review", source_pull_request_number: issues.map(&:github_number))
+        .select("DISTINCT ON (source_pull_request_number) source_pull_request_number, status, review_execution_diagnostics")
+        .order(:source_pull_request_number, created_at: :desc, id: :desc)
+        .filter_map do |run|
+          run.source_pull_request_number if Reviews::EnvironmentBlockedRuns.pre_start_failure?(run)
+        end.to_set
+    end
+
+    # @spec REVIEW-RESULT-005
+    def pre_start_review_stop(project, client, issue, pr_data)
+      checks = fetch_check_runs(client, project, pr_data)
+      threads = fetch_unresolved_threads(client, project, issue)
+      triggers = [ { type: "review_environment_unavailable", details: "Review container unavailable before execution" } ]
+      triggers.concat(ci_failure_triggers_with_retry(checks || [], client:, project:, issue:))
+      triggers.concat(check_merge_conflicts(project, issue, pr_data))
+      triggers.concat(human_review_thread_triggers(project, threads))
+      triggers.concat(review_bot_thread_triggers(threads, allowed_bot_logins: allowed_review_bot_logins(project)))
+      draft_trigger_payload(issue, triggers)
+    end
+
+    def scan_pr(project, client, issue, pre_start_stop:)
       record_focus_resolution(project, client, issue)
 
       backfill_review_goal_retry_reset_at!(issue)
@@ -745,6 +772,8 @@ module Activities
         head_updated_at: head_updated_at,
         pr_data: pr_data
       }
+      return pre_start_review_stop(project, client, issue, pr_data) if pre_start_stop
+
       # @spec CONTAINER-RUNTIME-081
       if ReviewDependencyImages::AutomaticSelection.unavailable_at_head?(project: project,
         pr_number: issue.github_number, head_sha: head_sha)

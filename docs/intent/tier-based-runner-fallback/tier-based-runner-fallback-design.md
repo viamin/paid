@@ -348,8 +348,8 @@ an execution budget. Provider-specific command/output behavior stays in
 
 ## Pre-start infrastructure failure
 
-Before main-agent execution starts, a stopped or missing container is a technical
-prerequisite failure, not provider exhaustion. Retain the sanitized attempt and
+Before main-agent execution starts, a stopped, missing or never-provisioned
+container is a technical prerequisite failure. Retain the sanitized attempt and
 container diagnostics before cleanup, with a non-retryable
 `PreStartInfrastructureFailed` activity outcome. Do not send another provider
 into that environment or change provider circuit state. Recovery requires

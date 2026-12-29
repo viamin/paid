@@ -300,8 +300,9 @@
   *Code:* `Activities::RunAgentActivity#preflight_timeout_seconds_for`,
   `#run_runner_preflight!`.
 
-- [ ] **RUNNER-FALLBACK-021** — When infrastructure is unavailable before main
-  execution starts, the activity SHALL retain a sanitized `infrastructure`
+- [x] **RUNNER-FALLBACK-024** — When a container is stopped, missing or never
+  provisioned before main execution, regardless of prior attempts, the
+  activity SHALL retain a sanitized `infrastructure`
   attempt with `pre_start` stage, available container evidence and an actionable
   repair/admission release condition, then fail non-retryably as
   `PreStartInfrastructureFailed` rather than provider exhaustion. It SHALL NOT

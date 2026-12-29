@@ -15,6 +15,17 @@ RSpec.describe Reviews::EnvironmentBlockedRuns do
       source_pull_request_number: 42, external_metadata: receipt, **attributes)
   end
 
+  # @spec REVIEW-RESULT-005
+  it "excludes pre-start stops from automatic review budgets in Ruby and SQL" do
+    diagnostics = { "agent_result_category" => "infrastructure_pre_start" }
+    blocked = review(external_metadata: {}, review_execution_diagnostics: diagnostics)
+    provider_failure = review(external_metadata: {}, review_execution_diagnostics: { "agent_result_category" => "failed" })
+
+    expect(described_class.blocked?(blocked)).to be(true)
+    expect(described_class.blocked?(provider_failure)).to be(false)
+    expect(described_class.exclude(project.agent_runs)).to contain_exactly(provider_failure)
+  end
+
   # @spec CONTAINER-RUNTIME-084
   it "excludes only the same versioned automatic review failures in Ruby and SQL" do
     blocked = review

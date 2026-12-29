@@ -35,6 +35,7 @@ RSpec.describe Activities::RunAgentActivity do
     allow(container_service).to receive_messages(
       cleanup: nil,
       container_running?: true,
+      oom_exit_diagnostics: {},
       container: nil,
       heartbeat_host_path: "/tmp/paid-heartbeat-test/.paid-heartbeat"
     )
@@ -159,12 +160,15 @@ RSpec.describe Activities::RunAgentActivity do
     )
   end
 
-  def expect_all_runners_exhausted(activity:, agent_run:)
+  def expect_all_runners_exhausted(activity:, agent_run:, error_type: "AllRunnersExhausted")
     allow(AgentRun).to receive(:find).with(agent_run.id).and_return(agent_run)
 
     expect {
       activity.execute(agent_run_id: agent_run.id)
-    }.to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
+    }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+      expect(error.type).to eq(error_type)
+      expect(error.non_retryable).to be(true)
+    }
   end
 
   def expect_heartbeat_setup_diagnosis(attempt)
@@ -3273,48 +3277,41 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
-    # @spec RUNNER-FALLBACK-021, REVIEW-RESULT-001
+    # @spec RUNNER-FALLBACK-024, REVIEW-RESULT-005
     it "retains a pre-start exit 137 as infrastructure without claiming its cause" do
       agent_run.update!(goal: "review", source_pull_request_number: 6208)
-      docker_container = instance_double(Docker::Container, refresh!: nil,
-        info: { "State" => { "ExitCode" => 137, "OOMKilled" => false, "FinishedAt" => "2026-12-07T15:19:57Z" } })
-      allow(container_service).to receive_messages(container_running?: false, container: docker_container)
-      expect(container_service).not_to receive(:execute)
+      docker_container = instance_double(Docker::Container, id: "abc123", refresh!: nil,
+        info: { "State" => { "Running" => false, "ExitCode" => 137, "OOMKilled" => false, "FinishedAt" => "2026-12-07T15:19:57Z" } })
+      allow(Containers::Provision).to receive(:reconnect).and_call_original
+      allow(Docker::Container).to receive(:get).with("abc123").and_return(docker_container)
+      expect(docker_container).not_to receive(:exec)
 
-      expect {
-        activity.execute(agent_run_id: agent_run.id)
-      }.to raise_error(Temporalio::Error::ApplicationError) { |error|
-        expect(error.type).to eq("PreStartInfrastructureFailed")
-        expect(error.non_retryable).to be(true)
-      }
+      expect_all_runners_exhausted(activity: activity, agent_run: agent_run, error_type: "PreStartInfrastructureFailed")
 
       agent_run.reload
       expect(agent_run.started_at).to be_nil
-      expect(agent_run).to be_failed
+      expect(agent_run.status).to eq("failed")
       expect(agent_run.error_message).to include("exit code 137", "finished at 2026-12-07T15:19:57Z")
       expect(agent_run.error_message).not_to match(/OOM|SIGKILL|All runners exhausted/)
       expect(agent_run.runners_attempted.last).to include("error_type" => "infrastructure",
         "diagnostics" => include("stage" => "pre_start", "container_id" => "abc123",
+          "container_exit_code" => 137, "oom_killed" => false, "inspection_status" => "available",
           "release_condition" => /repair.*normal admission/i))
       expect(agent_run.review_execution_diagnostics).to include("agent_result_category" => "infrastructure_pre_start")
     end
 
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-024
     it "retains missing-container provenance before provider execution" do
       allow(Containers::Provision).to receive(:reconnect).and_call_original
       allow(Docker::Container).to receive(:get).with("abc123").and_raise(Docker::Error::NotFoundError)
       expect(container_service).not_to receive(:execute)
 
-      expect {
-        activity.execute(agent_run_id: agent_run.id)
-      }.to raise_error(Temporalio::Error::ApplicationError) { |error|
-        expect(error.type).to eq("PreStartInfrastructureFailed")
-      }
+      expect_all_runners_exhausted(activity: activity, agent_run: agent_run, error_type: "PreStartInfrastructureFailed")
       expect(agent_run.reload.runners_attempted.last).to include("error_type" => "infrastructure",
         "error_message" => /Container abc123 not found/)
     end
 
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-024
     it "preserves cleanup cancellation when the container disappears before start" do
       allow(container_service).to receive(:container_running?) do
         agent_run.update!(status: "timeout", completed_at: Time.current,
@@ -3325,7 +3322,7 @@ RSpec.describe Activities::RunAgentActivity do
 
       expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError)
 
-      expect(agent_run.reload).to be_timeout
+      expect(agent_run.reload.status).to eq("timeout")
       expect(agent_run.runners_attempted.last).to include("error_type" => "cancelled_by_cleanup")
       expect(agent_run.started_at).to be_nil
     end
@@ -5211,9 +5208,9 @@ RSpec.describe Activities::RunAgentActivity do
             user: user
           )
         }.to raise_error(
-          described_class::RunnerInfraExecutionError,
-          /Preflight check failed: Agent exited with code 137 \(process killed by SIGKILL; container OOM not reported; configured memory limit 4.0 GB, container_running=false\): > build · MiniMax-M3/
-        )
+          described_class::PreStartInfrastructureError,
+          /Container unavailable during preflight \(exit code 137\)/
+        ) { |error| expect(error.diagnostics).to include(container_running: false, oom_killed: false, exit_code: 137) }
       end
 
       it "classifies OOM-killed preflight exit 137 as infrastructure failure" do
@@ -5492,7 +5489,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(state).to be_nil.or(satisfy(&:circuit_closed?))
       end
 
-      # @spec TEST-SUITE-052
+      # @spec TEST-SUITE-052, RUNNER-FALLBACK-024
       it "does not trip the circuit breaker for preflight exit 137 infrastructure failures" do
         runner = user.runners.find_by!(runner_key: "claude")
         user.settings.update!(
@@ -5500,18 +5497,14 @@ RSpec.describe Activities::RunAgentActivity do
           fallback_runners: [],
           circuit_breaker_failure_threshold: 1
         )
-        allow(activity).to receive(:run_agent_with_runner).and_raise(
-          described_class::RunnerInfraExecutionError,
-          "Preflight check failed: Agent exited with code 137 (process killed by SIGKILL; container OOM not reported; configured memory limit 4.0 GB, container_running=false): > build · MiniMax-M3"
-        )
-        allow(Containers::Provision).to receive(:reconnect).and_return(container_service)
-        allow(container_service).to receive(:container_running?).and_return(true)
-
         run = create_runner_backed_agent_run(project: project, runner: runner)
-        allow(AgentRun).to receive(:find).with(run.id).and_return(run)
-        expect { activity.execute(agent_run_id: run.id) }.to raise_error(Temporalio::Error::ApplicationError) { |error|
-          expect(error.type).to eq("PreStartInfrastructureFailed")
-        }
+        allow(activity).to receive(:run_agent_with_runner).and_raise(
+          described_class::PreStartInfrastructureError.new("Preflight failed",
+            diagnostics: { exit_code: 137, oom_killed: false, container_running: false })
+        )
+
+        expect_all_runners_exhausted(activity: activity, agent_run: run, error_type: "PreStartInfrastructureFailed")
+        expect(run.reload.runners_attempted.last.fetch("diagnostics")).to include("container_running" => false)
 
         state = user.runner_states.find_by(runner_name: runner.state_key)
         expect(state).to be_nil.or(satisfy(&:circuit_closed?))
@@ -6606,16 +6599,16 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     context "when no container is provisioned" do
-      it "raises an ApplicationError" do
+      # @spec RUNNER-FALLBACK-024
+      it "records a never-provisioned container as a pre-start failure" do
         other_issue = create(:issue, project: project)
         run_no_container = create(:agent_run, :with_git_context, project: project, issue: other_issue, container_id: nil)
-        allow(AgentRun).to receive(:find).with(run_no_container.id).and_return(run_no_container)
-
-        expect {
-          activity.execute(agent_run_id: run_no_container.id)
-        }.to raise_error(Temporalio::Error::ApplicationError, /No container provisioned/)
+        expect_all_runners_exhausted(activity: activity, agent_run: run_no_container,
+          error_type: "PreStartInfrastructureFailed")
+        expect(run_no_container.reload.runners_attempted.last).to include("error_type" => "infrastructure")
       end
 
+      # @spec RUNNER-FALLBACK-024
       it "retains prior attempts when the pre-start container reference is missing" do
         other_issue = create(:issue, project: project)
         prior_attempt = { "runner" => "claude_code", "success" => false, "error_type" => "error",
@@ -6627,15 +6620,11 @@ RSpec.describe Activities::RunAgentActivity do
           container_id: nil,
           runners_attempted: [ prior_attempt ]
         )
-        allow(AgentRun).to receive(:find).with(run_no_container.id).and_return(run_no_container)
+        expect_all_runners_exhausted(activity: activity, agent_run: run_no_container,
+          error_type: "PreStartInfrastructureFailed")
+        expect(run_no_container.reload.runners_attempted.last).to include("error_type" => "infrastructure")
 
-        expect {
-          activity.execute(agent_run_id: run_no_container.id)
-        }.to raise_error(Temporalio::Error::ApplicationError) { |error|
-          expect(error.type).to eq("PreStartInfrastructureFailed")
-        }
-
-        expect(run_no_container.reload.runners_attempted.first)
+        expect(run_no_container.runners_attempted.first)
           .to include("error_message" => "prior runner failure (real root cause)")
       end
     end
@@ -7146,12 +7135,13 @@ RSpec.describe Activities::RunAgentActivity do
         )
       end
 
+      # @spec RUNNER-FALLBACK-024
       it "does not trip the circuit breaker when the container is dead before execution starts" do
         allow(container_service).to receive_messages(container_running?: false, container: nil, execute: exec_success)
 
-        expect {
-          activity.execute(agent_run_id: agent_run.id)
-        }.to raise_error(Temporalio::Error::ApplicationError)
+        expect_all_runners_exhausted(activity: activity, agent_run: agent_run, error_type: "PreStartInfrastructureFailed")
+        expect(agent_run.reload.runners_attempted.size).to eq(1)
+        expect(container_service).not_to have_received(:execute)
 
         # The infra failure should NOT open the circuit breaker for claude
         runner_state = user.runner_states.find_by(runner_name: "claude")

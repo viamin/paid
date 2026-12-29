@@ -159,18 +159,20 @@
   *Code:* `Tools::GetAgentRun`.
   *Tests:* `spec/mcp/tools/get_agent_run_spec.rb`.
 
-- [ ] **REVIEW-RESULT-004** — When the latest review for a PR has a
+- [x] **REVIEW-RESULT-005** — When the latest review for a PR has a
   retained `infrastructure_pre_start` failure, scanning SHALL retain an
   environment-unavailable stop without automatic retry, human escalation,
-  budget reset or review credit. A source-head change alone SHALL NOT release
-  it. Independent CI, conflict and review-thread findings SHALL remain actionable.
+  retry or review-round charges, budget reset or review credit. A source-head
+  change alone SHALL NOT release it. Independent CI, conflict and review-thread
+  findings SHALL remain actionable.
   A later normally admitted review SHALL supersede that receipt; missing
   qualified publication SHALL still block completion.
-  *Code:* `Activities::ScanPaidPrsActivity`, `Activities::RunAgentActivity`.
-  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  *Code:* `Activities::ScanPaidPrsActivity`, `Activities::RunAgentActivity`,
+  `Activities::CompleteReviewGoalActivity`, `Reviews::EnvironmentBlockedRuns`.
+  *Tests:* `spec/services/reviews/environment_blocked_runs_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`,
   `spec/temporal/activities/complete_review_goal_activity_spec.rb`.
-
 
 ## Pilot measurement
 

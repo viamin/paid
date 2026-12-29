@@ -678,7 +678,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         stub_github_for_pr(head_sha: "b" * 40, reviews: [])
       end
 
-      # @spec REVIEW-RESULT-004
+      # @spec REVIEW-RESULT-005
       it "retains the technical stop after head changes without spending another review" do
         result = activity.execute(project_id: project.id)
 
@@ -686,10 +686,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .to include("review_environment_unavailable")
         expect(decision_types(result)).not_to include("queue_review_run", "escalate_to_owner", "mark_ready", "auto_merge")
         expect(pr_issue.reload.review_goal_retry_count).to eq(0)
-        expect(failed_review.reload).to be_failed
+        expect(failed_review.reload.status).to eq("failed")
       end
 
-      # @spec REVIEW-RESULT-004
+      # @spec REVIEW-RESULT-005
       it "keeps independent CI repair actionable while retaining the review stop" do
         stub_github_for_pr(head_sha: "b" * 40, reviews: [], checks: [ { name: "ci", conclusion: "failure" } ])
 
@@ -700,7 +700,21 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(decision_types(result)).not_to include("queue_review_run", "auto_merge")
       end
 
-      # @spec REVIEW-RESULT-004
+      # @spec REVIEW-RESULT-005
+      it "retains conflicts and unresolved review threads without resetting the retry budget" do
+        project.update!(auto_fix_merge_conflicts: true)
+        pr_issue.update!(review_goal_retry_count: 2)
+        stub_github_for_pr(mergeable: false, reviews: [], review_threads: [ paid_agent_review_thread ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .to include("review_environment_unavailable", "merge_conflicts", "review_bot_threads")
+        expect(decision_types(result)).not_to include("queue_review_run", "escalate_to_owner")
+        expect(pr_issue.reload.review_goal_retry_count).to eq(2)
+      end
+
+      # @spec REVIEW-RESULT-005
       it "keeps genuine provider failure on normal bounded review admission" do
         failed_review.update!(review_execution_diagnostics: { "agent_result_category" => "failed" })
 
@@ -711,7 +725,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(decision_types(result)).to include("queue_review_run")
       end
 
-      # @spec REVIEW-RESULT-004
+      # @spec REVIEW-RESULT-005
       it "preserves the normally admitted replacement actor" do
         create(:agent_run, project: project, goal: "review", trigger_type: "automatic",
           source_pull_request_number: 42, status: "queued")
