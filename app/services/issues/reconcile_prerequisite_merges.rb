@@ -8,7 +8,9 @@ module Issues
     RETRY_INTERVAL = 1.hour
     TIME_BUDGET_SECONDS = 10
 
-    def self.call(...) = new(...).call
+    def self.call(project:, client:, &block)
+      new(project:, client:).call(&block)
+    end
 
     def initialize(project:, client:)
       @project = project

@@ -45,6 +45,13 @@ RSpec.describe Issues::ReconcilePrerequisiteMerges do
     expect(source.reload.closeout_resolved_at).to be_nil
   end
 
+  # @spec GITHUB-SYNC-022
+  it "yields each processed target to the class-level call so activity heartbeats run" do
+    yielded = []
+    described_class.call(project:, client:) { |target| yielded << target }
+    expect(yielded).to eq([ target ])
+  end
+
   # @spec GITHUB-SYNC-022 DEPENDENCY-DECLARATIONS-011
   it "keeps a closed-unmerged target blocking and observes it again only after the cooldown" do
     payload.merged = false
