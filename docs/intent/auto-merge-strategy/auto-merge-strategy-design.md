@@ -492,3 +492,50 @@ failure and release condition. A new revision, a successful manual attempt,
 or an explicit operational reset reopens the work. The scanner still evaluates
 merge, review and independently focused work. The park does not reset or
 invalidate existing artifact-only recovery.
+
+## One-time design delivery authorization
+
+An authenticated project owner can approve one design revision and explicitly
+select follow-through in one operation. The authorization binds the repository,
+tracked pull request, exact head, target design issue, current issue-intent digest
+and reviewed criterion inventory. The owner explicitly identifies the target as
+design delivery; links and titles do not establish that relationship. This
+operation grants merge and evidence-gated closure for that revision only, even
+when project auto-merge is off. It grants neither implementation nor deployment.
+A normal approval without this selection leaves existing project policy intact.
+
+A durable authorization records its actor, immutable scope, revocation and
+observed merge revision. Before acting, Paid checks current actor permission,
+issue intent, repository identity, explicit holds, phase policy and fresh merge
+signals. GitHub receives the approved expected head. Changed heads require a
+new decision; Paid approval does not impersonate a GitHub review or waive a
+repository-required review. Revocation prevents further mutations, including
+closure after merge. Polling resumes authorized work after lost deliveries.
+
+The partial-closeout segment owns post-merge verification. The authorization's
+explicit target receives revision-pinned delivery evidence, independently of
+closing keywords. A report-only audit must account for every reviewed criterion
+and the full issue scope before the existing guarded closeout service can close
+it. Ordinary issue closure callbacks and admission control release dependents.
+
+| Decision | Alternative | Rationale |
+| --- | --- | --- |
+| One-time owner authorization | Project-wide auto-merge change | The approved design can finish without broadening unrelated work. |
+| Reuse guarded acceptance closeout | Close immediately on merge | Approval and merge do not establish complete delivered criteria. |
+
+The owner boundary is ProjectPolicy#delegate_merge? (account owner/admin or
+project admin in the same account). Deleted or deauthorized actors retain
+historical attribution without retaining execution authority. Any currently
+authorized project automation owner may revoke. Identity includes GitHub's
+repository ID and local tenant/project/issue/PR IDs. Before external mutation,
+remote issue title/body must still match the reviewed intent digest.
+
+The operation persists before scheduling. A unique active authorization per PR
+and per target prevents competing grants; duplicate identical submissions reuse
+the existing record. Job concurrency and the existing closeout lease serialize
+execution. Recovery includes merged PRs until closeout finishes. Revocation
+cannot undo completed provider writes, but prevents subsequent writes after its
+boundary recheck. Project/issue pause, upstream mode, phase stops and technical
+blockers remain effective. Only auto-merge off receives a bounded exception.
+Dependent jobs may be delivered repeatedly; existing admission idempotency,
+including the periodic eligibility sweep, admits the eligible work only once.

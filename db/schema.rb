@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_002043) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -1568,6 +1568,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
     t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'assigned'::character varying::text, 'deferred'::character varying::text, 'dismissed'::character varying::text, 'resolved'::character varying::text])", name: "chk_design_artifact_findings_status"
   end
 
+  create_table "design_delivery_authorizations", comment: "One-time owner approval and delegated delivery of an exact design revision.", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "authorized_by_id"
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.jsonb "criteria", default: [], null: false
+    t.string "head_sha", limit: 40, null: false
+    t.string "intent_revision", null: false
+    t.bigint "issue_id", null: false
+    t.string "last_outcome"
+    t.string "merged_sha", limit: 40
+    t.bigint "project_id", null: false
+    t.bigint "pull_request_id", null: false
+    t.string "repository", null: false
+    t.bigint "repository_id", null: false
+    t.datetime "revoked_at"
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_design_delivery_authorizations_on_account_id"
+    t.index ["authorized_by_id"], name: "index_design_delivery_authorizations_on_authorized_by_id"
+    t.index ["issue_id"], name: "index_design_delivery_active_issue", unique: true, where: "(revoked_at IS NULL)"
+    t.index ["issue_id"], name: "index_design_delivery_authorizations_on_issue_id"
+    t.index ["project_id"], name: "index_design_delivery_authorizations_on_project_id"
+    t.index ["pull_request_id"], name: "index_design_delivery_active_pr", unique: true, where: "(revoked_at IS NULL)"
+    t.index ["pull_request_id"], name: "index_design_delivery_authorizations_on_pull_request_id"
+  end
+
   create_table "dispatch_circuit_breakers", comment: "Account-level dispatch circuit breaker that halts scheduling when all providers fail simultaneously", force: :cascade do |t|
     t.bigint "account_id", null: false, comment: "Account this circuit breaker belongs to"
     t.datetime "circuit_opened_at", comment: "When the circuit was last opened"
@@ -3119,8 +3145,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
     t.index ["llm_model_id", "route", "source", "observed_at"], name: "index_llm_model_prices_evidence_identity", unique: true
     t.index ["llm_model_id"], name: "index_llm_model_prices_on_llm_model_id"
     t.check_constraint "(input_price IS NULL OR input_price >= 0::numeric) AND (cached_input_price IS NULL OR cached_input_price >= 0::numeric) AND (output_price IS NULL OR output_price >= 0::numeric)", name: "llm_model_prices_nonnegative"
-    t.check_constraint "billing_kind::text = ANY (ARRAY['api'::character varying, 'free'::character varying, 'subscription_quota'::character varying, 'overage'::character varying]::text[])", name: "llm_model_prices_billing_kind"
-    t.check_constraint "route::text = ANY (ARRAY['openrouter'::character varying, 'direct'::character varying, 'subscription'::character varying]::text[])", name: "llm_model_prices_route"
+    t.check_constraint "billing_kind::text = ANY (ARRAY['api'::character varying::text, 'free'::character varying::text, 'subscription_quota'::character varying::text, 'overage'::character varying::text])", name: "llm_model_prices_billing_kind"
+    t.check_constraint "route::text = ANY (ARRAY['openrouter'::character varying::text, 'direct'::character varying::text, 'subscription'::character varying::text])", name: "llm_model_prices_route"
   end
 
   create_table "llm_models", force: :cascade do |t|
@@ -5684,6 +5710,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
   add_foreign_key "design_artifact_findings", "issues", column: "resolution_issue_id"
   add_foreign_key "design_artifact_findings", "projects", on_delete: :cascade
   add_foreign_key "design_artifact_findings", "users", column: "resolution_actor_id"
+  add_foreign_key "design_delivery_authorizations", "accounts"
+  add_foreign_key "design_delivery_authorizations", "issues"
+  add_foreign_key "design_delivery_authorizations", "issues", column: "pull_request_id"
+  add_foreign_key "design_delivery_authorizations", "projects"
+  add_foreign_key "design_delivery_authorizations", "users", column: "authorized_by_id", on_delete: :nullify
   add_foreign_key "dispatch_circuit_breakers", "accounts"
   add_foreign_key "dispatch_circuit_breakers", "agent_runs", column: "last_probe_run_id", on_delete: :nullify
   add_foreign_key "docker_hosts", "accounts"
@@ -7811,6 +7842,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
   SQL
 
   execute <<~SQL
+    ALTER TABLE "public"."design_delivery_authorizations" ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE "public"."design_delivery_authorizations" FORCE ROW LEVEL SECURITY;
+  SQL
+
+  execute <<~SQL
     ALTER TABLE "public"."dispatch_circuit_breakers" ENABLE ROW LEVEL SECURITY;
     ALTER TABLE "public"."dispatch_circuit_breakers" FORCE ROW LEVEL SECURITY;
   SQL
@@ -9528,6 +9564,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_200200) do
       FOR ALL
       USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
       WITH CHECK ((paid_tenant_bypass() OR (account_id = paid_current_account_id())));
+  SQL
+
+  execute <<~SQL
+    CREATE POLICY "tenant_isolation" ON "public"."design_delivery_authorizations"
+      AS PERMISSIVE
+      FOR ALL
+      USING ((paid_tenant_bypass() OR (account_id = paid_current_account_id())))
+      WITH CHECK ((paid_tenant_bypass() OR ((account_id = paid_current_account_id()) AND (EXISTS ( SELECT 1
+   FROM projects
+  WHERE ((projects.id = design_delivery_authorizations.project_id) AND (projects.account_id = paid_current_account_id())))) AND (EXISTS ( SELECT 1
+   FROM issues
+  WHERE ((issues.id = design_delivery_authorizations.issue_id) AND (issues.project_id = design_delivery_authorizations.project_id)))) AND (EXISTS ( SELECT 1
+   FROM issues
+  WHERE ((issues.id = design_delivery_authorizations.pull_request_id) AND (issues.project_id = design_delivery_authorizations.project_id)))) AND ((authorized_by_id IS NULL) OR (EXISTS ( SELECT 1
+   FROM users
+  WHERE ((users.id = design_delivery_authorizations.authorized_by_id) AND (users.account_id = paid_current_account_id()))))))));
   SQL
 
   execute <<~SQL

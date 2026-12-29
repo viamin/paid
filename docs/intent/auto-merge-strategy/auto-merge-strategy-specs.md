@@ -552,3 +552,18 @@
   operational reset supersedes the failures.
   *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
   *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.
+
+- [x] **AUTO-MERGE-022** — When an authorized project owner explicitly approves
+  and delegates delivery of one design revision, Paid SHALL bind the repository,
+  PR head, target design issue, issue-intent revision and reviewed criteria,
+  SHALL permit only that delivery with project auto-merge off, and SHALL retain
+  explicit holds and revocation. Before merge, Paid SHALL revalidate current
+  authority and all normal merge signals and submit the approved expected head;
+  a changed head or intent SHALL require a new authorization. Paid SHALL NOT
+  fabricate a GitHub review or waive repository protection.
+
+- [x] **AUTO-MERGE-023** — When authorized design delivery is retried, Paid SHALL
+  observe an already merged PR before attempting another merge, retain the
+  delivered immutable revision, and resume only the explicitly authorized target
+  through report-only acceptance and guarded closure. A bounded periodic sweep
+  SHALL recover lost job or webhook delivery without changing project defaults.

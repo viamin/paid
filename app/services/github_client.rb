@@ -138,6 +138,8 @@ class GithubClient
       @project = project
     end
 
+    def uncached = self.class.new(__getobj__.uncached, project: @project)
+
     def create_label(...) = write_or_suppressed { __getobj__.create_label(...) }
     def update_label(...) = write_or_suppressed { __getobj__.update_label(...) }
     def add_labels_to_issue(...) = write_or_suppressed { __getobj__.add_labels_to_issue(...) }
@@ -265,13 +267,21 @@ class GithubClient
   #   AuthenticationError. Used by App-backed projects whose installation
   #   tokens can become stale mid-process (RDR-030).
   # @param options [Hash] Additional Octokit client options
-  def initialize(token:, health_endpoint: GithubHealthState::DEFAULT_ENDPOINT, token_refresher: nil, **options)
+  def initialize(token:, health_endpoint: GithubHealthState::DEFAULT_ENDPOINT, token_refresher: nil, cache_reads: true, **options)
+    @cache_reads = cache_reads
     @token = token
     @token_refresher = token_refresher
     @client_options = options
     @client = build_client(token)
     @health_endpoint = health_endpoint
     configure_middleware
+  end
+
+  # Independent client: execution revalidation never mutates another caller's cache policy.
+  # @spec AUTO-MERGE-022
+  def uncached
+    self.class.new(token: @token, health_endpoint:, token_refresher: @token_refresher,
+      cache_reads: false, **@client_options)
   end
 
   # @spec QUIET-MODE-002
@@ -2389,8 +2399,7 @@ class GithubClient
 
   def configure_middleware
     client.middleware = Faraday::RackBuilder.new do |builder|
-      builder.use Faraday::HttpCache,
-        **http_cache_options
+      builder.use Faraday::HttpCache, **http_cache_options if @cache_reads
       builder.use Faraday::Retry::Middleware,
         max: RETRY_MAX,
         interval: RETRY_INTERVAL,
