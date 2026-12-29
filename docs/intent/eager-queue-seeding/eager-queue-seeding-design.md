@@ -154,6 +154,27 @@ outside `Issues::EnqueueEligible` and are unaffected, `no_output` sources
 and `analyze_issue` goals keep their existing paths, and manual runs never
 pass through this admission.
 
+### Recovery after an idle timeout
+
+Runner output establishes that an agent executed. An idle timeout can leave
+that output as the only evidence of work after workspace cleanup. The periodic
+eligibility sweep checks the latest held source-issue implementation in that
+case. It verifies repository identity, checks the recorded branch and PR
+history, and probes the named workspace on its owning Docker host. A retained
+workspace, a recorded result, an older unresolved producer, an unavailable
+inspection, or an exhausted budget keeps the hold in place.
+
+Paid performs external reads outside the issue lock. Under the lock it
+rechecks the source, eligibility, ownership, pauses and budget, then records
+one recovery run per issue failure window. The successor identifies its
+source and branch, preserving the failed attempt and its retry history.
+The scheduler checks the source locally before capacity selection and repeats
+the inventory once after claiming the run. A transient provider or Docker
+failure releases the claim for a later pass. Ordinary seeding still honors
+the hold. Guardrail stops require their own authorization.
+
+### Dequeue checks
+
 The dequeue-time companion
 (`AgentRuns::RecheckIssueEligibility#produced_work_replacement?`) cancels a
 queued automatic replacement that raced the hold before it starts, and its

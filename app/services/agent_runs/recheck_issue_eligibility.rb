@@ -89,6 +89,7 @@ module AgentRuns
       return true if stale_technical_followup?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
+      return true if idle_timeout_recovery_blocked?
       return cancel_produced_work_replacement if produced_work_replacement?
       return false unless recheck_applicable?
       return false if issue_still_eligible?
@@ -123,13 +124,13 @@ module AgentRuns
     rescue Automation::Providers::RepositoryProvider::ProviderError => e
       Rails.logger.warn(message: "process_run_queue.technical_followup_deferred",
         agent_run_id: agent_run.id, issue_id: agent_run.issue_id, error_class: e.class.name)
-      defer_technical_followup
+      defer_claim
     rescue GithubClient::AuthenticationError => e
       log_failure(e)
-      defer_technical_followup
+      defer_claim
     end
 
-    def defer_technical_followup
+    def defer_claim
       if after_claim?
         agent_run.with_lock do
           if agent_run.queued? && agent_run.started_at.nil? && agent_run.temporal_workflow_id == AgentRun::CLAIMED_SENTINEL
@@ -186,11 +187,38 @@ module AgentRuns
         (automatic_source_issue_run? && Issues::CloseoutEvidence.call(issue.reload).present?)
     end
 
+    # @spec EAGER-QUEUE-020
+    def idle_timeout_recovery_blocked?
+      source_id = agent_run.external_metadata[IdleTimeoutRecovery::SOURCE_KEY]
+      return false unless source_id
+
+      source = issue&.auto_pick_create_pr_admission_hold
+      unless agent_run.auto_pick? && agent_run.create_pr_goal? && automatic_source_issue_run? &&
+          source&.id == source_id && source.branch_name == agent_run.external_metadata[IdleTimeoutRecovery::BRANCH_KEY]
+        cancel_run(reason: "The idle timeout recovery no longer matches its source run.")
+        return true
+      end
+
+      # The scheduler peeks before checking capacity. Only the claimed run
+      # needs external reads, once, immediately before dispatch.
+      @verified_recovery_source = source
+      return false unless after_claim?
+
+      recovery = IdleTimeoutRecovery.new(issue:, project: agent_run.project, successor: agent_run)
+      return false if recovery.verify(source)
+      return defer_claim if recovery.unavailable
+
+      cancel_run(reason: "Idle timeout recovery stopped because the source changed or work was found.")
+      true
+    end
+
     # @spec EAGER-QUEUE-018
     def produced_work_replacement?
       return false unless agent_run.create_pr_goal? && automatic_source_issue_run?
 
       @produced_work_hold = issue.auto_pick_create_pr_admission_hold
+      return false if @verified_recovery_source && @produced_work_hold == @verified_recovery_source
+
       @produced_work_hold.present? && @produced_work_hold.id != agent_run.id
     end
 
