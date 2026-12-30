@@ -13,7 +13,7 @@ RSpec.describe Dashboard::RunnerHealth do
 
   describe ".call" do
     let(:account) { create(:account) }
-    let(:user) { create(:user, account: account, name: "Operator One", email: "operator@example.com") }
+    let(:user) { create(:user, :with_default_runner, account: account, name: "Operator One", email: "operator@example.com") }
     let(:default_runner) { user.runners.find_by!(runner_key: Runner.default_runner_key, auth_type: "subscription") }
     let(:secondary_runner_key) { (RunnerSupport.container_executable_runner_keys - [ default_runner.runner_key ]).first || "cursor" }
 

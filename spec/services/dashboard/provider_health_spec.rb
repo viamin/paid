@@ -13,7 +13,7 @@ RSpec.describe Dashboard::ProviderHealth do
 
   describe ".call" do
     let(:account) { create(:account) }
-    let(:user) { create(:user, account: account, name: "Operator One", email: "operator@example.com") }
+    let(:user) { create(:user, :with_default_runner, account: account, name: "Operator One", email: "operator@example.com") }
     let(:default_provider) { user.providers.find_by!(provider_key: Provider.default_provider_key, auth_type: "subscription") }
     let(:secondary_provider_key) { (ProviderSupport.container_executable_provider_keys - [ default_provider.provider_key ]).first || "cursor" }
 

@@ -298,6 +298,12 @@
           <div class="flex">
             <div class="ml-3">
               <p class="text-sm font-medium text-red-800 dark:text-red-200"><%= alert %></p>
+              <%# @spec RUNNER-PROVISIONING-002 %>
+              <% if flash[:runner_setup_required] %>
+                <p class="mt-2 text-sm">
+                  <%= link_to "Set up a runner", runners_path, class: "font-medium text-red-800 underline hover:text-red-700 dark:text-red-200 dark:hover:text-red-100" %>
+                </p>
+              <% end %>
             </div>
           </div>
         </div>

@@ -38,9 +38,11 @@ module Projects
            MaintenanceRuns::Start::UnknownObjectiveError => e
       redirect_to new_project_maintenance_run_path(@project), alert: e.message
     rescue MaintenanceRuns::Start::BudgetExceededError,
-           MaintenanceRuns::Start::NoRunnableRunnerError,
            MaintenanceRuns::Start::RevisionUnavailableError => e
       redirect_to new_project_maintenance_run_path(@project), alert: e.message
+    rescue MaintenanceRuns::Start::NoRunnableRunnerError => e
+      redirect_to new_project_maintenance_run_path(@project), alert: e.message,
+        flash: { runner_setup_required: true }
     end
 
     private

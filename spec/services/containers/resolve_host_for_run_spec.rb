@@ -6,7 +6,7 @@ RSpec.describe Containers::ResolveHostForRun do
   let(:user) { create(:user) }
   let(:account) { user.account }
   let(:project) { create(:project, created_by: user, account:) }
-  let(:runner) { user.runners.find_by!(runner_key: "claude") }
+  let(:runner) { create(:runner, user:, runner_key: "claude", auth_type: "subscription") }
 
   context "with a Claude subscription runner" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
     let(:host) { create(:docker_host, account:) }

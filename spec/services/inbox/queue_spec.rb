@@ -577,7 +577,7 @@ RSpec.describe Inbox::Queue do
         :notification,
         :error,
         account: account,
-        subject: user.runners.find_by!(runner_key: "claude", auth_type: "subscription"),
+        subject: create(:runner, user: user, runner_key: "claude"),
         source: "runner_subscription_auth_ineligible",
         blocking: true,
         action_url: "/runners/1/edit",

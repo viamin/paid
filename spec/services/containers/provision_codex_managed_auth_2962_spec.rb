@@ -171,7 +171,7 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
     end
 
     it "does not block another primary runner because an optional Codex fallback has no login" do
-      agent_run.update!(runner: project.created_by.runners.find_by!(runner_key: "claude"))
+      agent_run.update!(runner: create(:runner, user: project.created_by, runner_key: "claude", auth_type: "subscription"))
       svc = build_service
       allow(svc).to receive(:codex_subscription_runner_requested?).and_return(true)
       expect(svc).not_to receive(:seed_codex_config!)

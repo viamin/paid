@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-023
   let(:user) { create(:user) }
   let(:project) { create(:project, account: user.account, created_by: user) }
-  let(:runner) { user.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let(:runner) { create(:runner, user: user, runner_key: "claude", auth_type: "subscription") }
   let(:run) { create(:agent_run, project: project, runner: runner) }
   let(:container) { instance_double(Docker::Container, id: "review-auth-container") }
   let(:backend) { instance_double(Containers::Backends::Base, identifier: "local", supports_host_paths?: true) }

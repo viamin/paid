@@ -5270,7 +5270,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_29_103000) do
     t.integer "container_timeout_seconds", default: 3600, null: false
     t.integer "create_pr_idle_timeout_seconds"
     t.datetime "created_at", null: false
-    t.string "default_agent_runner", default: "claude", null: false
+    t.string "default_agent_runner", default: "", null: false
     t.jsonb "default_agent_runners_by_goal", default: {}, null: false
     t.jsonb "default_allowed_github_usernames", default: [], null: false
     t.boolean "default_auto_approve", default: true, null: false, comment: "Default value for the auto-approve actions checkbox when starting a new chat session"

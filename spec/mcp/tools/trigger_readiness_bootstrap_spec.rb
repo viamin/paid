@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Tools::TriggerReadinessBootstrap do
   let(:account) { create(:account) }
-  let(:user) { create(:user, :member, account: account) }
+  let(:user) { create(:user, :member, :with_default_runner, account: account) }
   let(:session) { create(:chat_session, account:, created_by: user) }
   let(:project) { create(:project, account:, created_by: user, tdd_mode: "strict") }
   let(:tool) { described_class.new(user:, session:) }

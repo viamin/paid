@@ -8,6 +8,14 @@ FactoryBot.define do
     password_confirmation { "password123" }
     name { Faker::Name.name }
 
+    # @spec RUNNER-PROVISIONING-001
+    trait :with_default_runner do
+      after(:create) do |user|
+        key = Runner.default_runner_key
+        user.runners.create!(runner_key: key, auth_type: "subscription") if key
+      end
+    end
+
     trait :owner do
       after(:create) do |user|
         user.add_role(:owner, user.account)

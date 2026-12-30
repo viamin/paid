@@ -8,6 +8,7 @@ RSpec.describe "Maintenance runs API" do
   let(:project) { create(:project, account:, created_by: user) }
   let(:plaintext) { PersonalAccessToken.generate_plaintext }
   let(:headers) { { "Authorization" => "Bearer #{plaintext}", "Content-Type" => "application/json" } }
+  let(:maintenance_runner) { create(:runner, user:, runner_key: "claude") }
 
   before do
     create(:personal_access_token, user:, account:, name: "Maintenance", scopes: [ "inbox" ], plaintext:)
@@ -15,7 +16,7 @@ RSpec.describe "Maintenance runs API" do
     allow(FeatureFlags).to receive(:enabled?).with(:maintenance_runs, project:).and_return(true)
     allow(AgentRuns::RunnerResolver).to receive(:call)
       .with(project: project, goal: "maintenance")
-      .and_return([ nil, "claude_code" ])
+      .and_return([ maintenance_runner.id, "claude_code" ])
     stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/refs/heads/#{project.default_branch.presence || "main"}")
       .to_return(status: :ok, body: { object: { sha: "a" * 40 } }.to_json, headers: { "Content-Type" => "application/json" })
     allow(ProcessRunQueueJob).to receive(:perform_later)

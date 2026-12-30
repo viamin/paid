@@ -92,7 +92,7 @@ RSpec.describe "UserSettings" do
 
       # @spec ISSUE-ANALYSIS-019
       it "links missing subscription credentials to their runner credential form" do
-        runner = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        runner = create(:runner, user:, runner_key: "claude")
         user.settings.update!(kb_chat_runner: runner.routing_key, kb_chat_fallback_runners: [])
 
         get edit_user_settings_path
@@ -388,10 +388,12 @@ RSpec.describe "UserSettings" do
         expect(response.body).to include("Default Poll Interval")
       end
 
-      it "renders errors for invalid agent provider" do
+      it "replaces an invalid agent runner with the first enabled runner" do
+        runner = create(:runner, user:, runner_key: "claude")
+
         patch user_settings_path, params: { user_setting: { default_agent_runner: "invalid" } }
         expect(response).to redirect_to(edit_user_settings_path)
-        expect(user.reload.settings.default_agent_runner).to eq(user.runners.find_by!(runner_key: "claude").routing_key)
+        expect(user.reload.settings.default_agent_runner).to eq(runner.routing_key)
       end
 
       it "renders errors for blank default branch" do

@@ -5193,7 +5193,7 @@ RSpec.describe AgentRun do
 
     # @spec RUNNER-FALLBACK-027
     it "retains provenance and privacy without inheriting an admitted API assignment" do
-      run = create(:agent_run)
+      run = create(:agent_run, :with_default_runner)
       run.update!(runner: run.project.effective_owner.runners.find_by!(runner_key: "claude"), external_metadata: {
         "runner_selection_mode" => "selected_only",
         "container_host_selection" => { "source" => "api_runner_default", "preferred_host" => "local", "fallback" => "disabled" },
@@ -5212,7 +5212,7 @@ RSpec.describe AgentRun do
 
     # @spec RUNNER-FALLBACK-027
     it "retains an explicit selected-only runner and host on a fresh retry" do
-      run = create(:agent_run)
+      run = create(:agent_run, :with_default_runner)
       runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
       run.update!(runner:, external_metadata: {
         "runner_selection_mode" => "selected_only",
@@ -5231,7 +5231,7 @@ RSpec.describe AgentRun do
   describe ".claim_next_queued_run" do
     # @spec RUNNER-FALLBACK-027
     it "claims the admitted runner and planned host together" do
-      run = create(:agent_run, :queued)
+      run = create(:agent_run, :with_default_runner, :queued)
       runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
       snapshot = run.attributes.slice("runner_id", "external_metadata", "updated_at")
 
@@ -6285,7 +6285,7 @@ RSpec.describe AgentRun do
     it "resolves a subscription provider_key final_runner to its record" do
       agent_run = create(:agent_run)
       owner = agent_run.project.effective_owner
-      claude = owner.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      claude = create(:runner, user: owner, runner_key: "claude", auth_type: "subscription")
       agent_run.update!(final_runner: "claude")
 
       expect(agent_run.effective_provider_record).to eq(claude)
@@ -6294,7 +6294,7 @@ RSpec.describe AgentRun do
     it "falls back to the initially-assigned runner when final_runner is blank" do
       agent_run = create(:agent_run)
       owner = agent_run.project.effective_owner
-      initial = owner.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      initial = create(:runner, user: owner, runner_key: "claude", auth_type: "subscription")
       agent_run.update!(runner: initial, final_runner: nil)
 
       expect(agent_run.effective_provider_record).to eq(initial)

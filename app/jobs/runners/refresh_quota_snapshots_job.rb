@@ -7,12 +7,8 @@ module Runners
   # is a separate concern handled by RunnerQuotaBalanceJob (auto-weight users
   # only).
   #
-  # The query filters on subscription runners as a proxy for "users who have
-  # any runners that need quota refresh". This works because
-  # Runner.ensure_default_for guarantees every user receives a default
-  # subscription runner; the subscription filter therefore matches every active
-  # user. RefreshQuotaSnapshots#call then refreshes all kept/enabled runners
-  # for each user, regardless of auth_type.
+  # Select by refresh eligibility rather than auth type so API-key-only users
+  # receive monthly-budget quota updates too.
   class RefreshQuotaSnapshotsJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
 
@@ -26,7 +22,7 @@ queue_as :within_30_seconds
 
     def perform
       User.joins(:runners)
-        .merge(Runner.kept_only.subscription)
+        .merge(Runner.kept_only.for_agent_runs)
         .distinct
         .find_each do |user|
           Runners::RefreshQuotaSnapshots.call(user: user)

@@ -84,7 +84,7 @@ RSpec.describe Activities::DetectLabelsActivity do
       let(:issue) { create(:issue, project: project, labels: [ "paid-plan" ], paid_state: "new") }
 
       before do
-        project.created_by.runners.find_by!(runner_key: "claude").update!(auth_type: "subscription")
+        create(:runner, user: project.created_by, runner_key: "claude", auth_type: "subscription")
         project.account.tenant_setting!.update!(docker_host_fallback_behavior: "capacity_aware")
         create(:docker_host, account: project.account, identifier: "remote")
         create(:docker_host, :local, account: project.account, identifier: "local")

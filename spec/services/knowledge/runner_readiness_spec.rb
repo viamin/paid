@@ -16,7 +16,7 @@ RSpec.describe Knowledge::RunnerReadiness do
 
   # @spec LLM-ROUTING-010
   it "reports that a credentialed subscription needs isolated text execution" do
-    selected = owner.runners.find_by!(runner_key: "claude")
+    selected = create(:runner, user: owner, runner_key: "claude")
     create(:runner_credential, runner: selected, account: owner.account)
 
     readiness = described_class.call(owner: owner, operation: :chat, runner: selected.routing_key)

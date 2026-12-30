@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Notifications::Rules::RunnerSubscriptionAuthIneligible do
   let(:user) { create(:user) }
-  let(:runner) { user.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let(:runner) { create(:runner, user: user, runner_key: "claude") }
   let(:project) do
     create(:project, account: user.account, created_by: user, auto_pick_enabled: true, active: true)
   end

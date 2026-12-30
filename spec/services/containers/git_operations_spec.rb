@@ -24,10 +24,12 @@ RSpec.describe Containers::GitOperations do
   end
 
   # Helper (not a `let`) so we stay within the RSpec/MultipleMemoizedHelpers
-  # limit. Resolves the default "claude" subscription provider auto-created
-  # for the project owner and used throughout the specs for trailer setup.
+  # limit. Resolves the "claude" subscription runner used throughout the
+  # specs for trailer setup, creating it on first access.
   def runner
-    project.effective_owner.runners.find_by!(runner_key: "claude")
+    project.effective_owner.runners.find_or_create_by!(runner_key: "claude") do |new_runner|
+      new_runner.auth_type = "subscription"
+    end
   end
 
   # Installs git hooks with the given commands and returns the captured

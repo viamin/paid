@@ -5,7 +5,7 @@ require "rails_helper"
 # @spec FEATURE-APPROVAL-014
 RSpec.describe "POST /projects/:project_id/agent_runs (create_feature)" do
   let(:account) { create(:account) }
-  let(:owner) { create(:user, :owner, account: account) }
+  let(:owner) { create(:user, :owner, :with_default_runner, account: account) }
   let(:github_token) { create(:github_token, account: account, created_by: owner) }
   let(:project) { create(:project, account: account, github_token: github_token, created_by: owner) }
   let(:github_client) { instance_double(GithubClient) }

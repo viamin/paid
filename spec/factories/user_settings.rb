@@ -10,7 +10,7 @@ FactoryBot.define do
     agent_timeout_seconds { 5400 }
     agent_update_comment_mode { UserSetting::AGENT_UPDATE_COMMENT_MODE_DEFAULT }
     marketplace_auto_attach_enabled { false }
-    default_agent_runner { "claude" }
+    default_agent_runner { "" }
     container_memory_bytes { 4 * 1024 * 1024 * 1024 }
     container_memory_limit_mode { UserSetting::CONTAINER_MEMORY_LIMIT_MODE_MANUAL }
     container_memory_auto_floor_bytes { UserSetting::DEFAULT_CONTAINER_MEMORY_AUTO_FLOOR_BYTES }

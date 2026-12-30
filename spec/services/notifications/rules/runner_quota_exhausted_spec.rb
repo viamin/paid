@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Notifications::Rules::RunnerQuotaExhausted do
   let(:user) { create(:user) }
-  let(:runner) { user.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let(:runner) { create(:runner, user: user, runner_key: "claude") }
 
   before do
     runner

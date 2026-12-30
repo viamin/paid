@@ -47,7 +47,7 @@ RSpec.describe Runners::PreflightCheck do
 
     context "when runner is disabled for agent runs" do
       let(:runner) do
-        user.runners.kept_only.find_by(runner_key: "claude", auth_type: "subscription")
+        user.runners.kept_only.find_or_create_by!(runner_key: "claude", auth_type: "subscription")
       end
 
       it "fails with runner_disabled" do

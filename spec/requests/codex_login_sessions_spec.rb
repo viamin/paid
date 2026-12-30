@@ -209,6 +209,19 @@ RSpec.describe "CodexLoginSessions" do
       expect(response).to redirect_to(codex_login_session_path(session_record.external_id))
     end
 
+    # @spec RUNNER-PROVISIONING-003
+    it "handles a stale poll after completion when the saved credential has been removed" do
+      session_record.update!(status: "completed", runner_credential: nil)
+      expect {
+        patch codex_login_session_path(session_record.external_id), params: { session_token: "stale" }
+        follow_redirect!
+      }.not_to change { [ Runner.count, RunnerCredential.count ] }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("This connection is no longer available")
+      expect(response.body).not_to include("Create runner")
+    end
+
     it "still forwards a mismatched session_token so the flow can reject it" do
       flow = instance_double(CodexLoginSessions::DeviceFlow, poll!: { status: :failed, completed: false, error: "The Connect Codex login session token is invalid." })
       allow(CodexLoginSessions::DeviceFlow).to receive(:new).with(session: session_record).and_return(flow)
@@ -258,36 +271,40 @@ RSpec.describe "CodexLoginSessions" do
 
     before { sign_in owner_user }
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-017
-    it "redirects a completed login to the runner OAuth connection it saved" do
+    # @spec RUNNER-PROVISIONING-003
+    it "offers an explicit preselected runner setup after a completed login" do
       credential = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "codex", name: "Renewed Codex Connect Login", token: "renewed-codex-oauth-secret",
         expires_at: 2.days.from_now, metadata: { "source" => "device_code_login" })
       session_record.update!(status: "completed", runner_credential: credential)
 
-      get codex_login_session_path(session_record.external_id)
+      expect {
+        get codex_login_session_path(session_record.external_id)
+      }.not_to change(Runner, :count)
 
-      expect(response).to redirect_to(integration_credentials_path(category: "llm_provider", service_key: "codex"))
-      expect(flash[:notice]).to include("connected")
-      follow_redirect!
-      expect(response.body).to include("Runner OAuth connections", credential.name, "expires")
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("connected", credential.name, "Create runner", "Not now")
+      expect(response.body).to include("/runners/new?form_variant=subscription&amp;runner_key=codex")
       expect(response.body).not_to include(credential.token)
+
+      not_now_path = Nokogiri::HTML.parse(response.body).at_xpath("//a[normalize-space()='Not now']")["href"]
+      expect(not_now_path).to eq(integration_credentials_path(category: "llm_provider", service_key: "codex"))
+      expect { get not_now_path }.not_to change(Runner, :count)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-017
-    it "preserves a safe provider return path for an OpenCode login" do
+    # @spec RUNNER-PROVISIONING-004
+    it "does not treat an API-key runner as a compatible subscription runner" do
+      api_key = create(:provider_api_key, user: owner_user, api_service_type: "openai")
+      create(:runner, :api_key, user: owner_user, runner_key: "codex", provider_api_key: api_key)
       credential = create(:runner_credential, account: account, created_by: owner_user,
         runner_key: "opencode", name: "OpenCode Connect Login", expires_at: 2.days.from_now,
         metadata: { "source" => "device_code_login" })
-      return_to = integration_credentials_path(category: "llm_provider", service_key: "opencode")
       session_record.update!(status: "completed", runner_credential: credential,
-        metadata: { "target_runner_key" => "opencode", "return_to" => return_to })
+        metadata: { "target_runner_key" => "codex" })
 
       get codex_login_session_path(session_record.external_id)
 
-      expect(response).to redirect_to(return_to)
-      follow_redirect!
-      expect(response.body).to include("Runner OAuth connections", credential.name)
+      expect(response.body).to include("Create runner")
     end
 
     it "does not render an unsafe persisted return_to link" do

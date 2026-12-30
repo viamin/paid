@@ -10,13 +10,13 @@ RSpec.describe AgentRuns::RunnerResolver do
       member = create(:user, :member, account: account)
       project = create(:project, account: account, created_by: owner)
       api_key = create(:provider_api_key, user: member, api_service_type: "anthropic")
+      runner = create(:runner, :api_key, user: owner, runner_key: "claude", provider_api_key: api_key)
       create(:tenant_setting, account: account,
         runner_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
 
       runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      runner = Runner.find(runner_id)
-
       expect(agent_type).to eq("claude_code")
+      expect(runner_id).to eq(runner.id)
       expect(runner).to have_attributes(
         user: owner,
         runner_key: "claude",
@@ -55,6 +55,7 @@ RSpec.describe AgentRuns::RunnerResolver do
 
     it "ignores requested runner ids from another account" do
       project = create(:project)
+      default_runner = create(:runner, user: project.created_by, runner_key: "claude")
       other_owner = create(:user, :owner)
       other_runner = create(:runner, user: other_owner, runner_key: "codex")
 
@@ -65,13 +66,13 @@ RSpec.describe AgentRuns::RunnerResolver do
       )
 
       expect(runner_id).not_to eq(other_runner.id)
-      expect(Runner.find(runner_id)).to eq(project.created_by.runners.find_by!(runner_key: "claude"))
+      expect(Runner.find(runner_id)).to eq(default_runner)
       expect(agent_type).to eq("claude_code")
     end
 
     # @spec DIRECT-OUTBOUND-CATALOG-014
     it "does not route a run to a runner whose provider retired its direct API" do
-      project = create(:project)
+      project = create(:project, :with_default_runner)
       owner = project.created_by
       retired_runner = RetiredApiProviders.create_runner(user: owner)
 
@@ -90,13 +91,14 @@ RSpec.describe AgentRuns::RunnerResolver do
 
       project = create(:project)
       owner = project.created_by
+      claude_runner = create(:runner, user: owner, runner_key: "claude")
       cursor_runner = create(:runner, user: owner, runner_key: "cursor")
       owner.settings.update!(default_agent_runner: "cursor")
       cursor_runner.update!(enabled_for_agent_runs: false)
 
       runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
 
-      expect(runner_id).to eq(owner.runners.find_by!(runner_key: "claude").id)
+      expect(runner_id).to eq(claude_runner.id)
       expect(agent_type).to eq("claude_code")
     end
 
@@ -104,12 +106,12 @@ RSpec.describe AgentRuns::RunnerResolver do
       project = create(:project)
       owner, settings = project.created_by, project.created_by.settings
       cursor_runner = create(:runner, user: owner, runner_key: "cursor")
-      codex_runner = create(:runner, user: owner, runner_key: "codex")
+      api_key = create(:provider_api_key, user: owner, api_service_type: "openai")
+      codex_runner = create(:runner, :api_key, user: owner, runner_key: "codex", provider_api_key: api_key)
       owner.settings.update!(default_agent_runner: "cursor", runner_selection_mode: "round_robin")
       allow(AgentRuns::UserSettingsResolver).to receive(:call).with(project: project, strict: false).and_return(settings)
       allow(settings).to receive(:select_automated_runner_identifier).with(goal: "create_pr").and_return(codex_runner.routing_key)
 
-      api_key = create(:provider_api_key, user: owner, api_service_type: "openai")
       create(:tenant_setting, account: project.account,
         runner_preferences: { "api_key_ids" => { "openai" => api_key.id } })
 
@@ -126,7 +128,8 @@ RSpec.describe AgentRuns::RunnerResolver do
       expect(runner_id).not_to eq(cursor_runner.id)
     end
 
-    it "keeps the configured runner family for tenant API-key selection when the automated runner is stale" do
+    # @spec RUNNER-PROVISIONING-002
+    it "does not provision a credential-derived runner when the automated runner is stale" do
       project = create(:project)
       owner = project.created_by
       settings = owner.settings
@@ -140,16 +143,10 @@ RSpec.describe AgentRuns::RunnerResolver do
       create(:tenant_setting, account: project.account,
         runner_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
 
-      runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      runner = Runner.find(runner_id)
+      result = nil
+      expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Runner, :count)
 
-      expect(agent_type).to eq("cursor")
-      expect(runner).to have_attributes(
-        user: owner,
-        runner_key: "cursor",
-        auth_type: "api_key",
-        provider_api_key: api_key
-      )
+      expect(result).to eq([ nil, "claude_code" ])
     end
 
     it "does not create a tenant API-key runner for a non-runnable configured runner key" do
@@ -160,8 +157,9 @@ RSpec.describe AgentRuns::RunnerResolver do
 
       project = create(:project)
       owner = project.created_by
+      claude_runner = create(:runner, user: owner, runner_key: "claude")
       stale_runner = create(:runner, user: owner, runner_key: "cursor", enabled_for_agent_runs: true)
-      owner.settings.update!(default_agent_runner: "cursor")
+      owner.settings.update_column(:default_agent_runner, "cursor")
 
       api_key = create(:provider_api_key, user: owner, api_service_type: "anthropic")
       create(:tenant_setting, account: project.account,
@@ -170,31 +168,25 @@ RSpec.describe AgentRuns::RunnerResolver do
       runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
 
       expect(runner_id).not_to eq(stale_runner.id)
-      resolved_runner = Runner.find(runner_id)
-      expect(resolved_runner.runner_key).to eq("claude")
+      expect(runner_id).to eq(claude_runner.id)
       expect(agent_type).to eq("claude_code")
     end
 
-    it "falls back to an account integration credential when no tenant API key is selected" do
+    # @spec RUNNER-PROVISIONING-002
+    it "does not provision a runner from an account integration credential" do
       account = create(:account)
       owner = create(:user, :owner, account: account)
       project = create(:project, account: account, created_by: owner)
-      credential = create(:integration_credential, account: account, created_by: owner, service_key: "claude")
+      create(:integration_credential, account: account, created_by: owner, service_key: "claude")
 
-      runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      runner = Runner.find(runner_id)
+      result = nil
+      expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Runner, :count)
 
-      expect(agent_type).to eq("claude_code")
-      expect(runner).to have_attributes(
-        user: owner,
-        runner_key: "claude",
-        auth_type: "api_key",
-        provider_api_key: nil,
-        integration_credential: credential
-      )
+      expect(result).to eq([ nil, "claude_code" ])
     end
 
-    it "prefers the tenant-selected ProviderApiKey over an account integration credential" do
+    # @spec RUNNER-PROVISIONING-002
+    it "does not provision a runner from a tenant-selected API key" do
       account = create(:account)
       owner = create(:user, :owner, account: account)
       project = create(:project, account: account, created_by: owner)
@@ -203,38 +195,37 @@ RSpec.describe AgentRuns::RunnerResolver do
       create(:tenant_setting, account: account,
         runner_preferences: { "api_key_ids" => { "anthropic" => api_key.id } })
 
-      runner_id, = described_class.call(project: project, goal: "create_pr")
-      runner = Runner.find(runner_id)
+      result = nil
+      expect { result = described_class.call(project: project, goal: "create_pr") }.not_to change(Runner, :count)
 
-      expect(runner.provider_api_key).to eq(api_key)
-      expect(runner.integration_credential).to be_nil
+      expect(result).to eq([ nil, "claude_code" ])
     end
 
     it "ignores revoked and expired integration credentials" do
       account = create(:account)
       owner = create(:user, :owner, account: account)
       project = create(:project, account: account, created_by: owner)
+      runner = create(:runner, user: owner, runner_key: "claude")
       create(:integration_credential, :revoked, account: account, created_by: owner, service_key: "claude")
       create(:integration_credential, :expired, account: account, created_by: owner, service_key: "claude")
 
       runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      runner = Runner.find(runner_id)
-
       expect(agent_type).to eq("claude_code")
+      expect(runner_id).to eq(runner.id)
       expect(runner.auth_type).to eq("subscription")
       expect(runner.integration_credential).to be_nil
     end
 
     it "does not use integration credentials from another account" do
       project = create(:project)
+      runner = create(:runner, user: project.created_by, runner_key: "claude")
       other_account = create(:account)
       other_owner = create(:user, :owner, account: other_account)
       create(:integration_credential, account: other_account, created_by: other_owner, service_key: "claude")
 
       runner_id, agent_type = described_class.call(project: project, goal: "create_pr")
-      runner = Runner.find(runner_id)
-
       expect(agent_type).to eq("claude_code")
+      expect(runner_id).to eq(runner.id)
       expect(runner.auth_type).to eq("subscription")
       expect(runner.integration_credential).to be_nil
     end
@@ -366,7 +357,8 @@ RSpec.describe AgentRuns::RunnerResolver do
         # entirely. A tenant preference keyed to "create_pr" (the goal)
         # should not accidentally drive fallback runner selection.
         create(:runner, user: owner, runner_key: "codex", auth_type: "subscription")
-        create(:runner, user: owner, runner_key: "cursor", auth_type: "subscription")
+        cursor_runner = create(:runner, user: owner, runner_key: "cursor", auth_type: "subscription")
+        owner.settings.update!(default_agent_runner: cursor_runner.routing_key)
         create(:llm_model, :openai, model_id: "gpt-4o", tier: "high")
         create(:tenant_setting, account: account,
           runner_preferences: {
@@ -378,7 +370,7 @@ RSpec.describe AgentRuns::RunnerResolver do
         runner_id, _ = described_class.call(project: project, goal: "create_pr")
         runner = Runner.find(runner_id)
 
-        expect(runner.runner_key).not_to eq("codex")
+        expect(runner).to eq(cursor_runner)
         expect(Rails.logger).not_to have_received(:warn).with(
           hash_including(message: "agent_execution.no_compatible_runner_for_override")
         )

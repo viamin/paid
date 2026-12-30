@@ -1446,7 +1446,7 @@ RSpec.describe "Dashboard" do
 
   describe "GET /dashboard/runner_health" do
     let(:account) { create(:account) }
-    let(:user) { create(:user, account: account) }
+    let(:user) { create(:user, :with_default_runner, account: account) }
 
     before { sign_in user }
 

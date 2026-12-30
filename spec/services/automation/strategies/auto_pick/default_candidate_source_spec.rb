@@ -315,7 +315,7 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
 
       before do
         allow(Runners::DefaultTierModelIds).to receive(:call).and_return({})
-        owner.runners.find_by!(runner_key: "claude")
+        owner.runners.find_or_create_by!(runner_key: "claude") { |runner| runner.auth_type = "subscription" }
           .update!(tier_models: { "low" => { "model_id" => "claude-haiku", "provider_id" => 1 } })
       end
 
@@ -554,6 +554,7 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
       issue = create(:issue, project: project, paid_state: "failed",
         issue_analysis_next_attempt_at: 10.minutes.from_now,
         issue_analysis_backoff_set_at: 10.minutes.ago)
+      create(:runner, user: project.effective_owner, runner_key: "claude")
       runner_state = create(:runner_state, :circuit_open, user: project.effective_owner)
 
       runner_state.record_success!(force_close: true)
@@ -569,10 +570,8 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
         issue_analysis_next_attempt_at: 10.minutes.from_now,
         issue_analysis_backoff_set_at: 10.minutes.ago)
       # The RunnerState is for "cursor", which has no Runner record on the
-      # owner in this test (the default UserSetting has empty
-      # issue_analysis_runner / fallbacks, and only the default "claude"
-      # Runner exists). A circuit recovery here cannot affect any provider
-      # issue analysis can attempt, so it must not clear the cooldown.
+      # owner. A circuit recovery here cannot affect any provider issue
+      # analysis can attempt, so it must not clear the cooldown.
       runner_state = create(:runner_state, :circuit_open,
         user: project.effective_owner, runner_name: "cursor")
 
@@ -597,9 +596,9 @@ RSpec.describe Automation::Strategies::AutoPick::DefaultCandidateSource do
         issue_analysis_backoff_set_at: 10.minutes.ago)
       project.effective_owner.settings.update!(issue_analysis_runner: "codex")
       create(:runner, user: project.effective_owner, runner_key: "codex")
-      # `claude` is the default runner, chat-capable, but unreachable when
-      # `issue_analysis_runner` is pinned to "codex" — a recovery here must
-      # not bleed into the pinned codex path.
+      # `claude` is absent and unreachable when `issue_analysis_runner` is
+      # pinned to "codex" — a recovery here must not bleed into the pinned
+      # codex path.
       claude_runner_state = create(:runner_state, :circuit_open,
         user: project.effective_owner, runner_name: "claude")
 

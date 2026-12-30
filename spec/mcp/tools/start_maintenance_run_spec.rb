@@ -8,13 +8,14 @@ RSpec.describe Tools::StartMaintenanceRun do
   let(:session) { create(:chat_session, account:, created_by: user) }
   let(:project) { create(:project, account:, created_by: user) }
   let(:tool) { described_class.new(user: user, session: session) }
+  let(:maintenance_runner) { create(:runner, user:, runner_key: "claude") }
 
   before do
     allow(FeatureFlags).to receive(:enabled?).and_call_original
     allow(FeatureFlags).to receive(:enabled?).with(:maintenance_runs, project:).and_return(true)
     allow(AgentRuns::RunnerResolver).to receive(:call)
       .with(project: project, goal: "maintenance")
-      .and_return([ nil, "claude_code" ])
+      .and_return([ maintenance_runner.id, "claude_code" ])
     stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/refs/heads/#{project.default_branch.presence || "main"}")
       .to_return(status: :ok, body: { object: { sha: "a" * 40 } }.to_json, headers: { "Content-Type" => "application/json" })
     allow(ProcessRunQueueJob).to receive(:perform_later)

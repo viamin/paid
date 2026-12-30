@@ -1156,6 +1156,10 @@ RSpec.describe Containers::Provision do
   describe "#provision" do
     include_context "with stable project"
 
+    before do
+      project.created_by.runners.find_or_create_by!(runner_key: "claude", auth_type: "subscription")
+    end
+
     context "when successful" do
       it "creates and starts a container" do
         expect(Docker::Container).to receive(:create).and_return(mock_container)
@@ -2599,7 +2603,8 @@ RSpec.describe Containers::Provision do
       end
 
       before do
-        project.created_by.runners.find_by!(runner_key: "claude").update!(enabled_for_fallback: false)
+        project.created_by.runners.find_or_create_by!(runner_key: "claude", auth_type: "subscription")
+          .update!(enabled_for_fallback: false)
       end
 
       it "stays on the restricted network when direct-outbound fallbacks are disabled" do
@@ -2731,7 +2736,7 @@ RSpec.describe Containers::Provision do
         allow(RunnerSupport).to receive(:container_executable_runner_key?).with("copilot").and_return(false)
 
         direct_outbound_runner.update!(enabled_for_fallback: false)
-        project.created_by.runners.subscription.find_by!(runner_key: "claude")
+        project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
           .update!(enabled_for_fallback: false)
 
         agent_run.update!(runner: copilot_runner, agent_type: "copilot")
@@ -3000,7 +3005,8 @@ RSpec.describe Containers::Provision do
     end
 
     it "does not seed when the run resolves to a different runner" do
-      project.created_by.settings.update!(default_agent_runner: "claude")
+      claude_runner = create(:runner, user: project.created_by, runner_key: "claude")
+      project.created_by.settings.update!(default_agent_runner: claude_runner.routing_key)
 
       service.provision
 
@@ -3093,7 +3099,8 @@ RSpec.describe Containers::Provision do
     end
 
     it "does not seed when the run resolves to a different runner" do
-      project.created_by.settings.update!(default_agent_runner: "claude")
+      claude_runner = create(:runner, user: project.created_by, runner_key: "claude")
+      project.created_by.settings.update!(default_agent_runner: claude_runner.routing_key)
 
       service.provision
 
