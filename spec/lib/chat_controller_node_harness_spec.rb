@@ -753,11 +753,204 @@ class ChatControllerNodeHarness
       }
     }
 
+    // @spec ONBOARD-CHAT-017 — a custom first message uses the same send path
+    // and must retire the empty-state prompts once ActionCable accepts it.
+    function testCustomFirstMessageHidesStarterQuestions() {
+      const classNames = new Set();
+      const { controller } = makeController({
+        streaming: false,
+        subscription: { perform: () => true },
+        setBusy: () => {},
+        hasStarterQuestionsTarget: true,
+        starterQuestionsTarget: { classList: {
+          add: (name) => classNames.add(name),
+          remove: (name) => classNames.delete(name)
+        } }
+      });
+
+      controller.sendMessage({ detail: { content: "My own first question" } });
+
+      if (!classNames.has("hidden")) {
+        throw new Error("Expected a custom first message to hide starter questions");
+      }
+    }
+
+    // @spec ONBOARD-CHAT-017 — starter questions are just another entry point
+    // into the normal ActionCable submission, with the existing streaming lock
+    // preventing duplicate turns. The question text comes from the button's
+    // visible label, the single source of truth.
+    function testStarterQuestionSubmitsOnceAndReturnsAfterFailure() {
+      const performed = [];
+      const classNames = new Set();
+      const { controller } = makeController({
+        hasInputTarget: true,
+        inputTarget: { value: "", dispatchEvent: () => {} },
+        streaming: false,
+        subscription: { perform: (action, data) => performed.push({ action, data }) },
+        setBusy: (busy) => { controller.streaming = busy; },
+        hasStarterQuestionsTarget: true,
+        starterQuestionsTarget: { classList: {
+          add: (name) => classNames.add(name),
+          remove: (name) => classNames.delete(name)
+        } },
+        toggleTyping: () => {},
+        setStatus: () => {},
+        removePendingAssistantMessage: () => {}
+      });
+      // The rendered label carries surrounding whitespace; sendMessage trims it.
+      const event = { currentTarget: { textContent: "\\n  Help me set up my first project\\n" } };
+
+      controller.submitStarterQuestion(event);
+      controller.submitStarterQuestion(event);
+
+      if (performed.length !== 1 || performed[0].action !== "send_message" ||
+          performed[0].data.content !== "Help me set up my first project") {
+        throw new Error("Expected one trimmed starter-question submission through send_message");
+      }
+      if (!classNames.has("hidden")) throw new Error("Expected starter questions to hide while submitting");
+
+      // A channel-level guard (rate limit, authorization, oversized content,
+      // or the unexpected-error rescue) rejects before the user message is
+      // persisted and marks the error retryable — no limit_type involved.
+      controller.handleError({ message_id: "test-id", message: "Submission failed", retryable: true });
+      if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
+      if (controller.inputTarget.value !== "") throw new Error("A rejected starter must leave the composer empty");
+
+      controller.submitStarterQuestion(event);
+      controller.handleMessageComplete({});
+      if (performed.length !== 2 || !classNames.has("hidden") || controller.inputTarget.value !== "") {
+        throw new Error("Expected one successful button retry without a duplicate draft");
+      }
+    }
+
+    // @spec ONBOARD-CHAT-017 — ActionCable's perform returns false when the
+    // socket is not open, so the command never leaves the browser and no
+    // server error event will come back to restore the choices. The client
+    // must recover locally: release the busy lock and keep the prompts visible
+    // as the retry affordance, without clobbering any draft in the composer.
+    function testStarterQuestionTransportFailureKeepsRetryAffordance() {
+      withWindowEvent(() => {
+        const classNames = new Set();
+        let composer = "an unsent draft";
+        const { controller } = makeController({
+          streaming: false,
+          subscription: { perform: () => false },
+          setBusy: (busy) => { controller.streaming = busy; },
+          hasStarterQuestionsTarget: true,
+          starterQuestionsTarget: { classList: {
+            add: (name) => classNames.add(name),
+            remove: (name) => classNames.delete(name)
+          } },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { composer = v; },
+            get value() { return composer; },
+            dispatchEvent: () => {}
+          },
+          toggleTyping: () => {},
+          setStatus: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+        const event = { currentTarget: { textContent: "What can Paid do?" } };
+
+        controller.submitStarterQuestion(event);
+
+        if (classNames.has("hidden")) {
+          throw new Error("Expected starter questions to stay visible when the send never left the browser");
+        }
+        if (controller.streaming) {
+          throw new Error("Expected the busy lock to release so the undelivered send stays retryable");
+        }
+        if (composer !== "an unsent draft") {
+          throw new Error("Expected the composer draft to survive an undelivered starter-question send");
+        }
+
+        // Once the socket is back, a retry reaches the server exactly once.
+        const performed = [];
+        controller.subscription = { perform: (action, data) => performed.push({ action, data }) };
+        controller.submitStarterQuestion(event);
+        if (performed.length !== 1 || performed[0].action !== "send_message") {
+          throw new Error("Expected the recovered controller to allow a fresh submission");
+        }
+        if (!classNames.has("hidden")) {
+          throw new Error("Expected starter questions to hide once the retry reached the server");
+        }
+      });
+    }
+
+    // @spec ONBOARD-CHAT-017 — ActionCable leaves the socket open after a
+    // subscription rejection, so perform() can report success even though no
+    // channel can receive the command. A later click must recover locally and
+    // preserve the empty-state retry affordance.
+    function testStarterQuestionAfterSubscriptionRejectionKeepsRetryAffordance() {
+      const classNames = new Set();
+      let performCount = 0;
+      const { controller } = makeController({
+        streaming: false,
+        subscription: { perform: () => { performCount += 1; return true; } },
+        setBusy: (busy) => { controller.streaming = busy; },
+        hasStarterQuestionsTarget: true,
+        starterQuestionsTarget: { classList: {
+          add: (name) => classNames.add(name),
+          remove: (name) => classNames.delete(name)
+        } },
+        toggleTyping: () => {},
+        setStatus: () => {},
+        showProgress: () => {},
+        showFailure: () => {},
+        removePendingAssistantMessage: () => {}
+      });
+      const event = { currentTarget: { textContent: "What's left to set up?" } };
+
+      controller.handleRejected();
+      controller.submitStarterQuestion(event);
+
+      if (performCount !== 0) {
+        throw new Error("Expected no send after the channel subscription was rejected");
+      }
+      if (classNames.has("hidden")) {
+        throw new Error("Expected starter questions to remain visible after subscription rejection");
+      }
+      if (controller.streaming) {
+        throw new Error("Expected subscription rejection to leave the send controls retryable");
+      }
+    }
+
+    // @spec ONBOARD-CHAT-017 — sendMessage reports delivery on the event so
+    // chat-input#send only clears the composer once the command actually left
+    // the browser, keeping a typed draft retryable after an undelivered send.
+    function testSendMessageReportsDeliveryOnEvent() {
+      const delivered = { detail: { content: "Delivered message" } };
+      const { controller: okController } = makeController({
+        streaming: false,
+        subscription: { perform: () => true },
+        setBusy: () => {}
+      });
+      okController.sendMessage(delivered);
+      if (delivered.detail.delivered !== true) {
+        throw new Error("Expected a delivered send to mark the event delivered");
+      }
+
+      const undelivered = { detail: { content: "Undelivered message" } };
+      const { controller: downController } = makeController({
+        streaming: false,
+        subscription: { perform: () => false },
+        setBusy: (busy) => { downController.streaming = busy; },
+        setStatus: () => {},
+        showFailure: () => {}
+      });
+      downController.sendMessage(undelivered);
+      if (undelivered.detail.delivered !== false) {
+        throw new Error("Expected an undelivered send to mark the event undelivered");
+      }
+    }
+
     // A rejected send (e.g. a token-limit error) must not silently discard the
     // user's typed text — chat-input#send already cleared the textarea
-    // optimistically, so handleError has to put it back. Only the token-limit
-    // rejection carries limit_type: it fires before persist_user_message, so
-    // the input's text was never persisted/rendered elsewhere.
+    // optimistically, so handleError has to put it back. The server marks such
+    // pre-persistence rejections retryable (the token-limit broadcast also
+    // carries limit_type for display), so the input's text was never
+    // persisted/rendered elsewhere.
     function testHandleErrorRestoresPendingContentIntoInput() {
       withWindowEvent(() => {
         let restoredValue = null;
@@ -779,7 +972,8 @@ class ChatControllerNodeHarness
         controller.handleError({
           message_id: "test-id",
           message: "Chat token limit reached (session): 5000000 tokens",
-          limit_type: "session"
+          limit_type: "session",
+          retryable: true
         });
 
         if (restoredValue !== "Draft message") {
@@ -790,6 +984,38 @@ class ChatControllerNodeHarness
         }
         if (!dispatchedEvents.includes("input")) {
           throw new Error("Expected an input event so chat-input resizes and updates the char count");
+        }
+      });
+    }
+
+    // @spec ONBOARD-CHAT-017 — a retryable rejection must not overwrite text
+    // entered after the rejected starter question was submitted.
+    function testHandleErrorPreservesNewComposerDraft() {
+      withWindowEvent(() => {
+        let composerValue = "A newer draft";
+        const { controller } = makeController({
+          streaming: false,
+          subscription: { perform: () => true },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { composerValue = v; },
+            get value() { return composerValue; },
+            dispatchEvent: () => { throw new Error("Expected no input event when preserving a newer draft"); }
+          },
+          setBusy: () => {},
+          toggleTyping: () => {},
+          setStatus: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+
+        controller.submitStarterQuestion({ currentTarget: { textContent: "Help me set up my first project" } });
+        controller.handleError({ message: "Rate limit exceeded", retryable: true });
+
+        if (composerValue !== "A newer draft") {
+          throw new Error(`Expected the newer draft to remain untouched, got '${composerValue}'`);
+        }
+        if (controller.pendingContent !== null) {
+          throw new Error("Expected no pending composer text for a starter question");
         }
       });
     }
@@ -811,7 +1037,7 @@ class ChatControllerNodeHarness
           removePendingAssistantMessage: () => {}
         });
 
-        controller.handleError({ message_id: "test-id", message: "boom", limit_type: "session" });
+        controller.handleError({ message_id: "test-id", message: "boom", retryable: true });
 
         if (restoredValue !== "unchanged") {
           throw new Error("Expected no restoration when there is no pending content");
@@ -822,8 +1048,8 @@ class ChatControllerNodeHarness
     // Mid-loop failures (provider fallback exhaustion, rate limits, unexpected
     // errors) fire after persist_user_message already broadcast the user's
     // message via message_created — restoring here would duplicate it in the
-    // input. These errors never carry limit_type, so they must not restore.
-    function testHandleErrorDoesNotRestoreWithoutLimitType() {
+    // input. These errors never carry retryable, so they must not restore.
+    function testHandleErrorDoesNotRestoreWithoutRetryable() {
       withWindowEvent(() => {
         let restoredValue = "unchanged";
         const { controller } = makeController({
@@ -832,7 +1058,7 @@ class ChatControllerNodeHarness
           inputTarget: {
             set value(v) { restoredValue = v; },
             get value() { return restoredValue; },
-            dispatchEvent: () => { throw new Error("Expected no dispatch when the error lacks limit_type"); }
+            dispatchEvent: () => { throw new Error("Expected no dispatch when the error is not retryable"); }
           },
           setBusy: () => {},
           toggleTyping: () => {},
@@ -843,10 +1069,105 @@ class ChatControllerNodeHarness
         controller.handleError({ message_id: "test-id", message: "Provider unavailable" });
 
         if (restoredValue !== "unchanged") {
-          throw new Error("Expected no restoration for an error without limit_type");
+          throw new Error("Expected no restoration for an error that is not retryable");
         }
         if (controller.pendingContent !== "Already rendered as a message") {
           throw new Error("Expected pendingContent to be left untouched when restoration is skipped");
+        }
+      });
+    }
+
+    // @spec ONBOARD-CHAT-017 — a channel-level guard (rate limit, authorization,
+    // oversized content, or the unexpected-error rescue) rejects before the user
+    // message is persisted and carries no limit_type. The retryable flag alone
+    // must restore both the onboarding starter questions and the typed draft so
+    // a rate-limited first click keeps its retry affordance without a reload.
+    function testHandleErrorRestoresRetryAffordanceForChannelRejection() {
+      withWindowEvent(() => {
+        const classNames = new Set();
+        let restoredValue = null;
+        const { controller } = makeController({
+          pendingContent: "My custom question",
+          hasStarterQuestionsTarget: true,
+          starterQuestionsTarget: { classList: {
+            add: (name) => classNames.add(name),
+            remove: (name) => classNames.delete(name)
+          } },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { restoredValue = v; },
+            get value() { return restoredValue; },
+            dispatchEvent: () => {}
+          },
+          setBusy: () => {},
+          toggleTyping: () => {},
+          setStatus: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+        // The starter questions were hidden by the optimistic send.
+        classNames.add("hidden");
+
+        controller.handleError({ message: "Rate limit exceeded", retryable: true });
+
+        if (classNames.has("hidden")) {
+          throw new Error("Expected a retryable channel rejection to restore the starter questions");
+        }
+        if (restoredValue !== "My custom question") {
+          throw new Error("Expected a retryable channel rejection to restore the composer draft");
+        }
+      });
+    }
+
+    // @spec ONBOARD-CHAT-017 — once a user turn has been rendered (message_created
+    // with role "user"), a later retryable rejection (e.g. a pre-persist
+    // token-limit check on a second send) must NOT resurrect the starter
+    // questions: the session now has a user message, so re-showing them would
+    // contradict the spec and invite a duplicate send. The composer draft still
+    // restores for those errors; only the prompts stay hidden.
+    function testHandleErrorKeepsQuestionsHiddenAfterUserTurn() {
+      withWindowEvent(() => {
+        const classNames = new Set();
+        let restoredValue = null;
+        const { controller } = makeController({
+          pendingContent: "A second message",
+          hasStarterQuestionsTarget: true,
+          starterQuestionsTarget: { classList: {
+            add: (name) => classNames.add(name),
+            remove: (name) => classNames.delete(name)
+          } },
+          hasInputTarget: true,
+          inputTarget: {
+            set value(v) { restoredValue = v; },
+            get value() { return restoredValue; },
+            dispatchEvent: () => {}
+          },
+          messagesTarget: {
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            append: () => {}
+          },
+          buildMessageElement: (html) => html ? { outerHTML: html, matches: () => false, querySelector: () => null } : null,
+          setBusy: () => {},
+          toggleTyping: () => {},
+          setStatus: () => {},
+          scrollToBottom: () => {},
+          removePendingAssistantMessage: () => {}
+        });
+
+        // A user turn sent from another tab must hide the prompts here too.
+        controller.handleMessageCreated({ html: "<article>user</article>", role: "user", message_id: "u1" });
+        if (!classNames.has("hidden")) throw new Error("Expected the broadcast to hide starter questions");
+        if (!controller.userTurnRendered) {
+          throw new Error("Expected a rendered user turn to set userTurnRendered");
+        }
+
+        controller.handleError({ message: "Rate limit exceeded", retryable: true });
+
+        if (!classNames.has("hidden")) {
+          throw new Error("Expected the starter questions to stay hidden once a user turn exists");
+        }
+        if (restoredValue !== "A second message") {
+          throw new Error("Expected the composer draft to still restore for a retryable error");
         }
       });
     }
@@ -2395,9 +2716,17 @@ class ChatControllerNodeHarness
       testMessageCompleteReleasesFallbackWithoutActiveStreamId();
       testMessageChunksRequireContiguousSequence();
       testSendMessageTracksPendingContentForRestoration();
+      testCustomFirstMessageHidesStarterQuestions();
+      withWindowEvent(testStarterQuestionSubmitsOnceAndReturnsAfterFailure);
+      testStarterQuestionTransportFailureKeepsRetryAffordance();
+      testStarterQuestionAfterSubscriptionRejectionKeepsRetryAffordance();
+      testSendMessageReportsDeliveryOnEvent();
       testHandleErrorRestoresPendingContentIntoInput();
+      testHandleErrorPreservesNewComposerDraft();
       testHandleErrorNoOpsWithoutPendingContent();
-      testHandleErrorDoesNotRestoreWithoutLimitType();
+      testHandleErrorDoesNotRestoreWithoutRetryable();
+      testHandleErrorRestoresRetryAffordanceForChannelRejection();
+      testHandleErrorKeepsQuestionsHiddenAfterUserTurn();
       testMessageCompleteClearsPendingContent();
       testToolConfirmationClearsPendingContent();
       testToolEventsDoNotResetStreamingBeforeComplete();
