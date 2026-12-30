@@ -123,7 +123,7 @@ RSpec.describe AutoPickEligibilitySweepJob do
 
     expect(Issues::BulkEnqueueEligible).to have_received(:call).twice.with(
       project: failing_project,
-      skip_project_gate: true, recover_idle_timeout: true,
+      skip_project_gate: true, reconcile_produced_work: true,
       after_issue_id: nil,
       through_issue_id: nil,
       page_size: AutoPickEligibilitySweepJob::ISSUE_PAGE_SIZE

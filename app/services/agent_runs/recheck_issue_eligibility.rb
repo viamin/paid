@@ -89,7 +89,7 @@ module AgentRuns
       return true if stale_technical_followup?
       return recheck_continuation if continuation_run?
       return recheck_automatic_enhancement_hold if automatic_enhancement_recheck?
-      return true if idle_timeout_recovery_blocked?
+      return true if produced_work_recovery_blocked?
       return cancel_produced_work_replacement if produced_work_replacement?
       return false unless recheck_applicable?
       return false if issue_still_eligible?
@@ -200,14 +200,14 @@ module AgentRuns
     end
 
     # @spec EAGER-QUEUE-020
-    def idle_timeout_recovery_blocked?
-      source_id = agent_run.external_metadata[IdleTimeoutRecovery::SOURCE_KEY]
+    def produced_work_recovery_blocked?
+      source_id = agent_run.external_metadata[ProducedWorkRecovery::SOURCE_KEY]
       return false unless source_id
 
       source = issue&.auto_pick_create_pr_admission_hold
       unless agent_run.auto_pick? && agent_run.create_pr_goal? && automatic_source_issue_run? &&
-          source&.id == source_id && source.branch_name == agent_run.external_metadata[IdleTimeoutRecovery::BRANCH_KEY]
-        cancel_run(reason: "The idle timeout recovery no longer matches its source run.")
+          source&.id == source_id && source.branch_name == agent_run.external_metadata[ProducedWorkRecovery::BRANCH_KEY]
+        cancel_run(reason: "The produced-work recovery no longer matches its source run.")
         return true
       end
 
@@ -216,11 +216,13 @@ module AgentRuns
       @verified_recovery_source = source
       return false unless after_claim?
 
-      recovery = IdleTimeoutRecovery.new(issue:, project: agent_run.project, successor: agent_run)
+      recovery = ProducedWorkRecovery.new(issue:, project: agent_run.project, successor: agent_run)
       return false if recovery.verify(source)
+
+      Issues::RecordProducedWorkHold.call(issue:, source:, reason: recovery.reason, evidence: recovery.evidence, evaluating_run: agent_run)
       return defer_claim if recovery.unavailable
 
-      cancel_run(reason: "Idle timeout recovery stopped because the source changed or work was found.")
+      cancel_run(reason: "Produced-work recovery stopped: #{Issues::RecordProducedWorkHold.next_action(recovery.reason)}")
       true
     end
 
