@@ -47,7 +47,13 @@ CLI expects, and enforce managed authentication on every backend.
 The provider-neutral contract lives in `Runners::SubscriptionAuthProviders` and
 `Runners::SubscriptionAuthMaterializers`. Together they classify managed
 credentials, describe how each provider materializes runtime auth, and expose
-whether that managed materialization is remote-safe.
+whether that managed materialization is remote-safe. Local backends may use
+registered managed materializers that are not remote-safe. Codex materialization
+requires a nonempty string account identity and subscription billing before and
+after renewal. Deferred Claude renewal supplies the execution auth marker only
+after verified materialization. Claude and OMP refresh persistence checks the
+pre-exchange generation under a short row lock, preserving concurrent reconnects
+and revocations.
 
 Claude native expiry values use Unix milliseconds. A shared credential parser
 normalizes those values, Unix seconds, and ISO dates for managed classification,

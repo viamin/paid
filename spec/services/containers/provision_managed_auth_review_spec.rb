@@ -38,6 +38,21 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-022
     expect(provenance.reload.credential_updated_at).to eq(original_generation)
   end
 
+  it "requires reprovisioning when Claude reconnects during renewal" do # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    credential.update!(expires_at: 1.minute.ago)
+    RunnerAuthMaterialization.create!(account: user.account, project: project, agent_run: run,
+      runner_key: "claude", runner_credential: credential, auth_source: "managed", container_id: container.id,
+      credential_updated_at: credential.updated_at, materialized_at: Time.current)
+    allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+    allow(AgentHarness::Authentication).to receive(:exchange_refresh_token) do
+      RunnerCredential.find(credential.id).update!(name: "reconnected login", expires_at: 12.hours.from_now)
+    end
+
+    expect(service).not_to receive(:write_container_file)
+    expect { service.send(:materialize_claude_under_lease!, credential) }
+      .to raise_error(described_class::ProvisionError, /changed/)
+  end
+
   it "preserves the execution error when shared Claude lease cleanup also fails" do
     lease = double(ensure_owned!: true)
     allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease) do |**_, &block|

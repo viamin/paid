@@ -8,7 +8,8 @@
 - [x] **SUBSCRIPTION-RUNNER-AUTH-001** — The managed subscription-auth
   registry SHALL expose canonical provider facts for materialization mode,
   rotation risk, and remote-safety, including remote-safe managed Codex
-  native-file credentials. Host-forwarded
+  native-file credentials. Supported managed materializers SHALL remain eligible
+  on local backends even when remote placement is unsupported. Host-forwarded
   credentials SHALL NOT authenticate new runs on any backend.
   Remote eligibility SHALL reject expired, revoked or refresh-failed credentials;
   materialization and generation-checked harvest SHALL preserve the selected
@@ -22,7 +23,8 @@
   managed credential, the system SHALL materialize native `auth.json`, SHALL
   keep the canonical credential state and selected subscription account in Paid
   through harvest/writeback, SHALL reject missing or changed account identity
-  and API-key billing substitution in harvested state, and
+  and API-key billing substitution before and after renewal, during materialization,
+  and in harvested state, and
   SHALL emit managed auth telemetry for materialization, harvest, and lease
   stages.
   Codex credential leases SHALL cover only login preparation (refresh and native
@@ -302,8 +304,11 @@
   generation-checked harvest, and bind provenance to the selected credential
   and container. An unselected Claude fallback SHALL NOT renew or wait on a
   busy lease during another runner's provisioning; renewal occurs when that
-  fallback executes. Warm containers SHALL defer native credential seeding until
-  claim. Scheduled maintenance SHALL refresh only account-scoped managed
+  fallback executes. Successful deferred materialization SHALL enable the
+  per-execution subscription auth marker. Refresh persistence SHALL compare the
+  pre-exchange generation under a row lock and discard output when a reconnect
+  or revocation changed the canonical record during exchange. Warm containers
+  SHALL defer native credential seeding until claim. Scheduled maintenance SHALL refresh only account-scoped managed
   credentials under their existing leases. Provider exception contents SHALL NOT
   appear in refresh failure logs.
   *Tests:* `spec/jobs/claude_credential_keep_warm_job_spec.rb`,

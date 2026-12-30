@@ -81,6 +81,29 @@ RSpec.describe Containers::Provision do # @spec SUBSCRIPTION-RUNNER-AUTH-002
       expect(svc.send(:codex_managed_runner_credential)).to eq(credential)
     end
 
+    context "with subscription qualification" do
+      let(:project) do
+        create(:project, account: account, created_by: create(:user, account: account), active: false)
+      end
+
+      [ nil, "", 123, [], "api_key" ].each do |invalid|
+        it "rejects fresh Codex subscription credentials with invalid identity or billing #{invalid.inspect}" do
+          payload = JSON.parse(valid_codex_auth)
+          if invalid == "api_key"
+            payload["OPENAI_API_KEY"] = "synthetic-billing-key"
+          else
+            payload["tokens"]["account_id"] = invalid
+          end
+          credential = create_codex_credential(token: JSON.generate(payload))
+          svc = build_service(credential: credential)
+
+          expect(svc).not_to receive(:write_container_file)
+          expect(svc.send(:materialize_managed_codex_credentials!)).to be(false)
+          expect(RunnerAuthMaterialization.where(agent_run: agent_run)).not_to exist
+        end
+      end
+    end
+
     it "writes auth.json into the container from the managed RunnerCredential" do
       credential = create_codex_credential(token: valid_codex_auth)
       svc = build_service(credential: credential)

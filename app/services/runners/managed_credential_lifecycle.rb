@@ -190,6 +190,7 @@ module Runners
       # into the canonical credential. Raises InvalidRefreshResponse (or the
       # harness errors) on failure; callers that need a non-raising outcome use
       # refresh_if_near_expiry! instead.
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
       def exchange_refresh_token!(credential, runner_key:)
         if CODEX_EXCHANGE_RUNNER_KEYS.include?(runner_key.to_s)
           return RefreshCodexCredential.call(credential: credential) do |native|
@@ -197,13 +198,20 @@ module Runners
           end
         end
 
+        expected_generation = credential.updated_at
         payload = case runner_key.to_s
         when "claude", "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
         end
-        apply_omp_refresh_result!(credential, payload)
+        credential.with_lock do
+          if credential.revoked? || credential.updated_at != expected_generation
+            raise InvalidRefreshResponse.new("Managed credential changed during refresh", reason: "materialization_stale")
+          end
+
+          apply_omp_refresh_result!(credential, payload)
+        end
         true
       rescue RefreshCodexCredential::Error => e
         raise InvalidRefreshResponse.new(e.message, reason: e.reason)

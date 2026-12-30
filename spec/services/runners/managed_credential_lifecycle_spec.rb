@@ -145,6 +145,30 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
   end
 
   describe ".refresh_if_near_expiry!" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    %w[claude omp].each do |key|
+      it "preserves a concurrent #{key} reconnect during the leased exchange" do
+        original = file_fixture("claude_credentials_valid.json").read
+        credential = create_credential(runner_key: key, token: original, expires_at: 1.minute.ago)
+        replacement = JSON.parse(original)
+        replacement.fetch("claudeAiOauth")["accessToken"] = "reconnected-token"
+        replacement = JSON.generate(replacement)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token) do
+          RunnerCredential.find(credential.id).update!(token: replacement, expires_at: 12.hours.from_now)
+          path = File.join(ENV.fetch("CLAUDE_CONFIG_DIR"), ".credentials.json")
+          refreshed = JSON.parse(File.read(path))
+          refreshed.fetch("claudeAiOauth")["accessToken"] = "old-login-refreshed"
+          File.write(path, JSON.generate(refreshed))
+        end
+
+        outcome = described_class.refresh_if_near_expiry!(credential, runner_key: key, lease_held: true)
+
+        expect(outcome).to eq(:refresh_failed)
+        expect(credential.reload.token).to eq(replacement)
+      end
+    end
+
     it "refreshes a near-expiry Codex credential through agent-harness" do
       credential = create_credential(runner_key: "codex", token: valid_codex_auth,
         expires_at: 1.minute.from_now,

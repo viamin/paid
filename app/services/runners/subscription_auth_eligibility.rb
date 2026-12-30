@@ -101,13 +101,14 @@ module Runners
 
     attr_reader :backend, :auth_source, :proxy_reachable
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-022
     def evaluate_managed
       return credential_failure if managed_credential_failed?
 
       materializer = SubscriptionAuthMaterializers.for_runner(auth_source.runner_key)
-      if materializer&.remote_safe?
+      if materializer && (backend.supports_host_paths? || materializer.remote_safe?)
         eligible(auth_mode: :managed,
-          message: "Managed #{auth_source.runner_key} credential is remote-safe " \
+          message: "Managed #{auth_source.runner_key} credential is supported " \
                    "on #{backend_identifier}.")
       else
         ineligible(:provider_materializer_missing,

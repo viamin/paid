@@ -3184,7 +3184,8 @@ module Containers
       ServiceContainer.where(id: ids).map { |service| ServiceRuntimeNaming.runtime_name(service) }
     end
 
-    # @spec CONTAINER-RUNTIME-088
+    # Recompute auth markers after deferred renewal and verified materialization.
+    # @spec CONTAINER-RUNTIME-088 SUBSCRIPTION-RUNNER-AUTH-019
     def exec_environment(env)
       values = environment_variables.to_h { |value| value.split("=", 2) }
       if !read_only_workspace? && container.respond_to?(:info)
@@ -3431,13 +3432,17 @@ module Containers
       with_codex_managed_auth_lock { materialize_codex_login!(credential) }
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-002
     def materialize_codex_login!(credential)
+      return false unless codex_subscription_qualified?(credential.reload)
+
       refreshed = refresh_codex_managed_credential!(provision: true)
       return false unless refreshed || Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "codex") == :fresh
 
       # Re-resolve materialization after a refresh may have rotated the token.
       reset_codex_managed_caches
-      credential.reload
+      return false unless codex_subscription_qualified?(credential.reload)
+
       materialization = codex_subscription_auth_provider.materialize(secret: credential.token.to_s)
       return false unless materialization&.supported?
       credential_generation = credential.updated_at
@@ -3458,6 +3463,12 @@ module Containers
         metadata: materialization.redacted_metadata.merge("source" => "managed_json")
       )
       !!record_managed_materialization!("codex", credential, credential_generation)
+    end
+
+    def codex_subscription_qualified?(credential)
+      parsed = CodexCredentials::Secret.parse(credential.token.to_s)
+      !credential.revoked? && parsed.codex_auth? &&
+        parsed.account_id.is_a?(String) && parsed.account_id.present? && !parsed.api_key_billed?
     end
 
     def materialize_managed_opencode_credentials!
@@ -4479,6 +4490,9 @@ module Containers
         Runners::ManagedCredentialLifecycle.refresh_if_near_expiry!(credential, runner_key: "claude", lease_held: true)
       else
         :not_needed
+      end
+      if provenance && outcome != :refreshed && !materialization_current?(provenance, credential.reload)
+        raise ProvisionError, "Managed Claude credential changed during renewal; reprovision required"
       end
       if %i[refreshed refresh_failed].include?(outcome)
         record_auth_attempt!(runner_key: "claude", attempt_stage: RunnerAuthAttempt::STAGE_REFRESH,

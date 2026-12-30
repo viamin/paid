@@ -8,6 +8,24 @@ RSpec.describe Runners::SubscriptionAuthEligibility do # @spec SUBSCRIPTION-RUNN
   let(:project) { create(:project, account: account, created_by: user) }
   let(:backend) { instance_double(Containers::Backends::Base, identifier: "local", supports_host_paths?: true) }
 
+  # @spec SUBSCRIPTION-RUNNER-AUTH-001
+  %w[opencode omp].each do |key|
+    [ true, false ].each do |local|
+      it "allows managed #{key} only on a supported local backend (local=#{local})" do
+        token = file_fixture(key == "opencode" ? "codex_auth_valid.json" : "claude_credentials_valid.json").read
+        create(:runner_credential, account: account, created_by: user, runner_key: key, token: token)
+        placement = instance_double(Containers::Backends::Base, identifier: local ? "local" : "remote",
+          supports_host_paths?: local)
+        source = described_class.resolve_source(account: account, runner_key: key)
+
+        result = described_class.call(backend: placement, auth_source: source)
+
+        expect(result.eligible?).to eq(local)
+        expect(result.reason).to eq(local ? nil : :provider_materializer_missing)
+      end
+    end
+  end
+
   it "rejects retired host credentials even on a local backend" do
     %w[claude codex gemini copilot].each do |key|
       source = Runners::SubscriptionAuthEligibility::AuthSource.new(runner_key: key, auth_mode: :host_forwarded)

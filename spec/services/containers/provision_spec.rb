@@ -2287,6 +2287,40 @@ RSpec.describe Containers::Provision do
         allow(ENV).to receive(:[]).with("COPILOT_CONFIG_DIR").and_return(nil)
       end
 
+      def stub_deferred_claude_exchange
+        allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_call_original
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:claude).and_return(true)
+        allow(AgentHarness::Authentication).to receive(:exchange_refresh_token) do
+          path = File.join(ENV.fetch("CLAUDE_CONFIG_DIR"), ".credentials.json")
+          payload = JSON.parse(File.read(path))
+          payload.fetch("claudeAiOauth")["expiresAt"] = 8.hours.from_now.iso8601
+          File.write(path, JSON.generate(payload))
+        end
+      end
+
+      def execute_generated_claude_wrapper(command)
+        Dir.mktmpdir("claude-wrapper") do |directory|
+          File.write(File.join(directory, "claude"), "#!/bin/sh\nprintf '%s' \"$2\"\n")
+          File.chmod(0o700, File.join(directory, "claude"))
+          _, unavailable_error, unavailable_status = Open3.capture3(
+            { "PAID_CLAUDE_SUBSCRIPTION_AUTH" => "0" }, *command)
+          expect(unavailable_status.exitstatus).to eq(78)
+          expect(unavailable_error).to include("Runner Logins")
+
+          allow(service.backend).to receive(:exec_in_container).and_call_original
+          allow(service.backend).to receive(:exec_in_container).with(mock_container, command, anything) do |_, argv, **options, &output|
+            environment = { "PATH" => "#{directory}:#{ENV.fetch('PATH')}", "PAID_CLAUDE_SUBSCRIPTION_AUTH" => "0" }
+            environment.merge!(Array(options[:Env]).to_h { |entry| entry.split("=", 2) })
+            stdout, stderr, status = Open3.capture3(environment, *argv)
+            output.call(:stdout, stdout)
+            output.call(:stderr, stderr)
+            [ [ stdout ], [ stderr ], status.exitstatus ]
+          end
+
+          service.execute(command, stream: false)
+        end
+      end
+
       # @spec SUBSCRIPTION-RUNNER-AUTH-019
       it "does not renew an unused expired Claude grant for a Codex run", :unselected_auth_regression do
         selected = create(:runner, user: project.created_by, runner_key: "codex")
@@ -2337,13 +2371,15 @@ RSpec.describe Containers::Provision do
         project.created_by.settings.update!(fallback_enabled: true, fallback_runners: [ claude.routing_key ])
         expect(service.provision).to be_success
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude")).not_to exist
-        allow(Runners::ManagedCredentialLifecycle).to receive(:exchange_refresh_token!) do |credential, **_|
-          credential.update!(expires_at: 8.hours.from_now)
-          true
-        end
+        expect(service.send(:environment_variables)).to include("PAID_CLAUDE_SUBSCRIPTION_AUTH=0")
+        stub_deferred_claude_exchange
+        command = Activities::RunAgentActivity.new.send(:subscription_auth_command,
+          "claude", [ "claude", "-p" ], "hello")
 
-        expect(service.send(:with_codex_auth_lock, [ "claude", "-p", "hello" ]) { :executed }).to eq(:executed)
-        expect(Runners::ManagedCredentialLifecycle).to have_received(:exchange_refresh_token!).once
+        result = execute_generated_claude_wrapper(command)
+        expect(result[:exit_code]).to eq(0)
+        expect(result[:stdout]).to eq("hello")
+        expect(AgentHarness::Authentication).to have_received(:exchange_refresh_token).once
         expect(RunnerAuthMaterialization.where(agent_run:, runner_key: "claude", runner_credential: managed_credential)).to exist
       end
 
