@@ -1,0 +1,28 @@
+{
+  "observed_on": "2026-12-29",
+  "agent_run_id": 38844,
+  "artifacts": [
+    {
+      "url": "https://rubygems.org/downloads/temporalio-1.12.0-aarch64-linux.gem",
+      "sha256": "9ec9b8be1310b755ba62146ddee2a8e6415310fecf582faba700c6f7b8184d08",
+      "version": "1.12.0",
+      "platform": "aarch64-linux",
+      "runtime_dependencies": {
+        "google-protobuf": ">= 3.25.0",
+        "json": "< 3",
+        "logger": ">= 0"
+      }
+    },
+    {
+      "url": "https://rubygems.org/downloads/temporalio-1.13.0-x86_64-linux.gem",
+      "sha256": "f09845d1e55afc6db489648a30b91eeb3df2d7e795ba7e90c2578a0636a0ddb8",
+      "version": "1.13.0",
+      "platform": "x86_64-linux",
+      "runtime_dependencies": {
+        "google-protobuf": ">= 3.25.0",
+        "json": "< 3",
+        "logger": ">= 0"
+      }
+    }
+  ]
+}

@@ -9,9 +9,8 @@ end
 RSpec.describe ProductionDockerfile, :no_db do
   subject(:dockerfile_source) { Rails.root.join("Dockerfile").read }
 
-  it "copies the vendor tree before bundle install so the bundled path gem resolves" do
-    expect(dockerfile_source).to include("COPY vendor/ ./vendor/")
-    expect(dockerfile_source).not_to include("COPY vendor/* ./vendor/")
+  it "installs gems without copying a vendored dependency tree" do
+    expect(dockerfile_source).not_to match(/^COPY vendor\//)
   end
 
   it "creates the runtime directories before compiling assets" do

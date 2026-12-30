@@ -10,14 +10,7 @@ RSpec.describe "Executor GoodJob ownership preflight" do # rubocop:disable RSpec
 
   let(:probe_jobs) { [] }
   let(:probe_processes) { [] }
-  let(:preflight_code) do
-    output, status = Open3.capture2e(
-      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s },
-      "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)"
-    )
-    raise "Native preflight extraction failed: #{output}" unless status.success?
-    output
-  end
+  let(:preflight_code) { Rails.root.join("bin/lib/dev_executor_probe.rb").read }
   let(:test_context) do
     <<~RUBY
       require "rspec/mocks/standalone"
