@@ -41,7 +41,8 @@
   and execution evidence, select that exact active policy-permitted model, and
   expose it in run details, including the API run-creation response. Automatic
   runs SHALL retain no inherited request. Invalid manual requests SHALL
-  return the policy reason before any run is created.
+  return the policy reason before any run is created. The run SHALL retain
+  the canonical model ID resolved at submission, including after alias changes.
   *Code:* `AgentRun`, `Models::RequestPolicy`, `Models::Select`.
 
 - [ ] **MODEL-SELECTION-007** — Astra and Fable catalog models, including
@@ -49,5 +50,6 @@
   request. Unknown or ambiguous aliases SHALL fail closed; defaults,
   preferences, recovery, retries and fallback SHALL not authorize them.
   Runner tier menus SHALL omit reserved models and automatic dispatch SHALL
-  skip saved reserved mappings when resolving the tier.
+  skip saved reserved mappings when resolving the tier. Discovery SHALL
+  require a catalog identity before probing or remembering a replacement.
   *Code:* `Models::RequestPolicy`, `Models::Select`.

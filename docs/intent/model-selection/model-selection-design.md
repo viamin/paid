@@ -57,7 +57,10 @@ only an explicit request resolved against an active, unambiguous catalog row can
 select them. Runner tier menus and defaults omit reserved models. Automatic
 dispatch skips saved reserved mappings and continues in tier priority order.
 Manual creation validates the request against the catalog and project policy
-before queuing any runs. Dispatch repeats validation for each runner.
+before queuing any runs. Manual and imported requests store the canonical ID
+resolved at submission. A later alias change cannot redirect the run.
+Dispatch repeats validation for each runner, even without a selection record.
+Conflicting active aliases and exact catalog matches fail closed.
 Provider-qualified IDs resolve only when their provider matches the
 catalog row. Project provider routing, exclusions, runner compatibility, budget
 and credential admission remain in force.

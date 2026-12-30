@@ -24,12 +24,13 @@ module Runners
 
     # @spec MODEL-SELECTION-007
     def permitted?(model_id, project: nil, goal: nil, model: Models::RequestPolicy.catalog_model(model_id))
+      return false unless model
       return false if Models::RequestPolicy.reserved_id?(model_id, model: model)
       return false if model&.operator_active_override == false
 
       provider = DefaultTierModelIds::RUNNER_KEY_TO_MODEL_PROVIDER[runner.runner_key] ||
         runner.direct_outbound_llm_model_provider
-      return false if provider.blank? || (model && model.provider != provider)
+      return false if provider.blank? || model.provider != provider
       return true unless project
 
       preferences = project.model_preferences

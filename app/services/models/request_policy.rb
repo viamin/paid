@@ -7,6 +7,13 @@ module Models
 
     def self.call(...) = new(...).call
 
+    def self.stored_request(project:, model_id:)
+      request = call(project:, model_id:, explicit: true)
+      return request unless request.success? && request.model.model_id != model_id
+
+      Result.new(model: nil, error: "The stored model request no longer identifies its original model")
+    end
+
     def self.reserved?(model)
       return false unless model
 
@@ -30,14 +37,20 @@ module Models
 
     def self.catalog_model(model_id)
       model_id = model_id.to_s.strip
-      exact = LlmModel.find_by(model_id: model_id)
-      return exact if exact
-
       provider, bare_id = model_id.split("/", 2)
-      return alias_model(model_id) unless bare_id && provider.present?
-
-      model = LlmModel.find_by(model_id: bare_id, provider: provider) || alias_model(bare_id)
-      model if model&.provider == provider
+      candidates = [ LlmModel.find_by(model_id: model_id), alias_model(model_id) ]
+      if bare_id && provider.present?
+        candidates << LlmModel.find_by(model_id: bare_id, provider: provider)
+        bare_alias = alias_model(bare_id)
+        candidates << bare_alias if bare_alias&.provider == provider
+        # OpenRouter catalog IDs are vendor/model slugs. The vendor is part
+        # of the ID, while a qualified alias still has to match its provider.
+        return if candidates.compact.any? do |model|
+          model.provider != provider && !(model.provider == "openrouter" && model.model_id == model_id)
+        end
+      end
+      matches = candidates.compact.uniq
+      matches.first if matches.one?
     end
 
     def self.alias_model(alias_name)

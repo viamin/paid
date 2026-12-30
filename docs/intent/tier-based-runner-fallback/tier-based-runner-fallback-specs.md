@@ -59,7 +59,8 @@
   policy, bypassing the generic catalog-tier dispatch filter so a runner that
   can execute the pinned model is not dropped for lacking that model's tier
   configuration. An incompatible candidate SHALL fail before provider work and
-  SHALL NOT replace the pin with a same-tier fallback; a successor run SHALL
+  SHALL NOT probe replacements or change saved tier mappings after rejection.
+  A successor run SHALL
   require its own explicit request.
   *Tests:* `spec/services/runners/resolve_requested_model_spec.rb`,
   `spec/temporal/activities/create_agent_run_activity_spec.rb`,

@@ -1124,6 +1124,9 @@ module Activities
         if configured_id.present? && Models::RequestPolicy.reserved_id?(configured_id)
           raise RunnerExecutionError, "#{configured_id} requires an explicit per-run request"
         end
+        if configured_id.present? && !Models::RequestPolicy.catalog_model(configured_id)
+          raise RunnerExecutionError, "Unknown or ambiguous configured model '#{configured_id}'"
+        end
         return configured_runtime
       end
 
@@ -1255,6 +1258,7 @@ module Activities
         return Runners::ResolveRequestedModel.call(
           runner: resolved_runner_for(runner_candidate, user),
           project: agent_run.project,
+          agent_run: agent_run,
           model_id: agent_run.requested_model
         )
       end
@@ -2844,6 +2848,8 @@ module Activities
 
     # @spec RUNNER-FALLBACK-007, RUNNER-FALLBACK-009
     def recover_rejected_model(agent_run, runner_candidate, user_settings, model_id:)
+      return false if agent_run.explicit_model_request?
+
       runner = resolved_runner_for(runner_candidate, user_settings.user)
       return false unless runner.persisted? && model_id.present?
 

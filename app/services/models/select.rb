@@ -70,7 +70,7 @@ module Models
       project = agent_run.project
 
       if agent_run.explicit_model_request?
-        request = Models::RequestPolicy.call(project: project, model_id: agent_run.requested_model, explicit: true)
+        request = Models::RequestPolicy.stored_request(project:, model_id: agent_run.requested_model)
         return request_error_result(request.error) unless request.success?
 
         return override_result(request.model, "Explicit per-run model request")

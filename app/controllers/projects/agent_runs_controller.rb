@@ -1534,7 +1534,7 @@ module Projects
       result = Models::RequestPolicy.call(project: @project, model_id: model_id, explicit: true)
       raise InvalidManualModelError, result.error unless result.success?
 
-      model_id
+      result.model.model_id
     end
 
     # Dedicated layered-verification entry points own their feature-flag and

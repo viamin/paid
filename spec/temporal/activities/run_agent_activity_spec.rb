@@ -1346,6 +1346,15 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     # @spec RUNNER-FALLBACK-024
+    it "does not discover or save a replacement for a rejected explicit request" do
+      requested = create(:llm_model, :openai, model_id: "gpt-5.4")
+      runner = create(:runner, user:, runner_key: "codex")
+      run = create(:agent_run, project:, runner:, requested_model: requested.model_id, requested_model_source: "explicit")
+      expect(Runners::ModelRecovery).not_to receive(:new)
+      expect(activity.send(:recover_rejected_model, run, runner, user.settings, model_id: requested.model_id)).to be(false)
+    end
+
+    # @spec RUNNER-FALLBACK-024
     it "rejects an unavailable explicit request for a direct-outbound runner" do
       requested = create(:llm_model, :openai, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "mid")
       opencode_context = build_opencode_context(user)

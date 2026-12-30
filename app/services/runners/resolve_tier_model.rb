@@ -62,6 +62,7 @@ module Runners
     def resolve_candidate(model_id:, provider_id:, source:, auth_type:)
       # @spec MODEL-SELECTION-007
       model = Models::RequestPolicy.catalog_model(model_id)
+      return if @project && !model
       return if Models::RequestPolicy.reserved_id?(model_id, model: model)
 
       compat = compatibility_for(model_id, auth_type: auth_type)

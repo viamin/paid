@@ -73,8 +73,8 @@ module AgentRuns
         execution_origin: "external",
         external_source_key: external_source_key,
         external_run_key: external_run_key,
-        requested_model: attributes[:requested_model],
-        requested_model_source: attributes[:requested_model].present? ? "explicit" : "automatic",
+        requested_model: @requested_model,
+        requested_model_source: @requested_model ? "explicit" : "automatic",
         adoption_mode_snapshot: project.adoption_mode,
         external_metadata: normalized_external_metadata
       }.compact
@@ -97,6 +97,8 @@ module AgentRuns
 
       result = Models::RequestPolicy.call(project: project, model_id: attributes[:requested_model], explicit: true)
       raise ArgumentError, result.error unless result.success?
+
+      @requested_model = result.model.model_id
     end
 
     def completed_at

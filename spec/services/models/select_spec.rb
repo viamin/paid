@@ -17,6 +17,14 @@ RSpec.describe Models::Select do
       let!(:requested_model) { create(:llm_model, model_id: "gpt-6-astra", display_name: "GPT Astra", provider: "openai", tier: "mid") }
       let(:agent_run) { create(:agent_run, project: project, requested_model: requested_model.model_id, requested_model_source: "explicit") }
 
+      # @spec MODEL-SELECTION-006
+      it "does not select an alias that replaced the stored canonical ID" do
+        agent_run.update!(requested_model: "retired-id")
+        create(:llm_model_alias, alias_name: "retired-id", llm_model: requested_model, effective_from: 1.day.ago)
+
+        expect(described_class.call(agent_run:)).to be_nil
+      end
+
       it "selects the run pin before project preferences and records it separately" do
         project.update!(model_preferences: { "preferred_model_ids" => [ "some-other-model" ] })
 
