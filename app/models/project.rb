@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Project < ApplicationRecord
+  has_many :design_delivery_authorizations, dependent: :destroy
   include PreferredDockerHostIdentifierValidation
 
   has_many :chat_investigations, dependent: :destroy

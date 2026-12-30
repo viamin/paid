@@ -137,6 +137,13 @@ that human decision for a particular PR by applying the structured
 `paid-hold-review` label; the hold blocks auto-merge and makes the PR an
 actionable Inbox item until a human releases it.
 
+An authorized project automation owner may explicitly approve and delegate
+one design revision through the [auto-merge design](intent/auto-merge-strategy/auto-merge-strategy-design.md).
+This one-time authority binds the repository, PR head, design issue and reviewed
+criteria, including when project auto-merge is off. It preserves repository
+protections and explicit holds; post-merge acceptance uses guarded closeout.
+It grants no authority over implementation, deployment or unrelated issues.
+
 Execution delegation is distinct from an attestation that a particular pull
 request head was reviewed. Under the accepted design in
 [RDR-078](rdrs/RDR-078-bounded-delivery-phase-authorization.md), a project may

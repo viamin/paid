@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Issue < ApplicationRecord
+  has_many :design_delivery_authorizations, dependent: :destroy
+  has_many :design_delivery_pr_authorizations, class_name: "DesignDeliveryAuthorization", foreign_key: :pull_request_id, dependent: :destroy
   def self.ransackable_attributes(auth_object = nil)
     return %w[title body] if auth_object == :inbox
 

@@ -285,13 +285,18 @@ RSpec.describe Issues::ResolveCloseout do # @spec PARTIAL-CLOSEOUT-006
     expect(run.reload.status).to eq("cancelled")
   end
 
-  it "refuses a closed issue" do
+  # @spec PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-077
+  it "refuses an already-closed accepted issue without delegated reconciliation" do
     merged_partial_pr(number: 12)
+    accepted_audit
     issue.update!(github_state: "closed", closed_at: Time.current)
 
     result = described_class.call(issue: issue.reload, actor: user, reason: "done", client: github_client)
 
     expect(result.success?).to be(false)
+    expect(result.code).to eq(:not_stalled)
+    expect(issue.reload).not_to be_closeout_resolved
+    expect(github_client).not_to have_received(:update_issue)
   end
 
   it "refuses closure until a current audit accepts every criterion" do # @spec PARTIAL-CLOSEOUT-037
