@@ -43,7 +43,7 @@ RSpec.describe Runners::SubscriptionAuthEligibility do # @spec SUBSCRIPTION-RUNN
   end
 
   it "reports missing managed Claude credentials without invoking the host CLI" do
-    user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+    create(:runner, user: user, runner_key: "claude", auth_type: "subscription")
     expect(Open3).not_to receive(:popen3)
     result = Runners::AuthHealth.call(account: account, use_cache: false).first
     expect(result).to be_invalid

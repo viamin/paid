@@ -30,7 +30,7 @@ RSpec.describe Containers::Provision do
       created_by: create(:user, account: account))
   end
 
-  let(:runner) { project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let(:runner) { create(:runner, user: project.created_by, runner_key: "claude", auth_type: "subscription") }
   let(:agent_run) { create(:agent_run, project: project, runner: runner) }
 
   before do
