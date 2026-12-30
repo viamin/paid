@@ -123,8 +123,6 @@ queue_as :within_5_minutes
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue Knowledge::ContainerizedRunner::CloneError, Knowledge::ContainerizedRunner::ProvisionError
     raise # Keep the project collecting while retry_on schedules a new attempt.
-  rescue Knowledge::ContainerizedRunner::CloneTimeoutError
-    raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue ActiveRecord::ConnectionNotEstablished
     raise # Keep the project collecting while retry_on schedules a new attempt.
   rescue StandardError

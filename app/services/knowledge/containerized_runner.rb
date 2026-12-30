@@ -254,9 +254,6 @@ module Knowledge
       log("containerized_runner.clone.success")
     rescue Error
       raise
-    rescue Timeout::Error => e
-      cleanup_host_repo!
-      raise CloneError, "Failed to clone repo: #{e.message}"
     rescue => e
       cleanup_host_repo!
       raise CloneError, "Failed to clone repo: #{e.message}"

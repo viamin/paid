@@ -202,6 +202,17 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-016
+    it "wraps a raw staging timeout as a clone failure and removes the checkout" do
+      allow(FileUtils).to receive(:chmod).and_raise(Timeout::Error, "execution expired")
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(Knowledge::ContainerizedRunner::CloneError, "Failed to clone repo: execution expired")
+
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+    end
+
+    # @spec KNOWLEDGE-016
     it "classifies an unexpected staging failure as retryable" do
       allow(FileUtils).to receive(:chmod).and_raise(RuntimeError, "operation not supported")
 
