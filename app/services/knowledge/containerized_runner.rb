@@ -30,7 +30,11 @@ module Knowledge
     class Error < StandardError; end
     class ContainerError < Error; end
     class ProvisionError < ContainerError; end
+    # Host-side clone staging failure. Collector jobs retry this class through
+    # their bounded policy because Git transport failures may be transient.
     class CloneError < Error; end
+    # Deterministic clone failure that no retry can fix: rejected clone inputs.
+    class InvalidCloneError < Error; end
     # A host-side Git command that exceeded its wall-clock budget. Distinct from
     # other clone failures so the collector job can retry it as transient
     # network/infrastructure failure instead of failing the collection (#6518).
@@ -513,13 +517,13 @@ module Knowledge
     def validate_commit_sha!(sha)
       return if COMMIT_SHA_PATTERN.match?(sha.to_s)
 
-      raise CloneError, "Invalid commit SHA: #{sha.inspect}"
+      raise InvalidCloneError, "Invalid commit SHA: #{sha.inspect}"
     end
 
     def validate_project_name!(name)
       return if PROJECT_NAME_PATTERN.match?(name.to_s)
 
-      raise CloneError, "Invalid project name: #{name.inspect}"
+      raise InvalidCloneError, "Invalid project name: #{name.inspect}"
     end
 
     # @spec KNOWLEDGE-018
