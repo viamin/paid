@@ -163,6 +163,10 @@ module Containers
       keyword_init: true
     )
 
+    # Path of the project workspace inside the container. A run that records
+    # this path owns its checkout in the container, not on the control plane.
+    WORKSPACE_MOUNT = "/workspace"
+
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
       memory_bytes: 4 * 1024 * 1024 * 1024, # Fallback when no workload, host, or user memory request is configured
@@ -174,7 +178,7 @@ module Containers
       tmpfs_codex_size: 256 * 1024 * 1024,       # 256MB for /home/agent/.codex
       image: Containers::ImageResolver::BASE_IMAGE,
       user: "agent",
-      workspace_mount: "/workspace"
+      workspace_mount: WORKSPACE_MOUNT
     }.freeze
 
     attr_reader :agent_run, :project, :worktree_path, :container, :workspace_volume, :pool_entry, :heartbeat_dir_host, :backend

@@ -139,6 +139,13 @@ and firewall setup. The sweep must not bypass that policy for dependencies. For 
 check the locked Mutant dependency and prepare the frozen bundle before running
 the configured command. Never change the project's lockfile to satisfy a sweep.
 
+The runtime owns the locked dependencies. A Bundler recipe resolves them from
+the runtime's bundle path, a vendored cache, or a prepared dependency image;
+the restricted firewall leaves no package-registry route. A sweep whose runtime
+cannot supply the locked gems is an unmet runtime prerequisite, not a mutation
+result: it fails with the dependency stage and exit status recorded, and it
+never produces a score.
+
 Read the new report while the workspace is still available. A short bounded
 wait handles an exec returning before the timestamped YAML file is visible.
 Retry an empty successful read once within that budget, without rerunning
@@ -146,10 +153,15 @@ the mutation command. Limit reads to regular files under the results directory
 and retain only validated counts and the checked revision for scoring. A
 nonzero exit with surviving mutants can still represent a completed sweep.
 Missing results, zero mutations, execution errors and inconsistent counts
-cannot establish a score. Preserve the failure stage and exit status.
+cannot establish a score. The scheduled sweep and the pre-commit evaluator
+apply one shared rule set, so they cannot disagree about a scoreable report.
+Preserve the failure stage and exit status.
 
 The pre-commit evaluator records the same evidence for container workspaces
 before teardown. Contradictory reports and failures clear prior evidence.
+A container execution that fails still carries the surviving-mutation feedback
+of a host-bound report; a container workspace path never reads a host-side
+report.
 Configured environment assignments preserve their literal values. Later quality collection uses that evidence instead of
 looking for the container's /workspace on the control plane.
 

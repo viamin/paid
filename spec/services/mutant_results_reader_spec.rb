@@ -53,6 +53,31 @@ RSpec.describe MutantResultsReader do
       expect(described_class.read_in_container(&executor.method(:execute))).to be_nil
       expect(described_class.read_in_container(&executor.method(:execute))).to be_nil
     end
+
+    it "rejects an unprintable report without raising" do
+      executor = instance_double(Containers::Provision)
+      allow(executor).to receive(:execute).and_return(
+        Containers::Provision::Result.success(stdout: "run.yml\ntotal_mutations: \xC3\x28".dup.force_encoding("UTF-8"),
+          stderr: "", exit_code: 0))
+      expect(described_class.read_in_container(&executor.method(:execute))).to be_nil
+    end
+  end
+
+  describe ".scoring_rejection" do # @spec QUALITY-LOOPS-014
+    it "rejects missing, errored, empty and contradictory reports" do
+      expect(described_class.scoring_rejection(nil)).to eq("produced no valid mutant results")
+      expect(described_class.scoring_rejection({ total_mutations: 3, killed_mutations: 2, errored: 1 }))
+        .to eq("reported execution errors")
+      expect(described_class.scoring_rejection({ total_mutations: 0, killed_mutations: 0, errored: 0 }))
+        .to eq("reported zero total mutations")
+      expect(described_class.scoring_rejection({ total_mutations: 3, killed_mutations: 3, errored: 0 }, exit_code: 1))
+        .to eq("reported no survivors with a failing exit code")
+    end
+
+    it "accepts a completed report with survivors" do
+      expect(described_class.scoring_rejection({ total_mutations: 3, killed_mutations: 2, errored: 0 }, exit_code: 1)).to be_nil
+      expect(described_class.scoring_rejection({ total_mutations: 3, killed_mutations: 3, errored: 0 })).to be_nil
+    end
   end
 
   describe ".parse" do # @spec QUALITY-LOOPS-014

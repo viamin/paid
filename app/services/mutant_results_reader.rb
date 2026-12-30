@@ -55,16 +55,18 @@ class MutantResultsReader
     # stream can mean Docker returned before the reader finished.
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
     result = yield(command, stream: false, timeout: 30)
-    if result.success? && result[:stdout].blank?
+    stdout = report_text(result)
+    if result.success? && stdout.blank?
       remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
       return unless remaining > 0.1
 
       sleep 0.1
       result = yield(command, stream: false, timeout: remaining - 0.1)
+      stdout = report_text(result)
     end
-    return unless result.success? && result[:stdout].is_a?(String) && result[:stdout].bytesize <= 4.megabytes + 256
+    return unless result.success? && stdout.bytesize <= 4.megabytes + 256
 
-    name, content = result[:stdout].split("\n", 2)
+    name, content = stdout.split("\n", 2)
     return unless name&.match?(/\A[a-zA-Z0-9_.-]+\.ya?ml\z/) && content.present?
 
     data = YAML.safe_load(content, permitted_classes: [ Time ], aliases: false)
@@ -73,8 +75,30 @@ class MutantResultsReader
     nil
   end
 
+  # Container output is untrusted. Unprintable bytes are replaced so a
+  # malformed report is rejected instead of raising on invalid encoding.
+  def self.report_text(result)
+    stdout = result[:stdout]
+    stdout.is_a?(String) ? stdout.scrub : ""
+  end
+  private_class_method :report_text
+
   def self.read(worktree_path)
     new(worktree_path:).read
+  end
+
+  # The single rule set that decides whether a Mutant report can carry a
+  # score. Returns the reason the report cannot be scored, or nil when it can.
+  # @spec QUALITY-LOOPS-014
+  def self.scoring_rejection(results, exit_code: nil)
+    return "produced no valid mutant results" if results.nil?
+    return "reported execution errors" if results[:errored].to_i.positive?
+    return "reported zero total mutations" if results[:total_mutations].to_i.zero?
+    if exit_code == 1 && results[:killed_mutations] == results[:total_mutations]
+      return "reported no survivors with a failing exit code"
+    end
+
+    nil
   end
 
   def self.with_results_dir(command, directory: RESULTS_DIRECTORY)
