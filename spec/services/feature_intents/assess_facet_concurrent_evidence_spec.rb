@@ -5,12 +5,7 @@ require "rails_helper"
 # @spec FACET-CONFIDENCE-012
 RSpec.describe FeatureIntents::AssessFacet do
   self.use_transactional_tests = false
-  before do
-    configure_llm_routing(project: project)
-    stub_isolated_llm_via_conductor
-    allow(AgentHarness).to receive(:conductor).and_return(conductor)
-  end
-
+  let!(:routing_model) { create(:llm_model, model_id: "configured-mid", tier: "mid") }
   let(:direction) { create(:feature_intent_facet_direction) }
   let(:facet) { direction.feature_intent_facet }
   let(:project) { facet.feature_intent.project }
@@ -30,11 +25,18 @@ RSpec.describe FeatureIntents::AssessFacet do
     ))
   end
 
+  before do
+    configure_llm_routing(project: project)
+    stub_isolated_llm_via_conductor
+    allow(AgentHarness).to receive(:conductor).and_return(conductor)
+  end
+
   after do
     FeatureIntentFacetAssessment.where(feature_intent_facet_direction_id: direction.id).destroy_all
     facet.feature_intent.destroy!
     project.destroy!
     account.destroy!
+    routing_model.destroy!
   end
 
   it "waits out an in-flight evidence transaction instead of completing against superseded evidence" do
