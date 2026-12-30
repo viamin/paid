@@ -6,7 +6,7 @@ require "ostruct"
 RSpec.describe DesignDeliveries::FollowThrough do
   include_context "with design delivery"
 
-  # @spec AUTO-MERGE-022 AUTO-MERGE-023 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-024 AUTO-MERGE-023 PARTIAL-CLOSEOUT-077
   it "merges the exact authorized head with auto-merge off and records explicit delivery without closing prematurely" do
     expect(execute).to eq(:audit_pending)
     expect(client).to have_received(:merge_pull_request).with(project.full_name, pull_request.github_number,
@@ -18,14 +18,14 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(issue.shared_delivery_evidence_associations.sole).to have_attributes(revision: merged_sha, pull_request_id: pull_request.id)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "does nothing after revocation" do
     authorization.update!(revoked_at: Time.current)
     expect(execute).to eq(:authority_changed)
     expect(client).not_to have_received(:merge_pull_request)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "refuses remote intent changes before local sync" do
     authorization
     allow(client).to receive(:issue).and_return(OpenStruct.new(title: issue.title, body: "Implement it", state: "open"))
@@ -33,7 +33,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:merge_pull_request)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "refuses changed heads and failed checks" do
     authorization
     pr.head.sha = "b" * 40
@@ -44,7 +44,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:merge_pull_request)
   end
 
-  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-077
   it "recovers an already merged revision and does not associate unrelated linked work" do
     unrelated = create(:issue, project:)
     authorization
@@ -57,7 +57,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(unrelated.reload.github_state).to eq("open")
   end
 
-  # @spec PARTIAL-CLOSEOUT-075 AUTO-MERGE-023
+  # @spec PARTIAL-CLOSEOUT-077 AUTO-MERGE-023
   it "closes accepted design criteria through guarded closeout only once" do
     expect(execute).to eq(:audit_pending)
     complete_audit
@@ -67,7 +67,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(authorization.reload.completed_at).to be_present
   end
 
-  # @spec PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-077
   it "leaves partial criteria and implementation scope open" do
     execute
     complete_audit(unmet: DesignDeliveryAuthorization::DESIGN_SCOPE_CRITERION)
@@ -78,7 +78,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
       include("criterion" => DesignDeliveryAuthorization::DESIGN_SCOPE_CRITERION, "state" => "unmet"))
   end
 
-  # @spec PARTIAL-CLOSEOUT-075 AUTO-MERGE-023
+  # @spec PARTIAL-CLOSEOUT-077 AUTO-MERGE-023
   it "retries a failed close write without repeating the merge" do
     execute
     complete_audit
@@ -89,7 +89,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).to have_received(:merge_pull_request).once
   end
 
-  # @spec PARTIAL-CLOSEOUT-075 AUTO-MERGE-023
+  # @spec PARTIAL-CLOSEOUT-077 AUTO-MERGE-023
   it "reconciles provider closure after a lost response without a second close write" do
     execute
     complete_audit
@@ -111,7 +111,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).to have_received(:merge_pull_request).once
   end
 
-  # @spec PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-077
   it "stops closure after post-merge revocation" do
     execute
     complete_audit
@@ -120,7 +120,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:update_issue)
   end
 
-  # @spec PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-077
   it "does not close from a changed delivered revision" do
     execute
     complete_audit
@@ -129,7 +129,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:update_issue)
   end
 
-  # @spec PARTIAL-CLOSEOUT-075 AUTO-MERGE-023
+  # @spec PARTIAL-CLOSEOUT-077 AUTO-MERGE-023
   it "finishes verified closure when sync observed GitHub before the worker recovered" do
     execute
     complete_audit
@@ -140,7 +140,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(issue.reload).to be_closeout_resolved
   end
 
-  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-077
   it "admits delivery evidence when sync closed the target before the first observation" do
     allow(client).to receive(:merge_pull_request) do
       pr.merged = true
@@ -159,7 +159,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(issue.reload).not_to be_closeout_resolved
   end
 
-  # @spec PARTIAL-CLOSEOUT-063 PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-063 PARTIAL-CLOSEOUT-077
   it "keeps ordinary evidence association closed to already-closed source issues" do
     execute
     unrelated = create(:issue, project:, github_state: "closed")
@@ -170,7 +170,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(unrelated.shared_delivery_evidence_associations).to be_empty
   end
 
-  # @spec AUTO-MERGE-022 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-024 PARTIAL-CLOSEOUT-077
   it "refuses closed-source recovery after the authorizing owner loses permission" do
     authorization
     pr.merged = true
@@ -184,7 +184,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:update_issue)
   end
 
-  # @spec PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-077
   it "does not turn externally observed closure with incomplete criteria into acceptance" do
     execute
     complete_audit(unmet: DesignDeliveryAuthorization::DESIGN_SCOPE_CRITERION)
@@ -197,7 +197,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:update_issue)
   end
 
-  # @spec PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-077
   it "rechecks revocation while reconciling a provider-observed closure" do
     execute
     complete_audit
@@ -213,7 +213,7 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(client).not_to have_received(:update_issue)
   end
 
-  # @spec AUTO-MERGE-022 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-024 PARTIAL-CLOSEOUT-077
   it "preserves a new human review hold after merge and before closure" do
     execute
     complete_audit

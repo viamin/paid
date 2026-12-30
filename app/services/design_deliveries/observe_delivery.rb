@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module DesignDeliveries
-  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-023 PARTIAL-CLOSEOUT-077
   class ObserveDelivery
     def self.call(authorization:, remote:)
       return false unless remote.merged == true && remote.head.sha == authorization.head_sha &&

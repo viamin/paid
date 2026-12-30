@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# @spec AUTO-MERGE-022 AUTO-MERGE-023
+# @spec AUTO-MERGE-024 AUTO-MERGE-023
 class DesignDeliveryAuthorization < ApplicationRecord
   DESIGN_SCOPE_CRITERION = "The source issue requires design delivery only; no implementation or operating adoption remains in its scope."
 

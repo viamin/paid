@@ -1980,7 +1980,7 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
   *Issue:* #6100.
 
-- [x] **PARTIAL-CLOSEOUT-075** — When a current one-time design-delivery
+- [x] **PARTIAL-CLOSEOUT-077** — When a current one-time design-delivery
   authorization has an authoritatively observed merge, Paid SHALL admit explicit
   revision-pinned delivery evidence for only its named issue without requiring a
   closing keyword, SHALL verify all reviewed criteria and full issue scope in a

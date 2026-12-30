@@ -9,14 +9,14 @@ RSpec.describe Tools::ManageDesignDelivery do
   let(:issue) { create(:issue, project:) }
   let(:tool) { described_class.new(user: owner, session:) }
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "requires an explicit confirmed design delegation" do
     expect { tool.call(project_id: project.id, issue_id: issue.id, action: "approve", confirmed: false) }
       .to raise_error(ArgumentError, /Confirmation/)
     expect(DesignDeliveryAuthorization.count).to eq(0)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "does not let an ordinary member delegate merge" do
     member = create(:user, :member, account: owner.account)
     member_session = create(:chat_session, account: owner.account, created_by: member, project:)

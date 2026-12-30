@@ -278,7 +278,7 @@ class GithubClient
   end
 
   # Independent client: execution revalidation never mutates another caller's cache policy.
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   def uncached
     self.class.new(token: @token, health_endpoint:, token_refresher: @token_refresher,
       cache_reads: false, **@client_options)

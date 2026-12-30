@@ -285,7 +285,7 @@ RSpec.describe Issues::ResolveCloseout do # @spec PARTIAL-CLOSEOUT-006
     expect(run.reload.status).to eq("cancelled")
   end
 
-  # @spec PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-077
   it "refuses an already-closed accepted issue without delegated reconciliation" do
     merged_partial_pr(number: 12)
     accepted_audit

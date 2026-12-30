@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module DesignDeliveries
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   class Authorize
     def self.call(...) = new(...).call
 

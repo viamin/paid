@@ -4,7 +4,7 @@ module DesignDeliveries
   # Reuses the ordinary live review/CI/dependency signal collection. The only
   # exception is the Paid owner-approval signal supplied by the bound grant;
   # repository-required GitHub reviews are still enforced by the merge API.
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   class VerifyMerge < PullRequests::BlockedOnlyOnApproval
     def call(head_sha:)
       pr_data = fetch_pull_request

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module DesignDeliveries
-  # @spec AUTO-MERGE-022 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-024 PARTIAL-CLOSEOUT-077
   class Scope
     def initialize(authorization:, client:)
       @authorization, @client = authorization, client

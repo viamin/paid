@@ -146,7 +146,7 @@ module PartialCloseouts
           "criteria" => Array(criteria).map { |criterion| { "criterion" => criterion } } }
         scopes.fetch(issue_id).concat(recorded_scope(assessment))
       end
-      # @spec PARTIAL-CLOSEOUT-075
+      # @spec PARTIAL-CLOSEOUT-077
       DesignDeliveryAuthorization.where(issue_id: scopes.keys).where.not(merged_sha: nil)
         .pluck(:issue_id, :intent_revision, :criteria).each do |issue_id, revision, criteria|
           next unless revisions.fetch(issue_id) == revision

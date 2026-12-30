@@ -26,7 +26,7 @@ RSpec.describe CreateDesignDeliveryAuthorizations do
     connection.schema_cache.clear!
   end
 
-  # @spec AUTO-MERGE-022 POSTGRESQL-PERSISTENCE-009 POSTGRESQL-PERSISTENCE-012
+  # @spec AUTO-MERGE-024 POSTGRESQL-PERSISTENCE-009 POSTGRESQL-PERSISTENCE-012
   it "replays the migration with the same columns, indexes, foreign keys and RLS as the canonical schema" do
     expect(catalog(schema)).to eq(catalog("public"))
     # Rails index removal otherwise sees both copies of the table.
@@ -38,7 +38,7 @@ RSpec.describe CreateDesignDeliveryAuthorizations do
     expect(catalog(schema)).to eq(catalog("public"))
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "permits a replacement after revocation but rejects competing active issue and PR grants" do
     original = authorization
     attributes = original.attributes.except("id")
@@ -52,7 +52,7 @@ RSpec.describe CreateDesignDeliveryAuthorizations do
     expect { DesignDeliveryAuthorization.insert_all!([ attributes ]) }.to change(DesignDeliveryAuthorization, :count).by(1)
   end
 
-  # @spec AUTO-MERGE-022 POSTGRESQL-PERSISTENCE-001 POSTGRESQL-PERSISTENCE-006
+  # @spec AUTO-MERGE-024 POSTGRESQL-PERSISTENCE-001 POSTGRESQL-PERSISTENCE-006
   it "isolates tenant reads and rejects cross-account and cross-project references without model validation" do
     original = authorization
     other_owner = create(:user, :owner)

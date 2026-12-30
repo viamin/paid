@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Tools
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   class ManageDesignDelivery < BaseTool
     authorize :delegate_merge?, ->(args) { project_for(args.fetch(:project_id)) }, policy_class: ProjectPolicy
 

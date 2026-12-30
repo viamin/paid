@@ -553,7 +553,7 @@
   *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
   *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.
 
-- [x] **AUTO-MERGE-022** — When an authorized project owner explicitly approves
+- [x] **AUTO-MERGE-024** — When an authorized project owner explicitly approves
   and delegates delivery of one design revision, Paid SHALL bind the repository,
   PR head, target design issue, issue-intent revision and reviewed criteria,
   SHALL permit only that delivery with project auto-merge off, and SHALL retain

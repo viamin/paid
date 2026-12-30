@@ -25,36 +25,36 @@ RSpec.describe DesignDeliveries::VerifyMerge do
     described_class.new(project:, client:, issue:, logger: Rails.logger).call(head_sha: head)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "rechecks normal merge signals for an explicitly approved head with project auto-merge off" do
     expect(verify).to be(true)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "refuses changed heads" do
     pr.head.sha = "b" * 40
     expect(verify).to be(false)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "refuses failed checks" do
     allow(client).to receive(:check_runs_for_ref).and_return([ { name: "ci", conclusion: "failure" } ])
     expect(verify).to be(false)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "preserves a freshly observed review hold" do
     pr.labels = [ OpenStruct.new(name: "paid-hold-review") ]
     expect(verify).to be(false)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "refuses unavailable checks" do
     allow(client).to receive(:check_runs_for_ref).and_raise(GithubClient::Error, "unavailable")
     expect(verify).to be(false)
   end
 
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "uses the exact-head Paid decision for owner freshness without inventing a GitHub review" do
     project.update!(owner_reviewer_login: "viamin")
     allow(client).to receive_messages(pull_request_reviews: [

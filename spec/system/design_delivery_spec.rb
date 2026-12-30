@@ -8,7 +8,7 @@ RSpec.describe "Delegated design delivery", system_driver: :rack_test, type: :sy
   include_context "with design delivery"
   let(:authorization) { DesignDeliveryAuthorization.find_by!(issue:, revoked_at: nil) }
 
-  # @spec AUTO-MERGE-022 AUTO-MERGE-023 PARTIAL-CLOSEOUT-075
+  # @spec AUTO-MERGE-024 AUTO-MERGE-023 PARTIAL-CLOSEOUT-077
   it "finishes a five-criterion design after one explicit owner decision" do
     grant = approve_delivery
 

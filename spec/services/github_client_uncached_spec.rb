@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe GithubClient do
-  # @spec AUTO-MERGE-022
+  # @spec AUTO-MERGE-024
   it "creates an independent uncached client for execution-time revalidation" do
     client = described_class.new(token: "test-token")
     stub_request(:get, "https://api.github.com/repos/acme/alpha/issues/1")

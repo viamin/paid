@@ -2,7 +2,7 @@
 
 module Issues
   # Records a deliberate operator authorization without changing the PR's true parent.
-  # @spec PARTIAL-CLOSEOUT-063 PARTIAL-CLOSEOUT-075
+  # @spec PARTIAL-CLOSEOUT-063 PARTIAL-CLOSEOUT-077
   class AssociateSharedDeliveryEvidence
     def self.call(...) = new(...).call
     def initialize(issue:, pull_request:, actor:, admit_closed_source: false)
