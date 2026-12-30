@@ -3273,6 +3273,29 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
+    it "preserves the interrupted workspace and prevents replay even after a zero exit" do # @spec CONTAINER-RUNTIME-096
+      agent_run.update!(status: "running", started_at: 1.minute.ago, worktree_path: nil)
+      allow(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
+      failure = Containers::DockerExecWithStdin::InterruptedExec.new(exec_id: "exec-1", running: false, exit_code: 0,
+        operation: "read_output", attempts: 3, reader_exit_code: 1)
+      allow(container_service).to receive(:execute).and_raise(failure)
+
+      2.times do
+        expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+          expect(error.non_retryable).to be(true)
+          expect(error.type).to eq("DockerExecInterrupted")
+        }
+      end
+      expect(container_service).to have_received(:execute).once
+      expect(agent_run.reload).to be_failed_workspace_retained
+      expect(agent_run.external_metadata.fetch("interrupted_docker_exec")).to include("operation" => "read_output", "attempts" => 3)
+      notification = Notification.active.blocking.where(subject: agent_run).sole
+      expect(notification.title).to include("output")
+      expect(agent_run).to be_implementation_work_produced
+      agent_run.retry!
+      expect(notification.reload.resolved_at).to be_present
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-034
     it "retries against the running container after heartbeat delivery fails" do
       stub_const("Activities::RunAgentActivity::HEARTBEAT_INTERVAL", 0.01)
