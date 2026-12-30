@@ -48,13 +48,22 @@ chronological order: additions retain deployment requirements, removals win
 within a comment, later directives may re-add an edge, and an explicit empty
 comment block clears the set. Unbounded historical comments are not directives.
 
-Milestone wording is retained with its optional scope in the parsed contract.
-It does not itself establish fulfillment. An implementation declaration cannot
-release work merely because a related or partial PR merged. Existing
-conservative fulfillment checks remain authoritative until the required
-revision-bound implementation evidence is established through the shared
-readiness contract. Acceptance and operating adoption are not inferred from
-formatting, issue labels or a completed run.
+Milestone wording is retained with its optional scope in the persisted
+declaration contract. Implementation fulfillment is released only by a
+revision-bound implementation link: the target issue must have a linked PR
+from the same qualified repository, the link must come from producing-run or
+GitHub Development evidence (closing/report references are insufficient), and
+the PR must be observed closed, merged, and carrying a 40-character merge
+revision. A merge alone, a partial/report PR, missing revision, changed
+repository identity, or stale/ambiguous link remains blocked. The optional
+scope is preserved as evidence context; changing it causes a new declaration
+to be evaluated rather than silently reusing an earlier fulfillment claim.
+
+The same typed decision is consumed by readiness, lifecycle/queue admission
+and dequeue rechecks, and the live PR merge gate. Acceptance still requires
+the declared issue or PR's acceptance state, while deployment remains an
+additional post-merge and deployed-state requirement. Acceptance or operating
+adoption is never inferred from formatting, issue labels, or a completed run.
 
 An explicit legacy extraction interface exists only for migration previews and
 reviewed backfills. Normal synchronization, readiness and merge checking never
@@ -144,6 +153,7 @@ concurrent declarations cannot both use an empty-target result.
 | Legacy migration subject attribution | Recognize only an immediately preceding numbered subject followed by a comma and a supported directive | Suppress directives after any earlier issue reference | The bounded punctuation shape captures appositive related-work status without hiding an actual declaration merely because the prose mentions another issue. |
 | Cross-project Auto-Merge verification | Resolve only an exact same-account tracked project through its provider identity | Treat a local completed state, arbitrary remote access, or a sibling project as proof | Account-scoped tracking establishes the trusted source; the provider supplies the current lifecycle state and failures fail closed. |
 | PR prerequisite fulfillment | Require recorded closed-and-merged evidence for a PR | Treat local Paid completion, recommendation, producer completion, or closed-unmerged state as resolution | A PR is a review artifact whose merge is a separate provider fact; issue workflow states cannot prove it. |
+| Implementation prerequisite fulfillment | Require a same-repository implementation link plus merged commit revision | Release on any merged PR, closing/report reference, or partial result | The link identifies the declared implementation scope and the immutable merge revision makes the evidence auditable and stale-safe. |
 
 ## References
 

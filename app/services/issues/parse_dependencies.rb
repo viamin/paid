@@ -181,10 +181,10 @@ module Issues
                current_local_by_id.empty? && current_external_by_key.empty?
 
       before = dependency_signature(current_deps)
-      new_local_deps = sync_local_deps(local_deps, current_local_by_id, provenance[:local])
+      new_local_deps = sync_local_deps(local_deps, current_local_by_id, provenance[:local], @requirements[:local])
       current_state = { local_by_id: current_local_by_id, external_by_key: current_external_by_key }
       new_cross_refs = sync_cross_project_deps(
-        cross_deps, local_deps, current_state, new_local_deps, provenance
+        cross_deps, local_deps, current_state, new_local_deps, provenance, @requirements[:cross]
       )
 
       kept_local_ids = new_local_deps.keys.to_set | new_cross_refs[:resolved_ids]
@@ -235,7 +235,8 @@ module Issues
       dependencies.map do |dependency|
         [ dependency.id, dependency.depends_on_issue_id, dependency.depends_on_owner,
           dependency.depends_on_repo, dependency.depends_on_number, dependency.requires_deployment,
-          dependency.declaration_source, dependency.declaration_url ]
+          dependency.declaration_source, dependency.declaration_url, dependency.declaration_milestone,
+          dependency.declaration_scope ]
       end.sort_by(&:first)
     end
 
@@ -727,7 +728,7 @@ module Issues
     # or freshly created). The record handle is needed by sync_cross_project_deps
     # so a later cross-repo ref for the same local issue can promote the dep's
     # requires_deployment flag without losing it.
-    def sync_local_deps(local_deps, current_local_by_id, provenance)
+    def sync_local_deps(local_deps, current_local_by_id, provenance, requirements)
       new_local_deps = {}
       return new_local_deps if local_deps.empty?
 
@@ -759,9 +760,10 @@ module Issues
 
         requires_deployment = local_deps[number]
         declaration = provenance[number]
+        requirement = requirements[number]
 
         if (existing = current_local_by_id[dep_issue.id])
-          update_dependency(existing, requires_deployment, declaration)
+          update_dependency(existing, requires_deployment, declaration, requirement)
           new_local_deps[dep_issue.id] = existing
           next
         end
@@ -771,7 +773,7 @@ module Issues
         new_local_deps[dep_issue.id] = issue.issue_dependencies.create!(
           depends_on_issue: dep_issue,
           requires_deployment: requires_deployment,
-          **provenance_attributes(declaration),
+          **dependency_attributes(requires_deployment, declaration, requirement),
           cycle_provenance: "github_sync"
         )
         (adj[issue.id] ||= []) << dep_issue.id
@@ -780,7 +782,7 @@ module Issues
       new_local_deps
     end
 
-    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance) # @spec DEPENDENCY-DECLARATIONS-013
+    def sync_cross_project_deps(cross_deps, local_deps, current_state, new_local_deps, provenance, requirements) # @spec DEPENDENCY-DECLARATIONS-013
       current_local_by_id = current_state[:local_by_id]
       current_external_by_key = current_state[:external_by_key]
       resolved_ids = Set.new
@@ -798,6 +800,7 @@ module Issues
       cross_refs.each do |owner, repo, number|
         requires_deployment = cross_deps[[ owner, repo, number ]]
         declaration = provenance[:cross][[ owner, repo, number ]]
+        requirement = requirements[[ owner, repo, number ]]
         project_key = [ owner.downcase, repo.downcase ]
         project = project_lookup[[ *project_key, number ]]
         # Preserve the deployment flag from a matching local ref so a plain
@@ -811,7 +814,7 @@ module Issues
         if (existing = existing_by_reference[[ account.id, *project_key, number ]])
           existing.each do |dependency|
             resolved_ids << dependency.depends_on_issue_id
-            update_dependency(dependency, requires_deployment, declaration)
+            update_dependency(dependency, requires_deployment, declaration, requirement)
           end
           next
         end
@@ -822,7 +825,7 @@ module Issues
           if dep_issue
             resolved_ids << dep_issue.id
             if (existing = current_local_by_id[dep_issue.id])
-              update_dependency(existing, requires_deployment, declaration)
+              update_dependency(existing, requires_deployment, declaration, requirement)
               next
             end
             # A local ref (e.g. "#123") earlier in the body may have already
@@ -830,7 +833,7 @@ module Issues
             # instead of silently dropping the cross-repo ref's deployment
             # wording.
             if (just_created = new_local_deps[dep_issue.id])
-              update_dependency(just_created, requires_deployment, declaration)
+              update_dependency(just_created, requires_deployment, declaration, requirement)
               next
             end
             next if would_create_cycle?(dep_issue)
@@ -838,7 +841,7 @@ module Issues
             issue.issue_dependencies.create!(
               depends_on_issue: dep_issue,
               requires_deployment: requires_deployment,
-              **provenance_attributes(declaration),
+              **dependency_attributes(requires_deployment, declaration, requirement),
               cycle_provenance: "github_sync"
             )
             (adj[issue.id] ||= []) << dep_issue.id
@@ -850,7 +853,7 @@ module Issues
         key = [ owner.downcase, repo.downcase, number ]
         external_keys << key
         if (existing = current_external_by_key[key])
-          update_dependency(existing, requires_deployment, declaration)
+          update_dependency(existing, requires_deployment, declaration, requirement)
           next
         end
 
@@ -858,16 +861,15 @@ module Issues
           depends_on_owner: owner.downcase,
           depends_on_repo: repo.downcase,
           depends_on_number: number,
-          requires_deployment: requires_deployment,
-          **provenance_attributes(declaration)
+          **dependency_attributes(requires_deployment, declaration, requirement)
         )
       end
 
       { resolved_ids: resolved_ids, external_keys: external_keys }
     end
 
-    def update_dependency(dependency, requires_deployment, declaration)
-      attributes = provenance_attributes(declaration).merge(requires_deployment:)
+    def update_dependency(dependency, requires_deployment, declaration, requirement)
+      attributes = dependency_attributes(requires_deployment, declaration, requirement)
       return unless attributes.any? { |attribute, value| dependency.public_send(attribute) != value }
 
       dependency.update!(attributes)
@@ -878,6 +880,14 @@ module Issues
         declaration_source: declaration&.fetch(:source),
         declaration_url: declaration&.fetch(:url)
       }
+    end
+
+    def dependency_attributes(requires_deployment, declaration, requirement)
+      provenance_attributes(declaration).merge(
+        requires_deployment:,
+        declaration_milestone: requirement&.fetch(:milestone, "acceptance") || "acceptance",
+        declaration_scope: requirement&.[](:scope)
+      )
     end
 
     def markdown_sections(text, heading_pattern:)

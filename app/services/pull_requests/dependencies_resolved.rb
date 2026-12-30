@@ -30,6 +30,12 @@ module PullRequests
         current_issue_number: @issue.github_number,
         dependency_heading: ProjectConventions::IssueDependencies.heading(project: @project)
       )
+      requirements = Issues::ParseDependencies.extract_requirements(
+        body: @issue.body,
+        comments: @collector.dependency_comment_bodies(issue: @issue),
+        current_issue_number: @issue.github_number,
+        dependency_heading: ProjectConventions::IssueDependencies.heading(project: @project)
+      )
 
       unless Issues::DependencyBlock.call(@issue.body).present
         existing = if @issue.respond_to?(:issue_dependencies)
@@ -44,9 +50,14 @@ module PullRequests
 
       return true if local_deps.empty? && cross_deps.empty?
 
-      return false unless cross_deps.all? { |(owner, repo, number), _| cross_dependency_resolved?(owner:, repo:, number:) }
+      return false unless cross_deps.all? do |(owner, repo, number), _|
+        cross_dependency_resolved?(owner:, repo:, number:, requirement: requirements.fetch(:cross).fetch([ owner, repo, number ]) { {} })
+      end
 
-      local_deps.keys.all? { |number| @collector.dependency_resolved?(number:) }
+      local_deps.keys.all? do |number|
+        local_requirement = requirements.fetch(:local).fetch(number) { {} }
+        dependency_resolved?(number:, requirement: local_requirement)
+      end
     rescue GithubClient::Error, Issues::DependencyBlock::Invalid => e
       @logger.warn(
         message: "pr_review.dependency_check_failed",
@@ -59,7 +70,8 @@ module PullRequests
 
     private
 
-    def cross_dependency_resolved?(owner:, repo:, number:)
+    def cross_dependency_resolved?(owner:, repo:, number:, requirement:)
+      return dependency_resolved_in_mirror(owner:, repo:, number:, requirement:) if non_acceptance?(requirement)
       return @collector.dependency_resolved?(number:) if current_repository?(owner:, repo:)
 
       target_project = tracked_project(owner:, repo:)
@@ -69,6 +81,34 @@ module PullRequests
       return false unless external_collector
 
       external_collector.dependency_resolved?(number:)
+    end
+
+    def dependency_resolved?(number:, requirement:)
+      return @collector.dependency_resolved?(number:) if !non_acceptance?(requirement)
+
+      dependency_resolved_in_mirror(owner: @project.owner, repo: @project.repo, number:, requirement:)
+    end
+
+    def dependency_resolved_in_mirror(owner:, repo:, number:, requirement:)
+      target_project = tracked_project(owner:, repo:)
+      return false unless target_project
+
+      target = target_project.issues.find_by(github_number: number)
+      return false unless target
+
+      Issues::DependencyFulfillment.call(
+        dependency: IssueDependency.new(
+          issue: @issue,
+          depends_on_issue: target,
+          declaration_milestone: requirement.fetch(:milestone, "acceptance"),
+          declaration_scope: requirement[:scope],
+          requires_deployment: requirement.fetch(:milestone, "acceptance") == "deployment"
+        )
+      )
+    end
+
+    def non_acceptance?(requirement)
+      requirement.fetch(:milestone, "acceptance") != "acceptance"
     end
 
     def tracked_project(owner:, repo:)

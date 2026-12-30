@@ -108,6 +108,18 @@ RSpec.describe Issues::ParseDependencies do
     expect(issue.ready_to_work?).to be(false)
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-015
+  it "persists implementation milestone and scope for revision-bound fulfillment" do
+    issue.update!(body: bounded("Implementation of ##{target.github_number} — consumed API"))
+
+    described_class.call(issue:)
+
+    expect(issue.issue_dependencies.sole).to have_attributes(
+      declaration_milestone: "implementation",
+      declaration_scope: "consumed API"
+    )
+  end
+
   # @spec DEPENDENCY-DECLARATIONS-014
   it "keeps a newly synchronized malformed issue out of readiness and automatic selection" do
     issue.update!(body: "<!-- paid:dependencies:start -->\n- Acceptance of #999999")

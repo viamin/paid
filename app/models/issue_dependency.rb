@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class IssueDependency < ApplicationRecord
+  DECLARATION_MILESTONES = %w[implementation acceptance deployment].freeze
+
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ]
   attr_accessor :cycle_provenance
   belongs_to :issue
@@ -13,6 +15,7 @@ class IssueDependency < ApplicationRecord
     case_sensitive: false
   }, if: :external?
   validates :depends_on_number, numericality: { only_integer: true, greater_than: 0 }, if: :external?
+  validates :declaration_milestone, inclusion: { in: DECLARATION_MILESTONES }
   validate :not_self_referential
   validate :must_have_local_or_external_ref
   validate :local_and_external_mutually_exclusive
@@ -86,10 +89,27 @@ class IssueDependency < ApplicationRecord
   scope :blocking_local_prerequisites, -> {
     joins("INNER JOIN issues prerequisite_issues ON prerequisite_issues.id = issue_dependencies.depends_on_issue_id")
       .where(<<~SQL.squish, Issue::NON_BLOCKING_OPEN_DEPENDENCY_STATES)
-        (prerequisite_issues.is_pull_request = TRUE AND
+        (issue_dependencies.declaration_milestone = 'implementation' AND NOT EXISTS (
+          SELECT 1
+          FROM pull_request_implementation_links implementation_links
+          INNER JOIN issues implementation_prs
+            ON implementation_prs.id = implementation_links.pull_request_id
+          WHERE implementation_links.issue_id = prerequisite_issues.id
+            AND implementation_links.evidence IN ('agent_run', 'github_development')
+            AND implementation_prs.is_pull_request = TRUE
+            AND implementation_prs.github_state = 'closed'
+            AND implementation_prs.pr_review_phase = 'merged'
+            AND implementation_prs.merged_commit_sha ~ '^[0-9a-fA-F]{40}$'
+            AND implementation_prs.project_id = prerequisite_issues.project_id
+            AND (issue_dependencies.declaration_scope IS NULL OR
+              POSITION(issue_dependencies.declaration_scope IN implementation_prs.body) > 0)
+        )) OR
+        (issue_dependencies.declaration_milestone IS DISTINCT FROM 'implementation' AND
+        prerequisite_issues.is_pull_request = TRUE AND
           (prerequisite_issues.github_state IS DISTINCT FROM 'closed' OR
            prerequisite_issues.pr_review_phase IS DISTINCT FROM 'merged')) OR
-        (prerequisite_issues.is_pull_request = FALSE AND prerequisite_issues.github_state = 'open' AND
+        (issue_dependencies.declaration_milestone IS DISTINCT FROM 'implementation' AND
+        prerequisite_issues.is_pull_request = FALSE AND prerequisite_issues.github_state = 'open' AND
           prerequisite_issues.paid_state NOT IN (?))
       SQL
   }
@@ -101,10 +121,24 @@ class IssueDependency < ApplicationRecord
     external_resolved_for_account(account_id)
       .where(
         "ext_project.id IS NULL OR ext_issue.id IS NULL OR " \
+        "(issue_dependencies.declaration_milestone = 'implementation' AND NOT EXISTS (" \
+        "SELECT 1 FROM pull_request_implementation_links implementation_links " \
+        "INNER JOIN issues implementation_prs ON implementation_prs.id = implementation_links.pull_request_id " \
+        "WHERE implementation_links.issue_id = ext_issue.id " \
+        "AND implementation_links.evidence IN ('agent_run', 'github_development') " \
+        "AND implementation_prs.is_pull_request = TRUE " \
+        "AND implementation_prs.github_state = 'closed' " \
+        "AND implementation_prs.pr_review_phase = 'merged' " \
+        "AND implementation_prs.merged_commit_sha ~ '^[0-9a-fA-F]{40}$' " \
+        "AND implementation_prs.project_id = ext_issue.project_id " \
+        "AND (issue_dependencies.declaration_scope IS NULL OR POSITION(issue_dependencies.declaration_scope IN implementation_prs.body) > 0))) OR " \
+        "(issue_dependencies.declaration_milestone = 'deployment' AND " \
+        "(ext_issue.is_pull_request IS DISTINCT FROM TRUE OR ext_issue.deployed_at IS NULL)) OR " \
+        "(issue_dependencies.declaration_milestone IS DISTINCT FROM 'implementation' AND " \
         "(ext_issue.is_pull_request = TRUE AND " \
         "(ext_issue.github_state IS DISTINCT FROM 'closed' OR ext_issue.pr_review_phase IS DISTINCT FROM 'merged')) OR " \
         "(ext_issue.is_pull_request = FALSE AND ext_issue.github_state = 'open' " \
-        "AND ext_issue.paid_state NOT IN ('recommend_close', 'completed'))"
+        "AND ext_issue.paid_state NOT IN ('recommend_close', 'completed')) )"
       )
   }
 
