@@ -16,26 +16,26 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
   end
 
   describe "host-forwarded subscription auth" do
-    it "is eligible on a host-path-capable backend" do
+    it "rejects retired host credentials on a local backend" do
       result = described_class.call(
         backend: host_path_backend,
         auth_source: auth_source(runner_key: "claude", auth_mode: :host_forwarded)
       )
 
-      expect(result).to be_eligible
-      expect(result.reason).to be_nil
+      expect(result).to be_ineligible
+      expect(result.reason).to eq(:managed_auth_missing)
       expect(result.auth_mode).to eq(:host_forwarded)
     end
 
-    it "is rejected with requires_host_bind_mount on a remote backend" do
+    it "is rejected with managed_auth_missing on a remote backend" do
       result = described_class.call(
         backend: remote_backend,
         auth_source: auth_source(runner_key: "codex", auth_mode: :host_forwarded)
       )
 
       expect(result).to be_ineligible
-      expect(result.reason).to eq(:requires_host_bind_mount)
-      expect(result.message).to include("elguapo").and include("host bind mounts")
+      expect(result.reason).to eq(:managed_auth_missing)
+      expect(result.message).to include("elguapo").and include("Runner Logins")
     end
 
     it "directs Claude operators toward the managed credential flow" do
@@ -44,7 +44,7 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
         auth_source: auth_source(runner_key: "claude", auth_mode: :host_forwarded)
       )
 
-      expect(result.message).to include("managed claude credential")
+      expect(result.message).to include("managed credential")
     end
 
     it "directs host-forwarded Codex operators toward managed credentials" do
@@ -53,7 +53,7 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
         auth_source: auth_source(runner_key: "codex", auth_mode: :host_forwarded)
       )
 
-      expect(result.message).to include("managed codex credential")
+      expect(result.message).to include("managed credential")
     end
   end
 
@@ -88,8 +88,8 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
         )
 
         expect(result).to be_ineligible
-        expect(result.reason).to eq(:requires_host_bind_mount)
-        expect(result.message).to include("managed #{runner_key} credential")
+        expect(result.reason).to eq(:managed_auth_missing)
+        expect(result.message).to include("managed credential")
       end
     end
 
@@ -123,20 +123,20 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
     it "is rejected with provider_materializer_missing on a remote backend when no remote-safe materializer exists" do
       result = described_class.call(
         backend: remote_backend,
-        auth_source: auth_source(runner_key: "opencode", auth_mode: :managed, credential_state: :active)
+        auth_source: auth_source(runner_key: "unknown", auth_mode: :managed, credential_state: :active)
       )
 
       expect(result.reason).to eq(:provider_materializer_missing)
       expect(result.message).to include("no remote-safe materializer")
     end
 
-    it "remains eligible on a host-path-capable backend even without a remote-safe materializer" do
+    it "rejects unsupported materializers on local backends too" do
       result = described_class.call(
         backend: host_path_backend,
-        auth_source: auth_source(runner_key: "opencode", auth_mode: :managed, credential_state: :active)
+        auth_source: auth_source(runner_key: "unknown", auth_mode: :managed, credential_state: :active)
       )
 
-      expect(result).to be_eligible
+      expect(result).to be_ineligible
     end
   end
 
@@ -172,7 +172,7 @@ RSpec.describe Runners::SubscriptionAuthEligibility, :no_db do
       )
 
       expect(result.reason).to eq(:managed_auth_missing)
-      expect(result.message).to include("managed claude credential")
+      expect(result.message).to include("managed credential")
     end
   end
 

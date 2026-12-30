@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Renews managed account credentials and legacy host-forwarded Claude auth.
+# Renews managed account credentials only.
 class ClaudeCredentialKeepWarmJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
@@ -25,13 +25,9 @@ queue_as :within_30_seconds
 
     refresh_managed_credentials
 
-    provision = Containers::Provision.new(credential_maintenance: true)
-    result = provision.keep_warm_claude_credentials!
-
     duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at) * 1000).round
     Rails.logger.info(
-      message: "claude_credential.keep_warm.#{result[:reason]}",
-      refreshed: result[:refreshed],
+      message: "claude_credential.keep_warm.completed",
       duration_ms: duration_ms
     )
   end

@@ -108,9 +108,8 @@
 - [x] **NOTIFICATION-SEVERITY-011** — When a subscription runner can no
   longer authenticate on any backend — a failed managed credential
   (`credential_expired`, `credential_refresh_failed`) or no resolvable auth
-  source at all (`managed_auth_missing`; runners whose fallback resolves to
-  host-forwarded or API-key-proxy auth per
-  `Runners::SubscriptionAuthEligibility` stay eligible) — the system SHALL
+  source at all (`managed_auth_missing`; subscription selection does not
+  substitute host credentials or API-key billing) — the system SHALL
   publish one active notification with severity `error`, `blocking: true`,
   runner-edit remediation metadata, and an action URL to that runner's edit
   page; when the runner becomes eligible again, the system SHALL auto-resolve
