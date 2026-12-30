@@ -9,6 +9,25 @@ end
 
 RSpec.describe ObservabilityAssets, :no_db do
   let(:repo_root) { Rails.root }
+  let(:assets) { repo_root.join("docker/observability") }
+
+  # @spec OBSERVABILITY-003 OBSERVABILITY-004
+  it "mounts each checked-in configuration directory read-only at its service path" do
+    services = YAML.safe_load_file(repo_root.join("docker-compose.observability.yml")).fetch("services")
+    mounts = {
+      "prometheus" => { "prometheus" => "/etc/prometheus" },
+      "grafana" => { "grafana/provisioning" => "/etc/grafana/provisioning", "grafana/dashboards" => "/var/lib/grafana/dashboards" },
+      "alertmanager" => { "alertmanager" => "/etc/alertmanager" },
+      "loki" => { "loki" => "/etc/loki" },
+      "promtail" => { "promtail" => "/etc/promtail" }
+    }
+    mounts.each do |service, directories|
+      directories.each do |source, target|
+        expect(assets.join(source)).to be_directory
+        expect(services.fetch(service).fetch("volumes")).to include("./docker/observability/#{source}:#{target}:ro")
+      end
+    end
+  end
 
   it "includes a compose overlay for the observability stack" do
     compose = YAML.safe_load_file(repo_root.join("docker-compose.observability.yml"))
@@ -24,7 +43,7 @@ RSpec.describe ObservabilityAssets, :no_db do
   end
 
   it "configures Prometheus to scrape Paid and Temporal worker metrics" do
-    config = YAML.safe_load_file(repo_root.join("prometheus/prometheus.yml"))
+    config = YAML.safe_load_file(assets.join("prometheus/prometheus.yml"))
     jobs = config.fetch("scrape_configs").index_by { |job| job.fetch("job_name") }
 
     expect(jobs.fetch("paid").fetch("metrics_path")).to eq("/api/metrics")
@@ -38,7 +57,7 @@ RSpec.describe ObservabilityAssets, :no_db do
     # set METRICS_TOKEN on the Rails app can still be scraped (otherwise the
     # /api/metrics endpoint returns 401 and the PaidMetricsEndpointDown
     # alert fires on a healthy stack).
-    config = YAML.safe_load_file(repo_root.join("prometheus/prometheus.yml"))
+    config = YAML.safe_load_file(assets.join("prometheus/prometheus.yml"))
     paid_job = config.fetch("scrape_configs").find { |job| job.fetch("job_name") == "paid" }
 
     authorization = paid_job.fetch("authorization")
@@ -72,7 +91,7 @@ RSpec.describe ObservabilityAssets, :no_db do
   end
 
   it "defines alert rules against currently exported metrics" do
-    rules = YAML.safe_load_file(repo_root.join("prometheus/rules/paid.yml"))
+    rules = YAML.safe_load_file(assets.join("prometheus/rules/paid.yml"))
     alert_names = rules.fetch("groups").flat_map { |group| group.fetch("rules") }.map { |rule| rule.fetch("alert") }
 
     expect(alert_names).to include(
@@ -86,9 +105,9 @@ RSpec.describe ObservabilityAssets, :no_db do
   end
 
   it "provisions Grafana with a Prometheus datasource and dashboard" do
-    datasources = YAML.safe_load_file(repo_root.join("grafana/provisioning/datasources/prometheus.yml"))
-    dashboards = YAML.safe_load_file(repo_root.join("grafana/provisioning/dashboards/dashboards.yml"))
-    overview = JSON.parse(repo_root.join("grafana/dashboards/paid-overview.json").read)
+    datasources = YAML.safe_load_file(assets.join("grafana/provisioning/datasources/prometheus.yml"))
+    dashboards = YAML.safe_load_file(assets.join("grafana/provisioning/dashboards/dashboards.yml"))
+    overview = JSON.parse(assets.join("grafana/dashboards/paid-overview.json").read)
 
     expect(datasources.fetch("datasources").first.fetch("uid")).to eq("prometheus")
     expect(dashboards.fetch("providers").first.dig("options", "path")).to eq("/var/lib/grafana/dashboards")
@@ -104,7 +123,7 @@ RSpec.describe ObservabilityAssets, :no_db do
   end
 
   it "ships a safe default Alertmanager routing config" do
-    config = YAML.safe_load_file(repo_root.join("alertmanager/alertmanager.yml"))
+    config = YAML.safe_load_file(assets.join("alertmanager/alertmanager.yml"))
 
     expect(config.fetch("route").fetch("receiver")).to eq("null")
     expect(config.fetch("receivers")).to include(include("name" => "null"))

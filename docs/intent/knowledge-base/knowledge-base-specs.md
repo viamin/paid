@@ -87,7 +87,8 @@
 
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
   knowledge collector container or while seeding its isolated workspace
-  (repository archive streaming or root-owned setup commands), the collector
+  (repository archive streaming, trusted setup inspection deadline exhaustion,
+  or root-owned setup commands), the collector
   SHALL classify the failure as a provisioning failure and retry it through
   the bounded collector-job retry policy, retaining the project's
   `collecting` status while a retry remains. After that policy is exhausted,

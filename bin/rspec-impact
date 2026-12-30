@@ -27,7 +27,7 @@ begin
       Paid::RspecImpact.check(digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/), "plan_digest_mismatch")
       plan = Paid::RspecImpact.read_json(ENV.fetch("RSPEC_IMPACT_PLAN"), digest:)
       client = Paid::RspecImpact::Github.new(repo: ENV.fetch("GITHUB_REPOSITORY"), token: ENV.fetch("GH_TOKEN"))
-      Paid::RspecImpact.check(Paid::RspecImpact.current_candidate?(root:, client:, context:), "candidate_context_mismatch")
+      Paid::RspecImpact.check(Paid::RspecImpact.current_candidate?(root:, client:, context:, require_current_base: false), "candidate_context_mismatch")
     end
     count = Integer(ENV.fetch("RSPEC_SHARD_COUNT", Paid::RspecImpact::SHARDS.to_s))
     receipts, reports = Paid::RspecImpact.load_execution_evidence(File.join(root, "tmp/rspec-shards"), count:)

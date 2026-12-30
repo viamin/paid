@@ -208,10 +208,10 @@ RSpec.describe Paid::RspecImpact, :no_db do
       end
     end
 
-    def verification_api_fixture
+    def verification_api_fixture(default_branch_sha: context.fetch("base_sha"))
       prefix = "https://api.github.com/repos/fixture/repo"
       responses = { prefix => { "default_branch" => "main" },
-        "#{prefix}/commits/main" => { "sha" => context.fetch("base_sha") },
+        "#{prefix}/commits/main" => { "sha" => default_branch_sha },
         "#{prefix}/pulls/2" => { "head" => { "sha" => context.fetch("pr_head_sha") }, "base" => { "sha" => "f" * 40, "ref" => "main" } } }
       write("tmp/github_fixture.rb", <<~RUBY)
         require "bundler/setup"
@@ -234,6 +234,17 @@ RSpec.describe Paid::RspecImpact, :no_db do
         "GH_TOKEN" => "fixture-token", "GITHUB_REPOSITORY" => "fixture/repo", "RUBYOPT" => "-r#{File.join(root, 'tmp/github_fixture.rb')}")
       expect(status.success?).to be(true), [ error, output ].join("\n")
       expect(JSON.parse(File.read(File.join(root, "tmp/verified.json")))).to include("scope" => "selected", "example_count" => 1, "full_rspec_execution_complete" => false)
+    end
+
+    # @spec TEST-SUITE-047 TEST-SUITE-048
+    it "verifies the selected execution when the default branch advanced after the tested merge" do
+      run_shards(selected: true)
+      verification_api_fixture(default_branch_sha: "a" * 40)
+      output, error, status = run_verifier("RSPEC_IMPACT_EXPECTED_SCOPE" => "selected", "PAID_TIA_SELECTIVE_ENABLED" => "true",
+        "RSPEC_IMPACT_PLAN" => File.join(root, "tmp/plan.json"), "RSPEC_IMPACT_PLAN_SHA256" => Digest::SHA256.file(File.join(root, "tmp/plan.json")).hexdigest,
+        "GH_TOKEN" => "fixture-token", "GITHUB_REPOSITORY" => "fixture/repo", "RUBYOPT" => "-r#{File.join(root, 'tmp/github_fixture.rb')}")
+      expect(status.success?).to be(true), [ error, output ].join("\n")
+      expect(JSON.parse(File.read(File.join(root, "tmp/verified.json")))).to include("scope" => "selected", "example_count" => 1)
     end
 
     # @spec TEST-SUITE-048

@@ -197,11 +197,12 @@ After a collector container is provisioned, Docker failures while streaming the
 host clone into the workspace volume and while performing workspace setup are
 classified as provisioning failures (`ProvisionError`) rather than the base
 container error. Workspace setup errors retain the failed action and underlying
-Docker error. The collector jobs' bounded retry policy therefore covers
-transient failures before terminal failure marking. A missing host `tar`
-executable raises `Errno::ENOENT`, which remains the terminal base container
-error. This makes failures diagnosable without logging repository contents or
-environment values.
+Docker error. This includes trusted setup inspection exhausting its deadline
+before the workspace command starts; the expired command is not executed. The
+collector jobs' bounded retry policy therefore covers transient failures before
+terminal failure marking. A missing host `tar` executable raises
+`Errno::ENOENT`, which remains the terminal base container error. This makes
+failures diagnosable without logging repository contents or environment values.
 
 ### Derived vector indexing
 

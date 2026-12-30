@@ -6,8 +6,8 @@ Temporal SDK worker metrics are exported separately by `bin/temporal_worker` on 
 
 The checked-in observability stack assets use that split explicitly:
 
-- `prometheus/prometheus.yml` scrapes `web:3000/api/metrics`
-- `prometheus/prometheus.yml` scrapes `worker:9464` for Temporal SDK metrics
+- `docker/observability/prometheus/prometheus.yml` scrapes `web:3000/api/metrics`
+- `docker/observability/prometheus/prometheus.yml` scrapes `worker:9464` for Temporal SDK metrics
 - `docker-compose.observability.yml` provisions Prometheus, Grafana, Alertmanager, `postgres-exporter`, `node-exporter`, and `cadvisor`
 
 ## Agent Run Metrics
@@ -70,7 +70,7 @@ Container resource metrics (CPU, memory) are derived from the most recent sample
 
 ## Scrape Configuration
 
-Example Prometheus `scrape_configs` entry (matches the checked-in `prometheus/prometheus.yml`):
+Example Prometheus `scrape_configs` entry (matches the checked-in `docker/observability/prometheus/prometheus.yml`):
 
 ```yaml
 scrape_configs:

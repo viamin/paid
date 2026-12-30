@@ -605,6 +605,10 @@
   queue delay and retries; expiry SHALL return through the ordinary parked
   recovery and cleanup path without replacing the original record or renewing
   exhausted capacity.
+  The sweep SHALL reconcile a bounded batch of expired claims, using elapsed
+  time across UTC offsets and advancing past live claims. Only a confirmed
+  Temporal timeout for the same recovery attempt and claim timestamp SHALL
+  release ownership. Missing or unavailable status SHALL preserve the claim.
   The periodic reconciliation sweep SHALL schedule a bounded batch of
   unscheduled, unclaimed recoveries for recoverable assessment failures when
   the current limit permits another claim and automatic admission is open.
@@ -1077,6 +1081,13 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `Issues::StalledCloseoutProjection`.
   *Test:* `spec/services/issues/stalled_closeout_projection_spec.rb` and the
   existing Inbox lane consumers.
+
+- [x] **PARTIAL-CLOSEOUT-076** — When the partial-closeout Inbox benchmark
+  runs, it SHALL roll back all seeded records, including the account, on
+  success or failure. A successful run SHALL print all four scenarios after
+  rollback.
+  *Code:* `scripts/inbox/measure_partial_closeout_lane.rb`.
+  *Test:* `spec/script/inbox_measurement/measure_partial_closeout_lane_spec.rb`.
 
 - [x] **PARTIAL-CLOSEOUT-026** — When the Inbox evaluates multiple
   partial-closeout candidates for one project, it SHALL batch the closeout
