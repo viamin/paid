@@ -84,11 +84,6 @@ COPY bin/install-temporal-build-tools bin/install-temporal-build-tools
 RUN bin/install-temporal-build-tools
 
 # Install application gems
-# @spec PROD-CONFIG-007
-# Copy the vendor tree, not its entries: a wildcard copies each match's
-# contents, flattening vendor/ferrum into vendor/ and breaking the path
-# source the Gemfile declares.
-COPY vendor/ ./vendor/
 COPY Gemfile Gemfile.lock ./
 
 RUN bundle install && \

@@ -27,6 +27,8 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
     allow(github_client).to receive(:issue_comments).and_return([ comment ])
     first_issue
     second_issue
+    # Initialize settings while the fixture's runner is visible to the test.
+    user.settings
     Warden.test_mode!
     login_as(user, scope: :user)
   end
@@ -35,7 +37,7 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
 
   # @spec OPERATOR-INBOX-025
   it "loads collapsed context after the answer form and replaces it when another entry is selected" do
-    page.driver.resize(1440, 1000)
+    page.current_window.resize_to(1440, 1000)
     visit inbox_path(kind: "clarifying_questions")
 
     expect(page).to have_css("[data-testid='inbox-clarifying-context']")
@@ -57,7 +59,7 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
 
   # @spec OPERATOR-INBOX-017 @spec OPERATOR-INBOX-003
   it "loads supplementary context after opening a detail on mobile and returns to the queue" do
-    page.driver.resize(390, 844)
+    page.current_window.resize_to(390, 844)
     visit inbox_path
     expect(page).to have_css("#inbox-list", text: "Second question")
     expect(page).to have_no_css("#inbox-detail-pane", visible: true)
@@ -76,7 +78,7 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
 
   # @spec OPERATOR-INBOX-015
   it "refreshes the whole inbox when a clicked entry has left a nonempty queue" do
-    page.driver.resize(1440, 1000)
+    page.current_window.resize_to(1440, 1000)
     visit inbox_path
     expect(page).to have_css("#inbox-list", text: "Second question")
     expect(page).to have_css("#inbox-detail h2", text: "First question")
@@ -91,7 +93,7 @@ RSpec.describe "Inbox supplementary context", system_driver: :paid_cuprite, type
 
   # @spec OPERATOR-INBOX-015
   it "shows the empty state when the last displayed entries leave the queue" do
-    page.driver.resize(1440, 1000)
+    page.current_window.resize_to(1440, 1000)
     visit inbox_path
     expect(page).to have_css("#inbox-list", text: "Second question")
     expect(page).to have_css("#inbox-detail h2", text: "First question")
