@@ -216,8 +216,11 @@ module Automation
               )
           end
 
-          def next_candidate(project)
-            ordered_scope(project).first
+          def next_candidate(project, excluding_issue_ids: [], selection: nil)
+            # The caller owns this cache for a single pick. Re-run the SQL
+            # for every candidate, but build the project-wide inputs once.
+            scope = selection ? (selection[project.id] ||= ordered_scope(project)) : ordered_scope(project)
+            scope.where.not(id: excluding_issue_ids).first
           end
 
           private

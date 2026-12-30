@@ -7,6 +7,7 @@ RSpec.describe "agent_runs/_detail_actions", :no_db, type: :view do
   let(:agent_run) do
     Struct.new(
       :id, :project, :status, :error_message, :diagnosis_status, :focus, :result_commit_sha, :trigger_type,
+      :rate_limited_until,
       keyword_init: true
     ) do
       def finished? = true
@@ -24,6 +25,14 @@ RSpec.describe "agent_runs/_detail_actions", :no_db, type: :view do
       def waiting_recovery? = status == "waiting_recovery"
 
       def automatic? = trigger_type == "automatic"
+
+      def recoverable_rate_limited? = status == "rate_limited" && rate_limited_until.present?
+
+      def retried? = status == "retried"
+
+      def create_pr_goal? = false
+
+      def implementation_work_produced? = false
     end.new(
       id: 123,
       project: project,
@@ -85,5 +94,17 @@ RSpec.describe "agent_runs/_detail_actions", :no_db, type: :view do
     render partial: "agent_runs/detail_actions", locals: { agent_run:, show_retry: true }
 
     expect(rendered).not_to include("Reassess conflict-repair scope")
+  end
+
+  # @spec AGENT-RETRY-020
+  it "shows the scheduled resume time instead of a retry form for a parked rate-limited run" do
+    agent_run.status = "rate_limited"
+    agent_run.rate_limited_until = 10.minutes.from_now
+
+    render partial: "agent_runs/detail_actions", locals: { agent_run:, show_retry: true }
+
+    fragment = Nokogiri::HTML.fragment(rendered)
+    expect(rendered).to include("scheduled to resume after")
+    expect(fragment.at_css("form[action='/projects/1/agent_runs/123/retry']")).to be_nil
   end
 end

@@ -8,6 +8,28 @@ RSpec.describe Issues::AutoPick do
 
 
   describe "#call" do
+    it "skips a held producer without starving the next eligible issue" do # @spec AGENT-RETRY-020
+      held = create(:issue, project:, github_state: "open", github_number: 1, labels: [ "P1" ])
+      ready = create(:issue, project:, github_state: "open", github_number: 2)
+      producer = create(:agent_run, :failed, project:, issue: held, goal: "create_pr", result_commit_sha: "a" * 40)
+
+      expect(described_class.new(project).call.issue).to eq(ready)
+      expect(held.agent_runs).to contain_exactly(producer)
+      expect(Notification.active.blocking.exists?(subject: producer)).to be true
+    end
+
+    it "does not rebuild project eligibility for each held issue" do # @spec AGENT-RETRY-020
+      4.times do |index|
+        issue = create(:issue, project:, github_number: index + 1, labels: [ "P1" ])
+        create(:agent_run, :failed, project:, issue:, goal: "create_pr", result_commit_sha: "a" * 40)
+      end
+      ready = create(:issue, project:, github_number: 10)
+      source = Automation::Strategies::AutoPick::DefaultCandidateSource
+      allow(source).to receive(:eligible_scope).and_call_original
+      expect(described_class.new(project).call.issue).to eq(ready)
+      expect(source).to have_received(:eligible_scope).once
+    end
+
     it "selects the auto-pick strategy through Automation::Strategies::Select" do
       selected_strategy = instance_double(Automation::Strategies::AutoPick)
       issue = create(:issue, project: project, github_state: "open")
@@ -507,18 +529,13 @@ RSpec.describe Issues::AutoPick do
     end
 
     it "returns existing run when RecordNotUnique is raised and active run exists" do
-      create(:issue, project: project)
+      issue = create(:issue, project: project)
 
       service = described_class.new(project)
-      # Simulate a race: another process creates a run between our SELECT
-      # (find_next_eligible_issue) and INSERT (create_agent_run). Stub
-      # create! to insert the competing run first, then raise.
-      existing_run = nil
-      original_create = AgentRun.method(:create!)
-      allow(AgentRun).to receive(:create!) do |**attrs|
-        existing_run = original_create.call(**attrs)
-        raise ActiveRecord::RecordNotUnique, "idx_agent_runs_unique_active_issue"
-      end
+      # The competing insert must survive the losing picker's transaction.
+      existing_run = create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true)
+      allow(Automation::Strategies::AutoPick::DefaultCandidateSource).to receive(:next_candidate).and_return(issue)
+      allow(AgentRun).to receive(:create!).and_raise(ActiveRecord::RecordNotUnique, "idx_agent_runs_unique_active_issue")
       allow(Rails.logger).to receive(:info)
 
       result = service.call
@@ -662,12 +679,9 @@ RSpec.describe Issues::AutoPick do
         # AutoPick rescues RecordNotUnique and returns the first run.
         issue = create(:issue, project: project)
 
-        existing_run = nil
-        original_create = AgentRun.method(:create!)
-        allow(AgentRun).to receive(:create!) do |**attrs|
-          existing_run = original_create.call(**attrs)
-          raise ActiveRecord::RecordNotUnique, "idx_agent_runs_unique_active_issue"
-        end
+        existing_run = create(:agent_run, :queued, :automatic, project:, issue:, goal: "create_pr", auto_pick: true)
+        allow(Automation::Strategies::AutoPick::DefaultCandidateSource).to receive(:next_candidate).and_return(issue)
+        allow(AgentRun).to receive(:create!).and_raise(ActiveRecord::RecordNotUnique, "idx_agent_runs_unique_active_issue")
 
         result = described_class.new(project).call
 
@@ -680,12 +694,12 @@ RSpec.describe Issues::AutoPick do
         # destroyed before the orchestrator re-loads it. The tick must not
         # raise — it should log + return nil like the duplicate_skipped path.
         issue = create(:issue, project: project)
-        allow(Issue).to receive(:find_by).and_wrap_original do |original, **kwargs|
-          issue.destroy! if kwargs[:id] == issue.id
-          original.call(**kwargs)
+        allow(Automation::Strategies::AutoPick::DefaultCandidateSource).to receive(:next_candidate) do
+          issue.destroy!
+          issue
         end
 
-        expect { described_class.new(project).call }.not_to raise_error
+        expect(described_class.new(project).call).to be_nil
       end
     end
 

@@ -12,7 +12,10 @@ module Projects
     def toggle_pause
       authorize @issue, policy_class: IssuePolicy
 
-      @issue.update!(paused: !@issue.paused)
+      @issue.with_lock do
+        # An old recovery page must never pause an issue that has resumed.
+        @issue.update!(paused: params[:resume_only] == "1" ? false : !@issue.paused)
+      end
 
       respond_to do |format|
         format.turbo_stream do

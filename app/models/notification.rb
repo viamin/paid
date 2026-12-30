@@ -66,6 +66,12 @@ class Notification < ApplicationRecord
     ActiveRecord::Associations::Preloader.new(records: attempts, associations: { issue: :project }).call
   end
 
+  # @spec AGENT-RETRY-020
+  def agent_run_recovery?
+    subject_type == "AgentRun" &&
+      source.in?([ AgentRuns::AdmissionInbox::SOURCE, PartialCloseouts::SourceClosureRecoveryInbox::SOURCE ])
+  end
+
   def active?
     dismissed_at.nil? && resolved_at.nil?
   end

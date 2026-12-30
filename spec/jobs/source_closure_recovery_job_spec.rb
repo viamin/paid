@@ -4,6 +4,8 @@ require "rails_helper"
 require "temporalio/client"
 
 RSpec.describe SourceClosureRecoveryJob do
+  include ActiveJob::TestHelper
+
   let(:client) { instance_double(Temporalio::Client) }
   let(:account) { create(:account) }
   let(:operator) { create(:user, :member, account:) }
@@ -171,7 +173,7 @@ RSpec.describe SourceClosureRecoveryJob do
   it "binds an authorized moved-head recovery to the observed revision" do
     park_moved_revision
     allow(client).to receive(:start_workflow)
-    described_class.perform_now(run.id, operator_id: operator.id)
+    described_class.perform_now(run.id, operator_id: operator.id, observed_revision: "b" * 40)
 
     expect(client).to have_received(:start_workflow).with(
       Workflows::SourceClosureRecoveryWorkflow,
@@ -189,6 +191,19 @@ RSpec.describe SourceClosureRecoveryJob do
   end
 
   # @spec PARTIAL-CLOSEOUT-045 PARTIAL-CLOSEOUT-073
+  it "does not spend operator authority on a revision observed after queueing" do # @spec AGENT-RETRY-020
+    park_moved_revision
+    allow(client).to receive(:start_workflow)
+    request = PartialCloseouts::RequestSourceClosureRecovery.call(agent_run: run, actor: operator, boundary: "ui")
+    expect(request).to be_queued
+    state = run.reload.reconciliation.deep_dup
+    state.fetch("source_closure_recovery").fetch("revision_observation")["observed_head_sha"] = "c" * 40
+    run.update!(reconciliation: state)
+    perform_enqueued_jobs(only: described_class)
+    expect(client).not_to have_received(:start_workflow)
+    expect(run.reload.reconciliation.dig("source_closure_recovery", "operator_recovery_attempt")).to be_nil
+  end
+
   it "does not let a duplicate recovery replace the claimed revision" do
     park_moved_revision
     allow(client).to receive(:start_workflow)
@@ -200,8 +215,8 @@ RSpec.describe SourceClosureRecoveryJob do
     allow(client).to receive(:workflow_handle).and_return(handle)
     allow(handle).to receive(:describe).and_return(description)
 
-    described_class.perform_now(run.id, operator_id: operator.id)
-    described_class.perform_now(run.id, operator_id: operator.id)
+    described_class.perform_now(run.id, operator_id: operator.id, observed_revision: "b" * 40)
+    described_class.perform_now(run.id, operator_id: operator.id, observed_revision: "b" * 40)
 
     expect(client).to have_received(:start_workflow).once
     expect(run.reload.reconciliation.dig("source_closure_recovery", "publication_commit_sha")).to eq("b" * 40)

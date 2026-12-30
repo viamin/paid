@@ -52,8 +52,16 @@ module PartialCloseouts
     def self.record_revision_observation!(...) = new(...).record_revision_observation!
     def self.operator_admission(...) = new(...).operator_admission
     def self.claim_active?(...) = new(...).claim_active?
+    def self.observed_revision(agent_run)
+      observation = agent_run.reconciliation.dig(KEY, "revision_observation")
+      return unless observation.is_a?(Hash) && observation["comparison"] == "moved"
+
+      observation["observed_head_sha"].presence
+    end
+
     def self.resume_automatic!(...) = new(...).resume_automatic!
     def self.release_resumption!(...) = new(...).release_resumption!
+    def self.reconcile_overdue_schedule!(...) = new(...).reconcile_overdue_schedule!
 
     def self.automatic_resumption_candidates
       AgentRun.joins(:project).where(status: "waiting_recovery", projects: { active: true, auto_pick_enabled: true })
@@ -73,7 +81,7 @@ module PartialCloseouts
     end
 
     def initialize(agent_run:, category: nil, attempts: nil, now: Time.current, expected_recovery_attempt: nil,
-      operator: AUTOMATIC_CLAIM, auto_retry: true, expected_retry_at: nil, revision_observation: nil)
+      operator: AUTOMATIC_CLAIM, auto_retry: true, expected_retry_at: nil, revision_observation: nil, operator_revision: nil)
       @agent_run = agent_run
       @category = category
       @attempts = attempts
@@ -83,6 +91,7 @@ module PartialCloseouts
       @auto_retry = auto_retry
       @expected_retry_at = expected_retry_at
       @revision_observation = revision_observation
+      @operator_revision = operator_revision
     end
 
     def park!
@@ -110,6 +119,9 @@ module PartialCloseouts
         next false unless agent_run.waiting_recovery? && claim_available?
         next false if @expected_recovery_attempt && state.fetch("recovery_attempt", 0).to_i != @expected_recovery_attempt
         next false if @expected_retry_at && state["next_retry_at"] != @expected_retry_at
+        # A queued operator request authorizes exactly the head it observed.
+        # Do not consume a budget or adopt a new head after the request.
+        next false if @operator_revision && @operator_revision.fetch(:sha) != self.class.observed_revision(agent_run)
         next stop!(budget_exhausted_reason) unless budget_available?
 
         admission = SourceClosureRecoveryAdmission.call(agent_run:, operator: @operator, operator_claim: operator_claim?)
@@ -201,6 +213,26 @@ module PartialCloseouts
       end
     end
 
+    # @spec AGENT-RETRY-020
+    # A deadline alone is not proof that a worker still owns the retry.
+    # Match the observed marker again under lock before invalidating it.
+    def reconcile_overdue_schedule!
+      return false unless overdue_schedule?
+
+      agent_run.with_lock do
+        next false unless agent_run.waiting_recovery? && state["next_retry_at"] == @expected_retry_at
+        next false unless claim_available?
+        next false if SourceClosureRecoveryJob.pending_for?(agent_run.id, @expected_retry_at)
+
+        recovery = state.merge("next_retry_at" => nil, "claimed_at" => nil)
+        if recovery["stop_reason"].blank? && Llm::AnalyzePartialCloseout::RECOVERABLE_CATEGORIES.include?(state["failure_category"])
+          recovery["stop_reason"] = "automatic_recovery_delivery_missing"
+        end
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => recovery))
+        true
+      end
+    end
+
     def release_resumption!
       agent_run.with_lock do
         next unless agent_run.waiting_recovery? && state["claimed_at"].blank?
@@ -282,6 +314,14 @@ module PartialCloseouts
       state["stop_reason"]
     end
 
+    def overdue_schedule?
+      return false if @expected_retry_at.blank?
+
+      Time.iso8601(@expected_retry_at) <= now - RETRY_DELAY
+    rescue ArgumentError, TypeError
+      true
+    end
+
     def claim_available?
       state["claimed_at"].blank? || Time.zone.parse(state.fetch("claimed_at")) <= now - RETRY_DELAY
     rescue ArgumentError
@@ -308,9 +348,8 @@ module PartialCloseouts
     def authorized_revision_disposition
       return unless operator_claim?
 
-      observation = state["revision_observation"].to_h
-      revision = observation["observed_head_sha"]
-      return unless observation["comparison"] == "moved" && revision.present?
+      revision = self.class.observed_revision(agent_run)
+      return unless revision
 
       {
         "publication_commit_sha" => revision,

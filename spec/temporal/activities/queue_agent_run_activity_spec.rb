@@ -27,6 +27,19 @@ RSpec.describe Activities::QueueAgentRunActivity do
       ActiveJob::Base.queue_adapter = original_adapter
     end
 
+    it "blocks repeat automatic replacements and links one Inbox entry to the original result" do # @spec AGENT-RETRY-020
+      producer = create(:agent_run, :failed, project:, issue:, goal: "create_pr", result_commit_sha: "a" * 40)
+      input = { project_id: project.id, issue_id: issue.id, goal: "create_pr" }
+      2.times do
+        expect(activity.execute(input)).to include(queued: false, skipped: true, reason: "implementation_work_produced")
+      end
+      expect(issue.agent_runs).to contain_exactly(producer)
+      notification = Notification.active.blocking.find_by!(subject: producer)
+      expect(notification.action_url).to eq(Rails.application.routes.url_helpers.project_agent_run_path(project, producer))
+      producer.retry!
+      expect(notification.reload.resolved_at).to be_present
+    end
+
     # @spec AUTO-MERGE-019
     it "recognizes a retry of its own admission after the run has completed" do
       first = instance_double(Temporalio::Activity::Info, workflow_run_id: "workflow", activity_id: "17", attempt: 1)

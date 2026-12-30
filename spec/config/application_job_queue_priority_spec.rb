@@ -104,6 +104,7 @@ RSpec.describe ApplicationJob, :no_db do
         RemediationDecisionOutcomeJob
         RevertRemediationDecisionJob
         ReviewDependencyImages::PrewarmJob
+        ReviewThreads::RetryVerificationJob
         RunCollectorBatchJob
         RunCollectorContinuationJob
         RunCollectorsJob

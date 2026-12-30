@@ -152,7 +152,14 @@ module AgentRuns
       else
         prs.local_repository.where(github_number: agent_run.source_pull_request_number)
       end
-      target.where(paused: true).exists?
+      if target.where(paused: true).exists?
+        AdmissionInbox.publish(agent_run, "Pull request paused",
+          "Unpause the pull request to resume this queued repair. Its queue position is preserved.")
+        return true
+      end
+
+      AdmissionInbox.resolve(agent_run)
+      false
     end
 
     def after_claim?
@@ -171,9 +178,14 @@ module AgentRuns
     end
 
     def cancel_phase_unauthorized_run
-      cancel_run(reason: "Authorization for #{agent_run.goal} was withdrawn before the run started " \
+      cancelled = cancel_run(reason: "Authorization for #{agent_run.goal} was withdrawn before the run started " \
                          "(#{@phase_policy.reason}); it will be re-seeded when the authority permits it again",
         deferral: true)
+      if cancelled && !self.class.acceptance_audit_run?(agent_run)
+        AdmissionInbox.publish(agent_run, "Automation authorization withdrawn",
+          "Restore authorization for #{agent_run.goal.humanize} or choose a manual retry on the run page.")
+      end
+      cancelled
     end
 
     def continuation_run?
@@ -235,7 +247,9 @@ module AgentRuns
     end
 
     def cancel_produced_work_replacement
-      cancel_run(reason: produced_work_replacement_reason)
+      cancelled = cancel_run(reason: produced_work_replacement_reason)
+      AdmissionInbox.preserved_work(@produced_work_hold) if cancelled
+      cancelled
     end
 
     def produced_work_replacement_reason

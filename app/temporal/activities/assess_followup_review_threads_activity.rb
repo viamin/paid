@@ -38,6 +38,10 @@ module Activities
       head_sha = refs[:head].to_s
       base_sha = refs[:base].to_s
       threads = unresolved_captured_threads(client, project, agent_run, captured_ids)
+      if input[:verification_retry]
+        state = agent_run.external_metadata[ReviewThreads::FollowupAssessment::KEY]
+        return unavailable_result unless ReviewThreads::FollowupAssessment.blocks?(state, head_sha:, threads:, project:)
+      end
       return unavailable("no_actionable_evidence", agent_run, head_sha, threads) if head_sha.blank? || base_sha.blank? || threads.empty?
       unless ReviewThreads::FollowupAssessment.paired_scope_current?(agent_run, head_sha:, threads:)
         # Keep the rejection scoped to the run so a concurrent push can trigger fresh work.
@@ -48,13 +52,14 @@ module Activities
       # Bind the evidence to the immutable commit range so a concurrent push
       # between reading the head and fetching the diff cannot assess a
       # different head's changes while labeling them as this one.
-      evidence = client.detailed_compare_files(project.full_name, base_sha, head_sha)
+      evidence = client.detailed_compare_files(project.full_name, base_sha, head_sha,
+        max_files: GithubClient::COMPARE_FILE_LIMIT - 1)
       prompt_threads = bounded_threads(threads.map { |thread| thread_with_trusted_comments(project, thread) })
       included_ids = prompt_threads[:items].map { |thread| thread[:id].to_s }
       threads = threads.select { |thread| included_ids.include?(thread[:id].to_s) }
       return unavailable("thread_budget_exceeded", agent_run, head_sha, threads) if threads.empty?
 
-      diff_evidence = bounded_evidence(evidence, threads: threads)
+      diff_evidence = bounded_evidence(evidence, threads: threads.map { |thread| thread_with_trusted_comments(project, thread) })
       return unavailable("diff_budget_exceeded", agent_run, head_sha, threads) unless diff_evidence
 
       assessment_prompt = prompt(head_sha, prompt_threads, diff_evidence)
@@ -63,7 +68,7 @@ module Activities
       recovery_current = agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY) &&
         ReviewThreads::FollowupAssessment.recovery_current?(agent_run, head_sha:,
           thread_versions: ReviewThreads::FollowupAssessment.versions_for(threads, project:))
-      if recovery_current
+      if recovery_current || diff_evidence.key?(:manifest)
         assessment_prompt = append_reviewed_source(assessment_prompt, client, project, head_sha, prompt_threads, diff_evidence.fetch(:items))
       end
 
@@ -89,11 +94,15 @@ module Activities
       end
     rescue AgentHarness::CancelledError
       raise
-    rescue AgentHarness::Error, GithubClient::Error, JSON::ParserError => error
+    rescue AgentHarness::Error, GithubClient::Error, Faraday::Error, JSON::ParserError => error
       logger.warn(message: "agent_execution.review_thread_assessment_failed", agent_run_id: input[:agent_run_id], error_class: error.class.name)
       reason = case error
       when JSON::ParserError then "invalid_json"
-      when GithubClient::Error then "github_unavailable"
+      when GithubClient::IncompleteComparisonError then "comparison_incomplete"
+      when GithubClient::AuthenticationError, GithubClient::NotFoundError then "github_access_unavailable"
+      when GithubClient::ApiError
+        error.status.to_i.between?(400, 499) && ![ 408, 429 ].include?(error.status.to_i) ? "github_access_unavailable" : "github_unavailable"
+      when GithubClient::Error, Faraday::Error then "github_unavailable"
       else assessment_error_reason(error)
       end
       unavailable(reason, agent_run, head_sha, threads, requests: requests)
@@ -320,7 +329,7 @@ module Activities
       files = Array(evidence).map { |file| file.to_h.deep_symbolize_keys }
       items = files.map { |file| file.merge(patch: bounded_text(file[:patch], MIN_PATCH_BYTES)) }
       result = { items: items, truncated: false, truncation: nil }
-      return if JSON.generate(result).bytesize > DIFF_EVIDENCE_BYTES
+      return compact_evidence(files, threads) if JSON.generate(result).bytesize > DIFF_EVIDENCE_BYTES
 
       if files.sum { |file| file[:patch].to_s.bytesize } <= DIFF_EVIDENCE_BYTES
         complete = result.merge(items: files)
@@ -344,6 +353,21 @@ module Activities
         items[index] = files[index].merge(patch: bounded_text(files[index][:patch], lower))
       end
       result
+    end
+
+    # @spec FOCUSED-RUN-020
+    # A shared column list preserves all file metadata without repeating keys
+    # or allocating a minimum patch to unrelated files on large PRs.
+    def compact_evidence(files, threads)
+      columns = %i[filename status sha previous_filename additions deletions changes]
+      paths = threads.flat_map { |thread| Array(thread[:comments]).map { |comment| comment[:path] } }.compact
+      reviewed = files.select { |file| paths.include?(file[:filename]) }
+      return if reviewed.empty?
+
+      result = { columns:, manifest: files.map { |file| file.values_at(*columns) },
+        items: reviewed.map { |file| file.slice(:filename).merge(patch: bounded_text(file[:patch], PATCH_BYTES)) },
+        truncated: true, truncation: "Only reviewed paths include patches. Other patches omitted." }
+      result if JSON.generate(result).bytesize <= DIFF_EVIDENCE_BYTES
     end
 
     def bounded_collection(items, byte_budget)

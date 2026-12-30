@@ -321,6 +321,39 @@
   `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
+- [x] **FOCUSED-RUN-020** — When a no-change PR follow-up has unavailable
+  GitHub evidence or a verification timeout and the captured head and trusted threads still match,
+  Paid SHALL retry verification on that run at most three times with delays
+  of one, five and fifteen minutes. It SHALL recheck authorization and scope
+  using the scanner's activation and author-trust rules, including trusted
+  feature labels and parent activation.
+  It SHALL preserve review allowances and use the normal resolution checks. A stale,
+  paused or superseded scope SHALL NOT authorize a resolution. For a complete
+  comparison below the provider cutoff, Paid SHALL retain every file's
+  metadata and prioritize reviewed paths within the existing prompt budgets.
+  Incomplete comparisons SHALL remain blocked with a distinct reason.
+  A diff budget failure SHALL receive at most one reassessment with the
+  compact format within the same attempt allowance.
+  *Code:* `ReviewThreads::RetryVerificationJob`, `Automation::PullRequestScanPolicy`, `ScanPaidPrsActivity`,
+  `AssessFollowupReviewThreadsActivity`.
+  *Tests:* `spec/jobs/review_threads/retry_verification_job_spec.rb`,
+  `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
+- [x] **FOCUSED-RUN-021** — When a pending assessment for a no-change PR
+  follow-up outlives the assessment grace period and has no running workflow
+  owner, Paid SHALL use the existing verification retry allowance for the
+  captured head and trusted thread versions. A running owner SHALL prevent
+  a duplicate claim. When no automatic verification or focused follow-up
+  remains for the unchanged scope, Paid SHALL link the original run and
+  explicit retry action in the Inbox. Authorization alone SHALL NOT clear
+  an alert while resolution is unconfirmed. The scanner SHALL retire alerts
+  for superseded runs or changed feedback and SHALL NOT offer a retry of
+  an older assessment over a newer coding run. A budget denial SHALL
+  name the missing prerequisite before requesting another attempt.
+  *Tests:* `spec/jobs/review_threads/retry_verification_job_spec.rb`,
+  `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
+
 - [x] **FOCUSED-RUN-022** — When a ready PR has parked unchanged thread
   feedback, the scanner SHALL consider independent technical acceptance work
   under the existing head, checks, authorization and duplicate guards.

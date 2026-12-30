@@ -66,6 +66,7 @@ module Issues
       elsif hold
         @held_source = hold
         log_implementation_work_held(hold)
+        AgentRuns::AdmissionInbox.preserved_work(hold) unless @reconcile_produced_work
         return nil
       end
 

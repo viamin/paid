@@ -145,6 +145,10 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
 
       expect(described_class.call(run)).to be true
       expect(run.reload.attributes).to eq(original)
+      expect(Notification.active.blocking.exists?(subject: run)).to be true # @spec AGENT-RETRY-020
+      pr_issue.update!(paused: false)
+      expect(described_class.call(run)).to be false
+      expect(Notification.active.blocking.exists?(subject: run)).to be false
     end
 
     it "rechecks the PR rather than its paused source issue" do
@@ -871,6 +875,14 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     end
 
     before { FeatureFlags.enable!(:automation_phases, project:) }
+
+    it "surfaces a withdrawn coding phase without granting new execution authority" do # @spec AGENT-RETRY-020
+      configure_phases({ "coding" => false })
+      run = queued_auto_pick_run(issue: create(:issue, project:))
+      expect(described_class.call(run)).to be true
+      expect(run.reload.status).to eq("cancelled")
+      expect(Notification.active.blocking.find_by!(subject: run).description).to include("manual retry")
+    end
 
     # A project whose owner selected bounded delivery with delegated issue
     # closure: a report-only acceptance audit then carries the delegated

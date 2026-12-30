@@ -26,6 +26,7 @@ RSpec.describe Issues::EnqueueEligible do
 
       expect(described_class.call(issue, project:)).to be_nil
       expect(AgentRun.where(issue:, goal: "create_pr")).to contain_exactly(producer)
+      expect(Notification.active.blocking.exists?(subject: producer)).to be true # @spec AGENT-RETRY-020
     end
 
     it "refuses replacement coding when a manual producer retains an unpublished result" do # @spec EAGER-QUEUE-018
