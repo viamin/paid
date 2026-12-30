@@ -3971,8 +3971,8 @@ RSpec.describe "AgentRuns" do
       expect(flash[:alert]).to include("Choose a replacement runner")
     end
 
-    # @spec RUNNER-FALLBACK-016
-    it "preserves selected-only routing and explicit placement on a plain retry" do
+    # @spec RUNNER-FALLBACK-016 RUNNER-FALLBACK-027
+    it "preserves selected-only routing, privacy and explicit placement on a plain retry" do
       sign_in user
       runner = project.effective_owner.runners.find_by!(runner_key: "claude")
       create(:runner_credential, account:, created_by: project.effective_owner,
@@ -3981,6 +3981,7 @@ RSpec.describe "AgentRuns" do
       original = create(:agent_run, :failed, project: project, runner: runner,
         external_metadata: {
           "runner_selection_mode" => "selected_only",
+          "zdr_required" => true,
           "container_host_selection" => { "explicit_host" => host.identifier }
         })
 
@@ -3989,6 +3990,7 @@ RSpec.describe "AgentRuns" do
       retried = AgentRun.last
       expect(retried.id).not_to eq(original.id)
       expect(retried).to be_selected_runner_only
+      expect(retried.external_metadata).to include("zdr_required" => true)
       expect(retried.container_host_selection).to include("explicit_host" => host.identifier)
     end
 
@@ -4421,10 +4423,12 @@ RSpec.describe "AgentRuns" do
         expect(AgentRun.last.review_depth_snapshot).to eq("thorough")
       end
 
-      it "persists explicit host selection metadata on refresh-auth retries" do
+      # @spec RUNNER-FALLBACK-027
+      it "preserves privacy and explicit placement on refresh-auth retries" do
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
         codex = configure_codex_create_pr_default!(project)
-        agent_run = create(:agent_run, :auth_expired, project: project, agent_type: "codex", runner: codex, auth_provider: "codex")
+        agent_run = create(:agent_run, :auth_expired, project: project, agent_type: "codex", runner: codex, auth_provider: "codex",
+          external_metadata: { "zdr_required" => true, "requested_runner_id" => codex.id })
         without_partial_double_verification { allow(AgentHarness).to receive(:refresh_auth) }
 
         post refresh_auth_project_agent_run_path(project, agent_run), params: { auth_token: "valid-token", container_host: "remote-host" }
@@ -4432,6 +4436,7 @@ RSpec.describe "AgentRuns" do
         expect(response).to redirect_to(project_agent_run_path(project, AgentRun.last))
         expect(AgentRun.last.container_host).to be_nil
         expect(AgentRun.last.external_metadata).to include(
+          "zdr_required" => true, "requested_runner_id" => codex.id,
           "container_host_selection" => include("explicit_host" => "remote-host")
         )
       end

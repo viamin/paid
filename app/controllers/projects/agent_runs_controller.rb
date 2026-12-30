@@ -1143,7 +1143,7 @@ module Projects
         tdd_phase: @agent_run.tdd_phase,
         # @spec MAINT-015 — retries preserve the maintenance context snapshot.
         **@agent_run.maintenance_context_attributes,
-        **resolved_container_host_attributes(runner: @agent_run.runner),
+        **retry_container_host_attributes(runner: @agent_run.runner),
         trigger_type: "manual",
         status: "queued"
       )
@@ -2250,10 +2250,13 @@ module Projects
       end
       attributes = Containers::ResolveHostForRun.for_queue(
         project: @project, runner: runner, account: current_account, requested_container_host: requested_host)
+      selection = @agent_run.fresh_queue_selection_attributes[:external_metadata]
+      attributes[:external_metadata].merge!(selection.slice("zdr_required", "requested_runner_id"))
+      attributes[:external_metadata]["requested_runner_id"] = runner.id if params[:runner].present? && runner
       selected_only = if params.key?(:selected_runner_only)
         ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
       else
-        @agent_run.fresh_queue_selection_attributes[:external_metadata]["runner_selection_mode"] == "selected_only"
+        selection["runner_selection_mode"] == "selected_only"
       end
       if selected_only
         attributes[:external_metadata] = attributes.fetch(:external_metadata, {}).merge("runner_selection_mode" => "selected_only")
