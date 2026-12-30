@@ -6,6 +6,7 @@ class PartialCloseoutProjectionReconciliationSweepJob < ApplicationJob
 queue_as :within_5_minutes
   RECOVERY_INBOX_BATCH_LIMIT = 500
   AUTO_RESUMPTION_LIMIT = 5
+  CLAIM_CURSOR_KEY = "partial_closeout_projection/last_claim_checked"
 
   good_job_control_concurrency_with(
     total_limit: 1,
@@ -22,6 +23,7 @@ queue_as :within_5_minutes
     @recovery_inbox_remaining = RECOVERY_INBOX_BATCH_LIMIT
     TenantContext.with_system_access do
       reconcile_overdue_schedules
+      reconcile_timed_out_claims
       @recovery_runs_resumed = resume_source_closure_recovery
       Project.includes(account: :tenant_setting).find_in_batches do |projects|
         reconcile_source_closure_recovery_inbox(projects)
@@ -47,6 +49,40 @@ queue_as :within_5_minutes
         recovery.reconcile_overdue_schedule!(agent_run: run, expected_retry_at: marker)
       end
     end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-061
+  def reconcile_timed_out_claims
+    recovery = PartialCloseouts::SourceClosureRecovery
+    candidates = AgentRun.where(status: "waiting_recovery")
+      .where("reconciliation -> ? ->> 'claimed_at' IS NOT NULL", recovery::KEY)
+      .where("reconciliation -> ? ->> 'next_retry_at' IS NULL", recovery::KEY)
+      .includes(project: :account).order(:id).limit(AUTO_RESUMPTION_LIMIT)
+    # A live or unreachable workflow must not monopolize every sweep.
+    cursor = Rails.cache.read(CLAIM_CURSOR_KEY).to_i
+    batch = candidates.where("id > ?", cursor).to_a
+    batch = candidates.to_a if batch.empty? && cursor.positive?
+    Rails.cache.write(CLAIM_CURSOR_KEY, batch.last.id, expires_in: 1.day) if batch.any?
+    cutoff = recovery::RETRY_DELAY.ago
+    batch.each do |run|
+      claim = run.reconciliation.fetch(recovery::KEY)
+      attempt = claim["recovery_attempt"]
+      next unless attempt.is_a?(Integer) && attempt.positive?
+      next unless expired_claim?(claim["claimed_at"], cutoff)
+      next unless SourceClosureRecoveryJob.workflow_status(run.id, attempt) == Temporalio::Client::WorkflowExecutionStatus::TIMED_OUT
+
+      TenantContext.with(run.project.account) do
+        recovery.release_timed_out_claim!(agent_run: run, attempt:, claimed_at: claim["claimed_at"])
+      end
+    rescue Temporalio::Error::RPCError => error
+      Rails.logger.warn(message: "source_closure_recovery.status_unavailable", agent_run_id: run.id, code: error.code)
+    end
+  end
+
+  def expired_claim?(timestamp, cutoff)
+    Time.iso8601(timestamp) <= cutoff
+  rescue ArgumentError
+    false
   end
 
   # @spec PARTIAL-CLOSEOUT-061

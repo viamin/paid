@@ -58,6 +58,65 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
       expect(run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")).to eq(marker)
     end
 
+    it "does not probe a fresh claim with a negative UTC offset" do # @spec PARTIAL-CLOSEOUT-061
+      stop_recovery(reason: nil, recovery_attempt: 1, claimed_at: Time.current.in_time_zone("America/Los_Angeles").iso8601)
+      expect(SourceClosureRecoveryJob).not_to receive(:workflow_status)
+      described_class.perform_now
+    end
+
+    it "advances past live claims to a timed-out workflow in the next batch" do # @spec PARTIAL-CLOSEOUT-061
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      live = create_list(:agent_run, described_class::AUTO_RESUMPTION_LIMIT, project:, status: "waiting_recovery",
+        reconciliation: { "source_closure_recovery" => { "recovery_attempt" => 1, "claimed_at" => 1.hour.ago.iso8601 } })
+      stop_recovery(reason: nil, recovery_attempt: 2, claimed_at: 1.hour.ago.iso8601)
+      statuses = Temporalio::Client::WorkflowExecutionStatus
+      allow(SourceClosureRecoveryJob).to receive(:workflow_status).and_return(statuses::RUNNING)
+      allow(SourceClosureRecoveryJob).to receive(:workflow_status).with(run.id, 2).and_return(statuses::TIMED_OUT)
+
+      expect { 2.times { described_class.perform_now } }.to have_enqueued_job(SourceClosureRecoveryJob).once
+      expect(live.first.reload.reconciliation.dig("source_closure_recovery", "claimed_at")).to be_present
+      expect(run.reload.reconciliation.dig("source_closure_recovery", "claimed_at")).to be_nil
+    end
+
+    it "resumes a timed-out claim once without resetting its consumed attempts" do # @spec PARTIAL-CLOSEOUT-061
+      stop_recovery(reason: nil, recovery_attempt: 2, claimed_at: 1.hour.ago.iso8601)
+      allow(SourceClosureRecoveryJob).to receive(:workflow_status).with(run.id, 2)
+        .and_return(Temporalio::Client::WorkflowExecutionStatus::TIMED_OUT)
+      expect { 2.times { described_class.perform_now } }.to have_enqueued_job(SourceClosureRecoveryJob).once
+      expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
+        "claimed_at" => nil, "recovery_attempt" => 2, "next_retry_at" => be_present)
+    end
+
+    it "preserves a newer claim that replaced the timed-out attempt during the status check" do # @spec PARTIAL-CLOSEOUT-061
+      stop_recovery(reason: nil, recovery_attempt: 1, claimed_at: 1.hour.ago.iso8601)
+      allow(SourceClosureRecoveryJob).to receive(:workflow_status) do
+        stop_recovery(reason: nil, recovery_attempt: 2, claimed_at: Time.current.iso8601)
+        Temporalio::Client::WorkflowExecutionStatus::TIMED_OUT
+      end
+      expect { described_class.perform_now }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+      expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
+        "claimed_at" => be_present, "recovery_attempt" => 2)
+    end
+
+    it "keeps an expired claim when Temporal status is unavailable" do # @spec PARTIAL-CLOSEOUT-061
+      marker = 1.hour.ago.iso8601
+      stop_recovery(reason: nil, recovery_attempt: 1, claimed_at: marker)
+      error = Temporalio::Error::RPCError.new("unavailable", code: Temporalio::Error::RPCError::Code::UNAVAILABLE,
+        raw_grpc_status: nil)
+      allow(SourceClosureRecoveryJob).to receive(:workflow_status).and_raise(error)
+      expect { described_class.perform_now }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+      expect(run.reload.reconciliation.dig("source_closure_recovery", "claimed_at")).to eq(marker)
+    end
+
+    it "retains the exhausted budget after a confirmed timeout" do # @spec PARTIAL-CLOSEOUT-061
+      stop_recovery(reason: nil, recovery_attempt: 3, claimed_at: 1.hour.ago.iso8601)
+      allow(SourceClosureRecoveryJob).to receive(:workflow_status)
+        .and_return(Temporalio::Client::WorkflowExecutionStatus::TIMED_OUT)
+      expect { described_class.perform_now }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+      expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
+        "claimed_at" => nil, "recovery_attempt" => 3, "stop_reason" => "automatic_recovery_budget_exhausted")
+    end
+
     # @spec PARTIAL-CLOSEOUT-061
     it "schedules one recovery after a raised limit without spending a claim" do
       stop_recovery

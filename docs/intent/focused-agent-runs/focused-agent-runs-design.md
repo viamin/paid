@@ -372,6 +372,16 @@ Independent CI, conflict, conversation and review-request work remains eligible.
 Resolution still checks current head and thread versions before GitHub writes.
 Activity and scanner behavior changes without changing workflow command order.
 
+When unchanged feedback is parked on a ready PR, the scanner also checks
+for an independent technical acceptance task using the current head, checks
+and existing admission rules. The acceptance prompt excludes review work
+and carries no thread IDs into resolution.
+The coding agent tests the finding in its isolated checkout before editing.
+The verifier can compare a bounded agent report with the captured thread and
+current source. The report is untrusted and cannot authorize resolution alone.
+If a focused recovery is still inconclusive, a different eligible verifier
+can examine the evidence once within the same assessment deadline.
+
 A marker-bearing clean `paid-code-reviewer` verdict on the current head
 supersedes that reviewer’s older unresolved threads for scanner admission. This
 is intentionally a scanner projection, not a GitHub thread mutation: the
@@ -431,8 +441,10 @@ sampling cannot truncate the first request or discard a final partial second.
 Only unsuccessful responses without a permanent failure signal and transient
 harness failures may retry. Typed authentication, configuration, rate-limit,
 billing and quota signals do not retry; unknown unsuccessful responses remain
-explicitly unknown and receive at most one retry. Cancellation propagates. Invalid or
-inconclusive semantic results do not retry and cannot authorize resolution.
+explicitly unknown and receive at most one retry. Cancellation propagates.
+Invalid or inconclusive results cannot authorize resolution. Only a focused
+recovery with an unused eligible verifier can seek a second opinion on an
+inconclusive result.
 
 Persist each request's bounded category, exit code and allowlisted routing
 trace with the head/thread-bound assessment. Exclude raw errors, prompts,

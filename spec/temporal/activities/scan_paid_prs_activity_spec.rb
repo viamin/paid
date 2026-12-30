@@ -3797,6 +3797,23 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(no_change_run.reload.external_metadata.dig(ReviewThreads::FollowupAssessment::KEY, "head_sha")).to eq("older")
       end
 
+      it "admits independent technical evidence on a ready PR with parked feedback" do # @spec FOCUSED-RUN-022
+        review_pr.update!(pr_review_phase: "ready")
+        stub_github_for_pr(draft: false, review_threads: [ review_thread ],
+          reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
+        allow(github_client).to receive(:pull_request_review_comments).with(project.full_name, 42)
+          .and_return([ { pull_request_review_id: 1 } ])
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        evidence = { "head_sha" => "abc123", "entries" => [ { "key" => "acceptance" } ] }
+        allow(PullRequests::TechnicalMergeBlockers).to receive(:followup_evidence).and_return(evidence)
+
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).sole.fetch(:triggers).pluck(:type)).to eq([ "technical_merge_blocker" ])
+        expect(result[:automation_results].flat_map { |scan| scan[:decisions] }).to include(
+          hash_including(type: "queue_create_pr_run", focus_evidence: { technical_merge_blocker_followup: evidence.deep_symbolize_keys }))
+      end
+
       # @spec FOCUSED-RUN-014
       it "admits a new head that moved the parked thread's anchor" do
         state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")

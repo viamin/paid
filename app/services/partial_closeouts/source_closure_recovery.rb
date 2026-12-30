@@ -26,6 +26,25 @@ module PartialCloseouts
       end
     end
 
+    # @spec PARTIAL-CLOSEOUT-061
+    def self.release_timed_out_claim!(agent_run:, attempt:, claimed_at:)
+      agent_run.with_lock do
+        state = agent_run.reconciliation[KEY]
+        next unless agent_run.waiting_recovery? && state.is_a?(Hash)
+        next unless state["recovery_attempt"] == attempt && state["claimed_at"] == claimed_at && claimed_at.present?
+        next unless state["next_retry_at"].blank? && state["stop_reason"].blank?
+
+        count = state.fetch("automatic_recovery_attempt", attempt)
+        reason = if count >= project_limits(agent_run).effective_source_closure_automatic_max_attempts
+          "automatic_recovery_budget_exhausted"
+        else
+          "automatic_recovery_delivery_missing"
+        end
+        recovery = state.merge("claimed_at" => nil, "stop_reason" => reason)
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => recovery))
+      end
+    end
+
     def self.park!(...) = new(...).park!
     def self.claim!(...) = new(...).claim!
     def self.release_claim!(...) = new(...).release_claim!
