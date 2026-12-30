@@ -47,6 +47,14 @@ RSpec.describe Automation::Strategies::AutoReview do
     expect(result[:decisions]).to include(hash_including(type: "queue_create_pr_run", focus_evidence: evidence))
   end
 
+  # @spec AUTO-MERGE-025
+  it "carries stable CI failure evidence through the follow-up decision" do
+    evidence = { ci_repair_evidence: Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure" } ]), ci_repair_head_sha: "a" * 40 }
+    result = evaluate(scan: { issue_id: pull_request.id, pr_number: 42, phase: "ready",
+      focus: "ci_fix", triggers: [ { type: "ci_failure", evidence: } ] }).to_h
+    expect(result[:decisions]).to include(hash_including(type: "queue_create_pr_run", focus_evidence: evidence.deep_symbolize_keys))
+  end
+
   it "holds without queuing a follow-up for an owner-approved contract hold" do # @spec TDD-PR-011
     result = evaluate(scan: { issue_id: pull_request.id, pr_number: 42, phase: "draft",
       focus: "general", triggers: [ { type: "tdd_owner_approved_contract_held", owner_approved_test_contract: true } ] })

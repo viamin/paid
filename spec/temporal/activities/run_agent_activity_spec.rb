@@ -10,7 +10,7 @@ RSpec.describe Activities::RunAgentActivity do
 
   let(:activity) { described_class.new }
   let(:issue) { create(:issue, project: project) }
-  let(:agent_run) { create(:agent_run, :with_git_context, project: project, issue: issue, container_id: "abc123") }
+  let(:agent_run) { create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project, issue: issue, container_id: "abc123") }
   let(:container_service) { instance_double(Containers::Provision) }
   let(:git_ops) { instance_double(Containers::GitOperations) }
   let(:exec_success) { Containers::Provision::Result.success(stdout: "Done", stderr: "", exit_code: 0) }
@@ -151,7 +151,7 @@ RSpec.describe Activities::RunAgentActivity do
   def create_runner_backed_agent_run(project:, runner:)
     create(
       :agent_run,
-      :with_git_context,
+      :with_git_context, base_commit_sha: "pre_agent_sha_abc123",
       project: project,
       issue: create(:issue, project: project),
       runner: runner,
@@ -2450,7 +2450,7 @@ RSpec.describe Activities::RunAgentActivity do
 
     it "routes interactive verification through PromptAssembly as a separate section" do
       FeatureFlags.enable!(:prompt_assembly, project: project)
-      run = create(:agent_run, :with_git_context, project: project)
+      run = create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project)
       allow(AgentRuns::VerificationPrompt).to receive(:call).and_return(
         AgentRuns::VerificationPrompt::Section.new(
           content: "# Interactive Verification\nself-check", fallback_result: nil
@@ -2570,7 +2570,7 @@ RSpec.describe Activities::RunAgentActivity do
       claude = user.runners.find_by!(runner_key: "claude")
       cursor = create(:runner, user: user, runner_key: "cursor")
       gemini = create(:runner, user: user, runner_key: "gemini")
-      provider_run = create(:agent_run, :with_git_context, project: project,
+      provider_run = create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project,
         issue: create(:issue, project: project), runner: cursor, agent_type: "cursor", container_id: "abc123")
       user.settings.update!(fallback_enabled: true,
         fallback_runners: [ claude.routing_key, cursor.routing_key, gemini.routing_key ])
@@ -3086,7 +3086,7 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   def build_openrouter_free_run(project:, model:, data_classification:)
-    run = create(:agent_run, :with_git_context, project: project, issue: create(:issue, project: project))
+    run = create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project, issue: create(:issue, project: project))
     project_stub = Struct.new(:data_classification).new(data_classification)
     selection_stub = Struct.new(:tier, :llm_model).new("mid", model)
     allow(run).to receive_messages(project: project_stub, model_selection: selection_stub)
@@ -3717,6 +3717,17 @@ RSpec.describe Activities::RunAgentActivity do
         expect(agent_run.reload.external_metadata).to include("pre_run_head_sha" => "original_pre_run_sha_123")
       end
 
+      it "detects work inherited from an earlier runner against the original run base" do # @spec NO-OUTPUT-ISSUE-014
+        agent_run.update!(base_commit_sha: "a" * 40)
+        allow(git_ops).to receive(:has_changes_since?).with("a" * 40).and_return(true)
+        allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(false)
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:has_changes]).to be(true)
+        expect(result[:success]).to be(true)
+      end
+
       it "returns has_changes: true when agent made new commits" do
         allow(git_ops).to receive(:has_changes_since?).with("pre_agent_sha_abc123").and_return(true)
 
@@ -3914,7 +3925,7 @@ RSpec.describe Activities::RunAgentActivity do
 
     context "when the run is for maintenance" do
         let(:agent_run) do
-          create(:agent_run, :with_git_context, project: project, issue: nil,
+          create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project, issue: nil,
             goal: "maintenance", container_id: "abc123", custom_prompt: "Audit workflow A",
             maintenance_guidance: "Audit workflow A", maintenance_scope_kind: "named",
             maintenance_scope: "app/workflows/a.rb")
@@ -3979,7 +3990,7 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       context "when agent-harness can parse token usage from CLI output" do
-        let(:agent_run) { create(:agent_run, :kilocode, :with_git_context, project: project, issue: issue, container_id: "abc123") }
+        let(:agent_run) { create(:agent_run, :kilocode, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project, issue: issue, container_id: "abc123") }
         let(:exec_success) do
           Containers::Provision::Result.success(
             stdout: [
@@ -4172,7 +4183,8 @@ RSpec.describe Activities::RunAgentActivity do
         activity.execute(agent_run_id: agent_run.id)
       end
 
-      it "falls back to has_changes? when pre_agent_sha capture fails" do
+      it "falls back to has_changes? when head capture fails and no base is recorded" do
+        agent_run.update!(base_commit_sha: nil)
         allow(git_ops).to receive(:head_sha).and_raise(StandardError, "container not ready")
         allow(git_ops).to receive_messages(commit_uncommitted_changes: false, has_changes?: true)
         allow(git_ops).to receive(:has_changes_since?)
@@ -4238,6 +4250,7 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "retries transient fallback change-detection failures before succeeding" do
+        agent_run.update!(base_commit_sha: nil)
         change_attempts = 0
 
         allow(activity).to receive(:sleep)
@@ -4727,7 +4740,7 @@ RSpec.describe Activities::RunAgentActivity do
 
     context "when codex auth has expired" do
       let(:agent_run) do
-        create(:agent_run, :with_git_context,
+        create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123",
           project: project,
           issue: issue,
           agent_type: "codex",
@@ -5842,7 +5855,7 @@ RSpec.describe Activities::RunAgentActivity do
           end
         end
         let(:agent_run) do
-          create(:agent_run, :with_git_context,
+          create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123",
             project: project,
             issue: issue,
             agent_type: "codex",
@@ -6654,7 +6667,7 @@ RSpec.describe Activities::RunAgentActivity do
     context "when no container is provisioned" do
       it "raises an ApplicationError" do
         other_issue = create(:issue, project: project)
-        run_no_container = create(:agent_run, :with_git_context, project: project, issue: other_issue, container_id: nil)
+        run_no_container = create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project, issue: other_issue, container_id: nil)
         allow(AgentRun).to receive(:find).with(run_no_container.id).and_return(run_no_container)
 
         expect {
@@ -6671,7 +6684,7 @@ RSpec.describe Activities::RunAgentActivity do
           "error_message" => "prior runner failure (real root cause)"
         }
         run_no_container = create(
-          :agent_run, :with_git_context,
+          :agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123",
           project: project,
           issue: other_issue,
           container_id: nil,
@@ -6765,7 +6778,7 @@ RSpec.describe Activities::RunAgentActivity do
 
     context "when goal is create_issue" do
       let(:agent_run) do
-        create(:agent_run, :create_issue_goal, :with_git_context,
+        create(:agent_run, :create_issue_goal, :with_git_context, base_commit_sha: "pre_agent_sha_abc123",
           project: project, container_id: "abc123")
       end
 
@@ -7310,7 +7323,7 @@ RSpec.describe Activities::RunAgentActivity do
       end
 
       it "does not refresh the co-author trailer file when the run has no git repo" do
-        create_issue_run = create(:agent_run, :create_issue_goal, :with_git_context,
+        create_issue_run = create(:agent_run, :create_issue_goal, :with_git_context, base_commit_sha: "pre_agent_sha_abc123",
           project: project, issue: issue, container_id: "abc123")
         allow(AgentRun).to receive(:find).with(create_issue_run.id).and_return(create_issue_run)
         allow(Containers::Provision).to receive(:reconnect)
@@ -7971,7 +7984,7 @@ RSpec.describe Activities::RunAgentActivity do
         orphan_token = create(:github_token, :without_creator, account: orphan_account)
         project_without_creator = create(:project, :without_creator, account: orphan_account, github_token: orphan_token)
         issue_for_orphan = create(:issue, project: project_without_creator)
-        orphan_run = create(:agent_run, :with_git_context, project: project_without_creator,
+        orphan_run = create(:agent_run, :with_git_context, base_commit_sha: "pre_agent_sha_abc123", project: project_without_creator,
           issue: issue_for_orphan, container_id: "abc123")
         allow(AgentRun).to receive(:find).with(orphan_run.id).and_return(orphan_run)
         comments_url = %r{https://api.github.com/repos/#{project_without_creator.full_name}/issues/#{issue_for_orphan.github_number}/comments}

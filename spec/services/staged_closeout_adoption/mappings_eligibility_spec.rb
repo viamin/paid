@@ -110,6 +110,18 @@ RSpec.describe StagedCloseoutAdoption::Mappings do
     end
   end
 
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "keeps an omitted policy one-shot for a trusted measurement" do
+    with_mutable_check_source do
+      mapping = described_class.approve(
+        project:, actor: maintainer, issue:,
+        attributes: trusted_measurement_attributes
+      )
+
+      expect(mapping.retry_policy).to eq({})
+    end
+  end
+
   def with_mutable_check_source
     Tempfile.create([ "trusted_measurement", ".rb" ]) do |source_file|
       check_class = Class.new

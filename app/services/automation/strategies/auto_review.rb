@@ -367,6 +367,8 @@ module Automation
           return signals.triggers.find { |trigger| trigger.dig(:evidence, :review_feedback_recovery) }&.dig(:evidence)
         end
 
+        return signals.trigger("ci_failure")&.dig(:evidence) if signals.focus == "ci_fix"
+
         return nil unless signals.focus == "performance_regression"
 
         trigger = signals.trigger("page_load_regression")

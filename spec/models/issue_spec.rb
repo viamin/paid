@@ -3050,6 +3050,14 @@ RSpec.describe Issue do
   end
 
   describe "#auto_pick_create_pr_admission_hold" do
+    it "does not reuse a preloaded history for live admission" do # @spec EAGER-QUEUE-020
+      issue = create(:issue)
+      issue.agent_runs.load
+      producer = create(:agent_run, :failed, project: issue.project, issue:, goal: "create_pr", result_commit_sha: "a" * 40)
+
+      expect(issue.auto_pick_create_pr_admission_hold).to eq(producer)
+    end
+
     [ false, true ].each do |automatic|
       # @spec EAGER-QUEUE-018
       it "holds replacement for an unpublished result from an automatic=#{automatic} producer" do

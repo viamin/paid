@@ -79,7 +79,7 @@ queue_as :within_5_minutes
     page = Issues::BulkEnqueueEligible.call(
       project:,
       skip_project_gate: true,
-      recover_idle_timeout: true,
+      reconcile_produced_work: true,
       after_issue_id: cursor_value(cursor, :after_issue_id),
       through_issue_id:,
       page_size: ISSUE_PAGE_SIZE

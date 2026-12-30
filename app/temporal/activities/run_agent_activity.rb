@@ -4165,7 +4165,7 @@ module Activities
 
     def persist_pre_run_head_sha(agent_run, sha)
       return if sha.blank?
-      return unless agent_run.existing_pr?
+      return unless agent_run.create_pr_goal? || agent_run.existing_pr?
 
       metadata = agent_run.external_metadata.deep_dup
       return if metadata["pre_run_head_sha"].present?
@@ -4210,8 +4210,13 @@ module Activities
       }
     end
 
+    # @spec NO-OUTPUT-ISSUE-014
     def check_for_changes(agent_run, pre_agent_sha)
       return false unless agent_run.container_id.present?
+
+      if agent_run.create_pr_goal? && !agent_run.existing_pr?
+        pre_agent_sha = agent_run.base_commit_sha.presence || agent_run.external_metadata["pre_run_head_sha"].presence || pre_agent_sha
+      end
 
       with_change_detection_retry(agent_run, operation: "check_for_changes") do
         execution_environment = reconnect_container(agent_run)
