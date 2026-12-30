@@ -142,7 +142,18 @@ RSpec.describe Prompts::BuildForPr do
     end
   end
 
+  def acceptance_prompt_builder(issue, entry)
+    run = create(:agent_run, project:, issue:, source_pull_request_number: 42,
+      external_metadata: { "technical_merge_blocker_followup" => {
+        "issue_id" => issue.id, "pull_request_number" => 42,
+        "head_sha" => pr_data.head.sha, "entries" => [ entry ],
+        "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] } })
+    described_class.new(project:, pr_number: 42, github_client:, rebase_succeeded: true, issue:, agent_run: run)
+  end
+
   it "asks the acceptance worker for evidence and exact-version tool resolution" do # @spec AUTO-MERGE-012
+    enable_paid_agent_reviews(project)
+    allow(github_client).to receive(:review_threads).and_return([ paid_review_thread(body: "Parked feedback") ])
     issue = create(:issue, :pull_request, project:, github_number: 42)
     owner = create(:issue, project:)
     pr_data.head.sha = "a" * 40
@@ -150,15 +161,12 @@ RSpec.describe Prompts::BuildForPr do
     entry = PullRequests::TechnicalMergeBlockers.record!(issue:, actor: project.created_by,
       key: "acceptance", head_sha: pr_data.head.sha, reason: "Acceptance missing",
       owner_issue_id: owner.id, release_condition: "Verify the current acceptance controls")
-    run = create(:agent_run, project:, issue:, source_pull_request_number: 42,
-      external_metadata: { "technical_merge_blocker_followup" => {
-        "issue_id" => issue.id, "pull_request_number" => 42,
-        "head_sha" => pr_data.head.sha, "entries" => [ entry ],
-        "checks" => [ { "id" => 11, "name" => "CI", "status" => "completed", "conclusion" => "success" } ] } })
-    prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true, issue:, agent_run: run)
-
-    expect(prompt).to include("# Technical Acceptance", entry.fetch("version"), entry.fetch("release_condition"))
-    expect(prompt).to include("update_technical_merge_blocker", "Do not manufacture source edits")
+    builder = acceptance_prompt_builder(issue, entry)
+    prompt = builder.build
+    expect(prompt).to include("# Technical Acceptance", entry.fetch("version"), entry.fetch("release_condition"),
+      "update_technical_merge_blocker", "Do not manufacture source edits")
+    expect(prompt).not_to include("Code Review Comments", "Address code review comments", "Parked feedback")
+    expect(builder).to have_attributes(unresolved_review_thread_ids: [], unresolved_review_thread_versions: {})
     expect(issue.reload.technical_merge_blockers).to eq([ entry ])
   end
 
@@ -1647,6 +1655,8 @@ RSpec.describe Prompts::BuildForPr do
 
       it "keeps review-specific instructions and a single focused priority" do
         expect(prompt).to include("1. Address the unresolved code review comments on this PR")
+        expect(prompt).to include("regression test before editing", "PAID_REVIEW_TEST")
+        expect(prompt).to include("Thread ID: thread_1")
         expect(prompt).to include(Prompts::BuildForPr::ALREADY_ADDRESSED_MARKER)
         expect(prompt).to include("same classes of issues the reviewers")
       end

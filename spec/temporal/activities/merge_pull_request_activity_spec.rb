@@ -478,6 +478,21 @@ RSpec.describe Activities::MergePullRequestActivity do
         } })
       end
 
+      # @spec MAIN-CI-012
+      it "records the final CI denial as a technical block in merge history" do
+        reason = "Selected tests require successful full push verification on the current default branch"
+        allow(provider).to receive(:merge_pull_request)
+          .and_raise(Automation::Providers::RepositoryProvider::TechnicalMergeBlocked, reason)
+
+        result = activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
+
+        expect(result).to include(merged: false)
+        expect(issue.auto_merge_attempts.recent.first).to have_attributes(
+          status: "blocked", reason_code: AutoMergeAttempt::REASON_TECHNICAL_MERGE_BLOCKED, sanitized_message: reason
+        )
+        expect(issue.reload.labels).to be_empty
+      end
+
       it "merges the PR using the project's configured merge method" do
         activity.execute(project_id: project.id, pr_number: 42, issue_id: issue.id)
 

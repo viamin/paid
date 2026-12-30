@@ -184,14 +184,18 @@ account onboarding proposes the mode as the default project posture with a
 reviewable settings plan. The mode composes with — never replaces — the
 project's independent auto-merge and TDD test-review choices.
 
-A proposed independent LID planning-approval policy would let users review one
-complete, linked plan instead of approving each planning stage. Coverage and
+An accepted, not yet Final, independent LID planning-approval policy would let
+users review one complete, linked plan instead of approving each planning stage.
+Coverage and
 traceability would remain unchanged, and provisional decisions would not
 become implementation authority before approval of the exact plan revision.
 [RDR-085](rdrs/RDR-085-consolidated-lid-planning-approval.md) and the
 [LID-aware run design](intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#proposed-planning-approval-policy)
-record the proposal; current policy remains in force pending acceptance and
-Final handoff.
+record the planning contract; current policy remains in force pending Final
+handoff and implementation. Repository-owner adoption must explicitly reconcile
+mandatory planning stops through the versioned Paid-owned overlay; a project
+setting alone cannot override repository instructions. Shared feature approval,
+conformance and effective execution policy retain their respective authority.
 
 Onboarding itself is planned to become chat-led: a fresh account picks a
 provider API key first, lands in a working Low-tier chat with an auditable
