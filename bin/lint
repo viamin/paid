@@ -115,13 +115,13 @@ echo "== Markdown: markdownlint =="
 if [ "$FILE_FILTER" = true ]; then
   if [ -n "$md_files" ]; then
     # shellcheck disable=SC2086
-    npx markdownlint $MARKDOWNLINT_ARGS $md_files
+    node_modules/.bin/markdownlint $MARKDOWNLINT_ARGS $md_files
   else
     echo "  No Markdown files to lint."
   fi
 else
   # shellcheck disable=SC2086
-  npx markdownlint $MARKDOWNLINT_ARGS --ignore node_modules --ignore vendor '**/*.md'
+  node_modules/.bin/markdownlint $MARKDOWNLINT_ARGS --ignore node_modules --ignore vendor '**/*.md'
 fi
 
 echo "== Documentation: instruction navigation =="

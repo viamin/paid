@@ -15207,6 +15207,29 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       expect(pull_request.reload.labels).to include("paid-tests-approved")
     end
 
+    it "retains a dedicated review's pre-start stop when ordinary reviews are disabled" do
+      # @spec REVIEW-RESULT-005 TDD-PR-006
+      project.update!(tdd_mode: "non_strict")
+      disable_regular_paid_agent_reviews!
+      pull_request
+      stub_github_for_pr(draft: true, head_sha: "b" * 40, reviews: [])
+      create(:agent_run, :failed, project:, goal: "review", trigger_type: "automatic",
+        source_pull_request_number: pull_request.github_number, expected_remote_head_sha: "a" * 40,
+        external_metadata: { "tdd_review_purpose" => "test_contract" },
+        review_execution_diagnostics: { "agent_result_category" => "infrastructure_pre_start" })
+
+      2.times do
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .to include("review_environment_unavailable")
+        expect(decision_types_for(result)).not_to include("queue_review_run", "escalate_to_owner")
+      end
+      expect(pull_request.reload.review_goal_retry_count).to eq(0)
+
+      stub_current_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40)
+      expect(decision_types_for(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
+    end
+
     it "recognizes a clean dedicated review when ordinary reviews are disabled" do
       # @spec TDD-PR-006
       project.update!(tdd_mode: "non_strict")

@@ -1000,6 +1000,7 @@ module Activities
     def ensure_execution_admission!(agent_run)
       agent_run.with_lock do
         agent_run.reload
+        raise_interrupted_exec if agent_run.external_metadata["interrupted_docker_exec"]
         return unless agent_run.finished?
 
         raise Temporalio::Error::ApplicationError.new(
@@ -1008,6 +1009,14 @@ module Activities
           non_retryable: true
         )
       end
+    end
+
+    # @spec CONTAINER-RUNTIME-096
+    def raise_interrupted_exec
+      raise Temporalio::Error::ApplicationError.new(
+        "Docker could not confirm the agent result. Inspect the original run before retrying.",
+        type: "DockerExecInterrupted", non_retryable: true
+      )
     end
 
     # Synchronizes marketplace-driven MCP server attachments for the current
@@ -1854,7 +1863,7 @@ module Activities
       user.runner_states.where(runner_name: runner_state_names).index_by(&:runner_name)
     end
 
-    # @spec RUNNER-FALLBACK-024, REVIEW-RESULT-005
+    # @spec RUNNER-FALLBACK-025, REVIEW-RESULT-005
     def fail_pre_start!(agent_run, route)
       message = agent_run.runners_attempted.last.fetch("error_message")
       agent_run.with_lock do
@@ -1866,7 +1875,7 @@ module Activities
       raise Temporalio::Error::ApplicationError.new(message, type: "PreStartInfrastructureFailed", non_retryable: true)
     end
 
-    # @spec RUNNER-FALLBACK-024
+    # @spec RUNNER-FALLBACK-025
     def pre_start_environment(agent_run)
       environment = reconnect_container(agent_run)
       return environment if environment.container_running?
@@ -2120,6 +2129,13 @@ module Activities
       raise RunnerExecutionError.new(
         "Agent exited with code #{result[:exit_code]}#{exit_annotation(result)}: #{output.truncate(500)}",
         diagnostics: result[:diagnostics] || {})
+    rescue Containers::DockerExecWithStdin::InterruptedExec => e
+      agent_run.with_lock do
+        agent_run.update!(external_metadata: agent_run.external_metadata.merge("interrupted_docker_exec" => e.diagnostics.stringify_keys))
+      end
+      Containers::RetainFailedWorkspace.call(agent_run:, container_id: agent_run.container_id, reason: "docker_exec_interrupted")
+      AgentRuns::DockerInterruption.publish(agent_run)
+      raise_interrupted_exec
     rescue Containers::Provision::TimeoutError => e
       # execution_started_at is nil if the timeout fires before execution
       # begins (e.g. during start!/callbacks); recent_timeout_output

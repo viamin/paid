@@ -3277,7 +3277,7 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
-    # @spec RUNNER-FALLBACK-024, REVIEW-RESULT-005
+    # @spec RUNNER-FALLBACK-025, REVIEW-RESULT-005
     it "retains a pre-start exit 137 as infrastructure without claiming its cause" do
       agent_run.update!(goal: "review", source_pull_request_number: 6208)
       docker_container = instance_double(Docker::Container, id: "abc123", refresh!: nil,
@@ -3300,7 +3300,7 @@ RSpec.describe Activities::RunAgentActivity do
       expect(agent_run.review_execution_diagnostics).to include("agent_result_category" => "infrastructure_pre_start")
     end
 
-    # @spec RUNNER-FALLBACK-024
+    # @spec RUNNER-FALLBACK-025
     it "retains missing-container provenance before provider execution" do
       allow(Containers::Provision).to receive(:reconnect).and_call_original
       allow(Docker::Container).to receive(:get).with("abc123").and_raise(Docker::Error::NotFoundError)
@@ -3311,7 +3311,7 @@ RSpec.describe Activities::RunAgentActivity do
         "error_message" => /Container abc123 not found/)
     end
 
-    # @spec RUNNER-FALLBACK-024
+    # @spec RUNNER-FALLBACK-025
     it "preserves cleanup cancellation when the container disappears before start" do
       allow(container_service).to receive(:container_running?) do
         agent_run.update!(status: "timeout", completed_at: Time.current,
@@ -3325,6 +3325,29 @@ RSpec.describe Activities::RunAgentActivity do
       expect(agent_run.reload.status).to eq("timeout")
       expect(agent_run.runners_attempted.last).to include("error_type" => "cancelled_by_cleanup")
       expect(agent_run.started_at).to be_nil
+    end
+
+    it "preserves the interrupted workspace and prevents replay even after a zero exit" do # @spec CONTAINER-RUNTIME-096
+      agent_run.update!(status: "running", started_at: 1.minute.ago, worktree_path: nil)
+      allow(git_ops).to receive(:head_sha).and_return("pre_agent_sha_abc123")
+      failure = Containers::DockerExecWithStdin::InterruptedExec.new(exec_id: "exec-1", running: false, exit_code: 0,
+        operation: "read_output", attempts: 3, reader_exit_code: 1)
+      allow(container_service).to receive(:execute).and_raise(failure)
+
+      2.times do
+        expect { activity.execute(agent_run_id: agent_run.id) }.to raise_error(Temporalio::Error::ApplicationError) { |error|
+          expect(error.non_retryable).to be(true)
+          expect(error.type).to eq("DockerExecInterrupted")
+        }
+      end
+      expect(container_service).to have_received(:execute).once
+      expect(agent_run.reload).to be_failed_workspace_retained
+      expect(agent_run.external_metadata.fetch("interrupted_docker_exec")).to include("operation" => "read_output", "attempts" => 3)
+      notification = Notification.active.blocking.where(subject: agent_run).sole
+      expect(notification.title).to include("output")
+      expect(agent_run).to be_implementation_work_produced
+      agent_run.retry!
+      expect(notification.reload.resolved_at).to be_present
     end
 
     # @spec TEMPORAL-ORCHESTRATION-034
@@ -5489,7 +5512,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(state).to be_nil.or(satisfy(&:circuit_closed?))
       end
 
-      # @spec TEST-SUITE-052, RUNNER-FALLBACK-024
+      # @spec TEST-SUITE-052, RUNNER-FALLBACK-025
       it "does not trip the circuit breaker for preflight exit 137 infrastructure failures" do
         runner = user.runners.find_by!(runner_key: "claude")
         user.settings.update!(
@@ -6599,7 +6622,7 @@ RSpec.describe Activities::RunAgentActivity do
     end
 
     context "when no container is provisioned" do
-      # @spec RUNNER-FALLBACK-024
+      # @spec RUNNER-FALLBACK-025
       it "records a never-provisioned container as a pre-start failure" do
         other_issue = create(:issue, project: project)
         run_no_container = create(:agent_run, :with_git_context, project: project, issue: other_issue, container_id: nil)
@@ -6608,7 +6631,7 @@ RSpec.describe Activities::RunAgentActivity do
         expect(run_no_container.reload.runners_attempted.last).to include("error_type" => "infrastructure")
       end
 
-      # @spec RUNNER-FALLBACK-024
+      # @spec RUNNER-FALLBACK-025
       it "retains prior attempts when the pre-start container reference is missing" do
         other_issue = create(:issue, project: project)
         prior_attempt = { "runner" => "claude_code", "success" => false, "error_type" => "error",
@@ -7135,7 +7158,7 @@ RSpec.describe Activities::RunAgentActivity do
         )
       end
 
-      # @spec RUNNER-FALLBACK-024
+      # @spec RUNNER-FALLBACK-025
       it "does not trip the circuit breaker when the container is dead before execution starts" do
         allow(container_service).to receive_messages(container_running?: false, container: nil, execute: exec_success)
 

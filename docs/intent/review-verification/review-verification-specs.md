@@ -164,7 +164,7 @@
   environment-unavailable stop without automatic retry, human escalation,
   retry or review-round charges, budget reset or review credit. A source-head
   change alone SHALL NOT release it. Independent CI, conflict and review-thread
-  findings SHALL remain actionable.
+  findings SHALL remain actionable. Dedicated non-strict TDD reviews SHALL\n  retain the stop even when ordinary paid-agent reviews are disabled.
   A later normally admitted review SHALL supersede that receipt; missing
   qualified publication SHALL still block completion.
   *Code:* `Activities::ScanPaidPrsActivity`, `Activities::RunAgentActivity`,

@@ -436,7 +436,7 @@ alerting:
 ```
 
 ```yaml
-# prometheus/rules/paid.yml
+# docker/observability/prometheus/rules/paid.yml
 groups:
   - name: paid_alerts
     rules:
@@ -610,7 +610,7 @@ services:
   prometheus:
     image: prom/prometheus:v2.47.0
     volumes:
-      - ./prometheus:/etc/prometheus
+      - ./docker/observability/prometheus:/etc/prometheus
       - prometheus_data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
@@ -623,7 +623,7 @@ services:
     image: grafana/grafana:10.2.0
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./docker/observability/grafana/provisioning:/etc/grafana/provisioning
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD}
     ports:
@@ -632,7 +632,7 @@ services:
   alertmanager:
     image: prom/alertmanager:v0.26.0
     volumes:
-      - ./alertmanager:/etc/alertmanager
+      - ./docker/observability/alertmanager:/etc/alertmanager
     command:
       - '--config.file=/etc/alertmanager/alertmanager.yml'
     ports:
@@ -667,7 +667,7 @@ volumes:
 
 #### Step 4: Create Grafana Dashboards
 
-Complete. Dashboard provisioning now lives under `grafana/provisioning/`, and the starter dashboard JSON is checked in under `grafana/dashboards/`.
+Complete. Dashboard provisioning now lives under `docker/observability/grafana/provisioning/`, and the starter dashboard JSON is checked in under `docker/observability/grafana/dashboards/`.
 
 #### Step 5: Close Out Remaining Gaps
 
@@ -677,11 +677,11 @@ Complete. The August 5, 2026 closeout audit determined that the core observabili
 
 - `app/services/metrics/prometheus_collector.rb`
 - `docker-compose.observability.yml`
-- `prometheus/prometheus.yml`
-- `prometheus/rules/paid.yml`
-- `alertmanager/alertmanager.yml`
-- `grafana/provisioning/` - Dashboards and datasources
-- `grafana/dashboards/paid-overview.json`
+- `docker/observability/prometheus/prometheus.yml`
+- `docker/observability/prometheus/rules/paid.yml`
+- `docker/observability/alertmanager/alertmanager.yml`
+- `docker/observability/grafana/provisioning/` - Dashboards and datasources
+- `docker/observability/grafana/dashboards/paid-overview.json`
 
 ### Dependencies
 

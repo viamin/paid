@@ -300,7 +300,7 @@
   *Code:* `Activities::RunAgentActivity#preflight_timeout_seconds_for`,
   `#run_runner_preflight!`.
 
-- [x] **RUNNER-FALLBACK-024** — When a container is stopped, missing or never
+- [x] **RUNNER-FALLBACK-025** — When a container is stopped, missing or never
   provisioned before main execution, regardless of prior attempts, the
   activity SHALL retain a sanitized `infrastructure`
   attempt with `pre_start` stage, available container evidence and an actionable

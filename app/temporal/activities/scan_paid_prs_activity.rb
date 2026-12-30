@@ -730,9 +730,19 @@ module Activities
     # Select the latest admission before filtering by outcome. A new head
     # alone cannot restore the review environment.
     def pre_start_review_stops(project, issues)
-      return Set.new unless project.review_enabled? && project.review_method_enabled?("paid_agent")
+      reviews = project.agent_runs.where(goal: "review", source_pull_request_number: issues.map(&:github_number))
+      unless project.review_enabled? && project.review_method_enabled?("paid_agent")
+        dedicated = issues.select do |issue|
+          tdd_test_review_pr?(issue) &&
+            Automation::FeatureActivation.issue_tdd_mode(project:, issue: issue.parent_issue || issue) == "non_strict"
+        end
+        return Set.new if dedicated.empty?
 
-      project.agent_runs.where(goal: "review", source_pull_request_number: issues.map(&:github_number))
+        reviews = reviews.where(source_pull_request_number: dedicated.map(&:github_number))
+          .where("external_metadata ->> 'tdd_review_purpose' = ?", AgentRun::TDD_TEST_REVIEW_PURPOSE)
+      end
+
+      reviews
         .select("DISTINCT ON (source_pull_request_number) source_pull_request_number, status, review_execution_diagnostics")
         .order(:source_pull_request_number, created_at: :desc, id: :desc)
         .filter_map do |run|
