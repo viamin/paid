@@ -70,6 +70,7 @@ RSpec.describe ConflictRepairs::AssessScope do
     end
 
     before do
+      create(:llm_model, :openai, model_id: "runner-mid", tier: "mid")
       owner.settings.update!(fallback_enabled: true, fallback_runners: [ fallback.routing_key ])
       agent_run.update!(runner: primary)
       create(:runner_credential, runner: fallback, account: agent_run.project.account)

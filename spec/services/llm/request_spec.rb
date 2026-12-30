@@ -16,6 +16,8 @@ RSpec.describe Llm::Request do
   let(:standalone_executor) { instance_double(Containers::StandaloneTextExecutor) }
 
   before do
+    create(:llm_model, :openai, model_id: "runner-mid", tier: "mid")
+    create(:llm_model, provider: "google", model_id: "gemini-mid", tier: "mid")
     create(:runner_credential, runner: runner, account: project.account)
     allow(AgentHarness).to receive(:provider_class).with(:codex).and_return(provider_class)
     allow(provider_class).to receive(:new).and_return(provider)

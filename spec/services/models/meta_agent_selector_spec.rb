@@ -4,12 +4,11 @@ require "rails_helper"
 
 # @spec AGENT-HARNESS-003, MODEL-SELECTION-002
 RSpec.describe Models::MetaAgentSelector do
-  before { configure_llm_routing(project: agent_run.project) }
   after { Current.user = nil }
 
   describe ".call" do
     let(:agent_run) { create(:agent_run) }
-    let!(:capable_model) { create(:llm_model, model_id: "configured-mid", capability_score: 9.0) }
+    let(:capable_model) { LlmModel.find_by!(model_id: "configured-mid") }
     let!(:cheap_model) { create(:llm_model, :cheap, model_id: "claude-haiku-4-5-20251001") }
 
     let(:successful_response) do
@@ -21,6 +20,8 @@ RSpec.describe Models::MetaAgentSelector do
     end
 
     before do
+      configure_llm_routing(project: agent_run.project)
+      capable_model.update!(capability_score: 9.0)
       allow(AgentHarness.conductor).to receive(:execute_direct).and_return(successful_response)
     end
 
