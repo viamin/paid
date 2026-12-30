@@ -69,12 +69,8 @@ module MutationSweeps
 
         @stage = "results"
         results = MutantResultsReader.read_in_container(directory:, &container.method(:execute))
-        raise "Scheduled mutation sweep produced no valid mutant results (exit code #{@exit_code})" unless results
-        raise "Scheduled mutation sweep reported execution errors" if results[:errored].to_i.positive?
-        raise "Scheduled mutation sweep reported zero total mutations" if results[:total_mutations].zero?
-        if @exit_code == 1 && results[:killed_mutations] == results[:total_mutations]
-          raise "Scheduled mutation sweep failed with exit code 1 despite reporting no survivors"
-        end
+        rejection = MutantResultsReader.scoring_rejection(results, exit_code: @exit_code)
+        raise "Scheduled mutation sweep #{rejection} (exit code #{@exit_code})" if rejection
 
         results
       end
@@ -108,7 +104,8 @@ module MutationSweeps
       when 10 then "Gemfile is missing from the checkout"
       when 11 then "Gemfile.lock is missing from the checkout"
       when 12 then "Gemfile.lock does not include mutant"
-      else "Unable to prepare the locked mutation dependencies from the local bundle cache"
+      else "Locked mutation dependencies are unavailable in the execution runtime; the runtime must " \
+        "provide the locked gems (installed bundle path, vendored cache, or prepared dependency image)"
       end
       raise "#{message} (exit code #{@exit_code})"
     end

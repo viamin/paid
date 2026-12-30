@@ -73,11 +73,9 @@ module PreCommitRequirements
     end
 
     def run_check(requirement)
-      if requirement.check_type == "mutation_test" && agent_run.worktree_path == "/workspace"
-        directory = File.join(MutantResultsReader::RESULTS_DIRECTORY, SecureRandom.hex(16))
-        record_mutation_result(nil) if agent_run.external_metadata["mutation_result"].present?
-      end
-      return { passed: false, output: "No container available" } unless agent_run.container_id.present?
+      directory = mutation_results_directory(requirement)
+      clear_stale_mutation_result if directory
+      return attach_quality_feedback(requirement, { passed: false, output: "No container available" }) unless agent_run.container_id.present?
 
       command = resolve_command(requirement, directory:)
 
@@ -90,9 +88,9 @@ module PreCommitRequirements
       attach_quality_feedback(requirement, check)
     rescue Containers::Provision::ExecutionError => e
       error_output = execution_error_output(e)
-      { passed: false, output: error_output.truncate(10_000) }
+      attach_quality_feedback(requirement, { passed: false, output: error_output.truncate(10_000) })
     rescue Containers::Provision::Error => e
-      { passed: false, output: normalize_output_text(e.message).truncate(10_000) }
+      attach_quality_feedback(requirement, { passed: false, output: normalize_output_text(e.message).truncate(10_000) })
     end
 
     def attempt_auto_fix(requirement)
@@ -163,12 +161,10 @@ module PreCommitRequirements
       return result unless [ 0, 1 ].include?(exit_code)
 
       report = MutantResultsReader.read_in_container(directory:, &agent_run.method(:execute_in_execution_environment))
-      return result unless report || result[:passed]
-      return result.merge(passed: false, output: "Mutation check produced no valid report") unless report
-      return result.merge(passed: false, output: "Mutation check reported execution errors") if report[:errored].positive?
-      return result.merge(passed: false, output: "Mutation check tested zero mutants") if report[:total_mutations].zero?
-
-      return result if exit_code == 1 && report[:killed_mutations] == report[:total_mutations]
+      rejection = MutantResultsReader.scoring_rejection(report, exit_code: exit_code)
+      # A failed command without a report keeps its own diagnostic.
+      return result if report.nil? && !result[:passed]
+      return result.merge(passed: false, output: "Mutation check #{rejection}") if rejection
 
       record_mutation_result(report)
       feedback = QualityFeedback::ParseMutant.from_report(report)
@@ -176,6 +172,25 @@ module PreCommitRequirements
       return result.merge(passed: false, output: "Mutation check reported surviving mutants") if report[:killed_mutations] < report[:total_mutations]
 
       result
+    end
+
+    # Container-backed mutation checks publish their report inside the
+    # container workspace, so each check needs its own results directory.
+    def mutation_results_directory(requirement)
+      return unless container_backed_mutation_check?(requirement)
+
+      File.join(MutantResultsReader::RESULTS_DIRECTORY, SecureRandom.hex(16))
+    end
+
+    def container_backed_mutation_check?(requirement)
+      requirement.check_type == "mutation_test" &&
+        agent_run.worktree_path == Containers::Provision::WORKSPACE_MOUNT
+    end
+
+    def clear_stale_mutation_result
+      return unless agent_run.external_metadata["mutation_result"].present?
+
+      record_mutation_result(nil)
     end
 
     def record_mutation_result(report)
@@ -188,6 +203,8 @@ module PreCommitRequirements
     def attach_quality_feedback(requirement, result)
       return result unless requirement.check_type == "mutation_test"
       return result if agent_run.worktree_path.blank?
+      # A container workspace path has no host-side report to read.
+      return result if agent_run.worktree_path == Containers::Provision::WORKSPACE_MOUNT
 
       feedback = QualityFeedbackService.new(
         worktree_path: agent_run.worktree_path,

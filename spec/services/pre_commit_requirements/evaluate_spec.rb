@@ -227,6 +227,71 @@ RSpec.describe PreCommitRequirements::Evaluate do # @spec QUALITY-LOOPS-002 # @s
         expect(check[:passed]).to be(false)
         expect(check[:output]).to include("lib/foo.rb:3", "Surviving mutation in Foo#bar")
       end
+
+      it "rejects an errored report with the shared scoring rule" do
+        report = Containers::Provision::Result.success(
+          stdout: "run.yml\ntotal_mutations: 13\nkilled: 12\nerrored: 1\n", stderr: "", exit_code: 0)
+        allow(agent_run).to receive(:execute_in_execution_environment).and_return(success_result, report)
+
+        check = described_class.call(agent_run:)[:results].first
+        expect(check[:passed]).to be(false)
+        expect(check[:output]).to include("reported execution errors")
+        expect(QualityMetrics::CollectMutationScore.call(agent_run: agent_run.reload)).to be_nil
+      end
+    end
+
+    context "with a mutation_test requirement and a failed container execution" do # @spec QUALITY-LOOPS-014
+      let(:agent_run) do
+        create(:agent_run, :with_git_context, project: project, container_id: "container-123", initiating_user: initiating_user).tap do |run|
+          run.update!(worktree_path: Dir.mktmpdir("mutant-results"))
+        end
+      end
+
+      before do
+        create(:pre_commit_requirement, :mutation_test, account: account, project: project, name: "mutant", failure_behavior: "warn")
+        allow(agent_run).to receive(:execute_in_execution_environment)
+          .and_raise(Containers::Provision::ExecutionError.new("container is gone", exit_code: 137))
+        FileUtils.mkdir_p(File.join(agent_run.worktree_path, ".mutant/results"))
+        File.write(
+          File.join(agent_run.worktree_path, ".mutant/results/run.yml"),
+          <<~YAML
+            alive_mutations:
+              - subject: Foo#bar
+                subject_path: app/models/foo.rb
+                source_line: 42
+                mutation_diff: return true -> return false
+          YAML
+        )
+      end
+
+      after do
+        FileUtils.remove_entry(agent_run.worktree_path)
+      end
+
+      it "still carries the surviving mutation feedback of the host report" do
+        check = described_class.call(agent_run:)[:results].first
+
+        expect(check[:passed]).to be(false)
+        expect(check[:quality_feedback]).to be_a(QualityFeedbackService::CheckResult)
+        expect(check[:output]).to include("app/models/foo.rb:42", "Surviving mutation in Foo#bar")
+      end
+    end
+
+    context "with a container-backed mutation_test requirement and a failed container execution" do # @spec QUALITY-LOOPS-014
+      before do
+        agent_run.update!(worktree_path: Containers::Provision::WORKSPACE_MOUNT)
+        create(:pre_commit_requirement, :mutation_test, account:, project:, name: "mutant", failure_behavior: "warn")
+        allow(agent_run).to receive(:execute_in_execution_environment)
+          .and_raise(Containers::Provision::ExecutionError.new("container is gone", exit_code: 137))
+      end
+
+      it "never reads a host-side report for the container workspace" do
+        expect(QualityFeedbackService).not_to receive(:new)
+
+        check = described_class.call(agent_run:)[:results].first
+        expect(check[:passed]).to be(false)
+        expect(check[:quality_feedback]).to be_nil
+      end
     end
 
     context "with a mutation_test requirement and alive mutations" do

@@ -10,8 +10,9 @@ module QualityMetrics
       @agent_run = agent_run
     end
 
-    def call
-      results = if agent_run.worktree_path == "/workspace" || agent_run.external_metadata.key?("mutation_result")
+    def call # @spec QUALITY-LOOPS-014
+      results = if agent_run.worktree_path == Containers::Provision::WORKSPACE_MOUNT ||
+          agent_run.external_metadata.key?("mutation_result")
         MutantResultsReader.parse(agent_run.external_metadata["mutation_result"], nil)
       else
         MutantResultsReader.read(agent_run.worktree_path)

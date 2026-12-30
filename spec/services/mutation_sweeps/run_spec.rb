@@ -55,6 +55,21 @@ RSpec.describe MutationSweeps::Run do # @spec QUALITY-LOOPS-014
       expect(services).to have_received(:cleanup)
     end
 
+    it "reports an unmet runtime dependency prerequisite without scoring the sweep" do
+      failure = Containers::Provision::Result.failure(error: "failed", stderr: "Could not find gem", exit_code: 1)
+      allow(container_service).to receive(:execute).and_return(failure)
+
+      expect { described_class.call(project:) }.to raise_error(/Locked mutation dependencies are unavailable/)
+      expect(QualityMetric.last.metadata).to include("stage" => "dependencies", "failed" => true)
+      expect(QualityMetric.last.mutation_kill_rate).to be_nil
+    end
+
+    it "rejects a report without any mutation" do
+      allow(MutantResultsReader).to receive(:read_in_container).and_return(report.merge(total_mutations: 0))
+      expect { described_class.call(project:) }.to raise_error(/reported zero total mutations/)
+      expect(QualityMetric.last.mutation_kill_rate).to be_nil
+    end
+
     it "preserves the failed command status when no report was produced" do
       failure = Containers::Provision::Result.failure(error: "failed", stderr: "Could not locate Gemfile", exit_code: 10)
       allow(container_service).to receive(:execute).and_return(success, failure)
