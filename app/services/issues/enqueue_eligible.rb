@@ -8,6 +8,8 @@ module Issues
 
     # @spec ISSUE-ENHANCEMENT-013 ISSUE-ENHANCEMENT-015 EAGER-QUEUE-020
     def self.goal_for(issue, project:)
+      # A completed issue with a sufficient-context verdict was already assessed
+      # as ready for implementation. Skip a second analyze/enhance cycle (#3851).
       return "create_pr" if issue.paid_state == "completed" && issue.last_analyzer_sufficient_context
 
       Automation::FeatureActivation.issue_auto_enhance_enabled?(project:, issue:) ? "analyze_issue" : "create_pr"

@@ -1,7 +1,7 @@
 {
   "statusLine": {
     "type": "command",
-    "command": "bash /workspaces/paid/.claude/statusline-command.sh"
+    "command": "input=$(cat) && project=$(printf '%s' \"$input\" | jq -er '.workspace.project_dir') && root=$(git rev-parse --show-toplevel 2>/dev/null) && common=$(git rev-parse --path-format=absolute --git-common-dir) && original=$(git -C \"$project\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ \"$common\" = \"$original\" ] && printf '%s' \"$input\" | bash \"$root/.claude/statusline-command.sh\""
   },
   "hooks": {
     "PreCompact": [

@@ -10,11 +10,11 @@ module Dashboard
         subject_type: "Issue", subject_id: scope.select(:id), resolved_at: nil).index_by(&:subject_id)
       diagnostics = {}
       scope.preload(:agent_runs).find_each do |issue|
-        project = projects_by_id.fetch(issue.project_id)
-        next unless Issues::EnqueueEligible.goal_for(issue, project:) == "create_pr"
-
         source = issue.auto_pick_create_pr_admission_hold(preloaded_runs: issue.agent_runs)
         next unless source
+
+        project = projects_by_id.fetch(issue.project_id)
+        next unless Issues::EnqueueEligible.goal_for(issue, project:) == "create_pr"
 
         metadata = notices[issue.id]&.metadata || {}
         current = metadata["source_run_id"] == source.id && metadata["source_updated_at"] == source.updated_at.utc.iso8601(6)

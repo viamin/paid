@@ -207,7 +207,7 @@ module AgentRuns
       recovery = ProducedWorkRecovery.new(issue:, project: agent_run.project, successor: agent_run)
       return false if recovery.verify(source)
 
-      Issues::RecordProducedWorkHold.call(issue:, source:, reason: recovery.reason, evidence: recovery.evidence)
+      Issues::RecordProducedWorkHold.call(issue:, source:, reason: recovery.reason, evidence: recovery.evidence, evaluating_run: agent_run)
       return defer_claim if recovery.unavailable
 
       cancel_run(reason: "Produced-work recovery stopped: #{Issues::RecordProducedWorkHold.next_action(recovery.reason)}")

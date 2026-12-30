@@ -259,6 +259,8 @@ RSpec.describe Issues::BulkEnqueueEligible do # @spec EAGER-QUEUE-020
     allow(github).to receive(:matching_refs).and_return([ double(ref: "refs/heads/#{source.branch_name}") ])
     expect(AgentRuns::RecheckIssueEligibility.call(run, after_claim: true)).to be(true)
     expect(run.reload.status).to eq("cancelled")
+    notice = Notification.find_by!(subject: issue, source: "produced_work_reconciliation", resolved_at: nil)
+    expect(notice.metadata).to include("reason" => "branch_present", "owner_run_id" => run.id)
   end
 
   it "checks remote evidence only once at dispatch and defers an unavailable inspection" do
@@ -269,6 +271,8 @@ RSpec.describe Issues::BulkEnqueueEligible do # @spec EAGER-QUEUE-020
     allow(claimed.project).to receive(:client).and_return(github)
     expect(AgentRuns::RecheckIssueEligibility.call(claimed, after_claim: true)).to be(true)
     expect(run.reload).to have_attributes(status: "queued", temporal_workflow_id: nil)
+    notice = Notification.find_by!(subject: issue, source: "produced_work_reconciliation", resolved_at: nil)
+    expect(notice.metadata).to include("reason" => "inventory_unavailable", "owner_run_id" => run.id)
     expect(github).to have_received(:matching_refs).twice
     allow(github).to receive(:matching_refs).and_return([])
     claimed = AgentRun.claim_next_queued_run(target_id: run.id)

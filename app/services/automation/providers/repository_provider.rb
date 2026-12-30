@@ -51,6 +51,7 @@ module Automation
       # +GithubRepositoryProvider::NotFoundError+) but SHOULD ensure they
       # inherit from this class so policy code can rescue a single type.
       class ProviderError < StandardError; end
+      class TechnicalMergeBlocked < ProviderError; end
 
       # Fetches a pull request by its numeric identifier.
       #

@@ -1082,6 +1082,13 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   *Test:* `spec/services/issues/stalled_closeout_projection_spec.rb` and the
   existing Inbox lane consumers.
 
+- [x] **PARTIAL-CLOSEOUT-076** — When the partial-closeout Inbox benchmark
+  runs, it SHALL roll back all seeded records, including the account, on
+  success or failure. A successful run SHALL print all four scenarios after
+  rollback.
+  *Code:* `scripts/inbox/measure_partial_closeout_lane.rb`.
+  *Test:* `spec/script/inbox_measurement/measure_partial_closeout_lane_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-026** — When the Inbox evaluates multiple
   partial-closeout candidates for one project, it SHALL batch the closeout
   evidence and admission-diagnostic inputs while preserving every candidate's

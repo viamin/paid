@@ -51,11 +51,12 @@ module Issues
       ACTIONS.fetch(reason.to_s)
     end
 
-    def initialize(issue:, source:, reason:, evidence: {}, successor: nil)
+    def initialize(issue:, source:, reason:, evidence: {}, successor: nil, evaluating_run: nil)
       @issue = issue
       @source = source
       @reason = reason.to_s
-      @evidence = evidence
+      @evaluating_run = evaluating_run
+      @evidence = evaluating_run ? evidence.merge("owner_run_id" => evaluating_run.id) : evidence
       @successor = successor
     end
 
@@ -75,7 +76,7 @@ module Issues
     end
 
     def resolve_owned_hold
-      runs = issue.agent_runs.where.not(id: source.id)
+      runs = issue.agent_runs.where.not(id: [ source.id, @evaluating_run&.id ].compact)
       owner = runs.where(status: AgentRun::DEDUP_BLOCKING_STATUSES).first ||
         runs.where(goal: "create_pr", status: "completed").where("created_at > ? OR (created_at = ? AND id > ?)",
           source.created_at, source.created_at, source.id).order(created_at: :desc, id: :desc).first
