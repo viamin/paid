@@ -228,4 +228,15 @@ through the normal workflow failure path, preserving the
 
 - Prompt content for the containerized reviewer: `docs/intent/review-pull-request/`.
 - Review loop machinery (scan, retry, escalation): PR lifecycle segments.
-- This segment owns only the staged verification pipeline and its pilot flag.
+- This segment owns the staged verification pipeline, its pilot flag, and
+  retained review-execution receipts and unavailable-result boundaries.
+
+## Pre-start container stops
+
+A containerized review that fails before main execution retains an
+`infrastructure_pre_start` receipt under the runner-fallback contract. The PR
+scanner routes the latest review's stop through the existing
+`review_environment_unavailable` path, including after source-head changes.
+It does not automatically retry unchanged infrastructure or grant review credit.
+After verified capability repair, a normally admitted later review supersedes
+that stop; budgets, history and the qualified-publication gate remain intact.

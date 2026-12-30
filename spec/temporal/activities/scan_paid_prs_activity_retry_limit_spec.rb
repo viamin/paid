@@ -119,7 +119,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:draft_scan)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to eq(:draft_scan)
         expect(activity).to have_received(:record_focus_resolution).with(project, client, issue)
@@ -152,7 +152,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:draft_scan)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to include(
           focus: "review_feedback",
@@ -182,7 +182,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:draft_scan)
 
-        activity.send(:scan_pr, project, client, issue)
+        activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(activity).to have_received(:pr_progress_state).with(
           project,
@@ -223,7 +223,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "backfills first and avoids escalating on stale pre-restart failures" do
         stub_restarted_pr_scan(activity, project, client, issue, pr_data, progress_state)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
         signals = activity.send(:build_lifecycle_signals, project, issue)
 
         expect(result).to eq(:draft_scan)
@@ -249,7 +249,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:draft_scan)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to include(
           focus: "review_feedback",
@@ -293,7 +293,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       it "reuses the cached progress state instead of refetching the head commit timestamp" do
         stub_ready_scan(pr_data, progress_state, activity, project, client, issue)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to include(
           focus: "review_feedback",
@@ -313,7 +313,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         allow(activity).to receive(:no_progress_stuck?).with(project, issue, progress_state).and_return(false)
         allow(activity).to receive(:scan_bot_authored_ready_pr).and_return(nil)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to include(
           triggers: [
@@ -334,7 +334,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         allow(activity).to receive(:fetch_pr_data).with(client, project, issue).and_return(nil)
         allow(activity).to receive(:maybe_restart_draft).with(project, issue, nil).and_return(false)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to eq(:skipped)
         expect(activity).not_to have_received(:escalate_trigger)
@@ -358,7 +358,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:escalated_scan)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to eq(:escalated_scan)
         expect(activity).not_to have_received(:escalate_trigger)
@@ -373,7 +373,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:escalated_scan)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to eq(:escalated_scan)
         expect(activity).not_to have_received(:escalate_trigger)
@@ -406,7 +406,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(scan_result)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to eq(scan_result)
         expect(activity).not_to have_received(:escalate_trigger)
@@ -431,7 +431,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
           .with(project, client, issue, pr_data: pr_data)
           .and_return(:draft_scan)
 
-        result = activity.send(:scan_pr, project, client, issue)
+        result = activity.send(:scan_pr, project, client, issue, pre_start_stop: false)
 
         expect(result).to eq(:draft_scan)
         expect(activity).not_to have_received(:escalate_trigger)
@@ -487,7 +487,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     let(:activity) { described_class.new }
 
     let(:run_class) do
-      Struct.new(:goal, :trigger_type, :external_metadata, :status, :review_posted_at, :created_at, :updated_at, :completed_at, keyword_init: true)
+      Struct.new(:goal, :trigger_type, :external_metadata, :status, :review_posted_at, :review_execution_diagnostics,
+        :created_at, :updated_at, :completed_at, keyword_init: true)
     end
 
     let(:scope_class) do
@@ -525,6 +526,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         goal: "review", trigger_type: "automatic", external_metadata: {},
         status: status,
         review_posted_at: review_posted_at,
+        review_execution_diagnostics: {},
         created_at: at,
         updated_at: at,
         completed_at: at
@@ -730,6 +732,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       stub_const("ExecuteCacheGithubTokenStub", Class.new)
       stub_const("ExecuteCacheGithubClientStub", Class.new)
       stub_const("ExecuteCacheProgressStateStub", Class.new)
+      allow(activity).to receive(:pre_start_review_stops).with(project, [ issue ]).and_return(Set.new)
       allow(Automation::RolloutGuard).to receive(:enabled?).with(project).and_return(false)
       allow(activity).to receive(:update_stuck_confirmation!)
     end
@@ -822,7 +825,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       allow(Project).to receive(:find_by).with(id: project.id).and_return(project)
       allow(activity).to receive(:find_paid_prs).with(project).and_return([ issue ])
       allow(activity).to receive(:skip_unchanged_pr?).with(project, issue).and_return(false)
-      allow(activity).to receive(:scan_pr).with(project, github_client, issue).and_return(nil)
+      allow(activity).to receive(:scan_pr).with(project, github_client, issue, pre_start_stop: false).and_return(nil)
       allow(issue).to receive(:update_columns).with(hash_including(last_pr_scan_at: kind_of(Time)))
       allow(activity).to receive(:pending_review_state).with(issue, nil).and_return(nil)
       allow(activity).to receive(:active_run_exists?).with(project, issue).and_return(false)

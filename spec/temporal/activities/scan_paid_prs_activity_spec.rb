@@ -662,6 +662,82 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   end
 
   describe "#execute" do
+    context "with a pre-start infrastructure review failure" do
+      let!(:pr_issue) do
+        create(:issue, :pull_request, project: project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], paid_state: "completed")
+      end
+      let!(:failed_review) do
+        create(:agent_run, :failed, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, expected_remote_head_sha: "a" * 40,
+          review_execution_diagnostics: { "agent_result_category" => "infrastructure_pre_start" })
+      end
+
+      before do
+        enable_paid_agent_review!(project)
+        stub_github_for_pr(head_sha: "b" * 40, reviews: [])
+      end
+
+      # @spec REVIEW-RESULT-005
+      it "retains the technical stop after head changes without spending another review" do
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .to include("review_environment_unavailable")
+        expect(decision_types(result)).not_to include("queue_review_run", "escalate_to_owner", "mark_ready", "auto_merge")
+        expect(pr_issue.reload.review_goal_retry_count).to eq(0)
+        expect(failed_review.reload.status).to eq("failed")
+      end
+
+      # @spec REVIEW-RESULT-005
+      it "keeps independent CI repair actionable while retaining the review stop" do
+        stub_github_for_pr(head_sha: "b" * 40, reviews: [], checks: [ { name: "ci", conclusion: "failure" } ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .to include("review_environment_unavailable", "ci_failure")
+        expect(decision_types(result)).not_to include("queue_review_run", "auto_merge")
+      end
+
+      # @spec REVIEW-RESULT-005
+      it "retains conflicts and unresolved review threads without resetting the retry budget" do
+        project.update!(auto_fix_merge_conflicts: true)
+        pr_issue.update!(review_goal_retry_count: 2)
+        stub_github_for_pr(mergeable: false, reviews: [], review_threads: [ paid_agent_review_thread ])
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .to include("review_environment_unavailable", "merge_conflicts", "review_bot_threads")
+        expect(decision_types(result)).not_to include("queue_review_run", "escalate_to_owner")
+        expect(pr_issue.reload.review_goal_retry_count).to eq(2)
+      end
+
+      # @spec REVIEW-RESULT-005
+      it "keeps genuine provider failure on normal bounded review admission" do
+        failed_review.update!(review_execution_diagnostics: { "agent_result_category" => "failed" })
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .not_to include("review_environment_unavailable")
+        expect(decision_types(result)).to include("queue_review_run")
+      end
+
+      # @spec REVIEW-RESULT-005
+      it "preserves the normally admitted replacement actor" do
+        create(:agent_run, project: project, goal: "review", trigger_type: "automatic",
+          source_pull_request_number: 42, status: "queued")
+
+        result = activity.execute(project_id: project.id)
+
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .not_to include("review_environment_unavailable")
+        expect(decision_types(result)).not_to include("queue_review_run")
+      end
+    end
+
     context "with paged PR scanning" do
       let!(:pull_requests) do
         [ 42, 43, 44 ].map do |number|
@@ -15166,6 +15242,29 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       expect(decision_types_for(result)).to include("queue_create_pr_run")
       expect(pull_request.reload.labels).to include("paid-tests-approved")
+    end
+
+    it "retains a dedicated review's pre-start stop when ordinary reviews are disabled" do
+      # @spec REVIEW-RESULT-005 TDD-PR-006
+      project.update!(tdd_mode: "non_strict")
+      disable_regular_paid_agent_reviews!
+      pull_request
+      stub_github_for_pr(draft: true, head_sha: "b" * 40, reviews: [])
+      create(:agent_run, :failed, project:, goal: "review", trigger_type: "automatic",
+        source_pull_request_number: pull_request.github_number, expected_remote_head_sha: "a" * 40,
+        external_metadata: { "tdd_review_purpose" => "test_contract" },
+        review_execution_diagnostics: { "agent_result_category" => "infrastructure_pre_start" })
+
+      2.times do
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).flat_map { |entry| entry[:triggers].pluck(:type) })
+          .to include("review_environment_unavailable")
+        expect(decision_types_for(result)).not_to include("queue_review_run", "escalate_to_owner")
+      end
+      expect(pull_request.reload.review_goal_retry_count).to eq(0)
+
+      stub_current_non_strict_tdd_review(review_body: "Tests look good. <!-- paid-review-clean -->", head_sha: "b" * 40)
+      expect(decision_types_for(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
     end
 
     it "recognizes a clean dedicated review when ordinary reviews are disabled" do
