@@ -88,9 +88,9 @@
 - [x] **REVIEW-VERIFY-012** — The reviewer App SHALL resolve the ID from
   `PAID_CODE_REVIEWER_APP_ID`, then `paid-code-reviewer-app-id` in Rails
   credentials, then the default `3340381`. It SHALL resolve the slug from
-  `paid-code-reviewer-app-slug` in Rails credentials or default to
-  `paid-code-reviewer`. The resolved slug SHALL identify the reviewer in
-  both bare and `[bot]` form.
+  `PAID_CODE_REVIEWER_APP_SLUG`, then `paid-code-reviewer-app-slug` in Rails
+  credentials, then the default `paid-code-reviewer`. The resolved slug SHALL
+  identify the reviewer in both bare and `[bot]` form.
   If GitHub identifies a different App slug during installation lookup,
   Paid SHALL reject the mismatch before requesting a review token.
   *Code:* `app/services/github/review_bot_installation_token.rb`,
