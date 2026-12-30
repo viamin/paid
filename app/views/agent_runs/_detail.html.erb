@@ -520,65 +520,73 @@
     </div>
   <% end %>
 
-  <% if agent_run.model_selection.present? %>
+  <% if agent_run.model_selection.present? || agent_run.explicit_model_request? %>
     <div class="mt-6 rounded-lg bg-white p-4 shadow dark:bg-gray-800">
       <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Model Selection</h2>
       <dl class="mt-2 divide-y divide-gray-200 dark:divide-gray-700">
-        <% if agent_run.model_selection.llm_model %>
-        <div class="flex justify-between py-2">
-          <dt class="text-sm text-gray-500 dark:text-gray-400">Selected Model</dt>
-          <dd class="text-sm font-medium text-gray-900 dark:text-gray-100"><%= agent_run.model_selection.llm_model.display_name %></dd>
-        </div>
-        <% end %>
-        <% selection_tier = agent_run.model_selection.tier || agent_run.model_selection.llm_model&.tier %>
-        <% if selection_tier.present? %>
+        <% if agent_run.explicit_model_request? %>
           <div class="flex justify-between py-2">
-            <dt class="text-sm text-gray-500 dark:text-gray-400">Tier</dt>
-            <dd class="text-sm text-gray-900 dark:text-gray-100">
-              <span class="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium <%= tier_badge_classes(selection_tier) %>">
-                <%= selection_tier.titleize %>
-              </span>
-              <% if agent_run.model_selection.selector_type == "quality_escalation" %>
-                <span class="ml-1 inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-                  Escalated<% if agent_run.model_selection.escalated_from_tier.present? %> from <%= agent_run.model_selection.escalated_from_tier.titleize %><% end %>
+            <dt class="text-sm text-gray-500 dark:text-gray-400">Requested Model</dt>
+            <dd class="text-sm font-medium text-gray-900 dark:text-gray-100"><%= agent_run.requested_model %></dd>
+          </div>
+        <% end %>
+        <% if agent_run.model_selection %>
+          <% if agent_run.model_selection.llm_model %>
+          <div class="flex justify-between py-2">
+            <dt class="text-sm text-gray-500 dark:text-gray-400">Selected Model</dt>
+            <dd class="text-sm font-medium text-gray-900 dark:text-gray-100"><%= agent_run.model_selection.llm_model.display_name %></dd>
+          </div>
+          <% end %>
+          <% selection_tier = agent_run.model_selection.tier || agent_run.model_selection.llm_model&.tier %>
+          <% if selection_tier.present? %>
+            <div class="flex justify-between py-2">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Tier</dt>
+              <dd class="text-sm text-gray-900 dark:text-gray-100">
+                <span class="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium <%= tier_badge_classes(selection_tier) %>">
+                  <%= selection_tier.titleize %>
                 </span>
-              <% end %>
+                <% if agent_run.model_selection.selector_type == "quality_escalation" %>
+                  <span class="ml-1 inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                    Escalated<% if agent_run.model_selection.escalated_from_tier.present? %> from <%= agent_run.model_selection.escalated_from_tier.titleize %><% end %>
+                  </span>
+                <% end %>
+              </dd>
+            </div>
+          <% end %>
+          <div class="flex justify-between py-2">
+            <dt class="text-sm text-gray-500 dark:text-gray-400">Selection Method</dt>
+            <dd class="text-sm text-gray-900 dark:text-gray-100">
+              <%# Dark-mode badge colors are handled by the global unlayered overrides
+                  in application.tailwind.css (e.g. `.dark .bg-purple-100`). %>
+              <span class="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium
+                <%= case agent_run.model_selection.selector_type
+                    when 'meta_agent' then 'bg-purple-100 text-purple-700'
+                    when 'rules' then 'bg-blue-100 text-blue-700'
+                    when 'override' then 'bg-amber-100 text-amber-700'
+                    else 'bg-gray-100 text-gray-700'
+                    end %>">
+                <%= agent_run.model_selection.selector_type.titleize %>
+              </span>
             </dd>
           </div>
-        <% end %>
-        <div class="flex justify-between py-2">
-          <dt class="text-sm text-gray-500 dark:text-gray-400">Selection Method</dt>
-          <dd class="text-sm text-gray-900 dark:text-gray-100">
-            <%# Dark-mode badge colors are handled by the global unlayered overrides
-                in application.tailwind.css (e.g. `.dark .bg-purple-100`). %>
-            <span class="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium
-              <%= case agent_run.model_selection.selector_type
-                  when 'meta_agent' then 'bg-purple-100 text-purple-700'
-                  when 'rules' then 'bg-blue-100 text-blue-700'
-                  when 'override' then 'bg-amber-100 text-amber-700'
-                  else 'bg-gray-100 text-gray-700'
-                  end %>">
-              <%= agent_run.model_selection.selector_type.titleize %>
-            </span>
-          </dd>
-        </div>
-        <% if agent_run.model_selection.complexity_score.present? %>
-          <div class="flex justify-between py-2">
-            <dt class="text-sm text-gray-500 dark:text-gray-400">Complexity Score</dt>
-            <dd class="text-sm text-gray-900 dark:text-gray-100"><%= agent_run.model_selection.complexity_score %> / 10</dd>
-          </div>
-        <% end %>
-        <% if agent_run.model_selection.reasoning.present? %>
-          <div class="py-2">
-            <dt class="text-sm text-gray-500 dark:text-gray-400">Reasoning</dt>
-            <dd class="mt-1 text-sm text-gray-700 dark:text-gray-300"><%= agent_run.model_selection.reasoning %></dd>
-          </div>
-        <% end %>
-        <% if agent_run.model_selection.selection_duration_ms.present? %>
-          <div class="flex justify-between py-2">
-            <dt class="text-sm text-gray-500 dark:text-gray-400">Selection Time</dt>
-            <dd class="text-sm text-gray-900 dark:text-gray-100"><%= agent_run.model_selection.selection_duration_ms %>ms</dd>
-          </div>
+          <% if agent_run.model_selection.complexity_score.present? %>
+            <div class="flex justify-between py-2">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Complexity Score</dt>
+              <dd class="text-sm text-gray-900 dark:text-gray-100"><%= agent_run.model_selection.complexity_score %> / 10</dd>
+            </div>
+          <% end %>
+          <% if agent_run.model_selection.reasoning.present? %>
+            <div class="py-2">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Reasoning</dt>
+              <dd class="mt-1 text-sm text-gray-700 dark:text-gray-300"><%= agent_run.model_selection.reasoning %></dd>
+            </div>
+          <% end %>
+          <% if agent_run.model_selection.selection_duration_ms.present? %>
+            <div class="flex justify-between py-2">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Selection Time</dt>
+              <dd class="text-sm text-gray-900 dark:text-gray-100"><%= agent_run.model_selection.selection_duration_ms %>ms</dd>
+            </div>
+          <% end %>
         <% end %>
       </dl>
     </div>

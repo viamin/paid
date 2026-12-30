@@ -21,12 +21,13 @@ and a rules fallback while persisting every accepted choice as data on the run.
 `Models::Select` is the orchestration entry point. It applies selectors in this
 order:
 
-1. explicit project-required model,
-2. quality-recovery escalation,
-3. project preferred models,
-4. tenant-level model preference,
-5. meta-agent selection,
-6. rules-based fallback.
+1. explicit per-run model request,
+2. explicit project-required model,
+3. quality-recovery escalation,
+4. project preferred models,
+5. tenant-level model preference,
+6. meta-agent selection,
+7. rules-based fallback.
 
 If no compatible selection survives policy and runner-compatibility checks,
 Paid records a no-selection decision log instead of persisting an invalid
@@ -45,6 +46,24 @@ stored record includes:
 - and any quality-recovery escalation metadata.
 
 This record is the run-level audit object for model choice.
+
+## Per-run requests and reserved families
+
+`AgentRun#requested_model` and `requested_model_source` retain a one-run pin
+separately from `ModelSelection` and attempt evidence. Automatic runs retain no
+model value and cannot inherit a prior pin. Astra and Fable catalog models are
+excluded from automatic selection, defaults, preferences, recovery and fallback;
+only an explicit request resolved against an active, unambiguous catalog row can
+select them. Runner tier menus and defaults omit reserved models. Automatic
+dispatch skips saved reserved mappings and continues in tier priority order.
+Manual creation validates the request against the catalog and project policy
+before queuing any runs. Manual and imported requests store the canonical ID
+resolved at submission. A later alias change cannot redirect the run.
+Dispatch repeats validation for each runner, even without a selection record.
+Conflicting active aliases and exact catalog matches fail closed.
+Provider-qualified IDs resolve only when their provider matches the
+catalog row. Project provider routing, exclusions, runner compatibility, budget
+and credential admission remain in force.
 
 ## Candidate Routing
 

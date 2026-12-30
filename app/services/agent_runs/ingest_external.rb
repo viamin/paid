@@ -42,6 +42,8 @@ module AgentRuns
         raise ArgumentError, "#{external_source_key} is not enabled for external execution ingestion on this project"
       end
 
+      validate_requested_model!
+
       return unless attributes[:issue_id].present?
 
       issue
@@ -71,6 +73,8 @@ module AgentRuns
         execution_origin: "external",
         external_source_key: external_source_key,
         external_run_key: external_run_key,
+        requested_model: @requested_model,
+        requested_model_source: @requested_model ? "explicit" : "automatic",
         adoption_mode_snapshot: project.adoption_mode,
         external_metadata: normalized_external_metadata
       }.compact
@@ -86,6 +90,15 @@ module AgentRuns
 
     def status
       @status ||= attributes[:status].presence || "completed"
+    end
+
+    def validate_requested_model!
+      return if attributes[:requested_model].blank?
+
+      result = Models::RequestPolicy.call(project: project, model_id: attributes[:requested_model], explicit: true)
+      raise ArgumentError, result.error unless result.success?
+
+      @requested_model = result.model.model_id
     end
 
     def completed_at

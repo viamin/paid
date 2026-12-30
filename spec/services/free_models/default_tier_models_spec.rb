@@ -15,6 +15,14 @@ RSpec.describe FreeModels::DefaultTierModels do
       )
     end
 
+    # @spec MODEL-SELECTION-007
+    it "skips reserved free models when choosing tier defaults" do
+      create_free_model("openai/gpt-6-astra", provider: "openai", tier: "mid", capability_score: 10.0)
+      create_free_model("mid-best", provider: "qwen", tier: "mid", capability_score: 8.0)
+
+      expect(described_class.call["mid"]).to eq("mid-best")
+    end
+
     def create_free_model_candidates
       create_free_model("high-best", provider: "qwen", tier: "high", capability_score: 9.8)
       create_free_model("high-low-quality", provider: "qwen", tier: "high", capability_score: 10.0, metadata: { "below_quality_bar" => true })

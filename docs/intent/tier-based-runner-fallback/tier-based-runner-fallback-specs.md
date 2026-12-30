@@ -53,6 +53,20 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
+- [x] **RUNNER-FALLBACK-024** — When a run has an explicit per-run model
+  request and a runner changes, each candidate SHALL revalidate the exact
+  requested model under current connection, tenant, project and compatibility
+  policy, bypassing the generic catalog-tier dispatch filter so a runner that
+  can execute the pinned model is not dropped for lacking that model's tier
+  configuration. An incompatible candidate SHALL fail before provider work and
+  SHALL NOT probe replacements or change saved tier mappings after rejection.
+  A successor run SHALL
+  require its own explicit request.
+  *Tests:* `spec/services/runners/resolve_requested_model_spec.rb`,
+  `spec/temporal/activities/create_agent_run_activity_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Activities::RunAgentActivity`, `Runners::ResolveRequestedModel`.
+
 - [x] **RUNNER-FALLBACK-026** — When initial managed Claude renewal fails and
   the credential remains refreshable, provisioning SHALL continue without
   writing that credential only if another admitted candidate is enabled,

@@ -214,7 +214,10 @@ module Activities
         @issue_runner_retry_cap_exhausted = false
         @issue_runner_retry_capped_keys = nil
         runners = build_runner_order(agent_run, user_settings)
-        requested_tier = requested_tier_for(agent_run)
+        # Explicit per-run requests route by the exact pinned model, not a
+        # catalog tier, so the tier-empty fast-fail below must not apply to
+        # them — each candidate revalidates the pin instead. @spec RUNNER-FALLBACK-024
+        requested_tier = agent_run.explicit_model_request? ? nil : requested_tier_for(agent_run)
         # The retry-cap exhaustion path fails through the shared all-runners-
         # exhausted handling below with its own error type; only tier
         # capability empties the order here.
@@ -311,7 +314,7 @@ module Activities
           runner_state_name = state_key_for(runner_candidate, runner, user_settings.user)
           resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
           if resolved_model&.failure?
-            if direct_outbound_runner?(runner_candidate, user_settings.user)
+            if direct_outbound_runner?(runner_candidate, user_settings.user) && !agent_run.explicit_model_request?
               # Direct-outbound runners run their own configured model regardless of
               # the requested tier, so a tier-resolution failure is not fatal for
               # them — treat it as no resolved model and proceed to the attempt.
@@ -1114,7 +1117,9 @@ module Activities
       )
 
       resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user)
-      if resolved_model&.failure? && !runner_entry&.free_model_policy? && !direct_outbound_runner?(runner_candidate, user)
+      if resolved_model&.failure? &&
+          (agent_run&.explicit_model_request? ||
+            (!runner_entry&.free_model_policy? && !direct_outbound_runner?(runner_candidate, user)))
         raise RunnerExecutionError, resolved_model.error
       end
 
@@ -1134,8 +1139,17 @@ module Activities
         )
       end
 
-      return configured_runtime if configured_runtime && model_id.blank?
-      return nil if model_id.blank?
+      # @spec MODEL-SELECTION-007
+      if model_id.blank?
+        configured_id = runner_entry&.direct_outbound_model_id.presence || configured_runtime&.model
+        if configured_id.present? && Models::RequestPolicy.reserved_id?(configured_id)
+          raise RunnerExecutionError, "#{configured_id} requires an explicit per-run request"
+        end
+        if configured_id.present? && !Models::RequestPolicy.catalog_model(configured_id)
+          raise RunnerExecutionError, "Unknown or ambiguous configured model '#{configured_id}'"
+        end
+        return configured_runtime
+      end
 
       return AgentHarness::ProviderRuntime.new(model: model_id) unless configured_runtime
 
@@ -1261,6 +1275,15 @@ module Activities
 
     def resolve_tier_model_for(runner_candidate, agent_run, user)
       # @spec RUNNER-FALLBACK-002
+      if agent_run&.explicit_model_request?
+        return Runners::ResolveRequestedModel.call(
+          runner: resolved_runner_for(runner_candidate, user),
+          project: agent_run.project,
+          agent_run: agent_run,
+          model_id: agent_run.requested_model
+        )
+      end
+
       tier = requested_tier_for(agent_run)
       tier ||= configured_mid_tier_for(runner_candidate, user) if agent_run
       return nil if tier.blank?
@@ -1277,6 +1300,12 @@ module Activities
         project: agent_run&.project,
         goal: agent_run&.goal
       )
+      if resolved.success? && Models::RequestPolicy.reserved?(LlmModel.find_by(model_id: resolved.model_id))
+        resolved = Runners::ResolveTierModel::Result.new(
+          error: "#{resolved.model_id} requires an explicit per-run request",
+          error_type: :policy
+        )
+      end
       if resolved.error_type == :policy && agent_run && requested_tier_for(agent_run).blank?
         raise Temporalio::Error::ApplicationError.new(resolved.error,
           type: "ModelSelectionPolicyViolation", non_retryable: true)
@@ -1428,7 +1457,12 @@ module Activities
         runners = default_runner_candidates(agent_run, user_settings)
       end
 
-      tier = requested_tier_for(agent_run)
+      # An explicit per-run model request is revalidated per candidate against
+      # the exact pinned model in resolve_tier_model_for (RUNNER-FALLBACK-024),
+      # so the generic catalog-tier filter must not drop a runner that can
+      # execute the pinned model yet has no capability configured for that
+      # model's tier.
+      tier = agent_run.explicit_model_request? ? nil : requested_tier_for(agent_run)
       @tier_filter_emptied_order = false
       if tier.present?
         tier_capable, tier_incapable = runners.partition do |runner_candidate|
@@ -2860,6 +2894,8 @@ module Activities
 
     # @spec RUNNER-FALLBACK-007, RUNNER-FALLBACK-009
     def recover_rejected_model(agent_run, runner_candidate, user_settings, model_id:)
+      return false if agent_run.explicit_model_request?
+
       runner = resolved_runner_for(runner_candidate, user_settings.user)
       return false unless runner.persisted? && model_id.present?
 
@@ -4352,7 +4388,10 @@ module Activities
       return false if Runner.routing_key?(runner_candidate) && runner_entry.nil?
       return false if runner_entry && !runner_entry.enabled_for_agent_runs?
       resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
-      return false if resolved_model&.failure? && !direct_outbound_runner?(runner_candidate, user_settings.user)
+      if resolved_model&.failure? &&
+          (agent_run.explicit_model_request? || !direct_outbound_runner?(runner_candidate, user_settings.user))
+        return false
+      end
 
       runner = runner_command_key(runner_candidate, nil, user_settings.user)
       runner_state_name = state_key_for(runner_candidate, runner, user_settings.user)

@@ -9,8 +9,10 @@ RSpec.describe Activities::AnalyzeIssueActivity do
   include_context "with stable project"
 
   def create_managed_runner(user:, runner_key:)
+    provider = Runners::DefaultTierModelIds::RUNNER_KEY_TO_MODEL_PROVIDER.fetch(runner_key)
+    model = create(:llm_model, provider:, tier: "mid")
     runner = create(:runner, user: user, runner_key: runner_key, enabled_for_chat: true,
-      tier_models: { "mid" => { "model_id" => "configured-mid", "provider_id" => 17 } })
+      tier_models: { "mid" => { "model_id" => model.model_id, "provider_id" => 17 } })
     create(:runner_credential, runner: runner, account: user.account, created_by: user)
     runner
   end

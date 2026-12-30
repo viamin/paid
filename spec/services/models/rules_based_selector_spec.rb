@@ -37,6 +37,15 @@ RSpec.describe Models::RulesBasedSelector do
       expect(result).to be_nil
     end
 
+    # @spec MODEL-SELECTION-007
+    it "excludes reserved models from automatic candidates" do
+      create(:llm_model, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "low", capability_score: 10.0)
+
+      result = described_class.call(agent_run: agent_run)
+
+      expect(result[:candidates]).to all(satisfy { |model| !Models::RequestPolicy.reserved?(model) })
+    end
+
     describe "tier-based routing" do
       let!(:low_model)  { create(:llm_model, :cheap, model_id: "tier-low", tier: "low",  capability_score: 4.0) }
       let!(:mid_model)  { create(:llm_model,        model_id: "tier-mid", tier: "mid",  capability_score: 7.0) }

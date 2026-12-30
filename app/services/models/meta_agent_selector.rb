@@ -72,16 +72,16 @@ module Models
     attr_reader :agent_run
 
     def available_candidates(tier: nil)
-      return @candidate_pool if @candidate_pool
+      return @candidate_pool.reject { |model| Models::RequestPolicy.reserved?(model) } if @candidate_pool
 
-      scope = compatible_model_scope(LlmModel.active)
+      scope = compatible_model_scope(Models::RequestPolicy.without_reserved(LlmModel.active))
 
       excluded = agent_run.project.model_preferences["excluded_model_ids"]
       scope = scope.where.not(model_id: excluded) if excluded.present?
 
       # Prefer the runner's explicitly configured tier model when available
       runner_model = runner_tier_model(tier)
-      if runner_model && !excluded_model?(runner_model, excluded)
+      if runner_model && !Models::RequestPolicy.reserved?(runner_model) && !excluded_model?(runner_model, excluded)
         return [ runner_model ]
       end
 

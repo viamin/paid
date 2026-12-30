@@ -35,3 +35,21 @@
   project policy and operator disables. Subscription runs SHALL participate in
   normal model selection and persist the selected tier.
   *Code:* `Runners::ModelCompatibility`, `Runners::DefaultTierModelIds`, `Models::Select`.
+
+- [x] **MODEL-SELECTION-006** — When a manual or API run includes an authorized
+  explicit model request, the system SHALL persist it separately from selection
+  and execution evidence, select that exact active policy-permitted model, and
+  expose it in run details, including the API run-creation response. Automatic
+  runs SHALL retain no inherited request. Invalid manual requests SHALL
+  return the policy reason before any run is created. The run SHALL retain
+  the canonical model ID resolved at submission, including after alias changes.
+  *Code:* `AgentRun`, `Models::RequestPolicy`, `Models::Select`.
+
+- [ ] **MODEL-SELECTION-007** — Astra and Fable catalog models, including
+  versioned and provider-qualified IDs, SHALL require an explicit per-run
+  request. Unknown or ambiguous aliases SHALL fail closed; defaults,
+  preferences, recovery, retries and fallback SHALL not authorize them.
+  Runner tier menus SHALL omit reserved models and automatic dispatch SHALL
+  skip saved reserved mappings when resolving the tier. Discovery SHALL
+  require a catalog identity before probing or remembering a replacement.
+  *Code:* `Models::RequestPolicy`, `Models::Select`.

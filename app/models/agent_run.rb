@@ -377,7 +377,13 @@ class AgentRun < ApplicationRecord
     external_metadata.to_h["runner_selection_mode"] == "selected_only"
   end
 
+  # @spec MODEL-SELECTION-006
+  def explicit_model_request?
+    requested_model_source == "explicit" && requested_model.present?
+  end
+
   validates :runner, presence: true, if: :selected_runner_only?, on: :create
+  validates :requested_model_source, inclusion: { in: %w[automatic explicit] }
   validates :agent_type, presence: true, inclusion: { in: AGENT_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
   validates :goal, presence: true, inclusion: { in: GOALS }

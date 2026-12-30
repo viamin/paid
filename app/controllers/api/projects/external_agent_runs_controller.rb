@@ -19,7 +19,9 @@ module Api
           id: agent_run.id,
           execution_origin: agent_run.execution_origin,
           external_source_key: agent_run.external_source_key,
-          adoption_mode_snapshot: agent_run.adoption_mode_snapshot
+          adoption_mode_snapshot: agent_run.adoption_mode_snapshot,
+          requested_model: agent_run.requested_model,
+          requested_model_source: agent_run.requested_model_source
         }, status: :created
       rescue ActiveRecord::RecordNotFound => e
         render json: { errors: [ e.message ] }, status: :not_found
@@ -59,7 +61,8 @@ module Api
           :pull_request_number,
           :result_commit_sha,
           :external_source_key,
-          :external_run_key
+          :external_run_key,
+          :requested_model
         )
           .to_h
           .merge(external_metadata: raw_external_metadata)

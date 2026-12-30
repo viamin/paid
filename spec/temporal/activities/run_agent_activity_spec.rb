@@ -1325,7 +1325,7 @@ RSpec.describe Activities::RunAgentActivity do
   describe "#selected_runner_runtime" do
     # @spec RUNNER-FALLBACK-002
     it "passes the configured tier model for Codex subscription-auth runs" do
-      model = create(:llm_model, :openai, model_id: "gpt-6-astra", tier: "mid")
+      model = create(:llm_model, :openai, model_id: "gpt-5.4", tier: "mid")
       runner = create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
         tier_model_ids: { "mid" => model.model_id })
       create(:model_selection, agent_run: agent_run,
@@ -1333,7 +1333,69 @@ RSpec.describe Activities::RunAgentActivity do
 
       runtime = activity.send(:selected_runner_runtime, runner, user, agent_run)
 
-      expect(runtime).to have_attributes(model: "gpt-6-astra")
+      expect(runtime).to have_attributes(model: "gpt-5.4")
+    end
+
+    # @spec MODEL-SELECTION-007
+    it "skips a reserved runner tier model for an automatic run" do
+      model = create(:llm_model, :openai, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "mid")
+      runner = create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
+        tier_model_ids: { "mid" => model.model_id })
+      create(:model_selection, agent_run: agent_run,
+        llm_model: create(:llm_model, model_id: "gpt-5.4", provider: "openai", tier: "mid"))
+
+      runtime = activity.send(:selected_runner_runtime, runner, user, agent_run)
+
+      expect(runtime).to have_attributes(model: "gpt-5.4")
+    end
+
+    # @spec RUNNER-FALLBACK-024
+    it "does not discover or save a replacement for a rejected explicit request" do
+      requested = create(:llm_model, :openai, model_id: "gpt-5.4")
+      runner = create(:runner, user:, runner_key: "codex")
+      run = create(:agent_run, project:, runner:, requested_model: requested.model_id, requested_model_source: "explicit")
+      expect(Runners::ModelRecovery).not_to receive(:new)
+      expect(activity.send(:recover_rejected_model, run, runner, user.settings, model_id: requested.model_id)).to be(false)
+    end
+
+    # @spec RUNNER-FALLBACK-024
+    it "rejects an unavailable explicit request for a direct-outbound runner" do
+      requested = create(:llm_model, :openai, model_id: "gpt-6-astra", display_name: "GPT Astra", tier: "mid")
+      opencode_context = build_opencode_context(user)
+      explicit_run = create(:agent_run, project: project,
+        requested_model: requested.model_id, requested_model_source: "explicit")
+      project.update!(model_preferences: { "excluded_model_ids" => [ requested.model_id ] })
+
+      expect do
+        activity.send(:selected_runner_runtime, opencode_context.runner_candidate, user, explicit_run)
+      end.to raise_error(described_class::RunnerExecutionError, /excluded by project policy/)
+    end
+
+    # @spec RUNNER-FALLBACK-024
+    it "rejects a paid explicit request for a free-model-policy runner" do
+      free_model = create(:llm_model, :free, model_id: "openrouter/free-model", tier: "mid")
+      paid_model = create(:llm_model, model_id: "openrouter/paid-model", provider: "openrouter", pricing_tier: "paid")
+      openrouter_key = create(:runner_api_key, user: user, api_service_type: "openrouter")
+      runner = create(:runner, user: user, runner_key: "opencode", auth_type: "api_key",
+        provider_api_key: openrouter_key,
+        config: { "opencode" => { "api_provider" => "openrouter", "model_policy" => "free" } },
+        tier_model_ids: { "mid" => free_model.model_id })
+      explicit_run = create(:agent_run, project: project,
+        requested_model: paid_model.model_id, requested_model_source: "explicit")
+
+      expect do
+        activity.send(:selected_runner_runtime, runner.routing_key, user, explicit_run)
+      end.to raise_error(described_class::RunnerExecutionError, /is not a free-pricing model/)
+    end
+
+    # @spec MODEL-SELECTION-007
+    it "does not fall back to a reserved direct-outbound runtime" do
+      context = build_opencode_context(user, model: "openai/gpt-6-astra")
+      create(:model_selection, agent_run: agent_run, llm_model: create(:llm_model, tier: "mid"))
+
+      expect do
+        activity.send(:selected_runner_runtime, context.runner_candidate, user, agent_run)
+      end.to raise_error(described_class::RunnerExecutionError, /explicit per-run request/)
     end
 
     it "keeps the configured runtime for direct-outbound runners with a different selected model" do
@@ -1645,7 +1707,7 @@ RSpec.describe Activities::RunAgentActivity do
 
     # @spec RUNNER-FALLBACK-002
     it "pins the resolved subscription model in fallback and preflight commands for a bare key" do
-      model = create(:llm_model, :openai, model_id: "gpt-6-astra", tier: "mid")
+      model = create(:llm_model, :openai, model_id: "gpt-5.4", tier: "mid")
       create(:runner, user: user, runner_key: "codex", auth_type: "subscription",
         tier_model_ids: { "mid" => model.model_id })
       create(:model_selection, agent_run: agent_run,
@@ -1655,7 +1717,7 @@ RSpec.describe Activities::RunAgentActivity do
       [ "Reply with exactly OK.", "Implement the requested change." ].each do |prompt|
         command = activity.send(:build_command, context, prompt, agent_run: agent_run)
 
-        expect(command[2]).to include("--model gpt-6-astra", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
+        expect(command[2]).to include("--model gpt-5.4", "PAID_CODEX_SUBSCRIPTION_AUTH", "env -u OPENAI_API_KEY")
         expect(command.last).to eq("-")
         expect(activity.send(:command_stdin_options, context, prompt, agent_run: agent_run)).to eq(stdin_data: prompt)
       end
@@ -2654,6 +2716,27 @@ RSpec.describe Activities::RunAgentActivity do
         runners = activity.send(:build_runner_order, agent_run, user.settings)
 
         expect(runners).to eq([])
+      end
+
+      # @spec RUNNER-FALLBACK-024 — an explicit per-run model request is
+      # revalidated per candidate against the exact pinned model, so the generic
+      # catalog-tier filter must not drop a runner that lacks the model's tier
+      # configuration; otherwise the run fails with NoTierCapableRunner instead
+      # of reaching the exact-model revalidation.
+      it "keeps runners for an explicit per-run model request lacking the model's tier config" do
+        requested = create(:llm_model, model_id: "glm-5.1", provider: "zai_coding", tier: "high")
+        explicit_run = create(:agent_run, :with_git_context, project: project, issue: issue,
+          container_id: "explicit123", requested_model: requested.model_id, requested_model_source: "explicit")
+        create(:model_selection, agent_run: explicit_run, llm_model: requested, tier: "high")
+        allow(AgentRun).to receive(:find).with(explicit_run.id).and_return(explicit_run)
+
+        codex_runner = create(:runner, user: user, runner_key: "codex")
+        user.settings.update!(fallback_enabled: true, fallback_runners: [ codex_runner.routing_key ])
+
+        runners = activity.send(:build_runner_order, explicit_run, user.settings)
+
+        expect(runners).to include("claude_code")
+        expect(runners).to include(codex_runner.routing_key)
       end
     end
 

@@ -10,7 +10,9 @@ module ConfiguredLlmRouting
     Current.user = owner unless project || account
     runner = owner.runners.kept_only.where(runner_key: "claude").ordered.first ||
       create(:runner, user: owner, runner_key: "claude")
-    runner.update!(enabled_for_chat: true, tier_models: { "mid" => { "model_id" => "configured-mid", "provider_id" => 17 } })
+    # Automatic routing now requires a catalog identity for the configured tier.
+    model = LlmModel.find_by(model_id: "configured-mid") || create(:llm_model, model_id: "configured-mid", tier: "mid")
+    runner.update!(enabled_for_chat: true, tier_models: { "mid" => { "model_id" => model.model_id, "provider_id" => 17 } })
     create(:runner_credential, runner:, account: owner.account, created_by: owner) if runner.subscription?
     stub_configured_llm_via_conductor
   end

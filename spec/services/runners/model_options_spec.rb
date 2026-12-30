@@ -36,6 +36,15 @@ RSpec.describe Runners::ModelOptions do
         )
       end
 
+      # @spec MODEL-SELECTION-007
+      it "omits reserved models from single and batched options" do
+        create(:llm_model, model_id: "future-model", display_name: "Claude Fable")
+        batched = described_class.call_by_provider(runner_key: runner_key, api_providers: [ api_provider ])
+
+        expect(options.map(&:value)).not_to include("future-model")
+        expect(batched.fetch(api_provider).map(&:value)).to eq(options.map(&:value))
+      end
+
       it "carries label, optgroup family, and the catalog record on each entry" do
         entry = options.find { |o| o.value == "claude-opus-4-5" }
         expect(entry).to have_attributes(

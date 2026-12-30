@@ -49,6 +49,18 @@ RSpec.describe Runners::ResolveTierModel do
       expect(result).to be_success
     end
 
+    # @spec MODEL-SELECTION-007
+    it "skips a reserved alias and ranks only permitted tier defaults" do
+      model = create(:llm_model, :openai, model_id: "gpt-6-astra", tier: "mid", capability_score: 10.0)
+      create(:llm_model_alias, alias_name: "latest-openai", llm_model: model)
+      runner.update!(tier_models: { "mid" => { "model_id" => "openai/latest-openai", "provider_id" => 17 } })
+      allowed = create(:llm_model, :openai, tier: "mid", capability_score: 8.0)
+
+      result = described_class.call(runner: runner, tier: "mid", user: user)
+
+      expect(result).to have_attributes(model_id: allowed.model_id, source: "default")
+    end
+
     it "falls back to the default tier model" do
       create(:llm_model, model_id: "default-mid", provider: "openai", tier: "mid", capability_score: 9.0)
 
