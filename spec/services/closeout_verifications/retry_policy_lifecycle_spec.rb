@@ -191,6 +191,23 @@ RSpec.describe CloseoutVerifications::RetryPolicy do
     end
   end
 
+  context "with the reviewed default policy" do
+    let(:reviewed_retry_policy) { described_class.default_policy }
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-021
+    it "recovers a reviewed timeout through the bounded sweep" do
+      first = admit.sole
+      first.update!(status: "timeout", completed_at: 61.seconds.ago,
+        verification_result: { "closeout_verification" => {
+          "technical_evidence" => { "cleanup" => { "completed" => true } }
+        } })
+
+      expect { CloseoutVerificationRetrySweepJob.perform_now }.to change(AgentRun, :count).by(1)
+      expect(AgentRun.where(issue:, goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL).order(:id).last)
+        .to have_attributes(closeout_verification_generation: 1, status: "queued")
+    end
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-015
   it "bounds queued delivery to one unfinished job per observed mapping across repeated sweeps" do
     previous_adapter = CloseoutVerificationJob.queue_adapter
