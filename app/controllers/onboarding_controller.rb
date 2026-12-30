@@ -204,7 +204,7 @@ class OnboardingController < ApplicationController
       metadata: { project_id: project.id }
     )
     redirect_to_next_step
-  rescue GithubClient::Error, Github::AppInstallation::Error => e
+  rescue GithubClient::Error, Github::AppInstallation::Error, Github::AppJwt::Error => e
     @current_step = current_account.onboarding_steps.find_by(step: "first_project")
     flash.now[:alert] = "GitHub error: #{e.message}"
     render :show, status: :unprocessable_content

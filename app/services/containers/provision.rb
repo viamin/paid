@@ -216,18 +216,23 @@ module Containers
     end
 
     def self.codex_config_toml_body(proxy_base_url:)
-      escaped_base_url = proxy_base_url.to_s.gsub("\\", "\\\\").gsub('"', '\\"')
+      proxy_url = toml_string_escape("#{proxy_base_url}/api/proxy/openai/v1")
       <<~TOML
         model_provider = "paid"
 
         [model_providers.paid]
         name = "Paid OpenAI proxy"
-        base_url = "#{escaped_base_url}/api/proxy/openai/v1"
+        base_url = "#{proxy_url}"
         env_key = "OPENAI_API_KEY"
         wire_api = "responses"
         supports_websockets = false
         env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }
       TOML
+    end
+
+    # Escapes a value for a TOML basic string.
+    def self.toml_string_escape(value)
+      JSON.generate(value.to_s)[1...-1]
     end
 
     def compatibility_validate_backend_mount_support!(record_telemetry: false)
@@ -1883,7 +1888,7 @@ module Containers
       model_id = codex_container_model_id
       return nil if model_id.blank?
 
-      %(model = "#{toml_string_escape(model_id)}")
+      %(model = "#{self.class.toml_string_escape(model_id)}")
     end
 
     def seed_codex_credentials!
@@ -1949,10 +1954,6 @@ module Containers
     def codex_container_auth_type
       subscription_runner = agent_run&.runner&.runner_key == "codex" && agent_run.runner.subscription?
       subscription_runner || codex_subscription_auth? ? "subscription" : Runners::DefaultTierModelIds::DEFAULT_AUTH_TYPE
-    end
-
-    def toml_string_escape(value)
-      JSON.generate(value.to_s)[1...-1]
     end
 
     # Appends the Codex notify hook to config.toml inside the container.

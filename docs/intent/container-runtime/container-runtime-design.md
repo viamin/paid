@@ -26,7 +26,8 @@ select legacy iptables when the host kernel lacks nftables support.
 For Codex API-key runs, the Paid proxy is a named HTTP Responses provider.
 The provider reads the run-scoped proxy credential and the current runner ID
 from the execution environment. Fallback can change the runner without
-rebuilding the container.
+rebuilding the container. The provider table has one owner, so the
+agent-image contract check reads the same TOML the container receives.
 
 Paid's container runtime is the shipped boundary between the control plane and
 untrusted agent execution. The current model is no longer "host worktree bind

@@ -11,7 +11,7 @@
 #     -v ./scripts/test-agent-runner-contracts-inner.sh:/tmp/contract-test.sh:ro \
 #     -e CONTAINER_EXECUTABLE_KEYS="claude codex cursor gemini kilocode opencode openrouter_free pi omp" \
 #     -e CODEX_NOTIFY_LINE='notify = ["sh", "-lc", "date +%s > /workspace/.paid-heartbeat"]' \
-#     -e CODEX_CONFIG_TOML_BODY='[chatgpt]...' \
+#     -e CODEX_CONFIG_TOML_BODY='model_provider = "paid" ...' \
 #     paid-agent:latest bash /tmp/contract-test.sh
 
 set -euo pipefail

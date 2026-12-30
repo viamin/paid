@@ -41,6 +41,10 @@ repository metadata cannot establish installation access. Check the selected
 installation against GitHub before saving. Keep the user's form inputs on
 retry, including the selected credential.
 
+The installation flow leaves the browser for GitHub, so the page that started
+it passes a local return path with the install request. The callback returns
+the user there instead of the integrations page.
+
 ## Planned Behavior
 
 1. **API key first.** The first step onboarding asks for is a provider API

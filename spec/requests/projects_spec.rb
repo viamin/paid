@@ -494,6 +494,16 @@ RSpec.describe "Projects" do
       end
 
       # @spec ONBOARD-CHAT-018
+      it "returns to the Add Project form after the App installation" do
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+
+        get new_project_path
+
+        link = Nokogiri::HTML(response.body).at_css("a[href^='#{github_app_install_path}']")
+        expect(link["href"]).to include("return_to=#{CGI.escape(new_project_path)}")
+      end
+
+      # @spec ONBOARD-CHAT-018
       it "loads repositories from the sole installation without prompting for a token" do
         installation = create(:github_installation, account: account)
         get new_project_path
@@ -639,6 +649,19 @@ RSpec.describe "Projects" do
                        github_id: 123456, default_branch: "main" }
           }
           expect(response).to have_http_status(:unprocessable_content)
+          expect(account.projects.reload).to be_empty
+        end
+
+        # @spec ONBOARD-CHAT-018
+        it "renders a retryable error when the App cannot authenticate the repository request" do
+          installation = create(:github_installation, account: account)
+          allow(Github::AppInstallation).to receive(:token_for)
+            .and_raise(Github::AppJwt::ConfigurationError, "GitHub App private key is invalid")
+          post projects_path, params: {
+            project: { owner: "octocat", repo: "hello-world", github_installation_id: installation.id }
+          }
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(response.body).to include("GitHub App authentication failed")
           expect(account.projects.reload).to be_empty
         end
 

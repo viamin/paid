@@ -519,23 +519,18 @@ RSpec.describe RunnerSupport do
     end
 
     describe "Codex config.toml shape" do
-      let(:codex_provider) { AgentHarness.provider(:codex) }
-      let(:config_toml) do
-        codex_provider.config_file_content(
-          model_provider: "paid",
-          base_url: "http://localhost:8080/api/proxy/openai",
-          env_key: "OPENAI_API_KEY",
-          wire_api: "responses"
-        )
-      end
+      let(:config_toml) { Containers::Provision.codex_config_toml_body(proxy_base_url: "http://localhost:8080") }
       let(:notify_line) { Containers::Provision.codex_notify_line }
 
-      it "generates a TOML body with a [chatgpt] section" do
-        expect(config_toml).to match(/^\[chatgpt\]/)
+      # @spec CONTAINER-RUNTIME-098
+      it "generates a TOML body with the Paid model provider table" do
+        expect(config_toml).to match(/^model_provider = "paid"/)
+        expect(config_toml).to match(/^\[model_providers\.paid\]/)
       end
 
-      it "includes required keys in the [chatgpt] section" do
-        expect(config_toml).to include('model_provider = "paid"')
+      # @spec CONTAINER-RUNTIME-098
+      it "includes the proxy URL and the API key name" do
+        expect(config_toml).to include('base_url = "http://localhost:8080/api/proxy/openai/v1"')
         expect(config_toml).to include('env_key = "OPENAI_API_KEY"')
       end
 
@@ -543,11 +538,11 @@ RSpec.describe RunnerSupport do
         expect(notify_line).to match(/\Anotify\s*=\s*\[/)
       end
 
-      it "produces a full config with notify before section header" do
+      it "produces a full config with notify before the provider table" do
         full_config = "#{notify_line}\n\n#{config_toml}"
         lines = full_config.lines.map(&:strip).reject(&:empty?)
         notify_idx = lines.index { |l| l.start_with?("notify") }
-        section_idx = lines.index { |l| l.start_with?("[chatgpt]") }
+        section_idx = lines.index { |l| l.start_with?("[model_providers.") }
 
         expect(notify_idx).not_to be_nil
         expect(section_idx).not_to be_nil

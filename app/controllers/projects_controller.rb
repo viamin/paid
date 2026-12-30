@@ -1208,6 +1208,9 @@ class ProjectsController < ApplicationController
   rescue Github::AppInstallation::Error
     @project.errors.add(:base, "Check that the GitHub App has access to this repository and try again.")
     render :new, status: :unprocessable_content
+  rescue Github::AppJwt::Error => e
+    @project.errors.add(:base, "GitHub App authentication failed: #{e.message}")
+    render :new, status: :unprocessable_content
   end
 
   def refresh_code_scanning_after_enable

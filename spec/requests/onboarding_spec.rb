@@ -135,6 +135,16 @@ RSpec.describe "Onboarding" do
       end
 
       # @spec ONBOARD-CHAT-018
+      it "returns to onboarding after the App installation" do
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+
+        get onboarding_path
+
+        link = Nokogiri::HTML(response.body).at_css("a[href^='#{github_app_install_path}']")
+        expect(link["href"]).to include("return_to=#{CGI.escape(onboarding_path)}")
+      end
+
+      # @spec ONBOARD-CHAT-018
       it "preserves the repository and selected installation when the user needs to retry" do
         Onboarding::CompleteStep.call(account: account, step: "github_token")
         allow(Github::AppRegistry).to receive(:configured?).and_return(true)
@@ -170,6 +180,47 @@ RSpec.describe "Onboarding" do
 
         expect(response).to have_http_status(:unprocessable_content)
         expect(response.body).to include("repository access could not be refreshed")
+      end
+
+      # @spec ONBOARD-CHAT-018
+      it "renders a retryable error when the App cannot authenticate the repository request" do
+        Onboarding::CompleteStep.call(account: account, step: "github_token")
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+        allow(Github::InstallationRepositories).to receive(:fetch).and_return(installation.accessible_repositories)
+        allow(Github::AppInstallation).to receive(:token_for)
+          .and_raise(Github::AppJwt::ConfigurationError, "GitHub App private key is invalid")
+
+        patch onboarding_path, params: { step: "first_project", project: project_params }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("GitHub error")
+        expect(account.projects.reload).to be_empty
+      end
+
+      context "with an installation whose repository list is stale" do
+        let(:installation) do
+          create(:github_installation, account: account, repositories_synced_at: nil, accessible_repositories: [])
+        end
+
+        # @spec ONBOARD-CHAT-018
+        it "checks coverage against the refreshed repository list" do
+          Onboarding::CompleteStep.call(account: account, step: "github_token")
+          allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+          allow(Github::InstallationRepositories).to receive(:fetch)
+            .with(installation_id: installation.github_installation_id)
+            .and_return([ { "full_name" => "test-org/repo", "id" => 123 } ])
+          allow(Github::AppInstallation).to receive(:token_for).and_return("installation-token")
+          client = instance_double(GithubClient)
+          allow(GithubClient).to receive(:new).and_return(client)
+          allow(client).to receive(:repository).with("test-org/repo").and_return(
+            OpenStruct.new(id: 123, name: "repo", default_branch: "main", language: "Ruby")
+          )
+
+          patch onboarding_path, params: { step: "first_project", project: project_params }
+
+          expect(response).to redirect_to(onboarding_path)
+          expect(account.projects.sole.github_installation).to eq(installation)
+        end
       end
     end
 

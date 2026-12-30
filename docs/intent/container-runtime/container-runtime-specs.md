@@ -1524,9 +1524,13 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   configure the OpenAI Responses proxy at its versioned URL, using only the
   run-scoped credential and the current execution's runner ID. A fallback
   SHALL be able to override the initial runner ID. Managed subscription
-  authentication SHALL retain its own configuration.
+  authentication SHALL retain its own configuration. The generated provider
+  table SHALL have a single owner that the agent-image contract checks read.
   *Code:* `app/services/containers/provision.rb`.
-  *Tests:* `spec/services/containers/provision_spec.rb`.
+  *Tests:* `spec/services/containers/provision_spec.rb`,
+  `spec/lib/runner_support_spec.rb`, `spec/lib/provider_support_spec.rb`,
+  `scripts/test-agent-runner-contracts.sh`,
+  `scripts/test-agent-provider-contracts.sh`.
 
 - [x] **CONTAINER-RUNTIME-096** — When an upgraded Docker exec stream resets
   after an exec ID has been allocated, Paid SHALL inspect that same exec once
