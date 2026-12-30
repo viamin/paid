@@ -220,12 +220,23 @@ module RunnerSupport
     PROXY_HEALTH_CHECK_API_KEYS[runner_key.to_s]
   end
 
+  # The agent image also loads this module outside Rails for contract checks.
+  # @spec REVIEW-VERIFY-012
+  def runner_bot_usernames
+    return RUNNER_BOT_USERNAMES unless defined?(Rails)
+
+    logins = Github::ReviewBotInstallationToken.bot_logins
+    return RUNNER_BOT_USERNAMES if logins == RUNNER_BOT_USERNAMES.fetch("paid_agent")
+
+    RUNNER_BOT_USERNAMES.merge("paid_agent" => logins)
+  end
+
   # Returns true if the given login matches a known runner bot username.
   def runner_bot_username?(login)
     return false if login.blank?
 
     normalized = login.downcase
-    RUNNER_BOT_USERNAMES.any? { |_runner, usernames| usernames.include?(normalized) }
+    runner_bot_usernames.any? { |_runner, usernames| usernames.include?(normalized) }
   end
 
   # Returns true when +login+ belongs to a bot rather than a human: a GitHub
@@ -241,18 +252,18 @@ module RunnerSupport
   end
 
   def all_bot_usernames
-    RUNNER_BOT_USERNAMES.values.flatten.map(&:downcase).to_set
+    runner_bot_usernames.values.flatten.map(&:downcase).to_set
   end
 
   def runner_key_for_bot_username(login)
     return nil if login.blank?
 
     normalized = login.downcase
-    RUNNER_BOT_USERNAMES.find { |_runner, usernames| usernames.include?(normalized) }&.first
+    runner_bot_usernames.find { |_runner, usernames| usernames.include?(normalized) }&.first
   end
 
   def runner_bot_usernames_for(runner_key)
-    RUNNER_BOT_USERNAMES.fetch(runner_key.to_s, []).map(&:downcase).to_set
+    runner_bot_usernames.fetch(runner_key.to_s, []).map(&:downcase).to_set
   end
 
   # Returns true if the given login matches a known bot username for the
@@ -260,7 +271,7 @@ module RunnerSupport
   def runner_bot_username_for?(runner_key, login)
     return false if login.blank?
 
-    usernames = RUNNER_BOT_USERNAMES[runner_key.to_s]
+    usernames = runner_bot_usernames[runner_key.to_s]
     return false unless usernames
 
     usernames.include?(login.downcase)

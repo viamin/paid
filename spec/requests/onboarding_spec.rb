@@ -82,6 +82,80 @@ RSpec.describe "Onboarding" do
       end
     end
 
+    # @spec ONBOARD-CHAT-018
+    context "with a GitHub App installation and no token" do
+      let(:installation) { create(:github_installation, account: account, repositories_synced_at: nil) }
+      let(:project_params) { { owner: "test-org", repo: "repo", github_installation_id: installation.id } }
+
+      before do
+        %w[account_profile chat_api_key].each do |step|
+          Onboarding::CompleteStep.call(account: account, step: step)
+        end
+      end
+
+      def stub_installation_access
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+        allow(Github::InstallationRepositories).to receive(:fetch).and_return(installation.accessible_repositories)
+        allow(Github::AppInstallation).to receive(:token_for).with(
+          installation_id: installation.github_installation_id, repo_full_name: "test-org/repo"
+        ).and_return("installation-token")
+        client = instance_double(GithubClient)
+        allow(GithubClient).to receive(:new).and_return(client)
+        allow(client).to receive(:repository).with("test-org/repo").and_return(
+          OpenStruct.new(id: 123, name: "repo", default_branch: "main", language: "Ruby")
+        )
+      end
+
+      it "connects the first project through the App alone" do
+        installation
+        get onboarding_path
+        expect(response.body).to include("Use GitHub App")
+        patch onboarding_path, params: { step: "github_token", github_installation_id: installation.id }
+        expect(response).to redirect_to(onboarding_path)
+        follow_redirect!
+        expect(response.body).to include("project[github_installation_id]", installation.display_name)
+        expect(response.body).not_to include("project[github_token_id]")
+
+        stub_installation_access
+        patch onboarding_path, params: { step: "first_project", project: project_params }
+        expect(response).to redirect_to(onboarding_path)
+        expect(account.projects.sole.github_installation).to eq(installation)
+        expect(account.github_tokens).to be_empty
+        expect(account.onboarding_steps.find_by!(step: "first_project")).to be_completed
+      end
+
+      it "rejects a foreign or suspended installation at the connection step" do
+        foreign = create(:github_installation)
+        installation.update!(suspended_at: Time.current)
+        [ foreign, installation ].each do |other|
+          patch onboarding_path, params: { step: "github_token", github_installation_id: other.id }
+          expect(response).to have_http_status(:unprocessable_content)
+        end
+        expect(account.onboarding_steps.find_by!(step: "github_token")).to be_in_progress
+      end
+
+      # @spec ONBOARD-CHAT-018
+      it "preserves the repository and selected installation when the user needs to retry" do
+        Onboarding::CompleteStep.call(account: account, step: "github_token")
+        patch onboarding_path, params: { step: "first_project", project: project_params.merge(repo: "private") }
+        document = Nokogiri::HTML(response.body)
+        expect(document.at_css("input[name='project[repo]']")["value"]).to eq("private")
+        expect(document.at_css("select[name='project[github_installation_id]'] option[selected]")["value"]).to eq(installation.id.to_s)
+      end
+
+      it "keeps the project step retryable for an uncovered repository or a second credential" do
+        Onboarding::CompleteStep.call(account: account, step: "github_token")
+        expect(Github::AppInstallation).not_to receive(:token_for)
+        token = create(:github_token, account: account)
+        [ project_params.merge(repo: "private"), project_params.merge(github_token_id: token.id) ].each do |attrs|
+          patch onboarding_path, params: { step: "first_project", project: attrs }
+          expect(response).to have_http_status(:unprocessable_content)
+        end
+        expect(account.projects.reload).to be_empty
+        expect(account.onboarding_steps.find_by!(step: "first_project")).to be_in_progress
+      end
+    end
+
     context "with github_token step" do
       before do
         %w[account_profile chat_api_key].each do |step|

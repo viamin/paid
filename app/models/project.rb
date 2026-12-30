@@ -34,7 +34,6 @@ class Project < ApplicationRecord
   KNOWLEDGE_STATUSES = %w[pending collecting ready failed stale].freeze
   # "none" is not a method — it is represented by enabled: false at the top level
   REVIEW_METHODS = %w[copilot paid_agent codex ci_action manual].freeze
-  PAID_AGENT_REVIEW_BOT_ALLOWLIST_LOGINS = %w[paid-code-reviewer[bot]].freeze
   GITHUB_AUTH_SOURCES = %w[app pat].freeze
   SCREENSHOT_DRIVERS = {
     "playwright" => "Best for modern browser flows and JavaScript-heavy apps.",
@@ -1552,16 +1551,15 @@ class Project < ApplicationRecord
   # @spec FOCUSED-RUN-009
   def ensure_paid_reviewer_bot_allowlisted
     current = Array(allowed_github_usernames).filter_map { |login| login.to_s.presence }
-    managed_logins = PAID_AGENT_REVIEW_BOT_ALLOWLIST_LOGINS
-
+    login = Github::ReviewBotInstallationToken.bot_login
+    default_login = "#{Github::ReviewBotInstallationToken::APP_SLUG}[bot]"
+    updated = current.reject { |name| name.casecmp?(default_login) && !name.casecmp?(login) }
     if paid_agent_review_config_enabled?
-      current_downcased = current.map(&:downcase)
-      additions = managed_logins.reject { |login| current_downcased.include?(login.downcase) }
-      self.allowed_github_usernames = current + additions if additions.any?
+      updated << login unless updated.any? { |name| name.casecmp?(login) }
     else
-      pruned = current.reject { |login| managed_logins.any? { |managed| managed.casecmp?(login) } }
-      self.allowed_github_usernames = pruned if pruned.size != current.size
+      updated.reject! { |name| name.casecmp?(login) }
     end
+    self.allowed_github_usernames = updated if updated != current
   end
 
   def effective_review_settings
@@ -1666,7 +1664,7 @@ class Project < ApplicationRecord
   # methods that have a known bot account (copilot, codex, etc.), plus the
   # project's author-bot identity if using GitHub App auth.
   def enabled_review_bot_logins
-    logins = RunnerSupport::RUNNER_BOT_USERNAMES
+    logins = RunnerSupport.runner_bot_usernames
       .slice(*enabled_review_methods)
       .values.flatten.map(&:downcase).to_set
 
@@ -2731,10 +2729,10 @@ class Project < ApplicationRecord
         # key when the GitHub App needs PKCS#1/PKCS#8 PEM.
         reason =
           if Github::ReviewBotInstallationToken.private_key.present?
-            "paid-code-reviewer GitHub App private key is present but cannot be parsed as RSA " \
+            "#{Github::ReviewBotInstallationToken.slug} GitHub App private key is present but cannot be parsed as RSA " \
               "(must be a PEM-encoded PKCS#1 or PKCS#8 key, not OpenSSH format)"
           else
-            "paid-code-reviewer GitHub App credentials are not configured"
+            "#{Github::ReviewBotInstallationToken.slug} GitHub App credentials are not configured"
           end
         errors.add(:review_settings, "paid_agent requires the #{reason}")
       end

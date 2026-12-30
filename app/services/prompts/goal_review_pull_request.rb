@@ -37,7 +37,7 @@ module Prompts
       IMPORTANT: Your goal is to REVIEW A PULL REQUEST, not to write code, create issues, or create PRs.
 
       Review PR #{{pr_number}} in {{repo}}. Examine the code changes and post a review on the PR.
-      Your review will be posted to GitHub under the `paid-code-reviewer[bot]`
+      Your review will be posted to GitHub under the configured reviewer bot
       account, so write in a direct review voice and do not mention that you
       are unable to post as a bot.
 

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "base64"
 require "docker-api"
 require "open3"
 require "fileutils"
@@ -244,8 +245,9 @@ module Knowledge
 
       run_host_git("init", @host_repo_dir)
       run_host_git("-C", @host_repo_dir, "remote", "add", "origin", url)
+      token = project.github_credential.presence
       run_host_git("-C", @host_repo_dir, "fetch", "--depth", "1", "origin", commit_sha,
-        timeout: HOST_FETCH_TIMEOUT_SECONDS)
+        timeout: HOST_FETCH_TIMEOUT_SECONDS, env: fetch_environment(url, token), token: token)
       run_host_git("-C", @host_repo_dir, "checkout", "FETCH_HEAD")
 
       # Ensure the container's agent user can read the bind-mounted directory.
@@ -526,12 +528,28 @@ module Knowledge
       raise InvalidCloneError, "Invalid project name: #{name.inspect}"
     end
 
+    # @spec KNOWLEDGE-020
+    def fetch_environment(url, token)
+      return unless token
+
+      {
+        "GIT_CONFIG_COUNT" => "1",
+        "GIT_CONFIG_KEY_0" => "http.#{url}.extraHeader",
+        "GIT_CONFIG_VALUE_0" => "Authorization: Basic #{Base64.strict_encode64("x-access-token:#{token}")}",
+        "GIT_TERMINAL_PROMPT" => "0"
+      }
+    end
+
     # @spec KNOWLEDGE-018
-    def run_host_git(*args, timeout: 30)
-      stdout, stderr, status = capture_host_git([ "git", *args ], timeout: timeout)
+    def run_host_git(*args, timeout: 30, env: nil, token: nil)
+      stdout, stderr, status = capture_host_git([ "git", *args ], timeout: timeout, env: env)
 
       unless status&.success?
         output = stderr.presence || stdout.presence || "no output"
+        if token
+          output = output.gsub(env.fetch("GIT_CONFIG_VALUE_0").delete_prefix("Authorization: Basic "), "[REDACTED]")
+          output = output.gsub(token, "[REDACTED]")
+        end
         raise CloneError, "git #{args.join(" ")} failed (exit #{status&.exitstatus}): #{output.first(500)}"
       end
 
@@ -544,12 +562,12 @@ module Knowledge
     # other interrupt such as the job-level perform timeout — the Git process
     # group is terminated before the error propagates (#6518).
     # @spec KNOWLEDGE-016
-    def capture_host_git(argv, timeout:)
+    def capture_host_git(argv, timeout:, env:)
       stdout_str = +""
       stderr_str = +""
       status = nil
 
-      Open3.popen3(*argv, pgroup: true) do |stdin, stdout, stderr, wait_thr|
+      Open3.popen3(*[ env ].compact, *argv, pgroup: true) do |stdin, stdout, stderr, wait_thr|
         stdin.close
         readers = [ spawn_host_git_reader(stdout, stdout_str), spawn_host_git_reader(stderr, stderr_str) ]
 

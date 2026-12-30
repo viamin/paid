@@ -8,7 +8,7 @@ prefix: REVIEW-PR
 > Companion to the high-level design (`docs/high-level-design.md`). Defines
 > the review-goal prompt augmentation (`goal.review_pull_request`) the agent
 > uses to inspect a pull request and post a single GitHub PR review under the
-> `paid-code-reviewer[bot]` identity.
+> configured reviewer bot identity.
 
 ## Purpose
 
@@ -24,7 +24,7 @@ finding-evidence bar, and the contract that the agent must satisfy when
 posting a review, including repository-scoped read-only CI access through the
 authenticated GitHub proxy. It does **not** scope the review-loop machinery
 (`ScanPaidPrsActivity`, the draft-review-round state machine, the
-`paid-code-reviewer[bot]` GitHub App) — those are owned by the PR lifecycle
+reviewer GitHub App) — those are owned by the PR lifecycle
 segments.
 
 ## Single source of truth

@@ -94,6 +94,10 @@ It runs from an `after_initialize` hook in
 - **Not a deployment provider choice.** It passes for any deployment that sets
   the documented variables.
 
+The production image includes Git and creates the default workspace owned by
+the Rails user. Knowledge collection can use host-side Git even when agent
+execution uses remote Docker. A mounted workspace must retain that access.
+
 ## References
 
 - `docs/PRODUCTION_CONFIG.md` — the complete required/warned variable list

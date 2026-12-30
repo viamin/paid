@@ -116,10 +116,18 @@ RUN rm -rf node_modules
 # Final stage for app image
 FROM base
 
+# @spec PROD-CONFIG-008
+# Rails knowledge jobs use host-side Git even with a remote agent daemon.
+RUN apt-get update -qq && \
+    apt-get install --no-install-recommends -y git && \
+    rm -rf /var/lib/apt/lists/*
+
 # Run and own only the runtime files as a non-root user for security
 RUN groupadd --system --gid 1000 rails && \
-    useradd rails --uid 1000 --gid 1000 --create-home --shell /bin/bash
+    useradd rails --uid 1000 --gid 1000 --create-home --shell /bin/bash && \
+    install -d -m 0700 -o rails -g rails /var/paid/workspaces
 USER 1000:1000
+RUN git --version && test -w /var/paid/workspaces
 
 # Copy built artifacts: gems, application
 COPY --chown=rails:rails --from=build "${BUNDLE_PATH}" "${BUNDLE_PATH}"

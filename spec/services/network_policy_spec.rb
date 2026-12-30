@@ -338,6 +338,17 @@ RSpec.describe NetworkPolicy, :no_db do
         described_class.apply_firewall_rules(mock_container)
       end
 
+      # @spec CONTAINER-RUNTIME-097
+      it "uses a private temporary lock and allows the pilot's GitHub endpoints" do
+        described_class.apply_firewall_rules(mock_container)
+        expect(backend).to have_received(:exec_in_container) do |_container, cmd|
+          script = cmd.fetch(2)
+          expect(script).to include("mktemp -d /tmp/paid-xtables.", "export XTABLES_LOCKFILE=")
+          expect(script.index("export XTABLES_LOCKFILE=")).to be < script.index("iptables -P OUTPUT DROP")
+          expect(script).to include("-d 4.236.95.112/28 -p tcp --dport 443", "-d 172.182.252.133/32 -p tcp --dport 443")
+        end
+      end
+
       it "includes GitHub IP rules" do
         expect(backend).to receive(:exec_in_container).with(mock_container, kind_of(Array), hash_including(user: "root", Privileged: true)) do |_container, cmd|
           script = cmd[2]

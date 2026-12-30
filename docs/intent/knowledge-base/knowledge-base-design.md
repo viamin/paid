@@ -147,7 +147,11 @@ long enough to finish a complete bounded collection while still terminating a
 genuinely stuck container, git, network, or database operation.
 
 Before container provisioning, the containerized collection path performs a
-shallow host-side fetch of the pinned commit. That fetch has its own five-minute
+shallow host-side fetch of the pinned commit. Private repositories use the
+project's GitHub credential in a repository-scoped HTTP header passed only
+to the fetch process. The temporary checkout and its archive contain a clean
+origin URL. A public repository can still use an anonymous fetch.
+That fetch has its own five-minute
 budget: long enough for a large repository or a transiently slow GitHub transfer
 without consuming the full collection ceiling, while still failing as a
 `CloneError` and removing its temporary checkout when the budget is exceeded.

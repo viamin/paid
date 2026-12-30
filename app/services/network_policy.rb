@@ -57,6 +57,10 @@ class NetworkPolicy
     185.199.108.0/22
     192.30.252.0/22
     20.201.28.0/24
+    4.236.95.112/28
+    172.182.252.130/32
+    172.182.252.133/32
+    172.182.252.135/32
   ].freeze
 
   SECRETS_PROXY_PORT = Rails.application.config.x.paid_proxy_port
@@ -373,7 +377,13 @@ class NetworkPolicy
         "# Secrets proxy omitted by RDR-062 :no_outbound intent"
       end
 
+      # @spec CONTAINER-RUNTIME-097
       <<~SCRIPT
+        # A read-only root prevents xtables from creating its default lock.
+        lock_dir=$(mktemp -d /tmp/paid-xtables.XXXXXXXX)
+        export XTABLES_LOCKFILE="$lock_dir/lock"
+        trap 'rm -f "$XTABLES_LOCKFILE"; rmdir "$lock_dir"' EXIT
+
         # Default deny all outbound
         iptables -P OUTPUT DROP
 

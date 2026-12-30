@@ -73,7 +73,7 @@
 
 - [x] **REVIEW-VERIFY-006** — Each successful pipeline run SHALL submit
   exactly one GitHub review through the tracked path: the
-  `paid-code-reviewer[bot]` installation-token identity, the
+  configured reviewer App installation-token identity, the
   `Github::ReviewMarker::PAID_REVIEW_MARKER` body marker, event `COMMENT`,
   and the run's `review_posted_at` / `review_url` updated on success. A run
   whose review was already posted SHALL NOT post a second review. A verified
@@ -84,6 +84,19 @@
   `app/services/reviews/verification/pipeline.rb`.
   *Tests:* `spec/services/reviews/verification/post_tracked_review_spec.rb`,
   `spec/services/reviews/verification/pipeline_spec.rb`.
+
+- [x] **REVIEW-VERIFY-012** — The reviewer App SHALL resolve the ID from
+  `PAID_CODE_REVIEWER_APP_ID`, then `paid-code-reviewer-app-id` in Rails
+  credentials, then the default `3340381`. It SHALL resolve the slug from
+  `paid-code-reviewer-app-slug` in Rails credentials or default to
+  `paid-code-reviewer`. The resolved slug SHALL identify the reviewer in
+  both bare and `[bot]` form.
+  If GitHub identifies a different App slug during installation lookup,
+  Paid SHALL reject the mismatch before requesting a review token.
+  *Code:* `app/services/github/review_bot_installation_token.rb`,
+  `lib/runner_support.rb`.
+  *Tests:* `spec/services/github/review_bot_installation_token_spec.rb`,
+  `spec/lib/runner_support_spec.rb`.
 
 ## Comparison pinning
 

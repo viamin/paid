@@ -374,6 +374,15 @@ RSpec.describe RunnerSupport do
       expect(described_class.runner_bot_username?("chatgpt-codex-connector[bot]")).to be true
     end
 
+    # @spec REVIEW-VERIFY-012
+    it "recognizes only the configured Paid reviewer aliases" do
+      allow(Rails.application.credentials).to receive(:dig).and_call_original
+      allow(Rails.application.credentials).to receive(:dig).with(:"paid-code-reviewer-app-slug").and_return("custom-reviewer")
+      expect(described_class.runner_bot_username?("custom-reviewer")).to be true
+      expect(described_class.runner_bot_username_for?("paid_agent", "custom-reviewer[bot]")).to be true
+      expect(described_class.runner_bot_username?("paid-code-reviewer")).to be false
+    end
+
     it "returns true for known paid_agent bot usernames" do
       expect(described_class.runner_bot_username?("paid-code-reviewer")).to be true
       expect(described_class.runner_bot_username?("paid-code-reviewer[bot]")).to be true

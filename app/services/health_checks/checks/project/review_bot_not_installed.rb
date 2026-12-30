@@ -18,8 +18,8 @@ module HealthChecks
           finding(
             severity: :warning,
             title: "Review bot not installed on the repository",
-            description: "Paid Agent review is enabled and the app is configured, but the paid-code-reviewer GitHub App is not installed on this repository.",
-            remediation: "Install the paid-code-reviewer GitHub App on this repository.",
+            description: "Paid Agent review is enabled and the app is configured, but the #{Github::ReviewBotInstallationToken.slug} GitHub App is not installed on this repository.",
+            remediation: "Install the #{Github::ReviewBotInstallationToken.slug} GitHub App on this repository.",
             action_url: settings_action_url(:edit_project_path, anchor: "review-settings")
           )
         rescue Github::ReviewBotInstallationToken::Error

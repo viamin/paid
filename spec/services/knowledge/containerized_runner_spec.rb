@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Knowledge::ContainerizedRunner, :no_db do
-  let(:project) { Struct.new(:id, :full_name).new(42, "owner/repo") }
+  let(:project) { Struct.new(:id, :full_name, :github_credential).new(42, "owner/repo") }
   let(:commit_sha) { "a" * 40 }
 
   let(:mock_volume) do
@@ -147,6 +147,37 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
 
     before do
       allow(Knowledge::CollectorRunner).to receive(:call).and_return(runner_result)
+    end
+
+    # @spec KNOWLEDGE-020
+    it "authenticates only the fetch and keeps the origin URL free of credentials" do
+      project.github_credential = "test-credential"
+      header = "Authorization: Basic #{Base64.strict_encode64("x-access-token:test-credential")}"
+      described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(Open3).to have_received(:popen3).with(
+        "git", "-C", "/tmp/paid-collector-test", "remote", "add", "origin", "https://github.com/owner/repo.git", pgroup: true
+      )
+      expect(Open3).to have_received(:popen3).with(
+        hash_including("GIT_CONFIG_KEY_0" => "http.https://github.com/owner/repo.git.extraHeader", "GIT_CONFIG_VALUE_0" => header),
+        "git", "-C", "/tmp/paid-collector-test", "fetch", "--depth", "1", "origin", commit_sha, pgroup: true
+      )
+    end
+
+    # @spec KNOWLEDGE-020
+    it "redacts the original credential without looking it up again on failure" do
+      token = "test-credential"
+      encoded = Base64.strict_encode64("x-access-token:#{token}")
+      expect(project).to receive(:github_credential).once.and_return(token)
+      runner = described_class.new(project: project, commit_sha: commit_sha)
+      status = instance_double(Process::Status, success?: false, exitstatus: 128)
+      allow(runner).to receive(:capture_host_git).and_call_original
+      allow(runner).to receive(:capture_host_git).with(array_including("fetch"), timeout: anything, env: anything)
+        .and_return([ "", "Denied #{token} #{encoded}", status ])
+
+      expect { runner.run }.to raise_error(described_class::CloneError) do |error|
+        expect(error.message).to include("Denied [REDACTED] [REDACTED]")
+      end
     end
 
     it "clones on host before provisioning the container" do

@@ -6,7 +6,6 @@ module Github
   class ReviewBotInstallationToken
     APP_ID = "3340381"
     APP_SLUG = "paid-code-reviewer"
-    BOT_LOGIN = "#{APP_SLUG}[bot]"
     CREDENTIAL_KEY = :"paid-code-reviewer-private-key"
     API_BASE_URL = "https://api.github.com"
 
@@ -23,8 +22,19 @@ module Github
       end
     end
 
+    # @spec REVIEW-VERIFY-012
     def self.app_id
-      ENV["PAID_CODE_REVIEWER_APP_ID"].presence || APP_ID
+      ENV["PAID_CODE_REVIEWER_APP_ID"].presence ||
+        Rails.application.credentials.dig(:"paid-code-reviewer-app-id").to_s.strip.presence ||
+        APP_ID
+    end
+
+    def self.slug
+      Rails.application.credentials.dig(:"paid-code-reviewer-app-slug").to_s.strip.downcase.presence || APP_SLUG
+    end
+
+    def self.bot_login
+      "#{slug}[bot]"
     end
 
     def self.private_key
@@ -41,7 +51,8 @@ module Github
     end
 
     def self.bot_logins
-      [ APP_SLUG, BOT_LOGIN ].freeze
+      current_slug = slug
+      [ current_slug, "#{current_slug}[bot]" ].freeze
     end
 
     def initialize(repo_full_name:)
@@ -62,7 +73,12 @@ module Github
     def installation_id
       validate_configuration!
 
-      installation_response.fetch("id")
+      installation = installation_response
+      slug = installation["app_slug"]
+      if slug.present? && !self.class.slug.casecmp?(slug)
+        raise ConfigurationError, "The reviewer App slug does not match the GitHub installation. Check the reviewer credentials."
+      end
+      installation.fetch("id")
     rescue KeyError => e
       raise Error, "GitHub review bot installation response missing #{e.key}"
     end

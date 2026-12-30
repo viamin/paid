@@ -50,7 +50,7 @@ module Configuration
       def self.prerequisites_for(_project, targets:)
         missing = []
         if targets["review_paid_agent"] && !Github::ReviewBotInstallationToken.configured?
-          missing << "Configure the Paid review bot GitHub App (paid-code-reviewer) before enabling paid-agent review"
+          missing << "Configure the Paid review bot GitHub App (#{Github::ReviewBotInstallationToken.slug}) before enabling paid-agent review"
         end
         missing
       end

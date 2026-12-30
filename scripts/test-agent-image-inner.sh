@@ -7,6 +7,12 @@
 
 FAILURES=0
 
+# @spec CONTAINER-RUNTIME-097
+if [ ! -r /usr/local/bin/git-credential-paid ] || [ ! -x /usr/local/bin/git-credential-paid ]; then
+    echo "ERROR: the agent cannot read and execute the Git credential helper"
+    FAILURES=$((FAILURES + 1))
+fi
+
 # check_tool verifies a CLI is installed and runs a version/help check.
 #   $1 - human-readable label
 #   $2 - command name

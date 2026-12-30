@@ -26,11 +26,14 @@
               </svg>
             </div>
             <div class="ml-3">
-              <h3 class="text-sm font-medium text-yellow-800">No GitHub Tokens Available</h3>
+              <h3 class="text-sm font-medium text-yellow-800">Connect GitHub to this workspace</h3>
               <div class="mt-2 text-sm text-yellow-700">
-                <p>You need to add a GitHub token or GitHub App installation before you can add a project.</p>
+                <p>Choose a GitHub App installation or a token with access to your repository.</p>
               </div>
-              <div class="mt-4">
+              <div class="mt-4 flex flex-wrap gap-4">
+                <% if Github::AppRegistry.configured? %>
+                  <%= link_to "Connect GitHub App", github_app_install_path, class: "text-sm font-medium text-yellow-800 underline hover:text-yellow-700" %>
+                <% end %>
                 <%= link_to new_github_token_path, class: "text-sm font-medium text-yellow-800 underline hover:text-yellow-700" do %>
                   Add a GitHub Token
                 <% end %>
@@ -49,7 +52,7 @@
             <div class="ml-3">
               <h3 class="text-sm font-medium text-blue-800">Repository Access</h3>
               <div class="mt-2 text-sm text-blue-700">
-                <p>The selected GitHub token must have access to the repository you want to add. Make sure the token has the required permissions for reading issues, creating branches, and opening pull requests. To create a new repository, the token also needs repository-creation permissions for the chosen user or organization.</p>
+                <p>Choose a connection with access to the repository, issues, branches, and pull requests. Creating a repository also requires permission to create repositories for the selected owner.</p>
               </div>
             </div>
           </div>
@@ -89,37 +92,42 @@
           <input type="hidden" name="creation_mode" value="<%= creation_mode %>" data-project-creation-mode-target="modeField">
 
            <div class="space-y-6">
-            <div>
-              <%= form.label :github_installation_id, "GitHub App Installation", class: "block text-sm font-medium leading-6 text-gray-900" %>
-              <div class="mt-2">
-                <%= form.select :github_installation_id,
-                    @github_installations.map { |installation| [installation.display_name, installation.id, { "data-account-login" => installation.account_login }] },
-                    { prompt: "Select an installation...", selected: @project.github_installation_id },
-                    class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6",
-                    data: {
-                      repository_selector_target: "installationSelect",
-                      project_creation_mode_target: "installationSelect",
-                      action: "change->repository-selector#installationChanged change->project-creation-mode#credentialChanged"
-                    } %>
+            <% if @github_installations.any? %>
+              <div>
+                <%= form.label :github_installation_id, "GitHub App Installation", class: "block text-sm font-medium leading-6 text-gray-900" %>
+                <div class="mt-2">
+                  <%= form.select :github_installation_id,
+                      @github_installations.map { |installation| [installation.display_name, installation.id, { "data-account-login" => installation.account_login }] },
+                      { prompt: "Select an installation...", selected: @project.github_installation_id },
+                      class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6",
+                      data: {
+                        repository_selector_target: "installationSelect",
+                        project_creation_mode_target: "installationSelect",
+                        action: "change->repository-selector#installationChanged change->project-creation-mode#credentialChanged"
+                      } %>
+                </div>
               </div>
-              <p class="mt-1 text-xs text-gray-500">Or select a GitHub token below instead.</p>
-            </div>
+            <% end %>
 
-            <div>
-              <%= form.label :github_token_id, "GitHub Token", class: "block text-sm font-medium leading-6 text-gray-900" %>
-              <div class="mt-2">
-                <%= form.select :github_token_id,
-                    options_from_collection_for_select(@github_tokens, :id, :name, @project.github_token_id),
-                    { prompt: "Select a token..." },
-                    class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6",
-                    data: {
-                      repository_selector_target: "tokenSelect",
-                      project_creation_mode_target: "tokenSelect",
-                      action: "change->repository-selector#tokenChanged change->project-creation-mode#credentialChanged"
-                    } %>
+            <% if @github_tokens.any? %>
+              <div>
+                <%= form.label :github_token_id, "GitHub Token", class: "block text-sm font-medium leading-6 text-gray-900" %>
+                <div class="mt-2">
+                  <%= form.select :github_token_id,
+                      options_from_collection_for_select(@github_tokens, :id, :name, @project.github_token_id),
+                      { prompt: "Select a token..." },
+                      class: "block w-full rounded-md border-0 px-3 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6",
+                      data: {
+                        repository_selector_target: "tokenSelect",
+                        project_creation_mode_target: "tokenSelect",
+                        action: "change->repository-selector#tokenChanged change->project-creation-mode#credentialChanged"
+                      } %>
+                </div>
+                <% if @github_installations.any? %>
+                  <p class="mt-1 text-xs text-gray-500">Choose either an installation or a token.</p>
+                <% end %>
               </div>
-              <p class="mt-1 text-xs text-gray-500">Select the token that has access to this repository. Use either a token or an installation, not both.</p>
-            </div>
+            <% end %>
 
             <div>
               <label for="repository_selection" class="block text-sm font-medium leading-6 text-gray-900">Repository</label>

@@ -1945,6 +1945,20 @@ RSpec.describe Project do
     end
 
     describe "#ensure_paid_reviewer_bot_allowlisted" do
+      # @spec FOCUSED-RUN-009
+      it "trusts only the configured reviewer bot login" do
+        allow(Rails.application.credentials).to receive(:dig).and_call_original
+        allow(Rails.application.credentials).to receive(:dig).with(:"paid-code-reviewer-app-slug").and_return("custom-reviewer")
+        project = build(:project,
+          allowed_github_usernames: [ "viamin", "paid-code-reviewer[bot]" ],
+          review_settings: { "enabled" => true, "methods" => { "paid_agent" => { "enabled" => true } } })
+
+        project.valid?
+
+        expect(project.allowed_github_usernames).to match_array(%w[viamin custom-reviewer[bot]])
+        expect(project.enabled_review_bot_logins).to include("custom-reviewer", "custom-reviewer[bot]")
+      end
+
       it "adds the paid reviewer bot login when paid agent reviews are enabled" do
         project = build(:project,
           allowed_github_usernames: [ "viamin" ],

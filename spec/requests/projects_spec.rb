@@ -484,11 +484,22 @@ RSpec.describe "Projects" do
     context "when authenticated" do
       before { sign_in user }
 
-      it "renders the new project page with a warning when no tokens are available" do
+      # @spec ONBOARD-CHAT-018
+      it "offers the installation flow when no GitHub credential is available" do
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
         get new_project_path
         expect(response).to have_http_status(:ok)
         expect(response.body).to include("Add Project")
-        expect(response.body).to include("No GitHub Tokens Available")
+        expect(response.body).to include(github_app_install_path, new_github_token_path)
+      end
+
+      # @spec ONBOARD-CHAT-018
+      it "loads repositories from the sole installation without prompting for a token" do
+        installation = create(:github_installation, account: account)
+        get new_project_path
+        document = Nokogiri::HTML(response.body)
+        expect(document.at_css("select[name='project[github_installation_id]'] option[selected]")["value"]).to eq(installation.id.to_s)
+        expect(document.at_css("select[name='project[github_token_id]']")).to be_nil
       end
 
       # @spec PROJECT-CREATION-001, PROJECT-CREATION-013
@@ -592,6 +603,43 @@ RSpec.describe "Projects" do
           expect {
             post projects_path, params: valid_params
           }.to change(Project, :count).by(1)
+        end
+
+        # @spec ONBOARD-CHAT-018
+        it "adds a repository through the App without a personal access token" do
+          installation = create(:github_installation, account: account, account_login: "octocat",
+            accessible_repositories: [ { "full_name" => "octocat/hello-world", "id" => 123456 } ])
+          allow(Github::AppInstallation).to receive(:token_for).and_return("installation-token")
+          post projects_path, params: {
+            project: { owner: "octocat", repo: "hello-world", github_installation_id: installation.id }
+          }
+          project = account.projects.sole
+          expect(response).to redirect_to(project_path(project))
+          expect(project.github_installation).to eq(installation)
+          expect(project.github_token).to be_nil
+        end
+
+        # @spec ONBOARD-CHAT-018
+        it "rejects cached metadata for a suspended installation" do
+          installation = create(:github_installation, account: account, suspended_at: Time.current)
+          post projects_path, params: {
+            project: { owner: "octocat", repo: "hello-world", github_installation_id: installation.id,
+                       github_id: 123456, default_branch: "main" }
+          }
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(account.projects.reload).to be_empty
+        end
+
+        # @spec ONBOARD-CHAT-018
+        it "checks access with the App even when the browser supplied cached metadata" do
+          installation = create(:github_installation, account: account)
+          allow(Github::AppInstallation).to receive(:token_for).and_raise(Github::AppInstallation::Error, "Access denied")
+          post projects_path, params: {
+            project: { owner: "octocat", repo: "hello-world", github_installation_id: installation.id,
+                       github_id: 123456, default_branch: "main" }
+          }
+          expect(response).to have_http_status(:unprocessable_content)
+          expect(account.projects.reload).to be_empty
         end
 
         it "redirects to the project show page with success message" do

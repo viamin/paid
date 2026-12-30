@@ -1851,18 +1851,21 @@ module Containers
     # CLI uses API-key auth against Paid's OpenAI proxy instead of cached
     # ChatGPT credentials. This keeps containerized runs aligned with Paid's
     # runner configuration.
+    # @spec CONTAINER-RUNTIME-098
     def seed_codex_config!(auth_source: RunnerAuthAttempt::AUTH_SOURCE_API_KEY_PROXY)
-      config_toml = codex_harness_provider.config_file_content(
-        model_provider: "paid",
-        base_url: "#{proxy_base_url}/api/proxy/openai",
-        env_key: "OPENAI_API_KEY",
-        wire_api: "responses"
-      )
-      # Pin a Paid-selected top-level model so the Codex CLI does not fall back
-      # to its built-in default. The proxy config has no model of its own, so
-      # without this the CLI may select its built-in default.
-      # The model key must precede the [chatgpt] table to remain a top-level
-      # TOML key.
+      # The harness's [chatgpt] config does not select a custom HTTP provider.
+      # Keep the proxy identity in the execution environment for runner fallback.
+      config_toml = <<~TOML
+        model_provider = "paid"
+
+        [model_providers.paid]
+        name = "Paid OpenAI proxy"
+        base_url = "#{toml_string_escape(proxy_base_url)}/api/proxy/openai/v1"
+        env_key = "OPENAI_API_KEY"
+        wire_api = "responses"
+        supports_websockets = false
+        env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }
+      TOML
       content = [ codex_notify_line, codex_model_config_line, config_toml ].compact.join("\n\n")
 
       write_container_file("/home/agent/.codex/config.toml", content)
@@ -3122,6 +3125,9 @@ module Containers
         "GEMINI_API_KEY=paid-run:#{agent_run.id}:#{agent_run.proxy_token}",
         "PAID_GEMINI_SUBSCRIPTION_AUTH=#{gemini_subscription_auth? ? 1 : 0}"
       ]
+
+      runner = agent_run.runner
+      env << "PAID_PROVIDER_ID=#{runner.id}" if runner&.runner_key == "codex" && runner.api_key?
 
       # Append runner-specific CLI settings (e.g. sandbox flags, retry config)
       # from agent-harness so the gem is the single source of truth.

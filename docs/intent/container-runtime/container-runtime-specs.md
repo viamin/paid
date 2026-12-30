@@ -1513,6 +1513,21 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
 
+- [x] **CONTAINER-RUNTIME-097** — The restricted firewall SHALL use a private
+  writable lock location with a read-only root. Git-enabled policies SHALL
+  include the observed GitHub Git ranges used by the pilot. The agent image
+  SHALL make its Git credential helper readable and executable by the agent.
+  *Code:* `app/services/network_policy.rb`, `docker/agent/Dockerfile`.
+  *Tests:* `spec/services/network_policy_spec.rb`, `scripts/test-agent-image-inner.sh`.
+
+- [x] **CONTAINER-RUNTIME-098** — For Codex API-key execution, Paid SHALL
+  configure the OpenAI Responses proxy at its versioned URL, using only the
+  run-scoped credential and the current execution's runner ID. A fallback
+  SHALL be able to override the initial runner ID. Managed subscription
+  authentication SHALL retain its own configuration.
+  *Code:* `app/services/containers/provision.rb`.
+  *Tests:* `spec/services/containers/provision_spec.rb`.
+
 - [x] **CONTAINER-RUNTIME-096** — When an upgraded Docker exec stream resets
   after an exec ID has been allocated, Paid SHALL inspect that same exec once
   on a fresh, bounded connection and report its state or an unknown outcome.

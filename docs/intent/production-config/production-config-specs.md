@@ -64,3 +64,9 @@
   `COPY . .` stays covered;
   `.github/workflows/production-image.yml` builds the root `Dockerfile` with
   development gems excluded.
+
+- [x] **PROD-CONFIG-008** — The production runtime image SHALL provide Git
+  and a writable default workspace for the Rails user so knowledge jobs can
+  clone and inspect project repositories.
+  *Code:* `Dockerfile`, `app/services/worktree_service.rb`.
+  *Test:* The final image build checks Git and workspace access as UID 1000.
