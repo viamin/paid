@@ -49,7 +49,7 @@ RSpec.describe Paid::DevProducerWindow do
         request = JSON.parse(payload) unless payload.empty?
         File.open("tmp/calls", "a") { |file| file.puts(JSON.generate(request)) }
         exit 1 if File.exist?("tmp/fail")
-        identity = ENV.fetch("DATABASE_URL", "a" * 64)
+        identity = ENV.fetch("PAID_TEST_PRODUCER_IDENTITY", "a" * 64)
         exit 1 if request && request.fetch("database_identity") != identity
         if script.include?("producer_baseline:")
           marker = "producer_baseline:"
@@ -187,7 +187,7 @@ RSpec.describe Paid::DevProducerWindow do
     window.open(120)
     stop_watcher
     expire
-    other = described_class.new(root, environment: { "DATABASE_URL" => "b" * 64 })
+    other = described_class.new(root, environment: { "PAID_TEST_PRODUCER_IDENTITY" => "b" * 64 })
     original = File.read(journal)
     expect { other.release }.to raise_error(error)
     expect { other.status }.to raise_error(error)
