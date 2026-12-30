@@ -112,6 +112,16 @@ RSpec.describe Containers::GitOperations do
         .and_return(not_a_repo_result, sha_result)
     end
 
+    it "uses scoped credentials only for network Git commands" do # @spec QUALITY-LOOPS-014
+      env = described_class::NETWORK_GIT_ENV.merge("PROXY_TOKEN" => "test-only")
+      scoped = described_class.new(container_service:, agent_run:, network_git_env: env)
+      expect(container_service).to receive(:execute).with(array_including("git", "clone"),
+        timeout: described_class::DEFAULT_CLONE_TIMEOUT, stream: false, env:).and_return(success_result)
+      expect(container_service).to receive(:execute).with([ "git", "config", "user.name", "Paid Agent" ],
+        timeout: nil, stream: false).and_return(success_result)
+      scoped.clone_and_setup_branch
+    end
+
     it "clones the repository inside the container" do
       expect(container_service).to receive(:execute)
         .with([ "git", "clone", "--depth", "1", "https://github.com/#{project.full_name}.git", "." ],

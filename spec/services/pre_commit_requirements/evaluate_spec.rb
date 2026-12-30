@@ -178,6 +178,57 @@ RSpec.describe PreCommitRequirements::Evaluate do # @spec QUALITY-LOOPS-002 # @s
       end
     end
 
+    context "with container-backed mutation results" do # @spec QUALITY-LOOPS-014
+      before do
+        agent_run.update!(worktree_path: "/workspace")
+        create(:pre_commit_requirement, :mutation_test, account:, project:, name: "mutant", failure_behavior: "warn")
+      end
+
+      it "records the current mutant counts before the workspace is deleted" do
+        report = Containers::Provision::Result.success(
+          stdout: "run.yml\ntotal_mutations: 12\nkilled: 12\n", stderr: "", exit_code: 0)
+        allow(agent_run).to receive(:execute_in_execution_environment).and_return(success_result, report)
+
+        expect(described_class.call(agent_run:)[:results].first[:passed]).to be(true)
+        expect(QualityMetrics::CollectMutationScore.call(agent_run: agent_run.reload)).to eq(1.0)
+      end
+
+      it "does not score a failing command that reported no survivors" do
+        report = Containers::Provision::Result.success(
+          stdout: "run.yml\ntotal_mutations: 12\nkilled: 12\n", stderr: "", exit_code: 0)
+        allow(agent_run).to receive(:execute_in_execution_environment).and_return(failure_result, report)
+
+        expect(described_class.call(agent_run:)[:results].first[:passed]).to be(false)
+        expect(QualityMetrics::CollectMutationScore.call(agent_run: agent_run.reload)).to be_nil
+      end
+
+      it "retains the diagnostic for a failing command without a report" do
+        allow(agent_run).to receive(:execute_in_execution_environment).and_return(failure_result)
+        check = described_class.call(agent_run:)[:results].first
+        expect(check[:output]).to include("FAIL")
+      end
+
+      it "does not reuse an old score when a later run has no report" do
+        agent_run.update!(external_metadata: { "mutation_result" => { "total_mutations" => 12, "killed" => 12 } })
+        allow(agent_run).to receive(:execute_in_execution_environment).and_return(success_result, failure_result)
+
+        expect(described_class.call(agent_run:)[:results].first[:passed]).to be(false)
+        expect(QualityMetrics::CollectMutationScore.call(agent_run: agent_run.reload)).to be_nil
+      end
+
+      it "surfaces surviving mutants from the current report even with a zero exit" do
+        yaml = YAML.dump("total_mutations" => 4, "killed" => 3, "alive_mutations" => [
+          { "subject" => "Foo#bar", "subject_path" => "lib/foo.rb", "source_line" => 3, "mutation_diff" => "true -> false" }
+        ])
+        report = Containers::Provision::Result.success(stdout: "run.yml\n#{yaml}", stderr: "", exit_code: 0)
+        allow(agent_run).to receive(:execute_in_execution_environment).and_return(success_result, report)
+
+        check = described_class.call(agent_run:)[:results].first
+        expect(check[:passed]).to be(false)
+        expect(check[:output]).to include("lib/foo.rb:3", "Surviving mutation in Foo#bar")
+      end
+    end
+
     context "with a mutation_test requirement and alive mutations" do
       let(:agent_run) do
         create(:agent_run, :with_git_context, project: project, container_id: "container-123", initiating_user: initiating_user).tap do |run|

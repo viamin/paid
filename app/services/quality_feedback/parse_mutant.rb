@@ -10,6 +10,10 @@ module QualityFeedback
       new(...).call
     end
 
+    def self.from_report(report)
+      new(worktree_path: nil).from_report(report)
+    end
+
     def initialize(worktree_path:)
       @worktree_path = worktree_path
     end
@@ -22,16 +26,25 @@ module QualityFeedback
         alive_mutations(path).map { |mutation| build_error(mutation) }
       end
 
+      build_result(errors, result_files.join("\n"))
+    end
+
+    def from_report(report)
+      errors = report.fetch(:alive_mutations).first(100).map { |mutation| build_error(mutation) }
+      build_result(errors, report.fetch(:source_path))
+    end
+
+    private
+
+    def build_result(errors, source)
       QualityFeedbackService::CheckResult.new(
         type: :mutation_test,
         success: errors.empty?,
         errors: errors,
         warnings: [],
-        raw_output: result_files.join("\n")
+        raw_output: source
       )
     end
-
-    private
 
     attr_reader :worktree_path
 
@@ -46,17 +59,17 @@ module QualityFeedback
     end
 
     def alive_mutations(path)
-      data = YAML.safe_load_file(path, permitted_classes: [], aliases: false) || {}
+      data = YAML.safe_load_file(path, permitted_classes: [ Time ], aliases: false) || {}
       Array(data["alive_mutations"])
     rescue Psych::Exception
       []
     end
 
     def build_error(mutation)
-      subject = mutation["subject"]
-      subject_path = mutation["subject_path"]
+      subject = mutation["subject"].to_s.truncate(250)
+      subject_path = mutation["subject_path"].to_s.truncate(512)
       source_line = mutation["source_line"]
-      mutation_diff = mutation["mutation_diff"]
+      mutation_diff = mutation["mutation_diff"].to_s.truncate(1000)
 
       {
         file: subject_path.to_s,

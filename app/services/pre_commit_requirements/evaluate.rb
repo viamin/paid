@@ -52,7 +52,6 @@ module PreCommitRequirements
 
     def evaluate_requirement(requirement)
       result = run_check(requirement)
-      result = attach_quality_feedback(requirement, result)
 
       if !result[:passed] && requirement.auto_fix? && requirement.fix_command.present?
         result = attempt_auto_fix(requirement)
@@ -74,13 +73,21 @@ module PreCommitRequirements
     end
 
     def run_check(requirement)
+      if requirement.check_type == "mutation_test" && agent_run.worktree_path == "/workspace"
+        directory = File.join(MutantResultsReader::RESULTS_DIRECTORY, SecureRandom.hex(16))
+        record_mutation_result(nil) if agent_run.external_metadata["mutation_result"].present?
+      end
       return { passed: false, output: "No container available" } unless agent_run.container_id.present?
 
-      result = agent_run.execute_in_execution_environment(resolve_command(requirement), stream: false)
+      command = resolve_command(requirement, directory:)
+
+      result = agent_run.execute_in_execution_environment(command, stream: false)
       passed = container_result_success?(result)
       output = container_result_output(result)
+      check = { passed: passed, output: output.to_s.truncate(10_000) }
+      return container_mutation_feedback(check, directory, result[:exit_code]) if directory
 
-      { passed: passed, output: output.to_s.truncate(10_000) }
+      attach_quality_feedback(requirement, check)
     rescue Containers::Provision::ExecutionError => e
       error_output = execution_error_output(e)
       { passed: false, output: error_output.truncate(10_000) }
@@ -122,10 +129,10 @@ module PreCommitRequirements
       result.success?
     end
 
-    def resolve_command(requirement) # @spec QUALITY-LOOPS-003
+    def resolve_command(requirement, directory: nil) # @spec QUALITY-LOOPS-003
       return requirement.command unless requirement.check_type == "mutation_test"
 
-      MutantResultsReader.with_results_dir(requirement.command)
+      MutantResultsReader.with_results_dir(requirement.command, directory: directory || MutantResultsReader::RESULTS_DIRECTORY)
     end
 
     # Extracts stdout, stderr, and exit_code from an ExecutionError for
@@ -151,6 +158,33 @@ module PreCommitRequirements
 
     include OutputSanitizer
 
+    # @spec QUALITY-LOOPS-014
+    def container_mutation_feedback(result, directory, exit_code)
+      return result unless [ 0, 1 ].include?(exit_code)
+
+      report = MutantResultsReader.read_in_container(directory:, &agent_run.method(:execute_in_execution_environment))
+      return result unless report || result[:passed]
+      return result.merge(passed: false, output: "Mutation check produced no valid report") unless report
+      return result.merge(passed: false, output: "Mutation check reported execution errors") if report[:errored].positive?
+      return result.merge(passed: false, output: "Mutation check tested zero mutants") if report[:total_mutations].zero?
+
+      return result if exit_code == 1 && report[:killed_mutations] == report[:total_mutations]
+
+      record_mutation_result(report)
+      feedback = QualityFeedback::ParseMutant.from_report(report)
+      return apply_mutation_feedback(result, feedback) if feedback.errors.any?
+      return result.merge(passed: false, output: "Mutation check reported surviving mutants") if report[:killed_mutations] < report[:total_mutations]
+
+      result
+    end
+
+    def record_mutation_result(report)
+      counts = report&.slice(:total_mutations, :killed_mutations)&.stringify_keys
+      agent_run.with_lock do
+        agent_run.update!(external_metadata: agent_run.external_metadata.merge("mutation_result" => counts))
+      end
+    end
+
     def attach_quality_feedback(requirement, result)
       return result unless requirement.check_type == "mutation_test"
       return result if agent_run.worktree_path.blank?
@@ -159,6 +193,10 @@ module PreCommitRequirements
         worktree_path: agent_run.worktree_path,
         language: "ruby"
       ).mutation_result
+      apply_mutation_feedback(result, feedback)
+    end
+
+    def apply_mutation_feedback(result, feedback)
       return result if feedback.errors.empty?
 
       messages = feedback.errors.map do |error|

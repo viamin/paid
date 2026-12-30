@@ -1,5 +1,27 @@
 # EARS Specs: Quality Feedback Loops
 
+- [x] **QUALITY-LOOPS-014** — A scheduled mutation sweep SHALL provision the
+  configured services, check out the default branch inside the isolated
+  execution workspace without provider credentials, and read the current
+  report before cleanup, allowing a bounded wait for publication. Bundler-based
+  sweeps SHALL prepare locked dependencies and identify missing prerequisites.
+  Paid SHALL apply the restricted network policy and scope the proxy token to
+  Git operations. Paid SHALL retry an empty successful report read once
+  without rerunning the mutation command. A failed check SHALL invalidate any earlier score. Paid SHALL score only positive, consistent
+  mutation counts, including completed sweeps with survivors. It SHALL record
+  failed stages and exit codes without assigning scores for missing, empty,
+  invalid or errored reports. For container-backed pre-commit checks Paid
+  SHALL preserve the current result for subsequent quality collection.
+  *Tests:* `spec/services/mutation_sweeps/run_spec.rb`,
+  `spec/services/mutant_results_reader_spec.rb`,
+  `spec/services/pre_commit_requirements/evaluate_spec.rb`,
+  `spec/services/quality_metrics/collect_mutation_score_spec.rb`,
+  `spec/services/containers/provision_spec.rb`,
+  `spec/services/containers/git_operations_spec.rb`.
+  *Code:* `MutationSweeps::Run`, `MutantResultsReader`,
+  `PreCommitRequirements::Evaluate`, `QualityMetrics::CollectMutationScore`,
+  `Containers::Provision`, `Containers::GitOperations`.
+
 - [x] **QUALITY-LOOPS-013** — During local agent execution, required issue, PR
   and custom-task prompt rules SHALL require focused tests or a locally supported
   impact-selected subset, prohibit full-suite execution and full-suite fallback,

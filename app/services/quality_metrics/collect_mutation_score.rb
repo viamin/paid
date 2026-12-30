@@ -11,8 +11,12 @@ module QualityMetrics
     end
 
     def call
-      results = MutantResultsReader.read(agent_run.worktree_path)
-      return nil unless results
+      results = if agent_run.worktree_path == "/workspace" || agent_run.external_metadata.key?("mutation_result")
+        MutantResultsReader.parse(agent_run.external_metadata["mutation_result"], nil)
+      else
+        MutantResultsReader.read(agent_run.worktree_path)
+      end
+      return nil unless results && results[:errored].to_i.zero?
 
       total = results.fetch(:total_mutations)
       killed = results.fetch(:killed_mutations)

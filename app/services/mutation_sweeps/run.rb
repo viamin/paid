@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 module MutationSweeps
+  # @spec QUALITY-LOOPS-014
   class Run
     include Containers::QualityHooks
 
@@ -21,18 +22,11 @@ module MutationSweeps
       agent_run = create_agent_run!
       metric_recorded = false
 
-      worktree_service.with_temporary_worktree(project.default_branch) do |worktree_path|
-        agent_run.update_columns(worktree_path: worktree_path)
-
-        Containers::Provision.with_container(agent_run:, worktree_path:) do |container|
-          container.execute(command, timeout: SWEEP_TIMEOUT, stream: true)
-        end
-
-        metric = record_metric!(agent_run:, worktree_path:)
-        metric_recorded = true
-        finalize_agent_run!(agent_run, status: "completed")
-        metric
-      end
+      results = execute_sweep(agent_run)
+      metric = record_metric!(agent_run:, results:)
+      metric_recorded = true
+      finalize_agent_run!(agent_run, status: "completed")
+      metric
     rescue StandardError => e
       record_failed_metric!(agent_run:, error: e) if agent_run && !metric_recorded
       finalize_agent_run!(agent_run, status: "failed", error_message: e.message) if agent_run
@@ -51,8 +45,72 @@ module MutationSweeps
       )
     end
 
-    def worktree_service
-      @worktree_service ||= WorktreeService.new(project)
+    def execute_sweep(agent_run)
+      @stage = "services"
+      services = Containers::ServiceProvisioner.new
+      services.provision(agent_run, network: NetworkPolicy::NETWORK_NAME)
+
+      @stage = "provision"
+      Containers::Provision.with_container(agent_run:, provider_credentials: false) do |container|
+        @stage = "checkout"
+        git_env = Containers::GitOperations::NETWORK_GIT_ENV.merge(
+          "AGENT_RUN_ID" => agent_run.id.to_s, "PROXY_TOKEN" => agent_run.proxy_token)
+        git = Containers::GitOperations.new(container_service: container, agent_run:, network_git_env: git_env)
+        git.clone_and_checkout_branch(branch_name: project.default_branch, persist: false)
+        @revision = git.head_sha
+        prepare_bundle(container) if command.match?(/(?:\A|\s)bundle exec mutant run(?:\s|\z)/)
+
+        @stage = "mutation"
+        directory = File.join(MutantResultsReader::RESULTS_DIRECTORY, SecureRandom.hex(16))
+        sweep_command = MutantResultsReader.with_results_dir(command, directory:)
+        result = container.execute(sweep_command, timeout: SWEEP_TIMEOUT, stream: true)
+        @exit_code = result[:exit_code]
+        raise "Scheduled mutation sweep failed with exit code #{@exit_code}" unless [ 0, 1 ].include?(@exit_code)
+
+        @stage = "results"
+        results = MutantResultsReader.read_in_container(directory:, &container.method(:execute))
+        raise "Scheduled mutation sweep produced no valid mutant results (exit code #{@exit_code})" unless results
+        raise "Scheduled mutation sweep reported execution errors" if results[:errored].to_i.positive?
+        raise "Scheduled mutation sweep reported zero total mutations" if results[:total_mutations].zero?
+        if @exit_code == 1 && results[:killed_mutations] == results[:total_mutations]
+          raise "Scheduled mutation sweep failed with exit code 1 despite reporting no survivors"
+        end
+
+        results
+      end
+    ensure
+      cleanup_services(services, agent_run) if services
+    end
+
+    def cleanup_services(services, agent_run)
+      original_failure = $!
+      services.cleanup(agent_run)
+    rescue StandardError => error
+      raise unless original_failure
+
+      Rails.logger.error(message: "scheduled_mutation_sweep.cleanup_failed", agent_run_id: agent_run.id,
+        error_class: error.class.name)
+    end
+
+    def prepare_bundle(container)
+      @stage = "dependencies"
+      result = container.execute([ "sh", "-ec", <<~'SH' ], timeout: 5.minutes, stream: true)
+        test -f Gemfile || exit 10
+        test -f Gemfile.lock || exit 11
+        grep -Eq '^    mutant \(' Gemfile.lock || exit 12
+        export BUNDLE_FROZEN=true
+        bundle check || bundle install --local --jobs 1 --retry 0
+      SH
+      return if result.success?
+
+      @exit_code = result[:exit_code]
+      message = case @exit_code
+      when 10 then "Gemfile is missing from the checkout"
+      when 11 then "Gemfile.lock is missing from the checkout"
+      when 12 then "Gemfile.lock does not include mutant"
+      else "Unable to prepare the locked mutation dependencies from the local bundle cache"
+      end
+      raise "#{message} (exit code #{@exit_code})"
     end
 
     def create_agent_run!
@@ -68,13 +126,8 @@ module MutationSweeps
       )
     end
 
-    def record_metric!(agent_run:, worktree_path:)
-      results = MutantResultsReader.read(worktree_path)
-      raise "Scheduled mutation sweep produced no mutant results" unless results
-
+    def record_metric!(agent_run:, results:)
       total_mutations = results.fetch(:total_mutations)
-      raise "Scheduled mutation sweep reported zero total mutations" if total_mutations.zero?
-
       killed_mutations = results.fetch(:killed_mutations)
       kill_rate = (killed_mutations.to_f / total_mutations).round(4)
 
@@ -87,6 +140,8 @@ module MutationSweeps
         scores: { "mutation_kill_rate" => kill_rate },
         metadata: {
           "command" => command,
+          "revision" => @revision,
+          "exit_code" => @exit_code,
           "sweep_date" => sweep_date.iso8601,
           "total_mutations" => total_mutations,
           "killed_mutations" => killed_mutations,
@@ -105,8 +160,11 @@ module MutationSweeps
         metric.source = QualityMetric::SCHEDULED_MUTATION_SWEEP_SOURCE
         metric.metadata = {
           "command" => command,
+          "revision" => @revision,
+          "exit_code" => @exit_code,
           "sweep_date" => sweep_date.iso8601,
           "failed" => true,
+          "stage" => @stage,
           "error_class" => error.class.name,
           "error_message" => error.message
         }
