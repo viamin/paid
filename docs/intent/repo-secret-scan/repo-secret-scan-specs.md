@@ -41,8 +41,10 @@
 
 - [x] **REPO-SECRET-SCAN-003** — When a developer runs `bin/setup`, the setup
   script SHALL install the pinned Gitleaks CLI into the repository's ignored
-  tooling area before the hook is likely to need it.
-  *Tests:* `spec/lib/setup_script_spec.rb`.
+  tooling area before the hook is likely to need it. The installer SHALL remove
+  its temporary download directory on success and failure, preserve failure exit
+  statuses, and reuse an already installed matching version.
+  *Tests:* `spec/lib/setup_script_spec.rb`, `spec/scripts/install_gitleaks_spec.rb`.
   *Code:* `bin/setup`, `bin/install-gitleaks`.
 
 ## Failure Classification

@@ -76,7 +76,7 @@ resolve_asset() {
   printf '%s\n%s\n' "${suffix}" "${checksum}"
 }
 
-install_gitleaks() {
+install_gitleaks() (
   local asset checksum tmpdir archive url extracted_path
   mapfile -t asset_data < <(resolve_asset)
   asset="${asset_data[0]}"
@@ -110,7 +110,7 @@ install_gitleaks() {
   mv "${extracted_path}" "${target_path}"
   chmod +x "${target_path}"
   print_path
-}
+)
 
 case "${1:-}" in
   ""|--print-path)
