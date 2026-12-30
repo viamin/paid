@@ -868,6 +868,11 @@ module Activities
       logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
         issue_id: issue.id, head_sha: head_sha, reason: state["reason"],
         release_condition: state["release_condition"])
+      # @spec FOCUSED-RUN-022
+      if result[:phase] == "ready"
+        technical = technical_followup_trigger(issue, pr_data:, checks: fetch_check_runs(client, project, pr_data))
+        return result.merge(triggers: [ technical ], focus: focus_for(project, [ technical ])) if technical
+      end
       :skipped
     end
 
