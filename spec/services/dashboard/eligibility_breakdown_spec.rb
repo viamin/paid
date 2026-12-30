@@ -19,6 +19,20 @@ RSpec.describe Dashboard::EligibilityBreakdown do
 
   before { Rails.cache.clear }
 
+  it "shows a produced-work admission hold instead of claiming the issue is runnable" do # @spec EAGER-QUEUE-020
+    issue = create(:issue, project:, paid_state: "failed", github_state: "open")
+    source = create(:agent_run, :failed, :automatic, project:, issue:, goal: "create_pr", auto_pick: true,
+      runners_attempted: [ { "success" => true, "output_chars" => 250 } ])
+
+    breakdown = described_class.call(user:).find { |row| row.project.id == project.id }
+
+    expect(breakdown.eligible).to eq(0)
+    expect(breakdown.unseeded).to eq(0)
+    held = breakdown.held_issues.find { |row| row.issue.id == issue.id }
+    expect(held.diagnostic).to include(run_ids: [ source.id ])
+    expect(held.diagnostic.fetch(:next_action)).to be_present
+  end
+
   def create_dependency_held_issues(project)
     blocker = create(:issue, project:, github_state: "open", paid_state: "new")
     issues = Array.new(Dashboard::HeldWorkDetails::MAX_HELD_ISSUES + 1) do

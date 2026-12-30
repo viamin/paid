@@ -16,6 +16,7 @@ RSpec.describe Issues::BulkEnqueueEligible do
   before do
     allow(service).to receive(:release_confidence_delivery_holds)
     allow(AgentPlanningHolds::Discover).to receive(:call)
+    allow(Issues::RecordProducedWorkHold).to receive(:reconcile_project).with(project)
     allow(service).to receive(:reconcile_agent_planning_holds)
     allow(Issues::AutoPickProjectGate).to receive(:call).with(project).and_return(true)
     allow(Automation::Strategies::AutoPick::DefaultCandidateSource).to receive(:eligible_scope)

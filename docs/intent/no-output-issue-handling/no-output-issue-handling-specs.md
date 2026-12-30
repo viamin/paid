@@ -247,3 +247,13 @@
   *Code:* `app/temporal/activities/handle_no_output_issue_run_activity.rb`,
   `app/services/llm/assess_terminal_failure.rb`,
   `app/temporal/workflows/agent_execution_workflow.rb`.
+
+- [x] **NO-OUTPUT-ISSUE-014** — When a source-issue implementation succeeds
+  after runner fallback, delivery detection SHALL compare against the original
+  run base (or first captured head if the base is unavailable), not the latest
+  attempt's starting head. Work committed by an earlier attempt SHALL enter
+  existing publication and PR-discovery processing even when the successful
+  attempt leaves a clean workspace. Existing-PR repair SHALL retain its own
+  baseline, and delivery detection SHALL NOT establish acceptance or readiness.
+  *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `app/temporal/activities/run_agent_activity.rb`.
