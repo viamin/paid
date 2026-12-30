@@ -37,6 +37,46 @@ RSpec.describe ProviderApiKey do
     end
   end
 
+  # @spec DIRECT-OUTBOUND-CATALOG-012
+  describe "retired provider" do
+    let(:user) { create(:user) }
+
+    it "refuses a new key for a provider whose direct API was retired" do
+      api_key = build(:provider_api_key, user: user, api_service_type: "inception")
+
+      expect(api_key).not_to be_valid
+      expect(api_key.errors[:api_service_type].first).to include("InceptionLabs retired its direct API")
+    end
+
+    it "refuses an existing key that is repointed at a retired provider" do
+      api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+      api_key.api_service_type = "inception"
+
+      expect(api_key).not_to be_valid
+      expect(api_key.errors[:api_service_type].first).to include("InceptionLabs retired its direct API")
+    end
+
+    it "still allows an existing retired key to be renamed so its owner can clean it up" do
+      api_key = RetiredApiProviders.create_api_key(user: user)
+      api_key.name = "Renamed"
+
+      expect(api_key).to be_valid
+      expect(api_key.save).to be(true)
+    end
+
+    it "reports a stored key for a retired provider" do
+      api_key = build(:provider_api_key, user: user, api_service_type: "inception")
+
+      expect(api_key.retired_provider?).to be(true)
+    end
+
+    it "does not report a key for a supported provider as retired" do
+      api_key = build(:provider_api_key, user: user, api_service_type: "openrouter")
+
+      expect(api_key.retired_provider?).to be(false)
+    end
+  end
+
   describe "#compatible_with?" do
     let(:api_key) { build(:provider_api_key, api_service_type: "anthropic") }
 
@@ -76,7 +116,7 @@ RSpec.describe ProviderApiKey do
       end
 
       it "returns false for Pi-unsupported service types" do
-        key = build(:provider_api_key, api_service_type: "inception")
+        key = build(:provider_api_key, api_service_type: "zai_coding")
         expect(key.compatible_with?("pi")).to be(false)
       end
     end
@@ -137,6 +177,11 @@ RSpec.describe ProviderApiKey do
       expect(options).to include(%w[OpenRouter openrouter])
       expect(options).to include(%w[OpenAI openai])
       expect(options).to include([ "Google AI", "google" ])
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "does not offer a retired provider as a new API service choice" do
+      expect(described_class.api_service_type_options.map(&:last)).not_to include("inception")
     end
   end
 end

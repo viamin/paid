@@ -10,12 +10,11 @@ ENV["BUNDLE_GEMFILE"] ||= File.expand_path("../Gemfile", __dir__)
 
 require "bundler/setup"
 
-CHAT_SERVICE_TYPES = %w[anthropic openrouter openai inception deepseek mistral xai zai zai_coding].freeze
+CHAT_SERVICE_TYPES = %w[anthropic openrouter openai deepseek mistral xai zai zai_coding].freeze
 SERVICE_TYPE_ENV_VARS = {
   "anthropic" => "ANTHROPIC_API_KEY",
   "openrouter" => "OPENROUTER_API_KEY",
   "openai" => "OPENAI_API_KEY",
-  "inception" => "INCEPTION_API_KEY",
   "deepseek" => "DEEPSEEK_API_KEY",
   "mistral" => "MISTRAL_API_KEY",
   "xai" => "XAI_API_KEY",
@@ -75,7 +74,7 @@ def resolve_from_db
   runner_script = <<~'RUBY'
     require "json"
 
-    eligible_types = %w[anthropic openrouter openai inception deepseek mistral xai zai zai_coding]
+    eligible_types = %w[anthropic openrouter openai deepseek mistral xai zai zai_coding]
 
     results = TenantContext.with_system_access do
       ProviderApiKey.where(api_service_type: eligible_types).order(:id).filter_map do |key|

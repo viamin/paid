@@ -116,6 +116,25 @@ RSpec.describe ChatSessions::BuildLlmClient, type: :service do
   end
 
   describe ".call" do
+    # @spec DIRECT-OUTBOUND-CATALOG-013
+    it "refuses a chat request for a runner whose provider retired its direct API" do
+      runner = RetiredApiProviders.create_runner(user: user)
+      session = create(:chat_session, account: account, created_by: user, runner: runner, model: "mercury-2")
+
+      expect { described_class.call(chat_session: session) }
+        .to raise_error(ChatSessions::LlmClientConfigurationError, /InceptionLabs shut down the Mercury API/)
+      expect(WebMock).not_to have_requested(:post, "https://api.openai.com/v1/chat/completions")
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-013
+    it "does not offer a runner whose provider retired its direct API as a chat fallback" do
+      runner = RetiredApiProviders.create_runner(user: user)
+
+      expect(described_class.usable_runner?(runner)).to be(false)
+      expect(ChatSessions::FallbackRunners.for(chat_session: create(:chat_session, account: account, created_by: user)))
+        .not_to include(runner)
+    end
+
     # @spec MODEL-POLICY-023
     it "blocks OpenRouter API chat for a reference-only restricted project" do
       api_key = create(:provider_api_key, user: user, api_key: "sk-or-test-key", api_service_type: "openrouter")

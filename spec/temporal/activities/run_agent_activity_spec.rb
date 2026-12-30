@@ -2477,6 +2477,20 @@ RSpec.describe Activities::RunAgentActivity do
       expect(activity.send(:fallback_to_default_runner?, agent_run)).to be(false)
     end
 
+    # @spec DIRECT-OUTBOUND-CATALOG-014
+    it "excludes a rate-limit fallback runner whose provider retired its direct API" do
+      primary = user.runners.find_by!(runner_key: "claude")
+      retired_runner = RetiredApiProviders.create_runner(user: user)
+      retired_runner.update_column(:fallback_role, "rate_limit_fallback")
+      agent_run.update!(runner: primary)
+      user.settings.update!(fallback_enabled: false)
+
+      activity.send(:build_runner_order, agent_run, user.settings)
+
+      expect(activity.instance_variable_get(:@rate_limit_fallbacks).values.flatten)
+        .not_to include(retired_runner.routing_key)
+    end
+
     def record_runner_quota!(runner_name:, remaining:, checked_at:)
       user.runner_states.find_or_create_by!(runner_name: runner_name).record_quota_status!(
         remaining: remaining,

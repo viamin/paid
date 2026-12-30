@@ -36,7 +36,7 @@ RSpec.describe "Runners" do
 
   def kilocode_runner_params(api_key_id:, model:, preflight_timeout_seconds: nil)
     kilocode_config = {
-      api_provider: "inception",
+      api_provider: "zai_coding",
       model: model
     }
     kilocode_config[:preflight_timeout_seconds] = preflight_timeout_seconds if preflight_timeout_seconds
@@ -173,7 +173,7 @@ RSpec.describe "Runners" do
         # API-key runners whose model id is not present in the LlmModel catalog, so seed the
         # model ids used by direct user.runners.create! / post-runners-path calls in this spec.
         KnownDirectOutboundModels.seed_model(model_id: "moonshotai/kimi-k2-0905", provider: "openrouter")
-        KnownDirectOutboundModels.seed_model(model_id: "glm-5.1", provider: "inception")
+        KnownDirectOutboundModels.seed_model(model_id: "glm-5.1", provider: "zai_coding")
       end
 
       it "renders index" do
@@ -196,6 +196,34 @@ RSpec.describe "Runners" do
 
         expect(response).to have_http_status(:ok)
         expect(response.body).to include("Chat")
+      end
+
+      # The retired-provider badge reads the runner's provider_api_key, so the
+      # index must load it for every runner in one query instead of one
+      # SELECT per API-key runner.
+      it "loads provider_api_key for every API-key runner in a single query" do
+        user.runners.create!(
+          runner_key: "codex",
+          auth_type: "api_key",
+          provider_api_key: create(:provider_api_key, user: user, api_service_type: "openai"),
+          enabled_for_agent_runs: true,
+          enabled_for_chat: false,
+          enabled_for_fallback: true
+        )
+        user.runners.create!(
+          runner_key: "opencode",
+          auth_type: "api_key",
+          provider_api_key: opencode_api_key,
+          config: { "opencode" => { "api_provider" => "openrouter", "model" => "moonshotai/kimi-k2-0905" } },
+          enabled_for_agent_runs: true,
+          enabled_for_chat: false,
+          enabled_for_fallback: true
+        )
+
+        queries = capture_queries { get runners_path }
+
+        key_queries = queries.select { |sql| sql.match?(/FROM "provider_api_keys" WHERE "provider_api_keys"\."id"/) }
+        expect(key_queries.size).to eq(1)
       end
 
       # @spec RUNNER-USAGE-011
@@ -992,7 +1020,7 @@ RSpec.describe "Runners" do
       # API-key runners whose model id is not present in the LlmModel catalog, so seed the
       # model ids used by post-runners-path params in this spec.
       KnownDirectOutboundModels.seed_model(model_id: "moonshotai/kimi-k2-0905", provider: "openrouter")
-      KnownDirectOutboundModels.seed_model(model_id: "glm-5.1", provider: "inception")
+      KnownDirectOutboundModels.seed_model(model_id: "glm-5.1", provider: "zai_coding")
     end
 
     it "creates a container-executable runner with agent runs enabled" do
@@ -1259,7 +1287,7 @@ RSpec.describe "Runners" do
     end
 
     it "rejects kilocode API-key providers without a model id" do
-      api_key = create(:provider_api_key, user: user, api_service_type: "inception")
+      api_key = create(:provider_api_key, user: user, api_service_type: "zai_coding")
 
       post runners_path, params: {
         runner: kilocode_runner_params(api_key_id: api_key.id, model: "")
@@ -1270,7 +1298,7 @@ RSpec.describe "Runners" do
     end
 
     it "persists nested KiloCode preflight timeout config for API-key runners" do
-      api_key = create(:provider_api_key, user: user, api_service_type: "inception")
+      api_key = create(:provider_api_key, user: user, api_service_type: "zai_coding")
 
       post runners_path, params: {
         runner: kilocode_runner_params(
@@ -1508,9 +1536,9 @@ RSpec.describe "Runners" do
 
     # @spec MODEL-POLICY-002 MODEL-POLICY-008
     it "rejects an OpenCode free policy on a non-openrouter API provider" do
-      api_key = create(:provider_api_key, user: user, api_service_type: "inception")
+      api_key = create(:provider_api_key, user: user, api_service_type: "deepseek")
 
-      post runners_path, params: { runner: free_policy_runner_params(api_key_id: api_key.id, api_provider: "inception") }
+      post runners_path, params: { runner: free_policy_runner_params(api_key_id: api_key.id, api_provider: "deepseek") }
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.body).to include("OpenCode free model policy requires the OpenRouter API provider")
@@ -2318,6 +2346,58 @@ RSpec.describe "Runners" do
       expect(response).to redirect_to(runners_path)
       expect(Runner.kept_only.find_by(id: runner.id)).to be_nil
       expect(Runner.with_discarded.find(runner.id)).to be_discarded
+    end
+  end
+
+  # @spec DIRECT-OUTBOUND-CATALOG-012 DIRECT-OUTBOUND-CATALOG-014
+  describe "a runner whose provider retired its direct API" do
+    before { sign_in user }
+
+    it "does not offer a saved retired key for a new runner" do
+      retired_key = RetiredApiProviders.create_api_key(user: user)
+      create(:provider_api_key, user: user, api_service_type: "openrouter", name: "OpenRouter key")
+
+      get new_runner_path
+
+      options = Nokogiri::HTML(response.body).css("#runner_provider_api_key_id option").map { |option| option["value"] }
+      expect(options).not_to include(retired_key.id.to_s)
+      expect(response.body).to include("OpenRouter key")
+    end
+
+    it "refuses a new runner submitted with a saved retired key" do
+      retired_key = RetiredApiProviders.create_api_key(user: user)
+
+      expect {
+        post runners_path,
+          params: { runner: direct_outbound_runner_params(runner_key: "kilocode", api_key_id: retired_key.id, model: "mercury-2") }
+      }.not_to change(Runner, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("InceptionLabs retired its direct API")
+    end
+
+    it "explains the retirement on the runner list and edit page" do
+      runner = RetiredApiProviders.create_runner(user: user)
+
+      get runners_path
+      row = runner_table_row_for(runner.display_name)
+      expect(row.text).to include("Provider Retired")
+
+      get edit_runner_path(runner)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("InceptionLabs shut down the Mercury API")
+    end
+
+    it "lets the owner delete it while keeping its historical runs" do
+      runner = RetiredApiProviders.create_runner(user: user)
+      project = create(:project, account: user.account, created_by: user)
+      agent_run = create(:agent_run, project: project, runner: runner)
+
+      delete runner_path(runner)
+
+      expect(response).to redirect_to(runners_path)
+      expect(Runner.with_discarded.find(runner.id)).to be_discarded
+      expect(agent_run.reload.runner_id).to eq(runner.id)
     end
   end
 

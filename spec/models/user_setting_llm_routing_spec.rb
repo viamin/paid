@@ -49,4 +49,14 @@ RSpec.describe UserSetting do
     expect(setting.reload.update(fallback_enabled: false)).to be(true)
     expect(Llm::RunnerSelection.candidates(user: owner)).not_to include(runner)
   end
+
+  # @spec DIRECT-OUTBOUND-CATALOG-014
+  it "does not route LLM requests to a chat runner whose provider retired" do
+    retired = RetiredApiProviders.create_runner(user: owner)
+    retired.update_columns(enabled_for_chat: true, enabled_for_fallback: true)
+    setting.update_columns(kb_chat_runner: retired.routing_key, fallback_enabled: true)
+
+    expect(Llm::RunnerSelection.candidates(user: owner)).not_to include(retired)
+    expect(Knowledge::RunnerSelector.standalone_chat_runners(user_setting: setting.reload)).not_to include(retired)
+  end
 end

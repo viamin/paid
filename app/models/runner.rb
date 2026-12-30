@@ -118,6 +118,18 @@ class Runner < ApplicationRecord
   scope :subscription, -> { where(auth_type: "subscription") }
   scope :api_key, -> { where(auth_type: "api_key") }
   scope :rate_limit_fallback, -> { where(fallback_role: "rate_limit_fallback") }
+  # Excludes runners whose provider retired its direct API (see
+  # #retired_api_service_type for the resolution rule). The rows stay for
+  # historical runs and usage records but are never selected for new work. A
+  # join rather than a provider_api_keys subquery keeps every runner lookup
+  # out of the provider_api_keys readiness query budget (Knowledge::DashboardStats).
+  # @spec DIRECT-OUTBOUND-CATALOG-014
+  scope :without_retired_providers, -> {
+    left_joins(:provider_api_key).where(<<~SQL.squish, retired: RunnerSupport::RETIRED_API_SERVICE_TYPES.keys)
+      COALESCE(provider_api_keys.api_service_type, runners.config -> runners.runner_key ->> 'api_provider', '')
+        NOT IN (:retired)
+    SQL
+  }
 
   before_validation :normalize_agent_co_author_trailer
   before_validation :sync_provider_key_bridge
@@ -161,6 +173,7 @@ class Runner < ApplicationRecord
   validate :subscription_must_have_standard_fallback_role
   validate :api_key_entry_must_be_unique
   validate :free_model_policy_runner_must_be_unique_per_credential
+  validate :retired_api_provider_must_not_be_configured
   validate :direct_outbound_model_policy_must_be_valid
   validate :opencode_api_key_config_must_be_valid
   validate :kilocode_api_key_config_must_be_valid
@@ -204,6 +217,27 @@ class Runner < ApplicationRecord
 
   def proxy_route_compatible?(provider)
     required_api_service_type == provider.to_s
+  end
+
+  # The retired service type this runner targets, if any (see
+  # RunnerProviderCatalog::RETIRED_API_SERVICE_TYPES). The selected key
+  # decides; a key-less row falls back to its legacy config api_provider.
+  def retired_api_service_type
+    service_type = provider_api_key ? provider_api_key.api_service_type : direct_outbound_api_provider
+    service_type if RunnerSupport.retired_api_service_type?(service_type)
+  end
+
+  # True when this runner points at a provider whose direct API Paid retired.
+  # Such a runner stays in the database (historical runs and usage records
+  # reference it) but must not run, be routed to, or have its credential
+  # redirected to another provider.
+  def retired_api_provider?
+    retired_api_service_type.present?
+  end
+
+  # The retirement notice shown to the owner of this runner.
+  def retired_api_provider_notice
+    RunnerSupport.retired_api_service_type_notice(retired_api_service_type)
   end
 
   # @spec MODEL-POLICY-006
@@ -566,6 +600,7 @@ class Runner < ApplicationRecord
   end
 
   def kilocode_runner_runtime(project: nil, model_id: kilocode_model_id)
+    ensure_api_provider_not_retired!
     return free_model_policy_runner_runtime(project: project, model_id: model_id) if kilocode_free_model_policy_runtime?
 
     raise ArgumentError, "Missing KiloCode model id for runner #{id || runner_key}" if model_id.blank?
@@ -625,6 +660,7 @@ class Runner < ApplicationRecord
   end
 
   def agent_harness_runner_runtime(project: nil, required_zdr: nil)
+    ensure_api_provider_not_retired!
     privacy_policy = ensure_effective_privacy_policy_supported!(project, required_zdr: required_zdr)
     if direct_outbound_free_policy?
       return free_model_policy_runner_runtime(
@@ -733,14 +769,14 @@ class Runner < ApplicationRecord
     return unless owner
 
     executable_keys = RunnerSupport.container_executable_runner_keys
-    owner.runners.kept_only.for_agent_runs.where(runner_key: executable_keys).ordered.first
+    owner.runners.kept_only.without_retired_providers.for_agent_runs.where(runner_key: executable_keys).ordered.first
   end
 
   def self.first_configured_chat_enabled_for_owner(owner)
     return unless owner
 
     executable_keys = RunnerSupport.container_executable_runner_keys
-    owner.runners.kept_only.for_chat.api_key
+    owner.runners.kept_only.without_retired_providers.for_chat.api_key
       .includes(:provider_api_key, :integration_credential)
       .where(runner_key: executable_keys)
       .ordered
@@ -1157,6 +1193,9 @@ class Runner < ApplicationRecord
   def api_key_must_be_compatible
     return unless api_key?
     return if provider_api_key_id.blank? && integration_credential_id.blank?
+    # A retired provider is reported by retired_api_provider_must_not_be_configured;
+    # the generic "unsupported for this runner" message would misdirect the owner.
+    return if provider_api_key&.retired_provider?
 
     required_service = required_api_service_type
 
@@ -1178,6 +1217,21 @@ class Runner < ApplicationRecord
       integration_credential.service_key == runner_key
 
     errors.add(:integration_credential, "must match this runner")
+  end
+
+  # A provider whose direct API Paid retired must not back a runner
+  # configuration. Stored runners that already point at one keep their rows
+  # (historical runs and usage records reference them) but cannot be pointed
+  # at a retired provider again: creating such a runner, swapping its
+  # credential, or editing its configuration is refused with the retirement
+  # reason so the owner removes or replaces it instead.
+  # @spec DIRECT-OUTBOUND-CATALOG-012
+  def retired_api_provider_must_not_be_configured
+    service_type = retired_api_service_type
+    return unless service_type
+    return unless new_record? || will_save_change_to_provider_api_key_id? || will_save_change_to_config?
+
+    errors.add(:base, "This provider #{RunnerSupport.retired_api_service_type_rejection(service_type)}")
   end
 
   def api_key_must_belong_to_same_account
@@ -1274,6 +1328,9 @@ class Runner < ApplicationRecord
   def opencode_api_key_config_must_be_valid
     return unless runner_key == "opencode"
     return unless api_key?
+    # A retired provider is reported by retired_api_provider_must_not_be_configured;
+    # the provider-choice messages would misdirect the owner.
+    return if retired_api_provider?
 
     # @spec DIRECT-OUTBOUND-CATALOG-008
     unless OPENCODE_API_PROVIDER_KEYS.include?(opencode_api_provider)
@@ -1291,6 +1348,9 @@ class Runner < ApplicationRecord
   # @spec MODEL-POLICY-004
   def tier_model_ids_must_be_valid
     return if tier_model_ids.blank?
+    # A retired provider is reported by retired_api_provider_must_not_be_configured;
+    # its rows are no longer a configurable tier mapping.
+    return if retired_api_provider?
 
     unless tier_model_ids.is_a?(Hash)
       errors.add(:tier_model_ids, "must be a hash of tier => model_id")
@@ -1630,6 +1690,9 @@ class Runner < ApplicationRecord
   def kilocode_api_key_config_must_be_valid
     return unless runner_key == "kilocode"
     return unless api_key?
+    # A retired provider is reported by retired_api_provider_must_not_be_configured;
+    # the provider-choice messages would misdirect the owner.
+    return if retired_api_provider?
 
     # @spec DIRECT-OUTBOUND-CATALOG-008
     unless KILOCODE_API_PROVIDER_KEYS.include?(kilocode_api_provider)
@@ -1867,6 +1930,7 @@ class Runner < ApplicationRecord
 
   # @spec AGENT-HARNESS-007
   def opencode_runner_runtime(project: nil, required_zdr: nil)
+    ensure_api_provider_not_retired!
     model_id = opencode_qualified_model
     raise ArgumentError, "Missing OpenCode model id for runner #{id || runner_key}" if model_id.blank?
 
@@ -2062,6 +2126,7 @@ class Runner < ApplicationRecord
   private :openrouter_provider_metadata
 
   def free_model_policy_runner_runtime(project:, model_id:, required_zdr: nil)
+    ensure_api_provider_not_retired!
     free_policy_direct_outbound_runtime(project: project, model_id: model_id, required_zdr: required_zdr)
   end
   public :free_model_policy_runner_runtime
@@ -2094,6 +2159,15 @@ class Runner < ApplicationRecord
       "The selected runner cannot enforce the required zero data retention policy. Choose an OpenRouter route with request routing support or a runner with an explicit ZDR declaration."
   end
   private :ensure_effective_privacy_policy_supported!
+
+  # A runner whose credential targets a retired provider must not build a
+  # runtime: the upstream API is gone, and falling back to another provider
+  # would send the owner's credential somewhere else.
+  # @spec DIRECT-OUTBOUND-CATALOG-013
+  def ensure_api_provider_not_retired!
+    raise AgentHarness::ConfigurationError, retired_api_provider_notice if retired_api_provider?
+  end
+  private :ensure_api_provider_not_retired!
 
   def pi_free_policy_runtime(config)
     AgentHarness::ProviderRuntime.new(

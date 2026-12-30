@@ -197,7 +197,7 @@ RSpec.describe Runners::ModelOptions do
       end
 
       it "is the only entry for a provider with no active catalog rows" do
-        result = described_class.call(runner_key: "opencode", api_provider: "inception", auth_type: "api_key")
+        result = described_class.call(runner_key: "opencode", api_provider: "zai_coding", auth_type: "api_key")
         expect(result.map(&:kind)).to eq(%i[custom])
         expect(result.map(&:value)).to eq([ LlmModel::CUSTOM_MODEL_OPTION ])
       end

@@ -11,6 +11,17 @@
   </div>
 
   <div class="bg-white shadow sm:rounded-lg">
+    <% if @provider_api_key.retired_provider? %>
+      <div class="border-b border-amber-200 bg-amber-50 px-4 py-4 sm:px-6">
+        <h3 class="text-sm font-medium text-amber-800">This API key's provider retired</h3>
+        <p class="mt-2 text-sm text-amber-700">
+          <%= RunnerSupport.retired_api_service_type_notice(@provider_api_key.api_service_type) %>
+        </p>
+        <p class="mt-2 text-sm text-amber-700">
+          Edit this key to replace it with another provider's API key, or delete it once no runner uses it. Past runs and usage records are kept.
+        </p>
+      </div>
+    <% end %>
     <div class="px-4 py-5 sm:px-6">
       <div class="flex items-center justify-between">
         <div>

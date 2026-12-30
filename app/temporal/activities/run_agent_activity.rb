@@ -3911,7 +3911,8 @@ module Activities
 
       # @spec RUNNER-USAGE-003 — rate-limit fallback roles cannot bypass the
       # agent-run usage permission.
-      user.runners.api_key.rate_limit_fallback.for_agent_runs.for_fallback
+      # @spec DIRECT-OUTBOUND-CATALOG-014 — retired-provider runners are excluded.
+      user.runners.without_retired_providers.api_key.rate_limit_fallback.for_agent_runs.for_fallback
         .where(runner_key: executable_keys)
         .ordered
         .group_by(&:runner_key)
