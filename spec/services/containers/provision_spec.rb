@@ -1161,6 +1161,17 @@ RSpec.describe Containers::Provision do
     end
 
     context "when successful" do
+      it "applies the firewall and excludes credentials for a sweep" do # @spec QUALITY-LOOPS-014
+        provision = described_class.new(agent_run: agent_run, provider_credentials: false)
+        allow(provision).to receive(:seed_claude_credentials!)
+        expect(NetworkPolicy).to receive(:ensure_network!).with(network: NetworkPolicy::NETWORK_NAME, backend: provision.backend)
+        expect(NetworkPolicy).to receive(:apply_firewall_rules).with(mock_container, hash_including(backend: provision.backend))
+        provision.provision
+        expect(provision).not_to have_received(:seed_claude_credentials!)
+        env = provision.send(:environment_variables)
+        expect(env.grep(/PROXY_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|OPENAI_API_KEY|GEMINI_API_KEY/)).to be_empty
+      end
+
       it "creates and starts a container" do
         expect(Docker::Container).to receive(:create).and_return(mock_container)
         expect(mock_container).to receive(:start)

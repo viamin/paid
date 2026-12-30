@@ -266,9 +266,10 @@ module Containers
 
     attr_reader :container_service, :agent_run
 
-    def initialize(container_service:, agent_run:)
+    def initialize(container_service:, agent_run:, network_git_env: NETWORK_GIT_ENV)
       @container_service = container_service
       @agent_run = agent_run
+      @network_git_env = network_git_env
     end
 
     # Clones the repository and creates a new branch inside the container.
@@ -1783,7 +1784,7 @@ module Containers
         ValidateGitBlobs.new(container_service: container_service).unpublished!(baseline: baseline)
       end
       cmd = [ "git" ] + args
-      container_service.execute(cmd, timeout: timeout, stream: false, env: NETWORK_GIT_ENV)
+      container_service.execute(cmd, timeout: timeout, stream: false, env: @network_git_env)
     rescue ValidateGitBlobs::Error => e
       raise PushError, e.message
     end
