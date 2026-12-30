@@ -1226,6 +1226,19 @@ RSpec.describe Containers::StandaloneTextExecutor do
       expect(credential.reload.token).to eq(valid_codex_auth)
     end
 
+    # @spec SUBSCRIPTION-RUNNER-AUTH-005
+    it "keeps a successful request successful when its post-command harvest lease is busy" do
+      stub_execs(rotation_stdout: Base64.strict_encode64(rotated_codex_auth))
+      executor = described_class.new(account: account, runner: runner, timeout: 30)
+      executor.execute([ "codex", "exec", "hello" ])
+      allow(Runners::ManagedCredentialLifecycle).to receive(:with_managed_auth_lease)
+        .and_raise(Runners::ManagedCredentialLifecycle::CredentialBusyError)
+
+      expect { executor.close }.not_to raise_error
+
+      expect(backend).to have_received(:delete_container).with(container, force: true)
+    end
+
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
     it "does not harvest when the runner authenticates with an API key" do
       runner.update!(auth_type: "api_key", provider_api_key: create(:runner_api_key, user: user,
@@ -1244,10 +1257,14 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
 
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-    it "does not harvest non-rotating subscription runners" do
+    it "harvests managed Claude native credentials once during execution" do
       claude_user = create(:user, account: account)
       claude_runner = claude_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
-      credential.update!(runner_key: "claude")
+      credential.update!(runner_key: "claude", expires_at: 8.hours.from_now,
+        token: JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
+          "expiresAt" => 8.hours.from_now.iso8601 }))
+      allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis)
+        .and_return(instance_double(Redis, set: true, eval: 1))
       calls = []
       stub_text_exec do |_c, command, _options = {}|
         calls << command
@@ -1259,6 +1276,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
       executor.close
 
       expect(calls.count { |command| command.include?(described_class::MATERIALIZE_COMMAND) }).to eq(1)
+      expect(calls.count(Runners::ManagedCredentialLifecycle.rotation_read_command("claude"))).to eq(1)
     end
   end
 end

@@ -47,11 +47,27 @@ RSpec.describe Containers::ResolveHostForRun do
     let(:user) { create(:user, account:) }
     let(:project) { create(:project, account:, created_by: user) }
     let(:runner) { create(:runner, user:, runner_key: "codex", auth_type: "subscription") }
+    let(:host) { create(:docker_host, account:) }
     let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
 
     def create_codex_credential(expires_at: nil)
       create(:runner_credential, account:, created_by: user, runner_key: "codex",
         auth_kind: "oauth_token", token: valid_codex_auth, expires_at:)
+    end
+
+    it "allows a recoverable expiry on the same hosts as provisioning" do
+      create(:runner_credential, account: account, runner: runner,
+        token: file_fixture("codex_auth_valid.json").read, expires_at: 1.minute.ago)
+      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token_supported?).with(:codex).and_return(true)
+      expect(described_class.call(project:, runner:, account:, requested_container_host: host.identifier).fetch(:container_host)).to eq(host.identifier)
+    end
+
+    it "uses an older fresh credential instead of a newer revoked connection" do
+      create(:runner_credential, account: account, runner: runner,
+        token: file_fixture("codex_auth_valid.json").read, expires_at: 8.hours.from_now)
+      create(:runner_credential, account: account, runner: runner,
+        token: file_fixture("codex_auth_valid.json").read, revoked_at: Time.current)
+      expect(described_class.call(project:, runner:, account:, requested_container_host: host.identifier).fetch(:container_host)).to eq(host.identifier)
     end
 
     it "keeps a remote host eligible when a newer expired credential cannot refresh" do
