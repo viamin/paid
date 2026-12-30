@@ -9,7 +9,7 @@ RSpec.describe "Standalone text credentials" do
   let(:valid_codex_auth) { file_fixture("codex_auth_valid.json").read }
 
   context "with a lease-bound Claude identity" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
-    let(:runner) { user.runners.find_by!(runner_key: "claude") }
+    let(:runner) { create(:runner, user:, runner_key: "claude", auth_type: "subscription") }
     let(:native) do
       JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
         "expiresAt" => 8.hours.from_now.iso8601 })
