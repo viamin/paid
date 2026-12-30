@@ -3,8 +3,7 @@
 require "rails_helper"
 require "warden/test/helpers"
 
-# PR-only walkthrough for #6555: new, existing and historical InceptionLabs
-# configurations after the Mercury API shutdown.
+# @spec DIRECT-OUTBOUND-CATALOG-012 DIRECT-OUTBOUND-CATALOG-013 DIRECT-OUTBOUND-CATALOG-014
 RSpec.describe "Retired InceptionLabs configurations", system_driver: :rack_test, type: :system do
   include Warden::Test::Helpers
 
@@ -16,6 +15,8 @@ RSpec.describe "Retired InceptionLabs configurations", system_driver: :rack_test
     Warden.test_mode!
     login_as(owner, scope: :user)
   end
+
+  after { Warden.test_reset! }
 
   it "does not offer InceptionLabs for a new key or runner" do
     RetiredApiProviders.create_api_key(user: owner)

@@ -93,7 +93,8 @@
   *Tests:* `spec/models/runner_spec.rb`,
   `spec/services/agent_runs/runner_resolver_spec.rb`,
   `spec/models/user_setting_llm_routing_spec.rb`,
-  `spec/requests/runners_spec.rb`, `spec/requests/provider_api_keys_spec.rb`.
+  `spec/requests/runners_spec.rb`, `spec/requests/provider_api_keys_spec.rb`,
+  `spec/system/retired_inception_provider_spec.rb`.
 - [x] **DIRECT-OUTBOUND-CATALOG-015** — When `Models::SeedKnownModels.call`
   runs, the system SHALL NOT seed a model for a retired provider and SHALL
   deactivate, not delete, a previously seeded one.
