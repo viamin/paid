@@ -165,10 +165,8 @@ export default class extends Controller {
     const content = event.detail.content?.trim()
     if (!content || this.streaming) return
 
-    // Retained so a retryable rejection (handleError, data.retryable) can
-    // restore the text: those rejections fire after a delivered send, once
-    // chat-input#send has already cleared the composer.
-    this.pendingContent = content
+    // Only typed sends clear the composer. Starter retries use the buttons.
+    this.pendingContent = event.detail.starterQuestion ? null : content
     this.setBusy(true)
     // A rejected subscription can keep an open socket, making perform() return
     // true even though no channel can receive the command. Treat that state
@@ -201,7 +199,7 @@ export default class extends Controller {
     // The button's visible label is the single source of truth for the
     // question; sendMessage trims it and guards empty content and in-flight
     // sends, so no separate data attribute or guard is needed here.
-    this.sendMessage({ detail: { content: event.currentTarget.textContent } })
+    this.sendMessage({ detail: { content: event.currentTarget.textContent, starterQuestion: true } })
   }
 
   // @spec CHAT-API-025
@@ -869,11 +867,11 @@ export default class extends Controller {
   handleMessageCreated(data) {
     if (!data.html) return
 
-    // Once this session has a rendered user turn, the onboarding starter
-    // questions must stay hidden for the rest of the page view — restoring
-    // them would contradict ONBOARD-CHAT-017 and, on a post-persist rejection,
-    // invite a duplicate send (@spec ONBOARD-CHAT-017).
-    if (data.role === "user") this.userTurnRendered = true
+    // @spec ONBOARD-CHAT-017 — another tab can send the first turn.
+    if (data.role === "user") {
+      this.userTurnRendered = true
+      this.hideStarterQuestions()
+    }
 
     if (data.fallback_notice) {
       this.removeCurrentAttemptArtifacts()

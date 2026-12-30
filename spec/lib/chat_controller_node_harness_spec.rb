@@ -783,6 +783,8 @@ class ChatControllerNodeHarness
       const performed = [];
       const classNames = new Set();
       const { controller } = makeController({
+        hasInputTarget: true,
+        inputTarget: { value: "", dispatchEvent: () => {} },
         streaming: false,
         subscription: { perform: (action, data) => performed.push({ action, data }) },
         setBusy: (busy) => { controller.streaming = busy; },
@@ -812,6 +814,13 @@ class ChatControllerNodeHarness
       // persisted and marks the error retryable — no limit_type involved.
       controller.handleError({ message_id: "test-id", message: "Submission failed", retryable: true });
       if (classNames.has("hidden")) throw new Error("Expected starter questions to return after a failed submission");
+      if (controller.inputTarget.value !== "") throw new Error("A rejected starter must leave the composer empty");
+
+      controller.submitStarterQuestion(event);
+      controller.handleMessageComplete({});
+      if (performed.length !== 2 || !classNames.has("hidden") || controller.inputTarget.value !== "") {
+        throw new Error("Expected one successful button retry without a duplicate draft");
+      }
     }
 
     // @spec ONBOARD-CHAT-017 — ActionCable's perform returns false when the
@@ -985,7 +994,8 @@ class ChatControllerNodeHarness
       withWindowEvent(() => {
         let composerValue = "A newer draft";
         const { controller } = makeController({
-          pendingContent: "Help me set up my first project",
+          streaming: false,
+          subscription: { perform: () => true },
           hasInputTarget: true,
           inputTarget: {
             set value(v) { composerValue = v; },
@@ -998,13 +1008,14 @@ class ChatControllerNodeHarness
           removePendingAssistantMessage: () => {}
         });
 
+        controller.submitStarterQuestion({ currentTarget: { textContent: "Help me set up my first project" } });
         controller.handleError({ message: "Rate limit exceeded", retryable: true });
 
         if (composerValue !== "A newer draft") {
           throw new Error(`Expected the newer draft to remain untouched, got '${composerValue}'`);
         }
-        if (controller.pendingContent !== "Help me set up my first project") {
-          throw new Error("Expected rejected starter question text not to replace the newer draft");
+        if (controller.pendingContent !== null) {
+          throw new Error("Expected no pending composer text for a starter question");
         }
       });
     }
@@ -1076,7 +1087,7 @@ class ChatControllerNodeHarness
         const classNames = new Set();
         let restoredValue = null;
         const { controller } = makeController({
-          pendingContent: "Help me set up my first project",
+          pendingContent: "My custom question",
           hasStarterQuestionsTarget: true,
           starterQuestionsTarget: { classList: {
             add: (name) => classNames.add(name),
@@ -1101,7 +1112,7 @@ class ChatControllerNodeHarness
         if (classNames.has("hidden")) {
           throw new Error("Expected a retryable channel rejection to restore the starter questions");
         }
-        if (restoredValue !== "Help me set up my first project") {
+        if (restoredValue !== "My custom question") {
           throw new Error("Expected a retryable channel rejection to restore the composer draft");
         }
       });
@@ -1143,9 +1154,9 @@ class ChatControllerNodeHarness
           removePendingAssistantMessage: () => {}
         });
 
-        // The first send rendered a user turn, which hid the prompts.
+        // A user turn sent from another tab must hide the prompts here too.
         controller.handleMessageCreated({ html: "<article>user</article>", role: "user", message_id: "u1" });
-        classNames.add("hidden");
+        if (!classNames.has("hidden")) throw new Error("Expected the broadcast to hide starter questions");
         if (!controller.userTurnRendered) {
           throw new Error("Expected a rendered user turn to set userTurnRendered");
         }
@@ -2706,7 +2717,7 @@ class ChatControllerNodeHarness
       testMessageChunksRequireContiguousSequence();
       testSendMessageTracksPendingContentForRestoration();
       testCustomFirstMessageHidesStarterQuestions();
-      testStarterQuestionSubmitsOnceAndReturnsAfterFailure();
+      withWindowEvent(testStarterQuestionSubmitsOnceAndReturnsAfterFailure);
       testStarterQuestionTransportFailureKeepsRetryAffordance();
       testStarterQuestionAfterSubscriptionRejectionKeepsRetryAffordance();
       testSendMessageReportsDeliveryOnEvent();
