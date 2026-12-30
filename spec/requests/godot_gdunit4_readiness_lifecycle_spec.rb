@@ -7,7 +7,7 @@ require "ostruct"
 # @spec PROJECT-READINESS-005, PROJECT-READINESS-007, PROJECT-READINESS-008, PROJECT-READINESS-009, PROJECT-READINESS-013, TDD-GUARD-003
 RSpec.describe "Godot/gdUnit4 readiness lifecycle" do
   let(:account) { create(:account) }
-  let(:user) { create(:user, account:) }
+  let(:user) { create(:user, :with_default_runner, account:) }
   let(:project) do
     create(:project, account:, created_by: user, primary_language: "GDScript", tdd_mode: "strict")
   end

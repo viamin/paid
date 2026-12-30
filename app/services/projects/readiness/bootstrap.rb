@@ -50,7 +50,7 @@ module Projects
         raise ActiveRunError, "A bootstrap attempt is already in progress for this project." if active_run_exists?
 
         runner_id, agent_type = AgentRuns::RunnerResolver.call(project:, goal: "bootstrap_readiness")
-        raise NoRunnableRunnerError, "No runnable runner could be resolved for this project." unless runner_id && agent_type
+        raise NoRunnableRunnerError, "No runnable runner could be resolved for this project. Add or enable a runner to start agent runs." unless runner_id && agent_type
 
         AgentRun.create!(
           project:,

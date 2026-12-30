@@ -6,13 +6,14 @@ RSpec.describe "Project maintenance runs" do
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account:) }
   let(:project) { create(:project, account:, created_by: owner) }
+  let(:maintenance_runner) { create(:runner, user: owner, runner_key: "claude") }
 
   before do
     allow(FeatureFlags).to receive(:enabled?).and_call_original
     allow(FeatureFlags).to receive(:enabled?).with(:maintenance_runs, project:).and_return(true)
     allow(AgentRuns::RunnerResolver).to receive(:call)
       .with(project: project, goal: "maintenance")
-      .and_return([ nil, "claude_code" ])
+      .and_return([ maintenance_runner.id, "claude_code" ])
     stub_request(:get, "https://api.github.com/repos/#{project.full_name}/git/refs/heads/#{project.default_branch.presence || "main"}")
       .to_return(status: :ok, body: { object: { sha: "a" * 40 } }.to_json, headers: { "Content-Type" => "application/json" })
     allow(ProcessRunQueueJob).to receive(:perform_later)
@@ -87,6 +88,39 @@ RSpec.describe "Project maintenance runs" do
 
       expect(response).to redirect_to(new_project_maintenance_run_path(project))
       expect(flash[:alert]).to include("Could not resolve")
+    end
+
+    # @spec RUNNER-PROVISIONING-002
+    it "returns to the form with runner setup guidance when an ordinary project's owner has no enabled runner" do
+      maintenance_runner.update!(enabled_for_agent_runs: false)
+      allow(AgentRuns::RunnerResolver).to receive(:call).and_call_original
+
+      expect {
+        post project_maintenance_runs_path(project), params: { guidance: "Audit workflow A" }
+      }.not_to change { [ project.agent_runs.count, Runner.count ] }
+
+      expect(response).to redirect_to(new_project_maintenance_run_path(project))
+      follow_redirect!
+      expect(response.body).to include("Add or enable a runner to start agent runs.")
+      setup_link = Nokogiri::HTML(response.body).at_xpath("//a[normalize-space()='Set up a runner']")
+      expect(setup_link&.[]("href")).to eq(runners_path)
+    end
+
+    # @spec RUNNER-PROVISIONING-002
+    it "returns to the form with runner setup guidance when a restricted project's owner has no enabled runner" do
+      maintenance_runner.update!(enabled_for_agent_runs: false)
+      project.update!(data_classification: "restricted")
+      allow(AgentRuns::RunnerResolver).to receive(:call).and_call_original
+
+      expect {
+        post project_maintenance_runs_path(project), params: { guidance: "Audit workflow A" }
+      }.not_to change { [ project.agent_runs.count, Runner.count ] }
+
+      expect(response).to redirect_to(new_project_maintenance_run_path(project))
+      follow_redirect!
+      expect(response.body).to include("Add or enable a runner to start agent runs.")
+      setup_link = Nokogiri::HTML(response.body).at_xpath("//a[normalize-space()='Set up a runner']")
+      expect(setup_link&.[]("href")).to eq(runners_path)
     end
 
     # @spec MAINT-002

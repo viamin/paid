@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
-  let(:project) { create(:project, allowed_github_usernames: [ "viamin" ]) }
+  let(:project) { create(:project, :with_default_runner, allowed_github_usernames: [ "viamin" ]) }
   let(:agent_run) { create(:agent_run, :running, project: project, source_pull_request_number: 42, custom_prompt: "Fix feedback") }
   let(:github_client) { instance_double(GithubClient) }
   let(:response) { instance_double(AgentHarness::Response, success?: true, output: output, exit_code: 0, metadata: {}) }

@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Knowledge::DashboardStats do
   let(:account) { create(:account) }
-  let(:project) { create(:project, account: account) }
+  let(:project) { create(:project, account: account, created_by: create(:user, :with_default_runner, account: account)) }
 
   around do |example|
     original_cache = Rails.cache

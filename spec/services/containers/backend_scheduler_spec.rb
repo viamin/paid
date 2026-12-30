@@ -216,7 +216,7 @@ RSpec.describe Containers::BackendScheduler do
     end
 
     it "keeps subscription runners on the shared default" do
-      subscription = project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      subscription = create(:runner, user: project.created_by, runner_key: "claude", auth_type: "subscription")
       agent_run.update!(runner: subscription, agent_type: "claude_code")
 
       expect(described_class.call(agent_run: agent_run, registry: registry).requested_host).to eq("local")

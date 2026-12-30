@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Runners::RefreshQuotaSnapshots do
   describe ".call" do
-    let(:user) { create(:user) }
+    let(:user) { create(:user, :with_default_runner) }
     let(:model_id) { "moonshotai/kimi-k2-0905" }
     let(:api_key) { create(:provider_api_key, user: user, api_service_type: "openrouter") }
 

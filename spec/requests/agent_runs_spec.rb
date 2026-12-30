@@ -1970,7 +1970,7 @@ RSpec.describe "AgentRuns" do
       end
 
       it "applies automatic marketplace entries for an opted-in project member" do
-        owner = create(:user, account: account)
+        owner = create(:user, :with_default_runner, account: account)
         owner_token = create(:github_token, account: account, created_by: owner)
         shared_project = create(:project, account: account, github_token: owner_token, created_by: owner)
         issue = create(:issue, project: shared_project, github_number: 43, title: "Fix the bug")
@@ -2341,20 +2341,19 @@ RSpec.describe "AgentRuns" do
         )
       end
 
-      it "redirects with an error when no runnable runner can be resolved" do
-        owner = project.effective_owner
-        allow(UserSetting).to receive(:enabled_agent_runners).with(owner, identifiers: true).and_return([])
-        allow(owner.settings).to receive(:runner_priority).with(identifiers: true).and_return([])
-        allow(Runner).to receive(:for_identifier).and_return(nil)
-        allow(Runner).to receive(:ensure_default_for).with(owner).and_return(nil)
+      # @spec RUNNER-PROVISIONING-002
+      it "rejects the run with runner setup guidance when the owner has no enabled runner" do
+        default_runner.update!(enabled_for_agent_runs: false)
 
         expect {
           post project_agent_runs_path(project), params: { issue_id: issue.id }
-        }.not_to change(AgentRun, :count)
+        }.not_to change { [ AgentRun.count, Runner.count, RunnerCredential.count ] }
 
         expect(response).to redirect_to(new_project_agent_run_path(project, goal: "create_pr"))
         follow_redirect!
-        expect(response.body).to include("No runnable runner could be resolved for this project")
+        expect(response.body).to include("Add or enable a runner to start agent runs.")
+        setup_link = Nokogiri::HTML(response.body).at_xpath("//a[normalize-space()='Set up a runner']")
+        expect(setup_link&.[]("href")).to eq(runners_path)
       end
 
       context "when budget blocks run creation" do
@@ -2715,6 +2714,19 @@ RSpec.describe "AgentRuns" do
         expect {
           post bootstrap_readiness_project_agent_runs_path(project)
         }.to change(AgentRun, :count).by(1)
+      end
+
+      # @spec RUNNER-PROVISIONING-002
+      it "rejects bootstrap with runner setup guidance when the owner has no enabled runner" do
+        default_runner.update!(enabled_for_agent_runs: false)
+
+        expect {
+          post bootstrap_readiness_project_agent_runs_path(project)
+        }.not_to change { [ AgentRun.count, Runner.count ] }
+
+        expect(response).to redirect_to(inbox_path)
+        expect(flash[:alert]).to include("Add or enable a runner to start agent runs.")
+        expect(flash[:runner_setup_required]).to be(true)
       end
 
       it "does not use the generic manual retry path after failure" do
@@ -3197,7 +3209,6 @@ RSpec.describe "AgentRuns" do
         allow(UserSetting).to receive(:enabled_agent_runners).with(owner, identifiers: true).and_return([])
         allow(owner.settings).to receive(:runner_priority).with(identifiers: true).and_return([])
         allow(Runner).to receive(:for_identifier).and_return(nil)
-        allow(Runner).to receive(:ensure_default_for).with(owner).and_return(nil)
 
         expect {
           post resume_manual_review_project_agent_runs_path(project), params: { issue_id: parked_issue.id }

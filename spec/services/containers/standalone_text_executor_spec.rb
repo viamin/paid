@@ -130,7 +130,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
   end
 
   context "with managed Claude native credentials" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
-    let(:runner) { user.runners.find_by!(runner_key: "claude") }
+    let(:runner) { create(:runner, user:, runner_key: "claude", auth_type: "subscription") }
     let(:native) do
       JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
         "expiresAt" => 8.hours.from_now.iso8601 })
@@ -1258,7 +1258,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
 
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
     it "harvests managed Claude native credentials once during execution" do
-      claude_user = create(:user, account: account)
+      claude_user = create(:user, :with_default_runner, account: account)
       claude_runner = claude_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
       credential.update!(runner_key: "claude", expires_at: 8.hours.from_now,
         token: JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",

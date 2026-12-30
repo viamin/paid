@@ -94,15 +94,6 @@ class Provider < Runner
 
   private
 
-  def must_keep_at_least_one_agent_run_runner
-    super
-    replace_error_message(
-      :enabled_for_agent_runs,
-      "must keep at least one runner enabled for agent runs",
-      "must keep at least one provider enabled for agent runs"
-    )
-  end
-
   def subscription_must_have_standard_fallback_role
     super
     replace_error_message(
@@ -110,15 +101,6 @@ class Provider < Runner
       "must be standard for subscription runners",
       "must be standard for subscription providers"
     )
-  end
-
-  def prevent_destroying_last_agent_run_runner
-    return if destroyed_by_association.present?
-    return unless enabled_for_agent_runs?
-    return if user.providers.kept_only.where.not(id: id).for_agent_runs.exists?
-
-    errors.add(:base, "Cannot delete the last provider enabled for agent runs")
-    throw(:abort)
   end
 
   def bridge_runner_validation_errors
@@ -129,19 +111,9 @@ class Provider < Runner
       provider_message: "is not supported for this provider; use subscription authentication instead"
     )
     mirror_provider_wording(
-      attribute: :enabled_for_agent_runs,
-      runner_message: "must keep at least one runner enabled for agent runs",
-      provider_message: "must keep at least one provider enabled for agent runs"
-    )
-    mirror_provider_wording(
       attribute: :fallback_role,
       runner_message: "must be standard for subscription runners",
       provider_message: "must be standard for subscription providers"
-    )
-    mirror_provider_wording(
-      attribute: :base,
-      runner_message: "Cannot delete the last runner enabled for agent runs",
-      provider_message: "Cannot delete the last provider enabled for agent runs"
     )
   end
 

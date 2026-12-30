@@ -6210,7 +6210,7 @@ RSpec.describe AgentRun do
     it "resolves a subscription provider_key final_runner to its record" do
       agent_run = create(:agent_run)
       owner = agent_run.project.effective_owner
-      claude = owner.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      claude = create(:runner, user: owner, runner_key: "claude", auth_type: "subscription")
       agent_run.update!(final_runner: "claude")
 
       expect(agent_run.effective_provider_record).to eq(claude)
@@ -6219,7 +6219,7 @@ RSpec.describe AgentRun do
     it "falls back to the initially-assigned runner when final_runner is blank" do
       agent_run = create(:agent_run)
       owner = agent_run.project.effective_owner
-      initial = owner.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+      initial = create(:runner, user: owner, runner_key: "claude", auth_type: "subscription")
       agent_run.update!(runner: initial, final_runner: nil)
 
       expect(agent_run.effective_provider_record).to eq(initial)

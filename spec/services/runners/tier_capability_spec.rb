@@ -3,9 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Runners::TierCapability do
-  let(:user) { create(:user) }
-  # Materialized eagerly: creating the settings row validates the default
-  # runner against the *unstubbed* executable runner keys.
+  let(:user) { create(:user, :with_default_runner) }
   let!(:settings) { user.settings }
 
   describe ".supports_tier?" do
@@ -51,7 +49,7 @@ RSpec.describe Runners::TierCapability do
     end
 
     it "falls back to the bound provider tier_models for a bare agent-type candidate" do
-      provider = user.providers.find_by!(provider_key: "claude")
+      provider = user.runners.find_by!(runner_key: "claude")
       provider.update!(tier_models: { "high" => { "model_id" => "claude-opus-4-1", "provider_id" => provider.id } })
 
       expect(described_class.supports_tier?("claude_code", "high", user: user)).to be(true)

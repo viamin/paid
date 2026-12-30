@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe Runners::AuthHealth do # @spec SUBSCRIPTION-RUNNER-AUTH-023
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account, name: "Runner Owner") }
-  let!(:runner) { user.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let!(:runner) { create(:runner, user:, runner_key: "claude", auth_type: "subscription") }
 
   around do |example|
     original_cache = Rails.cache

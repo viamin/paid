@@ -160,7 +160,7 @@ module Screenshots
           )
           facet_confidence_evaluation.save!
 
-          provider = user.runners.subscription.first!
+          provider = user.runners.find_or_create_by!(runner_key: Runner.default_runner_key, auth_type: "subscription")
           provider.update!(enabled_for_agent_runs: true, enabled_for_fallback: true)
 
           service_container = ServiceContainer.find_or_create_by!(account: account, name: "Screenshot Postgres") do |record|

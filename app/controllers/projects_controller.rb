@@ -828,7 +828,7 @@ class ProjectsController < ApplicationController
       priority_identifiers.find { |id| configured_identifiers.include?(id) } || configured_identifiers.first
     end
 
-    Runner.for_identifier(owner, selected_identifier) || Runner.ensure_default_for(owner)
+    Runner.for_identifier(owner, selected_identifier)
   end
 
   def selected_github_auth_source(params_hash = nil)

@@ -6,7 +6,7 @@ RSpec.describe Capacity::InfrastructureSpendGuard do
   let(:account) { create(:account) }
   let(:user) { create(:user, account: account) }
   let(:project) { create(:project, account: account, created_by: user) }
-  let(:runner) { user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription") }
+  let(:runner) { create(:runner, user: user, runner_key: "claude") }
   let(:agent_run) { create(:agent_run, :queued, project: project, runner: runner) }
   let(:impact) { instance_double(ExecutionControls::RunImpact, enable!: true, disable!: true) }
 

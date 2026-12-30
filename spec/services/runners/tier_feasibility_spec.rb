@@ -5,10 +5,7 @@ require "rails_helper"
 RSpec.describe Runners::TierFeasibility do
   subject(:feasibility) { described_class.new }
 
-  let(:user) { create(:user) }
-
-  # Materialized eagerly: creating the settings row seeds the default runners.
-  before { user.settings }
+  let(:user) { create(:user, :with_default_runner) }
 
   describe "#infeasible_tiers" do
     before { allow(Runners::DefaultTierModelIds).to receive(:call).and_return({}) }
@@ -33,17 +30,18 @@ RSpec.describe Runners::TierFeasibility do
     end
 
     it "resolves each owner once per instance, however many times it is asked" do
-      other_user = create(:user)
-      other_user.settings
-      per_resolution = count_queries { described_class.new.infeasible_tiers(user) }
+      other_user = create(:user, :with_default_runner)
+      first_user_queries = count_queries { feasibility.infeasible_tiers(user) }
+      first_other_queries = count_queries { feasibility.infeasible_tiers(other_user) }
 
       queries = capture_queries do
         3.times { feasibility.infeasible_tiers(user) }
         2.times { feasibility.infeasible_tiers(other_user) }
       end
 
-      expect(per_resolution).to be_positive
-      expect(queries.size).to eq(per_resolution * 2)
+      expect(first_user_queries).to be_positive
+      expect(first_other_queries).to be_positive
+      expect(queries).to be_empty
     end
 
     it "re-reads runner configuration on the next pass instead of caching it across passes" do
