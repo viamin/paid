@@ -158,7 +158,12 @@ module Activities
           else
             if automatic_authorization && goal == "create_pr" && issue&.is_pull_request? &&
                 issue.github_number == source_pull_request_number
-              parked = PullRequests::RepeatedRepairFailure.call(issue:, head_sha: issue.last_scanned_head_sha, focus:)
+              evidence_head = focus_evidence["ci_repair_head_sha"]
+              if focus == "ci_fix" && evidence_head.present? && evidence_head != issue.last_scanned_head_sha
+                return { queued: false, skipped: true, reason: "ci_repair_head_changed" }
+              end
+              parked = PullRequests::RepeatedRepairFailure.call(issue:, head_sha: issue.last_scanned_head_sha, focus:,
+                ci_evidence: focus_evidence[Ci::RepairEvidence::KEY])
               return { queued: false, skipped: true, reason: "repeated_repair_failure" } if parked
             end
             run = AgentRun.new(
@@ -185,7 +190,8 @@ module Activities
                 tdd_approval: focus_evidence["tdd_approval"],
                 ci_validation_context: ci_validation_context
               ).merge(pr_admission_metadata(issue, source_pull_request_number, admission_key))
-                .merge({ review_recovery_key => review_recovery }.compact),
+                .merge({ review_recovery_key => review_recovery }.compact)
+                .merge(focus == "ci_fix" ? focus_evidence.slice(Ci::RepairEvidence::KEY, "ci_repair_check_runs") : {}),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
               expected_draft_review_count: expected_draft_review_count,
