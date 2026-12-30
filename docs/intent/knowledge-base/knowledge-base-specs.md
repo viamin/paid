@@ -87,7 +87,8 @@
 
 - [x] **KNOWLEDGE-017** — When Docker fails while provisioning an isolated
   knowledge collector container or while seeding its isolated workspace
-  (repository archive streaming or root-owned setup commands), the collector
+  (repository archive streaming, trusted setup inspection deadline exhaustion,
+  or root-owned setup commands), the collector
   SHALL classify the failure as a provisioning failure and retry it through
   the bounded collector-job retry policy, retaining the project's
   `collecting` status while a retry remains. After that policy is exhausted,
@@ -108,6 +109,9 @@
   setup SHALL be classified as a provisioning failure rather than the base
   container error, so the bounded collector-job retry policy retries transient
   setup failures before terminal failure marking.
+  Before transferring Rails `log/` and `tmp/` to the agent, workspace setup
+  SHALL grant their owner write permission while they remain root-owned,
+  keeping the rest of the source tree root-owned and read-only.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
   `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,

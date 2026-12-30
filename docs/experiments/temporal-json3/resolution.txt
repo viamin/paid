@@ -1,0 +1,12 @@
+`/home/agent` is not writable.
+Bundler will use `/tmp/bundler20261229-5433-yk5c4m5433' as your home directory temporarily.
+Writing lockfile to /workspace/tmp/sdk-json3-5415/negative/Gemfile.lock
+Fetching gem metadata from https://rubygems.org/.....
+Resolving dependencies...
+Could not find compatible versions
+
+Because temporalio >= 1.10.0 depends on json < 3
+  and Gemfile depends on temporalio = 1.13.0,
+  json < 3 is required.
+So, because Gemfile depends on json ~> 3.1,
+  version solving has failed.

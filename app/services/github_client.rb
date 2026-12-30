@@ -208,6 +208,7 @@ class GithubClient
     pull_request
     issue
     ref
+    matching_refs
     commit
     create_ref
     delete_ref

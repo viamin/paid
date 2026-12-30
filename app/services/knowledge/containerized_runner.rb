@@ -361,8 +361,10 @@ module Knowledge
       # for Rails to boot cleanly during collection; any pre-existing
       # contents (unusual for log/tmp, which are typically gitignored) are
       # also re-owned to agent so Rails can rotate/truncate them.
-      exec_setup!([ "chown", "-R", "agent:agent", *writable_paths ], "set Rails writable directory ownership")
+      # Set the mode while root still owns the paths, avoiding a non-owner
+      # chmod (which requires CAP_FOWNER) after handing them to the agent.
       exec_setup!([ "chmod", "-R", "u+rwX", *writable_paths ], "grant Rails writable directory permissions")
+      exec_setup!([ "chown", "-R", "agent:agent", *writable_paths ], "set Rails writable directory ownership")
     rescue Docker::Error::DockerError, Excon::Error => e
       raise ProvisionError, "Failed to seed workspace: #{e.message}"
     rescue Errno::ENOENT => e

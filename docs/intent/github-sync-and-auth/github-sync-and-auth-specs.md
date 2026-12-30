@@ -384,3 +384,5 @@
   make a synchronous semantic assessment or close the GitHub issue.
   *Test:* `spec/temporal/activities/fetch_issues_activity_spec.rb`.
   *Code:* `app/temporal/activities/fetch_issues_activity.rb`.
+
+- [x] **GITHUB-SYNC-022** — During project synchronization, the system SHALL reconcile at most 50 unresolved closed PR targets referenced by open same-account prerequisites, including targets outside the issue update window and without staged-closeout enrollment. It SHALL use the target project's authorized client and repository-qualified typed merge evidence, retain local project bindings, reject unavailable or conflicting identities and closed-unmerged responses, honor rate budgets, stop between requests after ten seconds, and retry observations no sooner than one hour in oldest-observation order. Verified targets SHALL leave the candidate set; repeated reconciliation SHALL NOT create duplicate audits or establish criterion fulfillment or deployment.
