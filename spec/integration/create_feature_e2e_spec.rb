@@ -189,6 +189,7 @@ RSpec.describe "CreateFeature E2E", type: :model do
     end
 
     it "does not pause when semantic assessment finds detailed prose ready" do
+      create(:llm_model, :cheap, model_id: "claude-haiku-4-5-20251001", tier: "low")
       agent_run = create(
         :agent_run, :queued, :create_feature_goal,
         project: project, issue: feature_issue,
