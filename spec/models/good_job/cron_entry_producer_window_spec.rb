@@ -2,7 +2,7 @@
 
 require "rails_helper"
 require "json"
-require "open3"
+require_relative "../../../bin/lib/dev_producer_window"
 require "stringio"
 require "tempfile"
 
@@ -72,13 +72,7 @@ RSpec.describe GoodJob::CronEntry do
   end
 
   def retained_producer_keys
-    output, status = Open3.capture2e(
-      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s },
-      "python3", "-c", "import json; from dev_producer_window import RETAINED_PRODUCERS; print(json.dumps(RETAINED_PRODUCERS))"
-    )
-    raise output unless status.success?
-
-    JSON.parse(output)
+    Paid::DevProducerWindow::RETAINED_PRODUCERS
   end
 
   def prepare_retained_producers(original_enabled, original_disabled)
@@ -97,13 +91,7 @@ RSpec.describe GoodJob::CronEntry do
   end
 
   def probe_source(probe)
-    source, status = Open3.capture2e(
-      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s },
-      "python3", "-c", "import dev_producer_window; print(getattr(dev_producer_window, '#{probe}'))"
-    )
-    raise source unless status.success?
-
-    source.gsub("Rails.env.development?", "Rails.env.test?")
+    Paid::DevProducerWindow.const_get(probe).gsub("Rails.env.development?", "Rails.env.test?")
   end
 
   def marker(probe)

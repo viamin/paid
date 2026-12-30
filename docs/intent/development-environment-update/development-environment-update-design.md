@@ -744,7 +744,9 @@ identities and never changes task attempts, deadlines or resource allowances.
 The coordinator does not pause project scheduling or provide a pause lease or
 restoration timer. Natural idle observations are sufficient and a busy cohort
 defers. The supported optional producer drain is the bounded GoodJob cron
-window (`bin/dev-producer-window`, DEVELOPMENT-ENVIRONMENT-UPDATE-026): it
+window (`bin/dev-producer-window`, DEVELOPMENT-ENVIRONMENT-UPDATE-026). The
+Ruby controller uses the worker admission lock, private journal and process
+identity helpers. It
 captures an exact per-key enabled baseline including explicit enabled-array
 membership and a non-secret fingerprint of the actual GoodJob database connection.
 Pause and restoration verify that fingerprint inside their transaction before

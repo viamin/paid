@@ -514,9 +514,8 @@ Tracking: [#6353](https://github.com/viamin/paid/issues/6353).
   The window SHALL NOT force-complete jobs, remove containers,
   signal workers, pause retained entries, or extend its recorded deadline, and
   the executor coordinator SHALL neither open nor restore it.
-  *Code:* `bin/dev-producer-window`, `bin/lib/dev_producer_window.py`.
-  *Tests:* `spec/support/dev_producer_window_cases.py`,
-  `spec/lib/paid/dev_producer_window_spec.rb`,
+  *Code:* `bin/dev-producer-window`, `bin/lib/dev_producer_window.rb`.
+  *Tests:* `spec/lib/paid/dev_producer_window_spec.rb`,
   `spec/models/good_job/cron_entry_producer_window_spec.rb`.
 
 Tracking: [#6074](https://github.com/viamin/paid/issues/6074).
