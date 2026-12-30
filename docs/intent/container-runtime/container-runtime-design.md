@@ -144,6 +144,8 @@ Docker isolation settings belong in `HostConfig`: a read-only root filesystem,
 all capabilities dropped except `NET_RAW`, and `no-new-privileges`. The agent
 continues to run as its configured non-root user. Runtime inspection, rather
 than the presence of keys in a create request, establishes these settings.
+Pi uses a private 64 MiB tmpfs at `~/.pi` so its request-scoped
+`agent/auth.json` and supporting files can be created under the read-only home.
 OMP home state (`~/.omp`) uses a bounded 256 MiB tmpfs, alongside its existing
 XDG config and data mounts. Batched and fallback setup establish agent ownership
 before CLI execution.
@@ -257,10 +259,13 @@ stored in `external_metadata["planned_container_host"]`, and the real
 `container_host` is persisted only once a backend creates or claims a concrete
 resource.
 
-`AgentRun.active_count_for_host` and `AgentRun#workspace_volume_host` mirror
-that rule: before a real container records ownership, per-host admission and
-workspace-volume cleanup both route by the planned host metadata instead of
-charging blank rows to the local backend.
+`AgentRun.capacity_inflight_for_host` and `AgentRun#workspace_volume_host` mirror
+that rule. A labeled container can appear in Docker while setup is still
+running. The orphan sweep uses the same host-scoped active-run query as
+admission to protect it on the planned backend until Paid records ownership.
+Once recorded, the actual host takes precedence so stale containers on other
+hosts remain eligible for cleanup. The sweep logs the host and run ID when
+removing an orphan.
 
 Remote volume deletion explicitly uses the owning backend connection; a Docker
 volume handle alone does not select the deletion daemon. A missing volume on
@@ -286,7 +291,15 @@ terminal lifecycle decision may request cleanup without another status update.
 Successful conditional cleanup marks only the persisted reference fields clean
 on the current instance, so host-auth reprovisioning can acquire its normal row
 lock. Unrelated pending changes remain dirty, and a concurrent replacement's
-persisted references remain untouched.
+persisted references remain untouched. An auth-provenance write on an instance
+that lost cleanup ownership must be refused, preserving the replacement's
+references and authentication snapshot. The write binds to the environment
+ownership and authentication snapshot captured by the provisioner before a
+replacement can intervene. Only a successful owned write advances that captured
+snapshot, so the refusal survives model reloads and also holds once the
+replacement's own cleanup clears its persisted reference while retaining its
+snapshot. A provisioner whose own cleanup succeeds remains eligible to record
+fresh provenance while no replacement has changed that snapshot.
 
 ### Remote setup probes
 
@@ -1280,8 +1293,8 @@ manifest to its existing provenance. It binds the project ID and repository,
 base image content identity, Ruby version/ABI, architecture,
 Gemfile and lockfile hashes, every repository-local dependency input, the build
 recipe hash and the retained terminal build receipt. Repository-local inputs
-include Paid's vendored Ferrum gem. Unsupported external path dependencies are
-an explicit preparation refusal rather than an incomplete identity.
+include every repository-local path gem. Unsupported external path dependencies
+are an explicit preparation refusal rather than an incomplete identity.
 
 The prepared bundle lives at `/opt/paid-review-dependencies/bundle`, outside the
 review container's `/tmp` tmpfs and mounted workspace. Selected reviews receive
@@ -1761,3 +1774,18 @@ After provider verification, refresh the staged path list before counting and
 validation so changes staged during that I/O receive the same guards.
 Recheck the incoming parent after provider I/O; a changed or unavailable parent
 retains the ordinary count.
+
+### Blob size validation before auto-commit (#6298)
+
+Before the safety-net commit, inspect changed, nondeleted index object metadata
+and reject blobs larger than GitHub's 100 MiB limit (104857600 bytes). The
+publication guard also checks newly reachable history, including intermediate
+blobs absent from the final tree; its contract belongs to
+[PR branch publication](../pr-branch-publish-integrity/pr-branch-publish-integrity-design.md).
+Use NUL-delimited raw index metadata and object IDs, never path interpolation,
+contents, text conversion, filters or hooks. Bound each scan to 100000 objects,
+30 seconds and three diagnostic object IDs/sizes; unavailable or incomplete
+metadata fails closed. Preserve source hunks, index, history and existing
+count/path/lockfile controls. A staged large-file-storage pointer is measured as
+the Git blob it actually stores; no asset conversion or storage-policy change
+is authorized. Rejection grants no additional attempt or success.

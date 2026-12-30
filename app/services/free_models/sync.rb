@@ -20,6 +20,7 @@ module FreeModels
     # @spec FREE-MODEL-SYNC-005
     # @spec FREE-MODEL-SYNC-006
     # @spec FREE-MODEL-SYNC-007
+    # @spec MODEL-EVIDENCE-002
     def call
       payloads = Array(FreeModels::Client.call)
       free_payloads = payloads.select { |payload| free_model_payload?(payload) }
@@ -36,6 +37,8 @@ module FreeModels
 
         removed_models = deactivate_missing_models!(synced_ids)
       end
+
+      ModelEvidence::OpenRouterPriceSync.call(payloads: payloads)
 
       result = Result.new(models_synced: synced_ids.size, new_models: new_models, removed_models: removed_models)
       log_summary(result)

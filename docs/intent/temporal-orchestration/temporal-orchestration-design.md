@@ -422,6 +422,12 @@ and before requesting the next page. Notification inputs accumulate across
 completed pages. Closing or deactivating an earlier PR cannot shift an offset
 and skip later work. Newly synced PRs above the bound wait for the next cycle.
 
+Signal collectors and their provider contexts belong to one activity execution.
+Each execution uses the project settings and credential-aware client resolved
+for that pass. Temporal tasks use separate scanner copies; each copy initializes
+its collector map before scanning, preserving reuse within the pass without
+sharing collectors with overlapping tasks or later invocations.
+
 Ready-PR detection reuses signal observations already collected by the same
 activity invocation. Its optional detector inputs distinguish omission (which
 requests a collection) from an explicit unavailable result (which remains

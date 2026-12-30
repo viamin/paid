@@ -7,8 +7,13 @@ request, or mutate Paid services.
 The fixture intentionally contains Ruby, Node, `.tool-versions`, Compose, and
 GitHub Actions declarations. Its file digests and exact candidate commands are
 in [the JSON receipt](receipt-2026-12-25.json). The accompanying permanent
-contract test rejects a changed fixture or receipt that no longer describes the
-same files.
+contract test rejects a receipt that no longer describes the same files.
+
+The fixture is an updater target, so its manifests are expected to move when a
+candidate updater runs against a copy of it. When a fixture file changes,
+refresh that file's digest in the receipt in the same change and record the
+change under `fixture_changes_after_execution`, so the receipt keeps showing
+which files the run used and how the fixture changed afterwards.
 
 ## Result
 

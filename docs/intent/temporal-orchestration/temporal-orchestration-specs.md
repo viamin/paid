@@ -146,6 +146,7 @@
   path would force-kill.
   *Protocol and rollout:*
   `decisions/task-safe-worker-quiescence.md`.
+  *Controller:* `bin/lib/worker_admission.rb`, `bin/lib/worker_admission_drain.rb`.
   *Required tests:* `spec/lib/paid/worker_admission_spec.rb`,
   `spec/lib/paid/worker_admission_controller_spec.rb`,
   `spec/lib/paid/worker_admission_native_spec.rb`, `spec/lib/dev_update_spec.rb`.
@@ -519,7 +520,8 @@
   cancellation, forced exit, queue changes or increased concurrency.
   *Tests:* `spec/lib/paid/rolling_worker_handoff_spec.rb`,
   `spec/lib/paid/worker_admission_native_spec.rb`.
-  *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.py`.
+  *Code:* `bin/dev-roll-workers`, `bin/lib/rolling_worker_handoff.rb`,
+  `bin/lib/rolling_worker_identity.rb`, `bin/lib/rolling_worker_locks.rb`.
 
 - [x] **TEMPORAL-ORCHESTRATION-029** — While CloneRepo performs bounded
   CodeGraph initialization and installation, it SHALL send periodic activity
@@ -596,6 +598,10 @@
   actionable, while an otherwise clear incomplete scan remains unstamped. The
   reuse is limited to that activity execution; it SHALL not introduce
   cross-scan caching or alter authentication and rate-limit propagation.
+  Each execution SHALL build collectors from its current project and resolved
+  client, reuse them only within that execution, and isolate them from other
+  projects, subsequent invocations, and overlapping Temporal tasks.
   *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
-  *Code:* `Activities::ScanPaidPrsActivity#scan_ready_pr`,
+  *Code:* `Activities::ScanPaidPrsActivity#execute_scan`,
+  `Activities::ScanPaidPrsActivity#scan_ready_pr`,
   `Activities::ScanPaidPrsActivity#detect_ready_triggers`.

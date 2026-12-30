@@ -86,7 +86,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   it "leaves a pending rolling handoff serving work without pulling or stopping services" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"), "exit(2)\n")
 
       _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--full", chdir: dir)
 
@@ -101,7 +101,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   it "does not fall through to a supervisor restart after a managed generation failure" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(1)\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"), "exit(1)\n")
 
       _stdout, _stderr, status = Open3.capture3(trigger_context_env(dir), script_path, "--lightweight", chdir: dir)
 
@@ -111,11 +111,28 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-016
+  it "routes recovery through managed ownership checks for a dangling journal or executor transition" do
+    %w[current.json executor-transition.json].each do |name|
+      Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+        script_path = prepare_script_fixture(dir)
+        state_dir = File.join(dir, "tmp/dev-worker-generations")
+        FileUtils.mkdir_p(state_dir, mode: 0o700)
+        File.symlink("missing", File.join(state_dir, name))
+        _, _, status = Open3.capture3(poll_env.merge(bundler_contaminated_env(dir)), script_path, "--recover", chdir: dir)
+        expect(status.exitstatus).to eq(1)
+        expect(read_updater_log(dir)).to include("deferred", "no supervisor restart is authorized")
+        expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
+        expect(File.exist?(File.join(dir, "dev-ran"))).to be(false)
+      end
+    end
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-012
   it "keeps a pending snapshot out of setup and database pruning" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(2)\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"), "exit(2)\n")
       env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
       _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
       expect(status.exitstatus).to eq(2)
@@ -128,12 +145,12 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   it "routes a pinned snapshot revision through normal generation admission" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"),
-        "import sys, json\nopen('generation-args', 'w').write(json.dumps(sys.argv[1:]))\nraise SystemExit(2)\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"),
+        "require 'json'\nFile.write('generation-args', JSON.generate(ARGV))\nexit(2)\n")
       env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
       _, _, status = Open3.capture3(env, script_path, "--snapshot-revision", "c" * 40, chdir: dir)
       expect(status.exitstatus).to eq(2)
-      expect(File.read(File.join(dir, "generation-args"))).to include('"--mode", "snapshot", "--revision", "' + "c" * 40 + '"')
+      expect(JSON.parse(File.read(File.join(dir, "generation-args")))).to include("--mode", "snapshot", "--revision", "c" * 40)
       expect(File.exist?(File.join(dir, "setup-ran"))).to be(false)
       expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(false)
     end
@@ -143,7 +160,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   it "rejects an unpinned snapshot ref before generation operations" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "open('generation-ran', 'w').write('unexpected')\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"), "File.write('generation-ran', 'unexpected')\n")
       _, _, status = Open3.capture3(poll_env, script_path, "--snapshot-revision", "HEAD", chdir: dir)
       expect(status.exitstatus).to eq(1)
       expect(File.exist?(File.join(dir, "generation-ran"))).to be(false)
@@ -155,7 +172,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
       primary_socket = File.join(dir, "primary.sock")
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "import os\nopen('target-socket', 'w').write(os.environ['OVERMIND_SOCKET'])\nraise SystemExit(2)\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"), "File.write('target-socket', ENV.fetch('OVERMIND_SOCKET'))\nexit(2)\n")
       env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}",
         "OVERMIND_SOCKET" => File.join(dir, "snapshot.sock"), "PAID_DEV_UPDATE_OVERMIND_SOCKET" => primary_socket)
       _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
@@ -168,7 +185,7 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
   it "does not turn an unsupported snapshot into ordinary maintenance" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir)
-      File.write(File.join(dir, "bin/lib/dev_worker_generations.py"), "raise SystemExit(3)\n")
+      File.write(File.join(dir, "bin/lib/dev_worker_generations.rb"), "exit(3)\n")
       env = poll_env.merge("PATH" => "#{File.join(dir, 'stubbin')}:#{ENV.fetch('PATH')}")
       _, _, status = Open3.capture3(env, script_path, "--snapshot", chdir: dir)
       expect(status.success?).to be(false)
@@ -940,7 +957,9 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
           start_overmind_running: true, worker_ready: true, worker_active_activities: 1)
         create_stale_socket(dir)
 
+        # Allow the discovery subprocess to report the invalid cohort under CI load.
         stdout, stderr, status = Open3.capture3(trigger_context_env(dir,
+          "DEV_UPDATE_WORKER_DRAIN_POLL_COUNT" => "250",
           "DEV_UPDATE_CHANGED_FILES" => "docs/example.md"), script_path, mode, chdir: dir)
 
         expect(status.success?).to be(false), "stdout: #{stdout}\nstderr: #{stderr}"
@@ -1664,8 +1683,19 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
-    %w[dev_worker_admission.sh worker_admission.py worker_admission_cohort.py rolling_worker_handoff.py dev_worker_generations.py dev_worker_snapshot.py dev_local_updates.py].each do |name|
+    %w[dev_worker_admission.sh worker_admission.py worker_admission.rb worker_admission_drain.rb
+      worker_admission_cohort.py worker_admission_cohort.rb worker_admission_pidfd.rb
+      rolling_worker_handoff.py rolling_worker_handoff.rb rolling_worker_identity.rb rolling_worker_locks.rb
+      dev_worker_generations.rb dev_worker_generation_snapshot.rb dev_worker_snapshot.py dev_worker_snapshot.rb
+      dev_worker_supervisor.rb dev_worker_capacity.rb
+      dev_worker_signing.rb dev_worker_launch.rb
+      dev_worker_adoption.rb dev_worker_maintenance.rb
+      dev_local_updates.rb].each do |name|
       FileUtils.cp(File.expand_path("../../bin/lib/#{name}", __dir__), File.join(dir, "bin", "lib", name))
+    end
+    FileUtils.mkdir_p(File.join(dir, "lib/paid"))
+    %w[worker_admission.rb temporal_worker_config.rb].each do |name|
+      FileUtils.cp(File.expand_path("../../lib/paid/#{name}", __dir__), File.join(dir, "lib/paid", name))
     end
 
     # Models the real Temporal workers' readiness flags: when a stub worker

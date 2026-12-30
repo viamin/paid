@@ -452,9 +452,10 @@
   graph, blocker, eligibility, and assessment state only and SHALL make no
   GitHub or LLM calls or change priorities or dependencies. Graph issue rows SHALL
   preload shared project records separately rather than repeat project audit
-  history in each joined issue row. Recursive traversal SHALL evaluate the
-  account-scoped blocking-edge joins once per traversal, rather than once per
-  ancestor depth.
+  history in each joined issue row. Recursive traversal SHALL bind
+  blocking-edge joins to the discovered frontier using the indexed
+  dependent-issue lookup, stop after the graph node limit, and terminate cycles
+  without materializing an account-wide blocking-edge relation.
   *Code:* `app/services/issues/root_prerequisite_ranking.rb`,
   `app/controllers/inbox_controller.rb`,
   `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`.
@@ -604,6 +605,10 @@
   queue delay and retries; expiry SHALL return through the ordinary parked
   recovery and cleanup path without replacing the original record or renewing
   exhausted capacity.
+  The sweep SHALL reconcile a bounded batch of expired claims, using elapsed
+  time across UTC offsets and advancing past live claims. Only a confirmed
+  Temporal timeout for the same recovery attempt and claim timestamp SHALL
+  release ownership. Missing or unavailable status SHALL preserve the claim.
   The periodic reconciliation sweep SHALL schedule a bounded batch of
   unscheduled, unclaimed recoveries for recoverable assessment failures when
   the current limit permits another claim and automatic admission is open.

@@ -9,6 +9,11 @@ queue_as :within_30_seconds
   good_job_control_concurrency_with perform_limit: 1,
     key: -> { "source_closure_recovery_#{arguments.first}" }
 
+  def self.workflow_status(run_id, attempt)
+    handle = Paid.temporal_client.workflow_handle("source-closure-recovery-#{run_id}-#{attempt}")
+    handle.describe(rpc_options: Temporalio::Client::RPCOptions.new(timeout: 5, override_retry: false)).status
+  end
+
   def perform(agent_run_id, operator_id: nil, expected_retry_at: nil)
     agent_run = AgentRun.find_by(id: agent_run_id)
     return unless agent_run&.waiting_recovery?
@@ -60,8 +65,7 @@ queue_as :within_30_seconds
   def prior_execution_active?(agent_run, attempt:, operator_id:, expected_retry_at:)
     return false unless attempt.positive?
 
-    handle = Paid.temporal_client.workflow_handle("source-closure-recovery-#{agent_run.id}-#{attempt}")
-    status = handle.describe(rpc_options: Temporalio::Client::RPCOptions.new(timeout: 5, override_retry: false)).status
+    status = self.class.workflow_status(agent_run.id, attempt)
     return false if terminal_workflow_status?(status)
 
     waiting_for_predecessor = operator_id.nil? && agent_run.reconciliation.dig(
