@@ -64,10 +64,10 @@
   Alertmanager routing around the shipped metric names, including application-
   level run outcome and duration views/alerts only when those metrics are
   exported by the collector.
-  *Code:* `docker-compose.observability.yml`, `prometheus/prometheus.yml`,
-  `prometheus/rules/paid.yml`, `grafana/provisioning/datasources/prometheus.yml`,
-  `grafana/provisioning/dashboards/dashboards.yml`,
-  `alertmanager/alertmanager.yml`.
+  *Code:* `docker-compose.observability.yml`, `docker/observability/prometheus/prometheus.yml`,
+  `docker/observability/prometheus/rules/paid.yml`, `docker/observability/grafana/provisioning/datasources/prometheus.yml`,
+  `docker/observability/grafana/provisioning/dashboards/dashboards.yml`,
+  `docker/observability/alertmanager/alertmanager.yml`.
   *Test:* `spec/config/checked_in_observability_assets_spec.rb`.
 
 - [x] **OBSERVABILITY-004** — The repository SHALL ship a supported self-hosted
@@ -77,8 +77,8 @@
   querying.
   *Code:* `lib/paid/json_log_formatter.rb`,
   `config/initializers/structured_logging.rb`, `docker-compose.yml`,
-  `docker-compose.observability.yml`, `loki/config.yml`, `promtail/config.yml`,
-  `grafana/provisioning/datasources/loki.yml`.
+  `docker-compose.observability.yml`, `docker/observability/loki/config.yml`, `docker/observability/promtail/config.yml`,
+  `docker/observability/grafana/provisioning/datasources/loki.yml`.
   *Test:* `spec/lib/paid/json_log_formatter_spec.rb`,
   `spec/config/checked_in_observability_assets_spec.rb`.
 

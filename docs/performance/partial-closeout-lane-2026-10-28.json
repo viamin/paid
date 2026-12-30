@@ -1,7 +1,7 @@
 {
   "measured_at": "2026-10-28",
   "measurement_kind": "partial_closeout_lane_request_path",
-  "harness": "script/inbox/measure_partial_closeout_lane.rb",
+  "harness": "scripts/inbox/measure_partial_closeout_lane.rb",
   "environment": {
     "database": "paid_measure",
     "adapter": "PostgreSQL",

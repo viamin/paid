@@ -785,7 +785,7 @@ decided.
 `Issues::StalledCloseouts` independently, so the lane evaluates live admission
 on the request path. Measured against a migrated database with tenant
 row-level-security policies enabled and a runtime role that does not bypass
-RLS (`script/inbox/measure_partial_closeout_lane.rb`; the recorded run is
+RLS (`scripts/inbox/measure_partial_closeout_lane.rb`; the recorded run is
 `docs/performance/partial-closeout-lane-2026-10-28.json`):
 
 | Projects with a stall | `eligible_scope` evaluations per measured path | SQL statements per measured path | SQL time per measured path |
@@ -794,6 +794,10 @@ RLS (`script/inbox/measure_partial_closeout_lane.rb`; the recorded run is
 | 5 | 10 | 140–161 | 755.66–977.57 ms |
 | 10 | 20 | 275–296 | 1,766.98–1,969.26 ms |
 | 20 | 40 | 545–566 | 3,491.42–5,222.79 ms |
+
+The benchmark seeds the account and all four scenarios in one transaction.
+It retains the report in memory and rolls back the fixtures before printing.
+An exception also rolls back the fixtures.
 
 The cost is per project, not per stall: batching inside one invocation
 (`PARTIAL-CLOSEOUT-026`) keeps the query count flat in the number of
