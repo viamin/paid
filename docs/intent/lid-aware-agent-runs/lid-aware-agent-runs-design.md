@@ -184,10 +184,10 @@ not a closeout blocker.
 
 ## Proposed planning approval policy
 
-[RDR-085](../../rdrs/RDR-085-consolidated-lid-planning-approval.md) proposes
-an independent project approval setting. This section is proposed intent,
+[RDR-085](../../rdrs/RDR-085-consolidated-lid-planning-approval.md) accepts
+an independent project approval setting. This section is planning intent pending Final,
 tracked by [#6158](https://github.com/viamin/paid/issues/6158); shipped behavior
-above is unchanged until acceptance, Final handoff and implementation.
+above is unchanged until Final handoff and implementation.
 
 Coverage remains `full`, `scoped` or disabled. UI labels distinguish LID coverage
 (Entire repository / Selected paths) from Planning approvals (At each stage /
@@ -208,12 +208,138 @@ cannot resume implementation. Material intent changes require a newly reviewed
 revision while preserving prior history. Semantic classification belongs to
 `agent_harness`; deterministic code owns identity, authority and state validation.
 
-Before Final, specify lifecycle ownership, artifact identity, revision binding,
-materiality/unknown handling, policy changes during a run, concurrent responses,
-retry behavior and the supported repository-policy overlay. Reconcile RDR-066/067
-and phase/delegation owners instead of building parallel approval machinery.
-Keep vendored LID procedure intact. A conflicting mandatory repository stop remains
-binding unless an authorized supported policy explicitly reconciles it.
+### Repository instruction precedence and proposed overlay
+
+The Paid-owned overlay contract is `paid-lid-planning-approval/v1`, specified
+here, outside the vendored procedure. It is not activated by this document or
+by RDR acceptance. #6158 must implement its negotiation and enforcement before
+it is advertised as available. Repository owners opt in through an explicit,
+reviewed declaration in their canonical instruction file naming that version,
+the applicable repository/path scope, and consolidation of planning phases
+1–4 only. This declaration must explicitly reconcile the mandatory stops in
+`docs/lid/workflow.md`; merely selecting a Paid setting does not do so.
+
+The proposed declaration has these required fields in a single
+`## Paid LID planning approval` section: `Contract` (exactly
+`paid-lid-planning-approval/v1`), `Scope` (explicit repository-relative paths or
+coverage globs), `Consolidated stops` (exactly planning phases 1–4), and
+`Adoption evidence` (the owner-authorized repository revision/decision). The
+supporting implementation validates this structure and trusted adoption evidence;
+a self-asserted agent comment is insufficient. Unsupported fields that change
+scope or stop meaning require reconciliation rather than permissive parsing.
+Project configuration also requires ordinary settings authority and explicit
+selection; repository adoption alone does not switch the setting. Do not copy
+this proposed declaration into Paid's canonical instructions in this task.
+
+Agent system/developer constraints and explicit authorized task instructions
+retain their instruction hierarchy. Within the repository contract, read the
+canonical root instructions and all applicable path instructions at the pinned
+revision. Resolve referenced instructions, including the vendored procedure.
+An explicit owner-authorized overlay declaration may consolidate the named
+planning stops only within its scope; other mandatory stops remain binding.
+A conflicting, unreadable, unsupported-version or ambiguous declaration makes
+consolidation unavailable and surfaces the reason with stage approvals still
+required. More restrictive applicable path instructions cannot be silently
+ignored. A plan must identify every affected path before claiming coverage.
+Disabled LID remains disabled, not implicit authority to implement a proposal.
+
+Snapshot the repository revision, instruction/overlay identities, configured
+and effective approval modes, coverage, actor authority and reason for fallback.
+Use this same projection in native prompts and `Interop::ExternalAgentLidContract`.
+Expose it through existing UI/API/MCP authorization; agent-emitted text cannot
+prove owner adoption. Vendored files and their provenance remain unchanged.
+Phase 5 test review, explicit human-only holds and all execution controls retain
+their independent authority. This task authorizes drafting the planning handoff,
+not selecting this overlay for Paid itself.
+
+### Lifecycle owner and immutable package identity
+
+The LID-aware-run segment owns planning package assembly and correspondence.
+The feature-approval segment owns feature decision authorization, immutable
+approval history and release; approved-intent amendment/conformance owns product
+scope drift. Extend those capabilities instead of creating parallel approvers
+or a second feature approval record. `Automation::EffectivePolicy` owns execution
+phase composition; its callers still enforce budgets, trust and other guards.
+
+A package identity comprises tenant/account, project and repository identity,
+work item and planning lineage, explicit scope/path set, manifest of artifact
+paths and blob identities at immutable source commits, required design-PR head
+map, decision-summary and verification-strategy identities, authored-source
+revisions, and approval-policy/overlay revision. A monotonic lifecycle generation
+identifies the presentation even if identical content is later resubmitted.
+Links resolve to pinned content, not moving branches. The summary and underlying
+artifacts must be presented together; missing source coverage prevents readiness.
+Keep authored/inferred provenance independent from proposed/approved status.
+
+For approval-gated feature work, use the existing `FeatureIntent` and
+`FeatureIntentApprovalRevision`, `FeatureIntentPolicy`, readiness, `MarkApproved`
+and `Release` contracts. For standalone planning, extend the shared capability
+with an explicitly scoped planning subject; do not silently create a feature,
+change `delivery_policy`, or enroll confidence-driven work in whole-feature
+approval. The planning approval is an additional prerequisite where selected;
+it never substitutes for that work's existing readiness policy. Physical storage
+and migrations belong to #6158, after Final.
+
+| State/event | Required result |
+| --- | --- |
+| Drafting; blocking question | Retain proposed artifacts and question; no ready approval package or dependent implementation. |
+| Complete package presented | Freeze identity and generation; enter pending decision. |
+| Authorized approve of current pending generation | Record actor, source, timestamp, identity and immutable decision once; proceed only to ordinary admission/release checks. |
+| Reject/request changes | Record response; return same lineage to drafting, invalidate presentation generation; no cancellation or issue closure. |
+| Duplicate command | Return recorded result for the identical actor/action/identity/idempotency key; do not enqueue twice. |
+| Competing approve/reject or late response | One locked/conditional transition wins; loser receives a stale-state result without changing history. |
+| Source, scope, summary or policy drift | Stop dependent continuation, preserve history and assess a new identity; old callbacks cannot approve it. |
+| Material change | Present replacement package for authorized approval. |
+| Unknown assessment | Remain in reassessment with a visible recovery reason; do not infer editorial equivalence. |
+| Editorial-only correspondence | Retain evidence connecting old and new artifacts; no automatic new planning decision solely for formatting, but independently required exact-head feature approval/release still applies. |
+
+### Materiality, concurrency and recovery
+
+Use `agent_harness` to assess semantic materiality with pinned old/new artifacts,
+source provenance and scope. The structured result is `material`, `editorial`,
+or `unknown` with evidence references. Unavailable, malformed, incomplete or
+stale output is unknown. Deterministic code compares identities and enforces
+state; it never infers materiality from filenames, diff size or keywords.
+An editorial result cannot refresh RDR acceptance, relax feature-head equality,
+resolve an open product decision or enlarge scope.
+
+Assess remote sources outside locks. At decision commit, lock the shared subject
+or compare expected generation, then recheck actor authority, readiness, package
+identity, required heads and effective policy against current facts. Persist the
+decision and uniquely keyed continuation intent atomically; delivery retries
+consume that same intent. Recheck at queue, dequeue, retry and the next externally
+visible action. The prototype models serialized outcomes, not database isolation;
+Issue #6158 must test approve/reject, drift/approve and rollback/dequeue races against
+the database. Current `MarkApproved` reads readiness/heads before its model lock;
+reuse does not imply these stronger checks already exist.
+
+Timeouts, rate limits and transient source failures use bounded framework retries
+with the original identity/idempotency key and current authority revalidation.
+Permission failure, rejection, unsupported policy and stale generations do not
+retry into approval. Exhaustion retains an explicit technical recovery condition.
+No infrastructure retry fabricates a decision or discards prior evidence.
+
+Policy is snapshotted at planning start. Changing stage to consolidated applies
+to new planning only, unless the authorized user explicitly migrates the pending
+lineage and a new package/generation is presented. Rollback to stage or revocation
+blocks the next dependent boundary and retains pending/history records; it never
+approves or automatically releases work. Running work is not force-killed, but
+cannot pass its next controlled boundary on obsolete policy. Re-enabling a mode
+does not revive callbacks from an earlier policy generation.
+
+### Shared capability handoff
+
+| Existing owner | Reuse and remaining integration |
+| --- | --- |
+| `FeatureIntents::ApprovalReadiness`, `FeatureIntentPolicy`, `MarkApproved` | Readiness and project-member authorization; add expected package/generation recheck atomically, not a second approval endpoint. |
+| `FeatureIntentApprovalRevision`, `FeatureIntents::Release` | Immutable actor/head history and merged-design release; retain exact-head requirement even for editorial successors. |
+| `IntentConformance::RecordDecision`, `VerifyAtMerge` | Head-bound conformance and amendment routing; planning approval cannot grant a product-scope exception. |
+| `Automation::EffectivePolicy` and bounded authorization admission | Compose phase/delegation and explicit stop checks, then all caller-owned safety gates; planning does not create a grant. |
+| `Interop::ExternalAgentLidContract`, Inbox feature decision projection | Add the same effective-mode, readiness, identity, generation, reason and decision result to native/API/MCP surfaces; all writes use shared authorization. |
+
+Existing services are inspected foundations, not proof of consolidated-policy
+support. The retained [planning experiment](../../experiments/lid-planning-approval/README.md)
+records the bounded walkthroughs, model limits and remaining Final conditions.
 
 Plan approval does not expand execution authority or alter test-first, coherence,
 merge, budget or release controls. Implementation follows approved intent through

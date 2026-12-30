@@ -39,6 +39,10 @@ RSpec.describe Containers::Provision do
       created_by: create(:user, account: account))
   end
 
+  before do
+    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
+  end
+
   after do
     FileUtils.rm_rf(claude_config_dir) if claude_config_dir && Dir.exist?(claude_config_dir)
     config_dirs.each_value do |dir|
@@ -108,29 +112,28 @@ RSpec.describe Containers::Provision do
       expect(attempt).not_to be_nil
       expect(attempt.attempt_stage).to eq("eligibility")
       expect(attempt.auth_source).to eq("managed")
-      expect(attempt.materialization_mode).to eq("env")
+      expect(attempt.materialization_mode).to eq("native_file")
       expect(attempt.container_host).to eq("elguapo")
       expect(attempt.result).to eq("materialized")
       expect(attempt.account).to eq(account)
       expect(attempt.project).to eq(project)
     end
 
-    it "records a managed eligibility attempt with credential_expired when the latest RunnerCredential is expired" do
+    # @spec SUBSCRIPTION-RUNNER-AUTH-022
+    it "records a managed eligibility attempt for an expired refreshable RunnerCredential" do
       create_remote_safe_claude_credential
       RunnerCredential.update_all(expires_at: 1.hour.ago)
       svc = described_class.new(agent_run: nil, project: project, backend: remote_backend)
       stub_no_local_or_other_paths(svc)
 
-      expect {
-        svc.send(:validate_backend_mount_support!)
-      }.to raise_error(Containers::Provision::ProvisionError)
+      expect { svc.send(:validate_backend_mount_support!) }.not_to raise_error
 
       attempt = RunnerAuthAttempt.where(runner_key: "claude").last
       expect(attempt).not_to be_nil
       expect(attempt.auth_source).to eq("managed")
-      expect(attempt.materialization_mode).to eq("env")
-      expect(attempt.result).to eq("failed")
-      expect(attempt.failure_reason).to eq("credential_expired")
+      expect(attempt.materialization_mode).to eq("native_file")
+      expect(attempt.result).to eq("materialized")
+      expect(attempt.failure_reason).to be_nil
     end
 
     it "records a managed eligibility attempt with credential_expired when the latest RunnerCredential is revoked" do
@@ -146,7 +149,7 @@ RSpec.describe Containers::Provision do
       attempt = RunnerAuthAttempt.where(runner_key: "claude").last
       expect(attempt).not_to be_nil
       expect(attempt.auth_source).to eq("managed")
-      expect(attempt.materialization_mode).to eq("env")
+      expect(attempt.materialization_mode).to eq("native_file")
       expect(attempt.result).to eq("failed")
       expect(attempt.failure_reason).to eq("credential_expired")
     end
@@ -283,6 +286,25 @@ RSpec.describe Containers::Provision do
       expect(attempt.result).to eq("harvested")
       expect(attempt.failure_reason).to be_nil
       expect(File.read(File.join(codex_config_dir, "auth.json"))).to eq('{"user":"paid"}')
+    end
+
+    # @spec CONTAINER-RUNTIME-016
+    it "records a skipped harvest when provenance ownership changed", :aggregate_failures do
+      agent_run.update!(container_id: container.id)
+      source = File.join(codex_config_dir, "auth.json")
+      service.instance_variable_set(:@codex_host_auth_digest, Digest::SHA256.file(source).hexdigest)
+      agent_run.update_column(:container_id, "replacement-container")
+      encoded = Base64.strict_encode64('{"rotated":"session"}')
+      allow(local_backend).to receive(:exec_in_container).and_return([ [ encoded ], [], 0 ])
+
+      service.send(:sync_codex_auth_file_to_source!)
+
+      attempt = RunnerAuthAttempt.where(attempt_stage: "harvest", runner_key: "codex").last
+      expect(attempt).to have_attributes(result: "skipped", failure_reason: "provenance_ownership_changed")
+      expect(service).to have_received(:log_system).with(
+        "container.codex_host_auth_digest_skipped_unowned", container_id: container.id
+      )
+      expect(service).not_to have_received(:log_system).with("container.codex_auth_synced", anything)
     end
 
     # @spec SUBSCRIPTION-RUNNER-AUTH-002

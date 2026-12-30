@@ -10,7 +10,9 @@ RSpec.describe "Paid self-adoption journal" do # rubocop:disable RSpec/DescribeC
     environment = {
       "DEPENDENCY_SETUP_MAX_ATTEMPTS" => "1",
       "DEPENDENCY_SETUP_TERMINATION_GRACE" => "5s",
-      "DEPENDENCY_SETUP_TIMEOUT" => "30s",
+      # The suite starts a separate worker pair for each scenario. Allow for
+      # slow process startup in the devcontainer without changing drain budgets.
+      "DEPENDENCY_SETUP_TIMEOUT" => "90s",
       "PYTHONDONTWRITEBYTECODE" => "1",
       "PYTHONPATH" => File.join(root, "bin/lib")
     }

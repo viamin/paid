@@ -257,8 +257,28 @@ RSpec.describe DockerOrphanCleanupJob do
         expect(container).to have_received(:delete).with(force: true, v: true)
       end
 
+      # @spec CONTAINER-RUNTIME-003
+      it "protects remote containers visible before provisioning records the host" do
+        remote = build_backend(identifier: "worker-1", remote: true)
+        allow(Containers).to receive(:all_backends).and_return([ remote ])
+        running = create(:agent_run, :running, container_host: nil, external_metadata: { "planned_container_host" => "worker-1" })
+        claimed = create(:agent_run, status: "queued", temporal_workflow_id: "workflow-123",
+          container_host: nil, external_metadata: { "planned_container_host" => "worker-1" })
+        containers = [ running, claimed ].map do |run|
+          make_container(labels: { "paid.agent_run_id" => run.id.to_s }, running: true)
+        end
+        stub_backend_resources(remote, agent: containers)
+
+        job.perform
+
+        expect(remote).not_to have_received(:stop_container)
+        expect(remote).not_to have_received(:delete_container)
+      end
+
+      # @spec CONTAINER-RUNTIME-003
       it "removes wrong-host orphaned containers even when the run is still active on another backend" do
-        remote_run = create(:agent_run, :running, container_host: "worker-1")
+        remote_run = create(:agent_run, :running, container_host: "worker-1",
+          external_metadata: { "planned_container_host" => "local" })
         local_backend = build_backend(identifier: "local", remote: false)
         remote_backend = build_backend(identifier: "worker-1", remote: true)
         local_container = make_container(labels: { "paid.agent_run_id" => remote_run.id.to_s })

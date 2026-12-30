@@ -63,6 +63,12 @@ module Activities
         relationship_changes = parse_issue_relationships(project, synced_issues)
         sync_changed = relationship_changes || sync_changed
 
+        # @spec GITHUB-SYNC-022
+        prerequisite_merges = Issues::ReconcilePrerequisiteMerges.call(project:, client:) do |target|
+          heartbeat("fetch_issues.prerequisite_merge", project_id: project.id, issue_id: target.id)
+        end
+        sync_changed = prerequisite_merges.positive? || sync_changed
+
         enhance_issue_result = detect_enhance_issue_rechecks(project, synced_issues)
         enhance_issue_rechecks = enhance_issue_result[:rechecks]
         sync_changed = enhance_issue_result[:changed] || sync_changed

@@ -110,7 +110,9 @@
   Docker's `HostConfig`. Writable workspace and tmpfs paths SHALL remain usable
   by the configured non-root agent. Claude global configuration and its atomic
   replacement files SHALL use the private writable Claude directory through
-  `CLAUDE_CONFIG_DIR`. OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
+  `CLAUDE_CONFIG_DIR`. Pi home state at `/home/agent/.pi` SHALL use a 64 MiB,
+  mode-0700 tmpfs for request-scoped authentication and CLI state.
+  OMP home state at `/home/agent/.omp` SHALL use a 256 MiB,
   mode-0700 tmpfs with agent ownership established through both batched and
   fallback setup. Docker inspection SHALL report the effective restrictions,
   and ordinary agent execs SHALL NOT gain setup privileges.
@@ -193,13 +195,17 @@
 
 - [x] **CONTAINER-RUNTIME-003** — When a run has been admitted to a host but no
   concrete backend resource has yet recorded `container_host`, the system SHALL
-  attribute per-host capacity accounting and workspace-volume cleanup to
-  `external_metadata["planned_container_host"]` so multi-host admission and
-  cleanup route to the owning backend instead of the local default.
+  attribute per-host capacity accounting, agent container protection and
+  workspace-volume cleanup to `external_metadata["planned_container_host"]`.
+  The orphan sweep SHALL protect containers for running and claimed runs on
+  that backend during provisioning. A recorded host SHALL take precedence.
+  The sweep SHALL log the backend, run ID and reason for orphan removal.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
   `spec/models/agent_run_spec.rb`
-  *Code:* `AgentRun.active_count_for_host`, `AgentRun#workspace_volume_host`
+  *Code:* `AgentRun.capacity_inflight_for_host`, `AgentRun#workspace_volume_host`,
+  `DockerOrphanCleanupJob`
 
 - [x] **CONTAINER-RUNTIME-004** — When an agent run needs project service
   containers, the system SHALL record `service_container_ids` before container
@@ -422,7 +428,9 @@
   After a successful compare-and-set clears persisted environment references,
   the in-memory record SHALL acknowledge only those persisted field changes so
   subsequent authentication-provenance locking succeeds. Unrelated unsaved
-  changes and a concurrently replaced environment SHALL remain intact.
+  changes and a concurrently replaced environment SHALL remain intact,
+  including the retained authentication snapshot after that replacement's own
+  cleanup clears its persisted reference and after the stale instance reloads.
   A data migration SHALL populate `runner_handle` from existing `container_id` +
   `container_host` so legacy rows are recoverable immediately. The
   `runner_handle` column SHALL also be addable to `container_pool_entries` and
@@ -1625,3 +1633,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Existing placement constraints and global policy limits SHALL remain enforced.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.
+
+- [x] **CONTAINER-RUNTIME-094** — Before a safety-net auto-commit, Paid SHALL
+  reject changed nondeleted index blobs larger than 104857600 bytes using
+  bounded metadata-only inspection, without executing filters or hooks for
+  inspection. Boundary-size blobs, ordinary source, deletions and small staged
+  large-file-storage pointers SHALL remain eligible under existing guards.
+  Missing, malformed or over-budget metadata SHALL fail closed. Rejection
+  SHALL preserve staged source and artifact evidence and report at most three
+  object IDs/sizes without contents or new retry authority.
+  *Tests:* `spec/services/containers/git_operations_blob_size_spec.rb`.
+  *Code:* `Containers::GitOperations#commit_uncommitted_changes`.

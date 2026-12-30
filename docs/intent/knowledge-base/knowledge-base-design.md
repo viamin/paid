@@ -43,9 +43,9 @@ exhaustion is best-effort: if the project lookup still cannot reach the
 database, the skipped status write is logged and the original collection error
 is still notified and re-raised. Each collector releases its container before the
 next starts; Ruby heap memory remains subject to garbage collection. The
-collector execution job also retries a Docker failure while provisioning its
-isolated collector container with the same bounded backoff, retaining the
-project's collecting status until the retry policy is exhausted.
+collector execution job also retries a Docker failure while provisioning or
+seeding its isolated collector container with the same bounded backoff,
+retaining the project's collecting status until the retry policy is exhausted.
 tree-sitter and symbol-index collectors scan at most 25 source files per
 continuation. Their stable relative-path cursor is persisted on the unique
 collector run for a project version and collector type only after that shard's
@@ -187,15 +187,22 @@ broadened by the container sweep. A
 lease-blocked provisioning retry waits long enough for the bounded lease to
 expire before its retry policy can report terminal collection failure.
 
+Collector workspace setup seals source files as root-owned and read-only. It
+grants owner write permission to Rails `log/` and `tmp/` while root still owns
+them, then transfers those paths to the agent. This avoids requiring a
+non-owner chmod after the ownership handoff; ordinary collector execution
+retains its dropped capabilities and cannot change source permissions.
+
 After a collector container is provisioned, Docker failures while streaming the
 host clone into the workspace volume and while performing workspace setup are
 classified as provisioning failures (`ProvisionError`) rather than the base
 container error. Workspace setup errors retain the failed action and underlying
-Docker error. The collector jobs' bounded retry policy therefore covers
-transient failures before terminal failure marking. A missing host `tar`
-executable raises `Errno::ENOENT`, which remains the terminal base container
-error. This makes failures diagnosable without logging repository contents or
-environment values.
+Docker error. This includes trusted setup inspection exhausting its deadline
+before the workspace command starts; the expired command is not executed. The
+collector jobs' bounded retry policy therefore covers transient failures before
+terminal failure marking. A missing host `tar` executable raises
+`Errno::ENOENT`, which remains the terminal base container error. This makes
+failures diagnosable without logging repository contents or environment values.
 
 ### Derived vector indexing
 
