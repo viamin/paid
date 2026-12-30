@@ -95,7 +95,8 @@ dev_supervisor_overmind_gem_launcher() {
 
 dev_supervisor_overmind_payload() {
   dev_supervisor_run_clean ruby -e '
-    spec = Gem::Specification.find_by_name("overmind")
+    Gem.activate_bin_path("overmind", "overmind", ">= 0.a")
+    spec = Gem.loaded_specs.fetch("overmind")
     payload = File.join(spec.full_gem_path, "libexec", "overmind")
     abort "overmind native payload is unavailable" unless File.file?(payload)
     print payload

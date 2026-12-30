@@ -588,13 +588,13 @@ jobs:
         run: bundle install --jobs 4 --retry 3
 
       - name: Install supported Overmind supervisor
-        # The real-gem examples in spec/lib/paid/dev_supervisor_overmind_spec.rb
-        # exercise the actual RubyGems distribution the devcontainer installs
-        # (unpinned, like .devcontainer/Dockerfile). Without it they silently
-        # skip and only the fixture replica gates the resolver. Installed
-        # outside the frozen bundle, the same way bin/dev installs it.
+        # Match bin/dev's standalone gem installation. REQUIRE_REAL_OVERMIND
+        # makes missing tools or launcher drift fail the real-gem examples.
         # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
-        run: bin/retry-with-process-group gem install overmind
+        run: |
+          bin/retry-with-process-group gem install overmind
+          tmux -V
+          echo "REQUIRE_REAL_OVERMIND=1" >> "$GITHUB_ENV"
 
       - name: Prepare test bundle
         run: bin/prepare-test-bundle
@@ -1046,13 +1046,13 @@ jobs:
         run: bundle install --jobs 4 --retry 3
 
       - name: Install supported Overmind supervisor
-        # The real-gem examples in spec/lib/paid/dev_supervisor_overmind_spec.rb
-        # exercise the actual RubyGems distribution the devcontainer installs
-        # (unpinned, like .devcontainer/Dockerfile). Without it they silently
-        # skip and only the fixture replica gates the resolver. Installed
-        # outside the frozen bundle, the same way bin/dev installs it.
+        # Match bin/dev's standalone gem installation. REQUIRE_REAL_OVERMIND
+        # makes missing tools or launcher drift fail the real-gem examples.
         # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
-        run: bin/retry-with-process-group gem install overmind
+        run: |
+          bin/retry-with-process-group gem install overmind
+          tmux -V
+          echo "REQUIRE_REAL_OVERMIND=1" >> "$GITHUB_ENV"
 
       - name: Prepare test bundle
         run: bin/prepare-test-bundle
