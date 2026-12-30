@@ -20,7 +20,7 @@
 #
 # Re-run after changing the no-change / changed-head existing-PR command shape:
 #
-#     bin/rails runner script/temporal/export_review_followup_histories.rb
+#     bin/rails runner scripts/temporal/export_review_followup_histories.rb
 #
 # and commit the regenerated JSON alongside the workflow change.
 

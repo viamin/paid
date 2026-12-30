@@ -553,7 +553,7 @@
   *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
   *Test:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`.
 
-- [x] **AUTO-MERGE-023** — When two consecutive automatic CI repairs produce
+- [x] **AUTO-MERGE-025** — When two consecutive automatic CI repairs produce
   no Git changes on the same PR head and equivalent failed-check evidence,
   Paid SHALL stop automatic CI repair admission and expose the head, failed
   checks, attempt IDs and actionable recovery through existing technical
@@ -561,7 +561,9 @@
   identify its missing source link. Reviews SHALL neither consume nor renew
   the bound. Polling,
   duplicate delivery and changed provider check/run IDs alone SHALL NOT renew
-  it. New commits, different failure content, successful manual repair and
+  it. Missing output SHALL preserve an exhausted allowance for the same
+  failed checks. Independent review feedback SHALL remain actionable while
+  CI repair is parked. New commits, different failure content, successful manual repair and
   explicit operational reset SHALL permit re-evaluation without declaring CI
   successful or bypassing other merge gates.
   *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.

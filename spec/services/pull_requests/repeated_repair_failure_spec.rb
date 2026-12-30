@@ -48,7 +48,7 @@ RSpec.describe PullRequests::RepeatedRepairFailure do
     expect(described_class.call(issue:, head_sha: "first", focus: "review_feedback")).to be_nil
   end
 
-  # @spec AUTO-MERGE-023
+  # @spec AUTO-MERGE-025
   context "with CI repairs producing no Git changes" do
     let(:actor) { create(:user, :owner) }
     let(:issue) { create(:issue, :pull_request, project: create(:project, account: actor.account, created_by: actor)) }
@@ -96,6 +96,7 @@ RSpec.describe PullRequests::RepeatedRepairFailure do
       rerun = checks.first.merge(id: 99, workflow_run_id: 100, run_attempt: 2, completed_at: Time.current)
       expect(park(evidence: Ci::RepairEvidence.call([ rerun, rerun ]))).to be_present
       expect(park(evidence: nil)).to be_present
+      expect(park(evidence: Ci::RepairEvidence.call([ rerun.merge(output_text: "") ]))).to be_present
     end
 
     it "renews for a new head or materially different failed checks" do

@@ -148,12 +148,14 @@ unrelated timestamp.
 
 ## Running The Suite
 
-For the Docker baseline in CI or locally, run the shared no-shared-filesystem
-conformance path plus the report-shape specs:
+For the Docker baseline, run the shared no-shared-filesystem conformance
+suite and the report-shape specs. Locally, run `bin/worktree-db` from the
+checkout root to see the test database name. Rails derives a separate name
+for each linked worktree by default. Check any `PAID_TEST_DATABASE` or
+`DATABASE_URL` overrides before running the suite.
 
 ```bash
-source .paid-test-env.sh
-bundle exec rspec \
+RAILS_ENV=test bundle exec rspec \
   spec/services/execution_runners/conformance_suite_spec.rb \
   spec/services/execution_runners/no_shared_filesystem_conformance_spec.rb \
   spec/services/execution_runners/local_docker_runner_spec.rb

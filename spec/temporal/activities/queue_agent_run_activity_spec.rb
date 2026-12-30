@@ -43,7 +43,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(project.agent_runs.count).to eq(1)
     end
 
-    # @spec AUTO-MERGE-023
+    # @spec AUTO-MERGE-025
     it "persists CI evidence and refuses a third unchanged repair across activity instances and duplicate delivery" do
       pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
       evidence = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure", app_slug: "github-actions" } ])
@@ -67,7 +67,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(PullRequests::TechnicalMergeBlockers.entries(pr.reload)).to be_empty
     end
 
-    # @spec AUTO-MERGE-023
+    # @spec AUTO-MERGE-025
     it "admits changed CI evidence but rejects a stale head observation" do
       pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
       evidence = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure" } ])
@@ -88,7 +88,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
       after { project.account.destroy! }
 
-      # @spec AUTO-MERGE-023
+      # @spec AUTO-MERGE-025
       it "refuses both contenders and records one technical stop" do
         pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
         evidence = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure" } ])

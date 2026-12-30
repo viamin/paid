@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module PullRequests
-  # @spec AUTO-MERGE-021 AUTO-MERGE-023
+  # @spec AUTO-MERGE-021 AUTO-MERGE-025
   class RepeatedRepairFailure
     HEAD_KEY = "admitted_pr_head"
     FAILURE_KEY = "pr_repair_failure"
@@ -31,12 +31,7 @@ module PullRequests
       end
       attempts = runs.order(completed_at: :desc, id: :desc).limit(2).to_a
       if focus == "ci_fix"
-        ci_runs = if ci_evidence.present?
-          runs.where("external_metadata -> ? = ?::jsonb OR status = 'completed'", Ci::RepairEvidence::KEY, ci_evidence.to_json)
-        else
-          runs
-        end
-        park = ci_no_change_park(ci_runs.order(completed_at: :desc, id: :desc).limit(2).to_a, head_sha, ci_evidence)
+        park = ci_no_change_park(ci_attempts(runs, ci_evidence), head_sha, ci_evidence)
         sync_ci_blocker(issue, head_sha, park)
         return park if park
       end
@@ -49,12 +44,21 @@ module PullRequests
         release_condition: "Restore the failing capability and verify with a manual follow-up, or observe a new PR head." }
     end
 
-    # @spec AUTO-MERGE-023
+    # @spec AUTO-MERGE-025
+    def self.ci_attempts(runs, evidence)
+      ordered = runs.order(completed_at: :desc, id: :desc)
+      return ordered.limit(2).to_a if evidence.blank?
+
+      ordered.lazy.select do |run|
+        run.status == "completed" || Ci::RepairEvidence.matches?(run.external_metadata[Ci::RepairEvidence::KEY], evidence)
+      end.first(2)
+    end
+
     def self.ci_no_change_park(attempts, head_sha, evidence)
       return unless attempts.size == 2
 
       recorded = attempts.first.external_metadata[Ci::RepairEvidence::KEY]
-      return if recorded.blank? || (evidence.present? && evidence != recorded)
+      return if recorded.blank? || (evidence.present? && !Ci::RepairEvidence.matches?(recorded, evidence))
       return unless attempts.all? do |run|
         automatic?(run) && run.status == "no_output" && run.error_message == "no_changes" &&
           run_head(run) == head_sha && (run.result_commit_sha.blank? || run.result_commit_sha == head_sha) &&
@@ -106,6 +110,6 @@ module PullRequests
       FAILURE_CODES.find { |_code, pattern| pattern.match?(run.error_message.to_s) }&.first
     end
 
-    private_class_method :evaluate, :ci_no_change_park, :sync_ci_blocker, :automatic?, :run_head, :failed_on?
+    private_class_method :evaluate, :ci_attempts, :ci_no_change_park, :sync_ci_blocker, :automatic?, :run_head, :failed_on?
   end
 end

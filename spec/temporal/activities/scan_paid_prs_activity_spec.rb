@@ -1113,7 +1113,9 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
 
       it "returns automation results instead of legacy trigger payloads" do
-        stub_github_for_pr(checks: [ { name: "rspec", conclusion: "failure" } ])
+        check = { id: 7, workflow_run_id: 12, run_attempt: 2, app_slug: "github-actions", name: "rspec",
+                  conclusion: "failure", output_text: "assertion failed" }
+        stub_github_for_pr(checks: [ check ])
 
         result = activity.execute(project_id: project.id)
 
@@ -1124,14 +1126,12 @@ RSpec.describe Activities::ScanPaidPrsActivity do
             triggers: contain_exactly(hash_including(type: "ci_failure"))
           )
         )
-        expect(result[:automation_results]).to contain_exactly(
-          hash_including(
-            decisions: [
-              { type: "queue_create_pr_run", issue_id: pr_issue.id, source_pull_request_number: 42, focus: "ci_fix" },
-              { type: "record_pr_followup", issue_id: pr_issue.id, labels_to_remove: [], expected_followup_count: 0 }
-            ]
-          )
-        )
+        expect(result[:automation_results].sole.fetch(:decisions)).to eq([
+          { type: "queue_create_pr_run", issue_id: pr_issue.id, source_pull_request_number: 42, focus: "ci_fix",
+            focus_evidence: { ci_repair_head_sha: "abc123", ci_repair_evidence: Ci::RepairEvidence.call([ check ]).map(&:symbolize_keys),
+                              ci_repair_check_runs: [ { id: 7, workflow_run_id: 12, run_attempt: 2, name: "rspec" } ] } },
+          { type: "record_pr_followup", issue_id: pr_issue.id, labels_to_remove: [], expected_followup_count: 0 }
+        ])
       end
 
       # @spec AUTO-MERGE-014
@@ -2612,7 +2612,23 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(observation.metadata.dig("repair_park", "reason")).to eq("lockfile_inspection")
       end
 
-      # @spec AUTO-MERGE-023
+      # @spec AUTO-MERGE-025
+      it "queues new review feedback while unchanged CI repairs stay parked" do
+        checks = [ { name: "rspec", conclusion: "failure", output_text: "assertion failed" } ]
+        2.times do
+          create(:agent_run, project:, issue: pr_issue, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+            trigger_type: "automatic", status: "no_output", error_message: "no_changes", expected_remote_head_sha: "abc123",
+            completed_at: 1.minute.ago, external_metadata: { "ci_repair_evidence" => Ci::RepairEvidence.call(checks) })
+        end
+        stub_github_for_pr(checks:, review_threads: [ { id: "thread_1", is_resolved: false,
+          comments: [ { body: "Fix this", path: "app/model.rb", line: 10, author: "viamin" } ] } ])
+
+        result = activity.execute(project_id: project.id)
+        expect(result[:automation_results].flat_map { |entry| entry[:decisions] }).to include(
+          hash_including(type: "queue_create_pr_run", focus: "review_feedback"))
+        expect(InboxHistoryEvent.find_by!(project:, result: "repair_parked").metadata.dig("repair_park", "reason")).to eq("ci_no_changes")
+      end
+
       it "parks unchanged CI repairs across polls and permits changed failure content" do
         checks = [ { name: "rspec", conclusion: "failure", output_text: "assertion failed" } ]
         2.times do

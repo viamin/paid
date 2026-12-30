@@ -47,7 +47,7 @@ RSpec.describe Automation::Strategies::AutoReview do
     expect(result[:decisions]).to include(hash_including(type: "queue_create_pr_run", focus_evidence: evidence))
   end
 
-  # @spec AUTO-MERGE-023
+  # @spec AUTO-MERGE-025
   it "carries stable CI failure evidence through the follow-up decision" do
     evidence = { ci_repair_evidence: Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure" } ]), ci_repair_head_sha: "a" * 40 }
     result = evaluate(scan: { issue_id: pull_request.id, pr_number: 42, phase: "ready",

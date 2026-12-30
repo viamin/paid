@@ -337,27 +337,42 @@ module Activities
         end
       end
 
-      scan_outcome = Automation::StrategyCoordinator.new(project: issue.project)
-        .evaluate_pull_request_scan(
-          record: issue,
-          scan: result,
-          lifecycle: lifecycle,
-          strategy_types: %i[auto_continue]
-        )
+      coordinator = Automation::StrategyCoordinator.new(project: issue.project)
+      scan_outcome = coordinator.evaluate_pull_request_scan(record: issue, scan: result, lifecycle:)
 
       payload = scan_outcome.to_h
       decisions = payload.fetch(:decisions)
       park = repeated_repair_park(issue, observed, decisions)
       if park
-        decisions = decisions.reject { |decision| decision[:type].in?(%w[queue_create_pr_run record_pr_followup]) }
-        payload = payload.merge(decisions:)
-      elsif scan_outcome.legacy_trigger
+        scan_outcome = remaining_repair_scan(coordinator, issue, result, lifecycle, park)
+        if scan_outcome
+          payload = scan_outcome.to_h
+          decisions = payload.fetch(:decisions)
+        else
+          decisions = decisions.reject { |decision| decision[:type].in?(%w[queue_create_pr_run record_pr_followup]) }
+          payload = payload.merge(decisions:)
+        end
+      end
+      if scan_outcome&.legacy_trigger
         prs_to_trigger << scan_outcome.legacy_trigger
       end
 
       record_delivery_observation(issue, outcome: park ? "repair_parked" : "evaluated",
         decisions: decisions.pluck(:type), triggers: result.is_a?(Hash) ? Array(result[:triggers]).pluck(:type) : [], park:)
       automation_results << payload unless decisions.all? { |decision| decision[:type] == "noop" }
+    end
+
+    # @spec AUTO-MERGE-025
+    def remaining_repair_scan(coordinator, issue, result, lifecycle, park)
+      return unless park[:reason] == "ci_no_changes"
+
+      remaining = result[:triggers].reject { |trigger| trigger[:type] == "ci_failure" }
+      return if remaining.empty?
+
+      scan = result.merge(triggers: remaining, focus: focus_for(issue.project, remaining))
+      return if scan[:focus] == "ci_fix"
+
+      coordinator.evaluate_pull_request_scan(record: issue, scan:, lifecycle:)
     end
 
     def repeated_repair_park(issue, observed, decisions)

@@ -11,9 +11,6 @@
 /.bundle-gems/
 /vendor/bundle
 
-# Ignore vendored gems
-/vendor/bundle
-
 # Ignore all environment files except the example.
 /.env*
 !/.env.example
@@ -75,6 +72,7 @@ spec/.examples.txt
 # METRICS_TOKEN into tmp/prometheus/metrics_token by default; legacy
 # configurations may still materialize the token at this in-repo path.
 /prometheus/metrics_token
+/docker/observability/prometheus/metrics_token
 
 # Local git worktrees (per-developer scratch checkouts; never tracked)
 /.worktrees/
@@ -103,9 +101,6 @@ config.status
 # npm cache
 /.npm-cache
 
-# mise/asdf version files
-.tool-versions
-
 # Ignore downloaded packages
 *.deb
 *.txz
@@ -117,6 +112,7 @@ config.status
 /.yarn-cache/
 /.yarn-cache-v2/
 /.yarn-cache-tmp/
+/.yarn-local-cache/
 
 # Yarn cache directory (build artifact, not source code)
 /.cache-yarn/
@@ -150,8 +146,7 @@ config.status
 # XDG cache (redirected into workspace by some container setups)
 /.xdg-cache/
 
-# Vendored gems (created by bundle install --path vendor/bundle or vendor/gems)
-/vendor/bundle/
+# Vendored gems (created by bundle install --path vendor/gems)
 /vendor/gems/
 
 # Ignore vendored gems, mise tool data, and build artifacts
@@ -205,10 +200,6 @@ config.status
 # Python virtual environments and caches
 /.venv/
 __pycache__/
-/.yarn-cache/
-/.yarn-cache-v2/
-/.yarn-local-cache/
-
 
 # Paid heartbeat file (touched by agent CLI hooks during container execution)
 .paid-heartbeat
@@ -221,9 +212,19 @@ __pycache__/
 
 # Claude Code plan files (local scratch; should not be committed)
 .claude/plans/
+/.claude/settings.json.paid-state-*/
 
-# Commit-message drafts (local scratch; should not be committed)
+# Commit-message drafts and logs
 .commit-msg.txt
+/.commit.log
+/commit.log
+
+# Local PostgreSQL client shim
+/.psql-bin/psql
+/.psql-wrapper
+
+# Local test database overrides
+/.paid-test-env.sh
 
 # Database backups
 /backups/

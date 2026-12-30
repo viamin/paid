@@ -1683,10 +1683,10 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     FileUtils.cp(script_source, script_path)
     FileUtils.chmod("+x", script_path)
     FileUtils.cp(File.expand_path("../../bin/lib/dev_supervisor.sh", __dir__), File.join(dir, "bin", "lib", "dev_supervisor.sh"))
-    %w[dev_worker_admission.sh worker_admission.py worker_admission.rb worker_admission_drain.rb
-      worker_admission_cohort.py worker_admission_cohort.rb worker_admission_pidfd.rb
-      rolling_worker_handoff.py rolling_worker_handoff.rb rolling_worker_identity.rb rolling_worker_locks.rb
-      dev_worker_generations.rb dev_worker_generation_snapshot.rb dev_worker_snapshot.py dev_worker_snapshot.rb
+    %w[dev_worker_admission.sh worker_admission.rb worker_admission_drain.rb
+      worker_admission_cohort.rb worker_admission_pidfd.rb
+      rolling_worker_handoff.rb rolling_worker_identity.rb rolling_worker_locks.rb
+      dev_worker_generations.rb dev_worker_generation_snapshot.rb dev_worker_snapshot.rb
       dev_worker_supervisor.rb dev_worker_capacity.rb
       dev_worker_signing.rb dev_worker_launch.rb
       dev_worker_adoption.rb dev_worker_maintenance.rb
