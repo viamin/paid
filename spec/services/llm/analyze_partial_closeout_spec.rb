@@ -27,6 +27,9 @@ RSpec.describe Llm::AnalyzePartialCloseout do
   end
 
   before do
+    create(:llm_model, :openai, model_id: "runner-mid", tier: "mid")
+    create(:llm_model, provider: "google", model_id: "gemini-mid", tier: "mid")
+    create(:llm_model, provider: "google", model_id: "gemini-actual", tier: "mid")
     # Inventory orchestration is covered by the required-criteria scope; these
     # examples exercise verdict transport and fallback behavior.
     allow(Llm::Request).to receive(:call).and_wrap_original do |original, **arguments|

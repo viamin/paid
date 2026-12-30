@@ -7,6 +7,8 @@ require "rails_helper"
 RSpec.describe IntentConformance::ShadowEvaluation::ExecuteReviewer do
   before do
     configure_llm_routing(project: project)
+    create(:llm_model, model_id: "claude-sonnet-4-6", tier: "mid")
+    create(:llm_model, model_id: "claude-opus-4-6", tier: "high")
     allow(project).to receive(:client).and_return(github_client)
     allow(project).to receive_messages(full_name: "acme/widgets", client: github_client)
     allow(github_client).to receive(:file_content).with("acme/widgets", path: "docs/rdrs/RDR-999-example.md", ref: "c" * 40)

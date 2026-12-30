@@ -631,6 +631,24 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(queued_run.reload.status).to eq("queued")
       end
 
+      # @spec RUNNER-FALLBACK-024 — an explicit per-run model request routes by
+      # the exact pinned model, so this generic tier gate must not fail it at
+      # enqueue time even when no runner has the model's tier configured;
+      # dispatch revalidates the exact pin per candidate instead.
+      it "skips the check for an explicit per-run model request lacking the model's tier config" do
+        requested = create(:llm_model, provider: "anthropic", model_id: "claude-opus-4-1", tier: "high")
+        queued_run = create(:agent_run, :queued, project: project, issue: issue,
+          runner: claude_runner, agent_type: "claude_code",
+          requested_model: requested.model_id, requested_model_source: "explicit")
+        stub_model_selection(llm_model: requested)
+        claude_runner.update!(tier_models: { "low" => { "model_id" => "claude-haiku", "provider_id" => claude_runner.id } })
+
+        result = activity.execute(agent_run_id: queued_run.id)
+
+        expect(result[:agent_run_id]).to eq(queued_run.id)
+        expect(queued_run.reload.status).to eq("queued")
+      end
+
       it "skips the check for analyze_issue runs, which never dispatch through the tier filter" do
         queued_run = create(:agent_run, :queued, project: project, issue: issue,
           runner: claude_runner, agent_type: "claude_code", goal: "analyze_issue")

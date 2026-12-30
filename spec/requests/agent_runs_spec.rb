@@ -945,6 +945,13 @@ RSpec.describe "AgentRuns" do
     context "when authenticated" do
       before { sign_in user }
 
+      # @spec MODEL-SELECTION-006
+      it "displays the pinned model before a selection exists" do
+        run = create(:agent_run, project:, requested_model: "pinned-model", requested_model_source: "explicit")
+        get project_agent_run_path(project, run)
+        expect(response.body).to include("Requested Model", "pinned-model")
+      end
+
       it "shows agent run details" do
         agent_run = create(:agent_run, project: project, agent_type: "claude_code", status: "running")
         get project_agent_run_path(project, agent_run)
@@ -2386,6 +2393,49 @@ RSpec.describe "AgentRuns" do
         expect(parked.manual_review_reason).to be_nil
       end
 
+      # @spec MODEL-SELECTION-006
+      it "rejects an unknown manual model request before queueing" do
+        expect {
+          post project_agent_runs_path(project), params: { issue_id: issue.id, requested_model: "GPT-5.4" }
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(new_project_agent_run_path(project, goal: "create_pr"))
+        expect(flash[:alert]).to eq("Unknown model request 'GPT-5.4'")
+      end
+
+      # @spec MODEL-SELECTION-006
+      it "rejects a project-excluded manual model request" do
+        model = create(:llm_model)
+        project.update!(model_preferences: { "excluded_model_ids" => [ model.model_id ] })
+
+        expect {
+          post project_agent_runs_path(project), params: { issue_id: issue.id, requested_model: model.model_id }
+        }.not_to change(AgentRun, :count)
+        expect(flash[:alert]).to eq("Model '#{model.model_id}' is excluded by project policy")
+      end
+
+      # @spec MODEL-SELECTION-006
+      it "keeps the original target after a dated alias changes" do
+        model = create(:llm_model, :openai)
+        create(:llm_model_alias, alias_name: "latest", llm_model: model, effective_from: 1.day.ago, effective_to: 1.hour.from_now)
+        post project_agent_runs_path(project), params: { issue_id: issue.id, requested_model: "latest" }
+        run = project.agent_runs.last
+        create(:llm_model_alias, alias_name: "latest", llm_model: create(:llm_model, :openai, model_id: "gpt-astra"),
+          effective_from: 1.hour.from_now)
+        travel 2.hours do
+          expect(run.reload.requested_model).to eq(model.model_id)
+          expect(Models::RequestPolicy.catalog_model(run.requested_model)).to eq(model)
+        end
+      end
+
+      # @spec MODEL-SELECTION-006
+      it "persists a valid explicit manual model request" do
+        model = create(:llm_model, model_id: "claude-fable-5")
+        post project_agent_runs_path(project), params: { issue_id: issue.id, requested_model: "  #{model.model_id}  " }
+
+        expect(project.agent_runs.last).to have_attributes(requested_model: model.model_id, requested_model_source: "explicit")
+      end
+
       it "rejects an unsupported goal" do
         expect {
           post project_agent_runs_path(project), params: { goal: "invalid", issue_id: issue.id }
@@ -2539,6 +2589,17 @@ RSpec.describe "AgentRuns" do
       let(:issue) { create(:issue, project: project, github_number: 42, title: "Fix the bug") }
 
       before { sign_in user }
+
+      # @spec MODEL-SELECTION-006
+      it "rejects an inactive model on quick creation" do
+        model = create(:llm_model, :inactive)
+        expect {
+          post quick_create_project_agent_runs_path(project), params: { issue_id: issue.id, requested_model: model.model_id }
+        }.not_to change(AgentRun, :count)
+
+        expect(response).to redirect_to(project_path(project))
+        expect(flash[:alert]).to eq("Model '#{model.model_id}' is inactive")
+      end
 
       it "creates a queued run with configured defaults and redirects" do
         expect {

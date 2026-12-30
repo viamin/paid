@@ -13,6 +13,39 @@ RSpec.describe Models::Select do
       allow(Models::MetaAgentSelector).to receive(:call).and_return(nil)
     end
 
+    context "with an explicit per-run model request" do
+      let!(:requested_model) { create(:llm_model, model_id: "gpt-6-astra", display_name: "GPT Astra", provider: "openai", tier: "mid") }
+      let(:agent_run) { create(:agent_run, project: project, requested_model: requested_model.model_id, requested_model_source: "explicit") }
+
+      # @spec MODEL-SELECTION-006
+      it "does not select an alias that replaced the stored canonical ID" do
+        agent_run.update!(requested_model: "retired-id")
+        create(:llm_model_alias, alias_name: "retired-id", llm_model: requested_model, effective_from: 1.day.ago)
+
+        expect(described_class.call(agent_run:)).to be_nil
+      end
+
+      it "selects the run pin before project preferences and records it separately" do
+        project.update!(model_preferences: { "preferred_model_ids" => [ "some-other-model" ] })
+
+        selection = described_class.call(agent_run: agent_run)
+
+        expect(selection.llm_model).to eq(requested_model)
+        expect(selection.selector_type).to eq("override")
+        expect(agent_run.requested_model).to eq("gpt-6-astra")
+      end
+    end
+
+    context "with a reserved project default" do
+      let!(:reserved_model) { create(:llm_model, model_id: "claude-fable-5", display_name: "Claude Fable", provider: "anthropic", tier: "mid") }
+
+      it "does not allow a project default to spend on the reserved family" do
+        project.update!(model_preferences: { "required_model_id" => reserved_model.model_id })
+
+        expect(described_class.call(agent_run: agent_run)).to be_nil
+      end
+    end
+
     context "with project model override (required_model_id)" do
       let!(:llm_model) { create(:llm_model, model_id: "claude-sonnet-4-6", tier: "high") }
       let(:decision_log) { agent_run.agent_run_logs.where(log_type: "system").order(:id).last }
@@ -172,6 +205,24 @@ RSpec.describe Models::Select do
 
         expect(selection.llm_model).to eq(first_choice)
         expect(selection.llm_model).not_to eq(higher_capability)
+      end
+    end
+
+    context "when the first preferred model is reserved" do
+      let!(:reserved_model) { create(:llm_model, model_id: "claude-fable-5", display_name: "Claude Fable", tier: "mid") }
+      let!(:permitted_model) { create(:llm_model, model_id: "claude-sonnet-5", display_name: "Claude Sonnet", tier: "mid") }
+
+      before do
+        project.update!(model_preferences: {
+          "preferred_model_ids" => [ reserved_model.model_id, permitted_model.model_id ]
+        })
+      end
+
+      # @spec MODEL-SELECTION-007
+      it "skips the reserved preference and selects the next permitted model" do
+        selection = described_class.call(agent_run: agent_run)
+
+        expect(selection.llm_model).to eq(permitted_model)
       end
     end
 

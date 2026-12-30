@@ -8,6 +8,7 @@ module Projects
 
     NoRunnableRunnerError = Class.new(StandardError)
     InvalidDockerHostSelectionError = Containers::ResolveHostForRun::InvalidDockerHostSelectionError
+    InvalidManualModelError = Class.new(StandardError)
     InvalidManualGoalError = Class.new(StandardError)
 
     before_action :set_project
@@ -167,6 +168,7 @@ module Projects
       authorize @project, :run_agent?
 
       goal = manual_create_goal
+      @requested_model = manual_model_request
       custom_prompt = params[:custom_prompt]&.strip.presence
       issue = resolve_issue
       work_item = resolve_work_item
@@ -271,7 +273,7 @@ module Projects
           plan_docs: plan_docs
         )
       end
-    rescue Automation::ManualStart::Plan::Error => error
+    rescue Automation::ManualStart::Plan::Error, InvalidManualModelError => error
       redirect_to new_project_agent_run_path(@project, goal: goal), alert: error.message
     rescue InvalidManualGoalError => error
       redirect_to new_project_agent_run_path(@project, goal: params[:goal]), alert: error.message
@@ -279,6 +281,7 @@ module Projects
 
     def quick_create
       authorize @project, :run_agent?
+      @requested_model = manual_model_request
 
       issue = resolve_issue
       source_pr_number = resolve_pull_request
@@ -309,6 +312,8 @@ module Projects
         goal: "create_pr",
         source_pull_request_number: source_pr_number
       )
+    rescue InvalidManualModelError => error
+      redirect_to project_path(@project), alert: error.message
     end
 
     # @spec PROJECT-READINESS-007
@@ -1520,6 +1525,8 @@ module Projects
           work_item: work_item,
           initiating_user: current_user,
           runner: explicit_runner ? resolved_runner : nil,
+          requested_model: @requested_model,
+          requested_model_source: @requested_model ? "explicit" : "automatic",
           agent_type: resolved_agent_type,
           custom_prompt: custom_prompt,
           source_pull_request_number: source_pull_request_number,
@@ -1559,6 +1566,17 @@ module Projects
     # the goal toggle can refresh the section client-side.
     RUN_FORM_GOALS = %w[create_pr create_issue review enhance_issue create_feature].freeze
     MANUAL_CREATE_GOALS = (RUN_FORM_GOALS + [ "lid_planning" ]).freeze
+
+    # @spec MODEL-SELECTION-006
+    def manual_model_request
+      model_id = params[:requested_model].to_s.strip.presence
+      return unless model_id
+
+      result = Models::RequestPolicy.call(project: @project, model_id: model_id, explicit: true)
+      raise InvalidManualModelError, result.error unless result.success?
+
+      result.model.model_id
+    end
 
     # Dedicated layered-verification entry points own their feature-flag and
     # authorization checks. Do not let the generic manual-run endpoint bypass

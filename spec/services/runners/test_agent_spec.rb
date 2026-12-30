@@ -47,7 +47,8 @@ RSpec.describe Runners::TestAgent do
     end
 
     it "passes an auth-gated model to live verification rather than testing the CLI default" do
-      codex_runner.update_columns(tier_model_ids: { "mid" => "gpt-5.6" })
+      gated_model = create(:llm_model, :openai, model_id: "gpt-5.6", tier: "mid")
+      codex_runner.update_columns(tier_model_ids: { "mid" => gated_model.model_id })
 
       runtime = described_class.new(runner: codex_runner).send(:container_provider_runtime)
       expect(runtime.model).to eq("gpt-5.6")

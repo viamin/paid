@@ -29,6 +29,24 @@ RSpec.describe Runners::ModelRecovery do
     end
   end
 
+  # @spec MODEL-SELECTION-007
+  it "does not probe an uncatalogued discovery alias" do
+    discovered.replace([ { id: "latest", displayName: "GPT Astra", isDefault: true } ])
+    expect(recovery.call(rejected_model_id: old_model.model_id)).not_to be_success
+    expect(executor).not_to have_received(:execute).with(array_including("exec"), anything)
+    expect(Runners::VerifiedModels.new(runner.reload).model_for("mid")).to be_nil
+  end
+
+  # @spec MODEL-SELECTION-007
+  it "skips a previously verified model when its catalog name identifies a reserved family" do
+    expect(recovery.call(rejected_model_id: old_model.model_id)).to be_success
+    replacement.update!(display_name: "GPT Astra")
+
+    result = Runners::ResolveTierModel.call(runner: runner.reload, tier: "mid", user: user, project: project)
+
+    expect(result.model_id).to eq(old_model.model_id)
+  end
+
   def recovery
     described_class.new(agent_run: run, runner: runner, tier: "mid", executor: executor)
   end
@@ -113,7 +131,10 @@ RSpec.describe Runners::ModelRecovery do
   # @spec RUNNER-FALLBACK-007, RUNNER-FALLBACK-009
   it "bounds repeated model rejections across calls on the same recovery session" do
     allow(AgentHarness.conductor).to receive(:execute_direct).and_raise(AgentHarness::Error, "selector unavailable")
-    discovered.replace([ replacement.model_id, "alternative-2", "alternative-3", "alternative-4" ].map { |id| { id: id } })
+    alternatives = %w[alternative-2 alternative-3 alternative-4].map do |id|
+      create(:llm_model, :openai, model_id: id, tier: "high")
+    end
+    discovered.replace([ replacement, *alternatives ].map { |model| { id: model.model_id } })
     allow(executor).to receive(:execute).with(array_including("exec"), any_args) do |command, **|
       model = command[command.index("--model") + 1]
       error = "The '#{model}' model is not supported when using Codex with a ChatGPT account."

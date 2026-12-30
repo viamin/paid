@@ -13,6 +13,16 @@ RSpec.describe AgentRuns::IngestExternal do
       })
     end
 
+    # @spec MODEL-SELECTION-006
+    it "stores the canonical ID of the requested model" do
+      model = create(:llm_model)
+      create(:llm_model_alias, alias_name: "latest", llm_model: model, effective_from: 1.day.ago)
+      run = described_class.call(project:, attributes: {
+        external_source_key: "cursor", external_run_key: "cursor-alias", requested_model: "latest"
+      })
+      expect(run).to have_attributes(requested_model: model.model_id, requested_model_source: "explicit")
+    end
+
     it "creates an external agent run wired into the project metrics surface" do
       agent_run = nil
 

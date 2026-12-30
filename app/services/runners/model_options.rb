@@ -46,7 +46,7 @@ module Runners
     def self.catalog_rows_by_provider(api_providers) # @spec RUNNER-MODEL-OPTIONS-006
       relation = LlmModel.active.excluding_openrouter_zdr_synced.where(provider: api_providers)
       relation = relation.or(LlmModel.active.openrouter_synced) if api_providers.include?(FREE_POLICY_API_PROVIDER)
-      rows = relation.order(Arel.sql("family ASC NULLS LAST")).by_capability.to_a
+      rows = Models::RequestPolicy.without_reserved(relation).order(Arel.sql("family ASC NULLS LAST")).by_capability.to_a
 
       api_providers.index_with { |api_provider| rows_for_provider(rows, api_provider) }
     end
@@ -103,16 +103,17 @@ module Runners
 
     # @spec RUNNER-MODEL-OPTIONS-003
     # @spec RUNNER-MODEL-OPTIONS-007
+    # @spec MODEL-SELECTION-007
     def catalog_rows
       return @preloaded_catalog_rows if @preloaded_catalog_rows
-      return OpenrouterZdr::EligibleModels.call.models if zdr_eligible?
+      return Models::RequestPolicy.without_reserved(OpenrouterZdr::EligibleModels.call.models) if zdr_eligible?
 
       # Synced free models carry the upstream vendor slug in `provider` but
       # are OpenRouter-reachable model ids, so they belong in the OpenRouter
       # dropdown alongside provider-scoped rows (e.g. the Pareto row).
       relation = LlmModel.active.excluding_openrouter_zdr_synced.by_provider(api_provider)
       relation = relation.or(LlmModel.active.openrouter_synced) if api_provider == FREE_POLICY_API_PROVIDER
-      relation.order(Arel.sql("family ASC NULLS LAST")).by_capability
+      Models::RequestPolicy.without_reserved(relation).order(Arel.sql("family ASC NULLS LAST")).by_capability
     end
 
     def zdr_eligible?

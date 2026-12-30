@@ -30,7 +30,9 @@ module Runners
 
       candidates = discovery.models.reject do |entry|
         id = entry.fetch(:id)
-        @tried.include?(id) || evidence.rejected?(id) || !evidence.permitted?(id, project: agent_run.project, goal: agent_run.goal)
+        @tried.include?(id) || evidence.rejected?(id) ||
+          Models::RequestPolicy.reserved_id?(entry[:display_name], model: nil) ||
+          !evidence.permitted?(id, project: agent_run.project, goal: agent_run.goal)
       end
       while candidates.any? && @attempts < MAX_ATTEMPTS
         candidate = select_candidate(candidates, discovery.recommended_model_id)
