@@ -5638,12 +5638,16 @@ RSpec.describe Containers::Provision do
   end
 
   describe ".codex_config_toml_body" do
+    # @spec CONTAINER-RUNTIME-098
     it "generates the provider table used by the seeded Codex config" do
       body = described_class.codex_config_toml_body(proxy_base_url: "http://localhost:8080")
 
       expect(body).to include('model_provider = "paid"')
       expect(body).to include("[model_providers.paid]")
       expect(body).to include('base_url = "http://localhost:8080/api/proxy/openai/v1"')
+      expect(body).to include('env_key = "OPENAI_API_KEY"')
+      expect(body).to include('wire_api = "responses"')
+      expect(body).to include("supports_websockets = false")
       expect(body).to include('env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }')
     end
   end

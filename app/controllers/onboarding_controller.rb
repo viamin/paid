@@ -182,6 +182,9 @@ class OnboardingController < ApplicationController
     end
   end
 
+  # The coverage check below must answer from GitHub rather than from the
+  # repository list the browser already had, so the installation's list is
+  # refreshed here. A failed refresh keeps the step retryable.
   def refresh_installation_repositories(installation)
     installation.cached_repositories
   rescue Github::InstallationRepositories::Error, Github::AppJwt::Error => e
