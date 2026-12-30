@@ -67,5 +67,48 @@ RSpec.describe Containers::Provision do
       expect { service.send(:seed_claude_credentials!) }
         .to raise_error(described_class::ProvisionError, /renewal is temporarily unavailable/)
     end
+
+    it "keeps a healthy non-Claude primary available when the Claude renewal fails" do
+      run.update!(runner: fallback)
+      user.settings.update!(fallback_runners: [ runner.routing_key ])
+
+      expect { service.send(:seed_claude_credentials!) }.not_to raise_error
+
+      expect(RunnerAuthMaterialization.find_by!(agent_run: run, runner_key: "claude", container_id: container.id))
+        .to have_attributes(auth_source: "none", runner_credential_id: nil)
+    end
+  end
+
+  describe "a Claude API-key primary with a configured Claude subscription fallback" do # @spec RUNNER-FALLBACK-024
+    let(:api_key_runner) do
+      key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+      create(:runner, :api_key, user: user, runner_key: "claude", provider_api_key: key)
+    end
+
+    before do
+      run.update!(runner: api_key_runner)
+      user.settings.update!(fallback_enabled: true, fallback_runners: [ runner.routing_key ])
+      create(:runner_credential, account: user.account, created_by: user, runner_key: "claude",
+        token: file_fixture("claude_credentials_valid.json").read)
+      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
+      allow(service).to receive(:claude_local_config_path).and_return(nil)
+      allow(service).to receive(:write_container_file)
+    end
+
+    it "keeps the subscription login available for the configured fallback" do
+      expect(service.send(:claude_subscription_auth?)).to be(true)
+
+      service.send(:seed_claude_credentials!)
+
+      expect(service).to have_received(:write_container_file).with(
+        "/home/agent/.claude/.credentials.json", include("valid-access-token")
+      )
+    end
+
+    it "does not request the subscription login without an eligible subscription fallback" do
+      runner.update!(enabled_for_fallback: false)
+
+      expect(service.send(:claude_subscription_auth?)).to be(false)
+    end
   end
 end

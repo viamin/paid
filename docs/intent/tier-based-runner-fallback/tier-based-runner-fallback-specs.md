@@ -55,13 +55,19 @@
 
 - [x] **RUNNER-FALLBACK-024** — When initial managed Claude renewal fails and
   the credential remains refreshable, provisioning SHALL continue without
-  writing that credential only if another configured runner is enabled,
+  writing that credential only if another admitted candidate is enabled,
   container-executable, compatible with the requested tier and eligible
-  for authentication. Paid SHALL record the missing login for that run and
-  container. Dispatch SHALL skip the Claude subscription before CLI execution
-  using this record, including for the `claude_code` alias. This skip SHALL
-  leave other containers and distinct API-key runners eligible.
-  Selected-only runs and runs without an eligible fallback SHALL fail provisioning.
+  for authentication. Eligibility SHALL exclude the failed Claude
+  subscription login rather than the selected runner, so a healthy non-Claude
+  selection remains an eligible execution path. Paid SHALL record the missing
+  login for that run and container. Dispatch SHALL skip the Claude
+  subscription before CLI execution using this record, including for the
+  `claude_code` alias. This skip SHALL leave other containers and distinct
+  API-key runners eligible. The container SHALL request the Claude
+  subscription login whenever the admitted candidate chain can attempt a
+  Claude subscription runner, and a Claude API-key attempt SHALL keep its own
+  credential isolation. Selected-only runs and runs without an eligible
+  fallback SHALL fail provisioning.
   *Tests:* `spec/services/containers/provision_claude_fallback_spec.rb`,
   `spec/services/containers/provision_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.

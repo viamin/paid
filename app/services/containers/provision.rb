@@ -3994,12 +3994,27 @@ module Containers
 
     def claude_subscription_auth?
       return false unless subscription_auth_allowed_for?("claude")
-      return false if agent_run&.runner&.api_key? && agent_run.runner.runner_key == "claude"
+      return false if claude_api_key_selection? && !claude_subscription_runner_in_chain?
 
       return true if claude_managed_secret && !claude_managed_secret.blank?
 
       paths = [ claude_config_host_path, claude_local_config_path ].compact
       paths.any? { |base| File.file?(File.join(base, ".credentials.json")) }
+    end
+
+    # A Claude API-key selection authenticates with its own provider key, so
+    # the container needs the Claude subscription login only when the admitted
+    # candidate chain can still attempt a Claude subscription runner. A
+    # configured subscription fallback keeps that login eligible; the API-key
+    # attempt keeps its own credential isolation at dispatch time.
+    def claude_api_key_selection?
+      agent_run&.runner&.api_key? && agent_run.runner.runner_key == "claude"
+    end
+
+    def claude_subscription_runner_in_chain?
+      resolved_run_runner_candidates.any? do |candidate|
+        candidate.runner_key == "claude" && candidate.subscription?
+      end
     end
 
     def claude_managed_oauth_token
@@ -4067,11 +4082,13 @@ module Containers
 
       tier = agent_run.model_selection&.tier
       resolved_run_runner_candidates.any? do |candidate|
-        next false if candidate.id == agent_run.runner_id || candidate.blocked_by_time_window?
+        next false if candidate.blocked_by_time_window?
         next false unless candidate.enabled_for_agent_runs? && runnable_runner?(candidate)
+        # The failed renewal affects every candidate that authenticates with
+        # the managed Claude subscription login, including the selected one.
+        next false if candidate.runner_key == "claude" && !candidate.api_key?
         next false unless Runners::TierCapability.supports_tier?(candidate, tier, user: resolved_user_settings.user)
         next candidate.effective_api_secret.present? if candidate.api_key?
-        next false if candidate.runner_key == "claude"
 
         managed = managed_subscription_credential_for(candidate.runner_key)
         next false unless managed && managed_subscription_runner_auth_enabled_for?(candidate.runner_key)

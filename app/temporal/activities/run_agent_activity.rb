@@ -4026,9 +4026,20 @@ module Activities
         .join(" ")
       header_assignments = api_key_proxy_header_assignments_for(runner_entry)
         .join(" ")
+      unset_str = api_key_attempt_unset_vars_for(runner_entry).map { |var| "-u #{var}" }.join(" ")
 
-      script = "env #{header_assignments} #{env_assignments} #{base} \"$1\""
+      script = "env #{unset_str} #{header_assignments} #{env_assignments} #{base} \"$1\""
       [ "sh", "-c", script, "--", prompt ]
+    end
+
+    # An API-key attempt must not inherit the subscription login the container
+    # may also carry for a fallback runner. Claude prefers
+    # CLAUDE_CODE_OAUTH_TOKEN over ANTHROPIC_API_KEY, so the subscription
+    # token is removed for the API-key attempt.
+    def api_key_attempt_unset_vars_for(runner_entry)
+      return [] unless runner_entry.runner_key == "claude"
+
+      [ "CLAUDE_CODE_OAUTH_TOKEN" ]
     end
 
     def api_key_command_env(runner_entry)

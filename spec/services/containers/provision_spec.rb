@@ -6665,7 +6665,7 @@ RSpec.describe Containers::Provision do
           created_by: project.created_by,
           runner_key: "claude",
           auth_kind: "oauth_token",
-          token: file_fixture("claude_credentials_expired.json").read
+          token: file_fixture("claude_credentials_valid.json").read
         )
         allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
         allow(service).to receive(:claude_local_config_path).and_return(nil)

@@ -6997,6 +6997,43 @@ RSpec.describe Activities::RunAgentActivity do
         expect(container_service).to have_received(:execute).once
       end
 
+      it "keeps the API-key attempt isolated from the configured subscription fallback" do # @spec RUNNER-FALLBACK-024
+        key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+        primary = create(:runner, :api_key, runner_key: "claude", user: user, provider_api_key: key)
+        subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        user.settings.update!(fallback_runners: [ subscription.routing_key ])
+        commands = []
+        allow(container_service).to receive(:execute) do |command, **_options|
+          commands << command
+          exec_success
+        end
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(commands.first[2]).to include("-u CLAUDE_CODE_OAUTH_TOKEN")
+        expect(commands.first[2]).to include('ANTHROPIC_API_KEY="paid-run:$AGENT_RUN_ID:$PROXY_TOKEN"')
+      end
+
+      it "executes the configured subscription fallback after a failed API-key attempt" do # @spec RUNNER-FALLBACK-024
+        key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+        primary = create(:runner, :api_key, runner_key: "claude", user: user, provider_api_key: key)
+        subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        user.settings.update!(fallback_runners: [ subscription.routing_key ])
+        commands = []
+        allow(container_service).to receive(:execute) do |command, **_options|
+          commands << command
+          commands.size == 1 ? exec_failure : exec_success
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:success]).to be true
+        expect(commands.last[2]).to include("PAID_CLAUDE_SUBSCRIPTION_AUTH")
+        expect(agent_run.reload.runners_attempted.last).to include("runner" => "claude", "success" => true)
+      end
+
       it "falls back on rate limit and records the runner switch" do
         call_count = 0
         allow(container_service).to receive(:execute) do |_command, **_options|
