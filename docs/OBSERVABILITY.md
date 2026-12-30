@@ -131,12 +131,12 @@ end
 
 Authentication uses a `METRICS_TOKEN` bearer token. When the `METRICS_TOKEN` environment variable is set, scrapers must send `Authorization: Bearer <token>`. If `METRICS_TOKEN` is not set, the endpoint is unauthenticated (intended for VPC-internal use only).
 
-The checked-in `prometheus/prometheus.yml` reads the token from `/etc/prometheus/metrics_token` via the `authorization.credentials_file` field on the `paid` scrape job. The file is mounted by `docker-compose.observability.yml` from the host path `${METRICS_TOKEN_FILE:-./tmp/prometheus/metrics_token}`. The default location lives under `./tmp/` (gitignored) so a live token never lands in the tracked working tree. `bin/setup` writes the value of the host's `METRICS_TOKEN` environment variable into that file when `METRICS_TOKEN` is present in the current process environment, and creates an empty file when it is absent (so `docker compose --profile observability up` can start on a fresh checkout). When `METRICS_TOKEN` is absent, `bin/setup` leaves any pre-existing token content untouched so helper processes do not clobber a token that a separate bootstrap path already materialized. With the default empty file, Prometheus sends a blank `Bearer` header and the Rails side skips its token check.
+The checked-in `docker/observability/prometheus/prometheus.yml` reads the token from `/etc/prometheus/metrics_token` via the `authorization.credentials_file` field on the `paid` scrape job. The file is mounted by `docker-compose.observability.yml` from the host path `${METRICS_TOKEN_FILE:-./tmp/prometheus/metrics_token}`. The default location lives under `./tmp/` (gitignored) so a live token never lands in the tracked working tree. `bin/setup` writes the value of the host's `METRICS_TOKEN` environment variable into that file when `METRICS_TOKEN` is present in the current process environment, and creates an empty file when it is absent (so `docker compose --profile observability up` can start on a fresh checkout). When `METRICS_TOKEN` is absent, `bin/setup` leaves any pre-existing token content untouched so helper processes do not clobber a token that a separate bootstrap path already materialized. With the default empty file, Prometheus sends a blank `Bearer` header and the Rails side skips its token check.
 
 ### Prometheus Configuration [IMPLEMENTED]
 
 ```yaml
-# prometheus/prometheus.yml
+# docker/observability/prometheus/prometheus.yml
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -203,13 +203,13 @@ services:
   loki:
     image: grafana/loki:3.1.1
     volumes:
-      - ./loki:/etc/loki:ro
+      - ./docker/observability/loki:/etc/loki:ro
       - loki-data:/loki
 
   promtail:
     image: grafana/promtail:3.1.1
     volumes:
-      - ./promtail:/etc/promtail:ro
+      - ./docker/observability/promtail:/etc/promtail:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     command: -config.file=/etc/promtail/config.yml
 ```
@@ -311,9 +311,9 @@ end
 
 Grafana provisioning and a starter dashboard are checked in under:
 
-- `grafana/provisioning/datasources/prometheus.yml`
-- `grafana/provisioning/dashboards/dashboards.yml`
-- `grafana/dashboards/paid-overview.json`
+- `docker/observability/grafana/provisioning/datasources/prometheus.yml`
+- `docker/observability/grafana/provisioning/dashboards/dashboards.yml`
+- `docker/observability/grafana/dashboards/paid-overview.json`
 
 The dashboard intentionally uses only metrics that exist today:
 
@@ -392,7 +392,7 @@ Panels:
 ### Alert Rules [IMPLEMENTED]
 
 ```yaml
-# prometheus/rules/paid.yml
+# docker/observability/prometheus/rules/paid.yml
 groups:
   - name: paid
     rules:
@@ -411,7 +411,7 @@ The shipped rules are constrained to metrics that Paid currently exports. Older 
 ### Alert Routing [IMPLEMENTED]
 
 ```yaml
-# alertmanager/alertmanager.yml
+# docker/observability/alertmanager/alertmanager.yml
 route:
   receiver: 'null'
   group_by: ['alertname', 'severity', 'service']

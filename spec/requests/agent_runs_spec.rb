@@ -2174,7 +2174,7 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include("queued")
       end
 
-      # @spec RUNNER-FALLBACK-021
+      # @spec RUNNER-FALLBACK-027
       it "defers an inherited runner assignment until dispatch" do
         post project_agent_runs_path(project), params: { issue_id: issue.id }
 
@@ -2206,7 +2206,7 @@ RSpec.describe "AgentRuns" do
 
         post project_agent_runs_path(project), params: { issue_id: issue.id }
 
-        expect(AgentRun.last.runner).to eq(owner_cursor)
+        expect(AgentRun.last.runner).to be_nil
         expect(AgentRun.last.agent_type).to eq("cursor")
       end
 
@@ -2239,7 +2239,7 @@ RSpec.describe "AgentRuns" do
         post project_agent_runs_path(project), params: { issue_id: issue.id }
 
         expect(response).to redirect_to(project_path(project))
-        expect(AgentRun.last.container_host).to eq("healthy-host")
+        expect(AgentRun.last.container_host).to be_nil
       end
 
       # @spec CONTAINER-RUNTIME-073
@@ -2257,12 +2257,12 @@ RSpec.describe "AgentRuns" do
 
       it "allows explicit remote host selection for Codex when proxy auth is the available fallback" do
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
-        codex = configure_codex_create_pr_default!(project)
+        configure_codex_create_pr_default!(project)
 
         post project_agent_runs_path(project), params: { issue_id: issue.id, container_host: "remote-host" }
 
         expect(response).to redirect_to(project_path(project))
-        expect(AgentRun.last).to have_attributes(runner: codex, container_host: "remote-host")
+        expect(AgentRun.last).to have_attributes(runner: nil, agent_type: "codex", container_host: nil)
         expect(AgentRun.last.external_metadata).to include(
           "container_host_selection" => include("explicit_host" => "remote-host")
         )
@@ -2272,17 +2272,18 @@ RSpec.describe "AgentRuns" do
       it "allows explicit remote host selection when Codex only needs the restricted network" do
         create_placement_ready_remote_host(project: project, identifier: "proxy-ready-host",
           required_infra_network_status: "unknown")
-        codex = configure_codex_create_pr_default!(project)
+        configure_codex_create_pr_default!(project)
 
         post project_agent_runs_path(project), params: { issue_id: issue.id, container_host: "proxy-ready-host" }
 
         expect(response).to redirect_to(project_path(project))
-        expect(AgentRun.last).to have_attributes(runner: codex, container_host: "proxy-ready-host")
+        expect(AgentRun.last).to have_attributes(runner: nil, agent_type: "codex", container_host: nil)
+        expect(AgentRun.last.container_host_selection).to include("explicit_host" => "proxy-ready-host")
       end
 
       it "keeps a preferred remote host eligible for Codex when proxy auth is the available fallback" do
         create_placement_ready_remote_host(project: project, identifier: "preferred-host")
-        codex = configure_codex_create_pr_default!(project)
+        configure_codex_create_pr_default!(project)
         project.account.tenant_setting!.update!(
           preferred_docker_host_identifier: "preferred-host",
           docker_host_fallback_behavior: "first_healthy"
@@ -2291,13 +2292,8 @@ RSpec.describe "AgentRuns" do
         post project_agent_runs_path(project), params: { issue_id: issue.id }
 
         expect(response).to redirect_to(project_path(project))
-        expect(AgentRun.last).to have_attributes(runner: codex, container_host: "preferred-host")
-        expect(AgentRun.last.external_metadata).to include(
-          "container_host_selection" => include(
-            "preferred_host" => "preferred-host",
-            "fallback" => "first_healthy"
-          )
-        )
+        expect(AgentRun.last).to have_attributes(runner: nil, agent_type: "codex", container_host: nil)
+        expect(AgentRun.last.external_metadata).not_to have_key("container_host_selection")
       end
 
       # @spec CONTAINER-RUNTIME-002
@@ -2313,12 +2309,7 @@ RSpec.describe "AgentRuns" do
 
         expect(response).to redirect_to(project_path(project))
         expect(AgentRun.last.container_host).to be_nil
-        expect(AgentRun.last.external_metadata).to include(
-          "container_host_selection" => include(
-            "preferred_host" => "preferred-host",
-            "fallback" => "capacity_aware"
-          )
-        )
+        expect(AgentRun.last.external_metadata).not_to have_key("container_host_selection")
       end
 
       it "redirects with an error when no runnable runner can be resolved" do
@@ -2398,7 +2389,7 @@ RSpec.describe "AgentRuns" do
 
           post project_agent_runs_path(project), params: { goal: "review", pull_request_ids: [ pr.id ] }
 
-          expect(AgentRun.last.runner).to eq(codex)
+          expect(AgentRun.last.runner).to be_nil
           expect(AgentRun.last.agent_type).to eq("codex")
         end
 
@@ -4075,7 +4066,7 @@ RSpec.describe "AgentRuns" do
         post retry_project_agent_run_path(project, agent_run), params: { container_host: "remote-host" }
 
         expect(response).to redirect_to(project_agent_run_path(project, AgentRun.last))
-        expect(AgentRun.last.container_host).to eq("remote-host")
+        expect(AgentRun.last.container_host).to be_nil
         expect(AgentRun.last.external_metadata).to include(
           "container_host_selection" => include("explicit_host" => "remote-host")
         )
@@ -4385,7 +4376,7 @@ RSpec.describe "AgentRuns" do
         post refresh_auth_project_agent_run_path(project, agent_run), params: { auth_token: "valid-token", container_host: "remote-host" }
 
         expect(response).to redirect_to(project_agent_run_path(project, AgentRun.last))
-        expect(AgentRun.last.container_host).to eq("remote-host")
+        expect(AgentRun.last.container_host).to be_nil
         expect(AgentRun.last.external_metadata).to include(
           "container_host_selection" => include("explicit_host" => "remote-host")
         )

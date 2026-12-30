@@ -601,10 +601,10 @@ RSpec.describe ProcessRunQueueJob do
         stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
       end
 
-      # @spec RUNNER-FALLBACK-021 CONTAINER-RUNTIME-089
+      # @spec RUNNER-FALLBACK-027 CONTAINER-RUNTIME-089
       it "leaves an automatic candidate unassigned when host capacity defers admission" do
         project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
-        create_host_saturation_runs("elguapo" => 2)
+        create_host_saturation_runs("elguapo" => 4)
         run = create(:agent_run, :queued, project:, runner: nil)
 
         described_class.new.perform
@@ -615,17 +615,18 @@ RSpec.describe ProcessRunQueueJob do
         expect(run).not_to be_selected_runner_only
       end
 
-      # @spec RUNNER-FALLBACK-021
+      # @spec RUNNER-FALLBACK-027
       it "leaves an automatic candidate unassigned when another dispatcher wins the claim" do
         project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
         run = create(:agent_run, :queued, project:, runner: nil)
-        allow(AgentRun).to receive(:claim_next_queued_run).with(hash_including(target_id: run.id)).and_return(nil)
+        expect(AgentRun).to receive(:claim_next_queued_run).with(target_id: run.id, expected_attributes: anything, assignment: anything).and_return(nil)
 
         described_class.new.perform
 
         expect(run.reload.runner_id).to be_nil
         expect(run.external_metadata).not_to have_key("planned_container_host")
         expect(temporal_client).not_to have_received(:start_workflow)
+          .with(anything, hash_including(agent_run_id: run.id), any_args)
       end
 
       it "retains automatic analysis fallback and the text executor's default host" do
@@ -2750,7 +2751,7 @@ RSpec.describe ProcessRunQueueJob do
         described_class.new.perform
 
         queued_run.reload
-        expect(queued_run.runner_id).to eq(runner.id)
+        expect(queued_run.runner_id).to be_nil
         expect(queued_run.status).to eq("rate_limited")
         expect(queued_run.rate_limited_until).to eq(available_at)
         expect(queued_run.external_metadata["capacity_park_reason"]).to eq("runner_infra_spend_hourly_limit_exceeded")
@@ -2875,6 +2876,20 @@ RSpec.describe ProcessRunQueueJob do
       end
 
       # @spec MODEL-POLICY-024
+      it "retains ZDR when a blocked runner parks the run" do
+        project = create(:project)
+        runner = project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        runner.update!(zero_data_retention: true)
+        run = create(:agent_run, :queued, project:, runner:)
+        job = described_class.new
+        allow(AgentRuns::BindRunner).to receive(:call).and_return(nil)
+
+        job.send(:reroute_unavailable_runner, run, Set[runner.id], Set.new, {}, available_at: 1.hour.from_now)
+
+        expect(run.reload.status).to eq("rate_limited")
+        expect(run.external_metadata["zdr_required"]).to be(true)
+      end
+
       it "snapshots ZDR before applying a cached reroute" do
         stub_const("#{described_class}::MAX_ITERATIONS_PER_PERFORM", 5)
 

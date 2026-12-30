@@ -2,7 +2,7 @@
 
 module AgentRuns
   # Resolves a tentative dispatch candidate. The queue claim persists ownership.
-  # @spec RUNNER-FALLBACK-021
+  # @spec RUNNER-FALLBACK-027
   class BindRunner
     def self.call(...)
       new(...).call

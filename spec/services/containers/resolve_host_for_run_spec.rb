@@ -3,11 +3,12 @@
 require "rails_helper"
 
 RSpec.describe Containers::ResolveHostForRun do
+  let(:user) { create(:user) }
+  let(:account) { user.account }
+  let(:project) { create(:project, created_by: user, account:) }
+  let(:runner) { user.runners.find_by!(runner_key: "claude") }
+
   context "with a Claude subscription runner" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
-    let(:user) { create(:user) }
-    let(:account) { user.account }
-    let(:project) { create(:project, created_by: user, account:) }
-    let(:runner) { user.runners.find_by!(runner_key: "claude") }
     let(:host) { create(:docker_host, account:) }
 
     def credential(expiry:, refresh: "refresh")
@@ -67,14 +68,14 @@ RSpec.describe Containers::ResolveHostForRun do
     end
   end
 
-  # @spec RUNNER-FALLBACK-021 CONTAINER-RUNTIME-089
+  # @spec RUNNER-FALLBACK-027 CONTAINER-RUNTIME-089
   it "leaves inherited placement unresolved until dispatch" do
     create(:docker_host, :local, account:, identifier: "preferred-host",
       readiness_status: "ready", image_status: "ready", required_network_status: "ready")
     account.tenant_setting!.update!(preferred_docker_host_identifier: "preferred-host")
 
-    result = described_class.call(project:, runner:, account:)
+    result = described_class.for_queue(project:, runner:, account:)
 
-    expect(result).to eq(container_host: nil)
+    expect(result).to eq(container_host: nil, external_metadata: {})
   end
 end

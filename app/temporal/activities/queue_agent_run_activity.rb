@@ -273,7 +273,7 @@ module Activities
         respect_requested: respect_requested,
         resolved_runner_id: provider_id,
         resolved_agent_type: agent_type
-      )
+      ) if respect_requested
 
       logger.info(
         message: "concurrency.agent_run_queued",
@@ -406,7 +406,15 @@ module Activities
     end
 
     def resolve_runner_selection(project:, requested_agent_type:, requested_runner_id:, goal:, agent_type_provided:, runner_id_provided:)
-      return [ nil, "claude_code" ] unless runner_id_provided || agent_type_provided
+      unless runner_id_provided || agent_type_provided
+        # Preserve the configured family for queue displays without consuming
+        # round-robin state or committing a candidate before dispatch.
+        owner = project.effective_owner
+        identifier = owner&.settings&.default_runner_identifier_for_goal(goal)
+        key = Runner.for_identifier(owner, identifier)&.runner_key if identifier.present?
+        family = project.model_preferences["preferred_agent_type"].presence || Runner.agent_type_for(key || Runner.default_runner_key)
+        return [ nil, family ]
+      end
 
       AgentRuns::RunnerResolver.call(
         project: project,

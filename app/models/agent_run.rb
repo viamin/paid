@@ -2310,6 +2310,8 @@ class AgentRun < ApplicationRecord
   # has already spent implementation effort that a blind replacement would
   # duplicate.
   def implementation_work_produced?
+    return true if external_metadata["interrupted_docker_exec"]
+
     failed_workspace_retained? || unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
   end
 
@@ -2778,6 +2780,7 @@ class AgentRun < ApplicationRecord
   def retry!(decision_point: "agent_run.retry", signals: {}, result: {})
     with_lock do
       update!(status: "retried")
+      AgentRuns::DockerInterruption.resolve(self) if external_metadata["interrupted_docker_exec"]
       log_orchestration_decision(
         action: "retry",
         decision_point: decision_point,
@@ -3266,13 +3269,13 @@ class AgentRun < ApplicationRecord
   # (Runner-agnostic queue; see #2563). Runs created through the
   # runner-resolving enqueue paths pre-#2563 have a non-nil runner_id and
   # are treated as pinned.
-  # @spec RUNNER-FALLBACK-022
+  # @spec RUNNER-FALLBACK-028
   def execution_assignment_owned?
     temporal_workflow_id.present? || container_id.present? || runner_handle.present? ||
-      worktree_path.present? || worktree.present? || external_metadata["planned_container_host"].present?
+      worktree_path.present? || worktree.present?
   end
 
-  # @spec RUNNER-FALLBACK-021
+  # @spec RUNNER-FALLBACK-027
   def fresh_queue_selection_attributes
     metadata = external_metadata.deep_dup
     metadata.except!("planned_container_host", "host_placement_decision", "provisioning_started_at", "infrastructure_spend")

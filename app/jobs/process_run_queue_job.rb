@@ -223,6 +223,7 @@ class ProcessRunQueueJob < ApplicationJob
             reroute_unavailable_runner(next_run, blocked_runner_ids, skipped_ids, reroute_cache,
               disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
             next if skipped_ids.include?(next_run.id) || blocked_runner_ids.include?(next_run.runner_id)
+            expected_assignment["external_metadata"] = next_run.external_metadata
           end
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
@@ -587,12 +588,17 @@ class ProcessRunQueueJob < ApplicationJob
     return unless policy&.zdr_required
     return if agent_run.external_metadata.to_h["zdr_required"] == true
 
-    agent_run.external_metadata = agent_run.external_metadata.to_h.merge("zdr_required" => true)
+    # This requirement survives parking and retries even when the original
+    # runner is later disabled. Only the privacy requirement is durable here.
+    metadata = agent_run.external_metadata.to_h.merge("zdr_required" => true)
+    updated = AgentRun.unclaimed.where(id: agent_run.id, external_metadata: agent_run.external_metadata)
+      .update_all(external_metadata: metadata)
+    agent_run.external_metadata = metadata if updated.positive?
   end
 
   def apply_cached_reroute(agent_run, cached)
     agent_run.assign_attributes(runner_id: cached[:runner_id], agent_type: cached[:agent_type])
-    log_runner_reroute(agent_run, cached[:from_key], cached[:to_key])
+    log_runner_reroute(agent_run, cached)
   end
 
   def cache_reroute_resolution(agent_run, original_id, cache_key, reroute_cache)
@@ -600,9 +606,9 @@ class ProcessRunQueueJob < ApplicationJob
     to_key = runner_routing_key(agent_run.runner_id)
     reroute_cache[cache_key] = {
       runner_id: agent_run.runner_id, agent_type: agent_run.agent_type,
-      from_key: from_key, to_key: to_key
+      from_key: from_key, to_key: to_key, logged_run_ids: Set.new
     }
-    log_runner_reroute(agent_run, from_key, to_key)
+    log_runner_reroute(agent_run, reroute_cache.fetch(cache_key))
   end
 
   def reroute_cache_key(agent_run, original_id)
@@ -613,10 +619,11 @@ class ProcessRunQueueJob < ApplicationJob
     Runner.find_by(id: runner_id)&.routing_key
   end
 
-  def log_runner_reroute(agent_run, from_key, to_key)
-    return unless from_key && to_key
+  def log_runner_reroute(agent_run, cached)
+    return unless cached[:from_key] && cached[:to_key]
+    return unless cached[:logged_run_ids].add?(agent_run.id)
 
-    agent_run.log_runner_switch!(from_key, to_key, "dispatch_reroute")
+    agent_run.log_runner_switch!(cached[:from_key], cached[:to_key], "dispatch_reroute")
   end
 
   def log_preflight_skip(agent_run, result)
@@ -776,14 +783,13 @@ class ProcessRunQueueJob < ApplicationJob
     return if available_at.blank?
 
     parked = false
-    agent_run.reload
-    agent_run.with_lock do
-      agent_run.reload
-      next unless agent_run.status == "queued" && agent_run.temporal_workflow_id.nil?
+    AgentRun.transaction do
+      queued_run = AgentRun.unclaimed.lock.find_by(id: agent_run.id)
+      next unless queued_run
 
-      metadata = agent_run.external_metadata.deep_dup
+      metadata = queued_run.external_metadata.deep_dup
       metadata["capacity_park_reason"] = reason
-      agent_run.update_columns(
+      queued_run.update_columns(
         status: "rate_limited",
         rate_limited_until: available_at,
         external_metadata: metadata,

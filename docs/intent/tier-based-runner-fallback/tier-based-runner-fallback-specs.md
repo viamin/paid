@@ -300,7 +300,7 @@
   *Code:* `Activities::RunAgentActivity#preflight_timeout_seconds_for`,
   `#run_runner_preflight!`.
 
-- [ ] **RUNNER-FALLBACK-021** — New unowned queued work and fresh retries SHALL
+- [ ] **RUNNER-FALLBACK-027** — New unowned queued work and fresh retries SHALL
   retain requested selection intent and privacy requirements without persisting
   automatic runner or derived host assignments. Dispatch SHALL resolve current
   eligible runner/host candidates through existing policy, credential, circuit,
@@ -310,10 +310,11 @@
   explicit strict constraints SHALL remain authoritative with a waiting reason.
   Attempt provenance, budgets, deadlines, idempotency and audit records SHALL remain.
 
-- [ ] **RUNNER-FALLBACK-022** — Automatic startup and bounded resume SHALL
+- [ ] **RUNNER-FALLBACK-028** — Automatic startup and bounded resume SHALL
   preserve a recorded runner and agent type when a workflow claim, container,
-  runner handle, worktree or planned admission host owns execution, while
-  revalidating eligibility before launch. Unclaimed automatic work and claimed
+  runner handle or worktree owns execution, while
+  revalidating eligibility before launch. A planned host alone SHALL NOT confer
+  ownership. Unclaimed automatic work and claimed
   legacy work without a recorded runner SHALL retain default resolution.
   *Tests:* `spec/temporal/activities/create_agent_run_activity_spec.rb`.
   *Code:* `Activities::CreateAgentRunActivity`.

@@ -1604,7 +1604,7 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(claimed_run.reload.status).to eq("queued")
       end
 
-      # @spec RUNNER-FALLBACK-022
+      # @spec RUNNER-FALLBACK-028
       it "preserves the admitted runner when the default changes before startup" do
         claude_runner = project.created_by.runners.find_by!(runner_key: "claude")
         codex_runner = create(:runner, user: project.created_by, runner_key: "codex")

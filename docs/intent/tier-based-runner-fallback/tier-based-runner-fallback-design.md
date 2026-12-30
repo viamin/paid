@@ -356,7 +356,8 @@ assignment. Explicit selected-only constraints remain authoritative. Fresh retri
 carry request intent and attempt provenance, not the previous admitted placement.
 
 Startup and bounded resume preserve a recorded assignment when a workflow claim,
-container, runner handle, worktree or planned admission host owns execution. They
+container, runner handle or worktree owns execution. A leftover host plan without
+a claim or active resource does not establish ownership. Startup and resume
 still validate runner eligibility before launch. This does not authorize rerouting
 owned resources or relaxing privacy policy. Container placement follows
 CONTAINER-RUNTIME-089; queue admission retains its existing concurrency and budget

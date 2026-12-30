@@ -46,7 +46,7 @@ module AgentRuns
 
     def build_successor!(original, retry_number)
       operation_key = original.create_issue_operation_key || "agent-run:#{original.id}"
-      original.update!(external_metadata: original.fresh_queue_selection_attributes[:external_metadata].merge(
+      original.update!(external_metadata: original.external_metadata.merge(
         OPERATION_KEY => operation_key,
         RETRY_ATTEMPT_KEY => retry_number - 1
       ))

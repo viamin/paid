@@ -128,9 +128,8 @@ module Automation
             return build_merge_result(merged: true, sha: context[:merge_sha], message: "Pull request already merged")
           end
           expected_head_sha ||= context[:head]
-          unless MainCi::MergeGate.allowed?(project: project, number: number, head_sha: expected_head_sha, client: client, context: context)
-            raise PROVIDER_ERROR, "Required main CI recovery blocks this merge"
-          end
+          reason = MainCi::MergeGate.denial_reason(project: project, number: number, head_sha: expected_head_sha, client: client, context: context)
+          raise Automation::Providers::RepositoryProvider::TechnicalMergeBlocked, reason if reason
 
           options = { merge_method: method.to_s, commit_title:, commit_message: }
           options[:expected_head_sha] = expected_head_sha if expected_head_sha

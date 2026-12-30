@@ -5239,7 +5239,15 @@ RSpec.describe AgentRun do
   end
 
   describe "fresh queue selection" do
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-028
+    it "ignores a stale host plan after a queue claim is released" do
+      run = create(:agent_run, :queued, external_metadata: { "planned_container_host" => "old-host" })
+      expect(run).not_to be_execution_assignment_owned
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      expect(run).to be_execution_assignment_owned
+    end
+
+    # @spec RUNNER-FALLBACK-027
     it "retains provenance and privacy without inheriting an admitted API assignment" do
       run = create(:agent_run)
       run.update!(runner: run.project.effective_owner.runners.find_by!(runner_key: "claude"), external_metadata: {
@@ -5258,7 +5266,7 @@ RSpec.describe AgentRun do
       expect(attributes[:external_metadata]).not_to have_key("container_host_selection")
     end
 
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-027
     it "retains an explicit selected-only runner and host on a fresh retry" do
       run = create(:agent_run)
       runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
@@ -5277,7 +5285,7 @@ RSpec.describe AgentRun do
   end
 
   describe ".claim_next_queued_run" do
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-027
     it "claims the admitted runner and planned host together" do
       run = create(:agent_run, :queued)
       runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
@@ -5292,7 +5300,7 @@ RSpec.describe AgentRun do
       expect(described_class.claim_next_queued_run(target_id: run.id)).to be_nil
     end
 
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-027
     it "rejects a stale assignment when request constraints change before the claim" do
       run = create(:agent_run, :queued)
       snapshot = run.attributes.slice("runner_id", "external_metadata", "updated_at")

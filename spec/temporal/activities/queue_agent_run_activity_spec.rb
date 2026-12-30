@@ -174,7 +174,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(agent_run.project).to eq(project)
       expect(agent_run.issue).to eq(issue)
       expect(agent_run.agent_type).to eq("claude_code")
-      expect(agent_run.runner).to eq(user.runners.find_by!(runner_key: "claude"))
+      expect(agent_run.runner).to be_nil
     end
 
     it "persists the TDD test-review purpose on a review run" do # @spec TDD-PR-008
@@ -406,7 +406,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(agent_run.agent_type).to eq("claude_code")
     end
 
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-027
     it "queues automatic work without a tentative primary runner" do
       codex_runner = user.runners.find_or_create_by!(runner_key: "codex", auth_type: "subscription")
       user.settings.update!(default_agent_runner: codex_runner.routing_key)
@@ -415,17 +415,18 @@ RSpec.describe Activities::QueueAgentRunActivity do
 
       agent_run = AgentRun.find(result[:agent_run_id])
       expect(agent_run.runner).to be_nil
-      expect(agent_run.agent_type).to eq("claude_code")
+      expect(agent_run.agent_type).to eq("codex")
+      expect(agent_run.orchestration_decisions.where(decision_type: "select_agent")).to be_empty
     end
 
-    it "records a runner selection decision for queued runs" do
+    it "records a runner selection decision for an explicit runner" do
       codex_runner = user.runners.find_or_create_by!(runner_key: "codex", auth_type: "subscription")
       user.settings.update!(default_agent_runner: codex_runner.routing_key)
 
-      result = activity.execute(project_id: project.id, issue_id: issue.id)
+      result = activity.execute(project_id: project.id, issue_id: issue.id, runner_id: codex_runner.id)
 
       agent_run = AgentRun.find(result[:agent_run_id])
-      decision = agent_run.orchestration_decisions.where(decision_type: "select_agent").find_by(actor: "provider_selection")
+      decision = agent_run.orchestration_decisions.where(decision_type: "select_agent").find_by(actor: "requested_provider")
 
       expect(decision).to be_present
       expect(decision.context["decision_status"]).to eq("applied")
@@ -440,7 +441,7 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(decision.inputs.dig("policy_constraints", "default_agent_runner")).to eq(codex_runner.routing_key)
     end
 
-    it "uses the tenant API key runner for the default runner" do
+    it "defers the tenant API key runner assignment until dispatch" do
       api_key = create(:provider_api_key, user: user, api_service_type: "anthropic")
       create(:tenant_setting, account: user.account,
         provider_preferences: { "api_key_ids" => { "anthropic" => api_key.id.to_s } })
@@ -448,22 +449,18 @@ RSpec.describe Activities::QueueAgentRunActivity do
       result = activity.execute(project_id: project.id, issue_id: issue.id)
 
       agent_run = AgentRun.find(result[:agent_run_id])
-      expect(agent_run.runner).to have_attributes(
-        runner_key: "claude",
-        auth_type: "api_key",
-        provider_api_key_id: api_key.id
-      )
+      expect(agent_run.runner).to be_nil
       expect(agent_run.agent_type).to eq("claude_code")
     end
 
-    it "uses the goal-specific runner when goal is review" do
+    it "keeps the goal-specific family for a queued review" do
       codex_runner = user.runners.find_or_create_by!(runner_key: "codex", auth_type: "subscription")
       user.settings.update!(default_agent_runners_by_goal: { "review" => codex_runner.routing_key })
 
       result = activity.execute(project_id: project.id, source_pull_request_number: 42, goal: "review")
 
       agent_run = AgentRun.find(result[:agent_run_id])
-      expect(agent_run.runner).to eq(codex_runner)
+      expect(agent_run.runner).to be_nil
       expect(agent_run.agent_type).to eq("codex")
     end
 

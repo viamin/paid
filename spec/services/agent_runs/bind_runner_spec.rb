@@ -16,7 +16,7 @@ RSpec.describe AgentRuns::BindRunner do
       let(:runner) { create(:runner, runner_key: "codex", user: owner) }
       let(:resolved_agent_type) { "codex" }
 
-      # @spec RUNNER-FALLBACK-021
+      # @spec RUNNER-FALLBACK-027
       it "resolves a candidate without persisting an assignment before admission" do
         result = described_class.call(agent_run: run)
 

@@ -138,6 +138,38 @@ through the pinned SDK's string-keyed timeout option. Stop grace remains
 separate from the remaining HTTP budget; an omitted grace preserves the
 daemon default.
 
+### Interrupted agent execution
+
+An upgraded Docker exec stream can reset while its command is still running.
+Inspect the same exec over a fresh connection with a short, bounded request.
+Only the exec identity, elapsed time since output and execution state are
+needed for diagnosis. A completed command can still have missing output.
+For remote agent commands using framed stdin, Paid first uploads the exact
+input to a private file on the container's temporary filesystem. A detached
+supervisor unlinks the input before launching the agent and records stdout
+and stderr in bounded private files. Detachment keeps the command independent
+of the lifetime of an HTTP connection. Paid reads output over short-lived
+connections, checking the original exec until Docker reports a terminal
+status. Once terminal, use that state to drain both files. Check their final
+lengths against the supervisor's completion record and preserve split UTF-8
+characters across reads. Only confirmed bytes advance the read offsets.
+If creation fails before a start request, remove the staged input within
+the remaining budget. Distinguish a full output buffer from a lost stream.
+The temporary files
+belong to that execution and expire with the container.
+For each failed read, record the operation, attempt and error class. Keep
+the reader's exit status distinct from the agent's exit status. An unknown
+Docker state, missing output or expired deadline can prevent recovery even
+when the connection is healthy. Use the recorded operation to explain the
+interruption in the Inbox. Exclude exception messages and command data.
+An intentional stop for an abort or watchdog timeout retains its original
+classification even if the stop interrupts the reader. Keep the specific
+Inbox explanation until Retry resolves it. The interruption record blocks
+blind replacement even if workspace retention is unavailable.
+If recovery cannot establish a complete result, preserve the original
+workspace for inspection and stop automatic activity replay. The operator
+can inspect the run before authorizing a fresh attempt.
+
 ### Isolation and workspace provisioning
 
 Docker isolation settings belong in `HostConfig`: a read-only root filesystem,

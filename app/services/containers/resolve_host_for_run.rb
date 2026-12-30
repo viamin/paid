@@ -17,7 +17,7 @@ module Containers
       new(...).call
     end
 
-    # @spec RUNNER-FALLBACK-021
+    # @spec RUNNER-FALLBACK-027
     def self.for_queue(**options)
       attributes = call(**options)
       selection = attributes.dig(:external_metadata, "container_host_selection")
