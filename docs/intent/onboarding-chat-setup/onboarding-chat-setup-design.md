@@ -48,6 +48,14 @@ target EARS IDs instead of relying on issue prose alone.
    GitHub credential, an agent-run runner, optionally Linear, and a chosen
    profile. `OnboardingStep` state reflects what the chat actually
    configured, independent of whether the user went through chat or forms.
+6. **Starter questions.** An incomplete onboarding welcome session presents
+   three keyboard-accessible questions above the composer: the primary
+   “Help me set up my first project”, “What can Paid do?”, and “What’s left to
+   set up?”. The session's `onboarding` metadata, not its title, identifies
+   this state. Questions are absent for archived sessions, completed accounts,
+   ordinary chats, and any session with a user turn. They submit through the
+   normal chat path once per activation; an unsuccessful submission restores
+   the choices for retry.
 
 ## Existing Foundations
 
