@@ -23,12 +23,8 @@ module Issues
     private
     attr_reader :actor, :issue, :pull_request, :admit_closed_source
 
-    # PARTIAL-CLOSEOUT-063 admits associations only from open source issues;
-    # the guard runs under the issue lock so a concurrently closed target
-    # cannot slip past admission. A delegated design delivery
-    # (PARTIAL-CLOSEOUT-075) may instead admit a source already recorded
-    # closed by sync — its authorized merge is the delivery itself — while
-    # the report-only audit and guarded closeout keep deciding acceptance.
+    # Check under the issue lock. Only delegated recovery admits an already
+    # closed source; the audit and guarded closeout still decide acceptance.
     def assert_admissible_source!
       return if admit_closed_source && closed_source_issue?
 

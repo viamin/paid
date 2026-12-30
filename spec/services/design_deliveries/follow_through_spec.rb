@@ -155,5 +155,73 @@ RSpec.describe DesignDeliveries::FollowThrough do
     expect(authorization.reload.merged_sha).to eq(merged_sha)
     expect(issue.shared_delivery_evidence_associations.sole).to have_attributes(revision: merged_sha, pull_request_id: pull_request.id)
     expect(client).not_to have_received(:update_issue)
+    expect(authorization.completed_at).to be_nil
+    expect(issue.reload).not_to be_closeout_resolved
+  end
+
+  # @spec PARTIAL-CLOSEOUT-063 PARTIAL-CLOSEOUT-075
+  it "keeps ordinary evidence association closed to already-closed source issues" do
+    execute
+    unrelated = create(:issue, project:, github_state: "closed")
+
+    expect do
+      Issues::AssociateSharedDeliveryEvidence.call(issue: unrelated, pull_request:, actor: owner)
+    end.to raise_error(ArgumentError, "An open source issue is required")
+    expect(unrelated.shared_delivery_evidence_associations).to be_empty
+  end
+
+  # @spec AUTO-MERGE-022 PARTIAL-CLOSEOUT-075
+  it "refuses closed-source recovery after the authorizing owner loses permission" do
+    authorization
+    pr.merged = true
+    pr.state = "closed"
+    issue.update!(github_state: "closed")
+    owner.account_membership_for(owner.account).update!(role: :member)
+
+    expect(execute).to eq(:authority_changed)
+    expect(issue.shared_delivery_evidence_associations).to be_empty
+    expect(authorization.reload.completed_at).to be_nil
+    expect(client).not_to have_received(:update_issue)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-075
+  it "does not turn externally observed closure with incomplete criteria into acceptance" do
+    execute
+    complete_audit(unmet: DesignDeliveryAuthorization::DESIGN_SCOPE_CRITERION)
+    issue.update!(github_state: "closed", closed_at: Time.current)
+    allow(client).to receive(:issue).and_return(OpenStruct.new(title: issue.title, body: issue.body, state: "closed"))
+
+    expect(execute).to eq(:externally_closed)
+    expect(authorization.reload.completed_at).to be_nil
+    expect(issue.reload).not_to be_closeout_resolved
+    expect(client).not_to have_received(:update_issue)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-075
+  it "rechecks revocation while reconciling a provider-observed closure" do
+    execute
+    complete_audit
+    issue.update!(github_state: "closed", closed_at: Time.current)
+    allow(client).to receive(:issue) do
+      authorization.update!(revoked_at: Time.current) if issue.reload.closeout_closing?
+      OpenStruct.new(title: issue.title, body: issue.body, state: "closed")
+    end
+
+    expect(execute).to eq(:authorization_changed)
+    expect(authorization.reload.completed_at).to be_nil
+    expect(issue.reload).not_to be_closeout_resolved
+    expect(client).not_to have_received(:update_issue)
+  end
+
+  # @spec AUTO-MERGE-022 PARTIAL-CLOSEOUT-075
+  it "preserves a new human review hold after merge and before closure" do
+    execute
+    complete_audit
+    pr.labels = [ OpenStruct.new(name: "paid-hold-review") ]
+
+    expect(execute).to eq(:authority_changed)
+    expect(authorization.reload.completed_at).to be_nil
+    expect(issue.reload.github_state).to eq("open")
+    expect(client).not_to have_received(:update_issue)
   end
 end
