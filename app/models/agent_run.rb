@@ -2309,6 +2309,8 @@ class AgentRun < ApplicationRecord
   # has already spent implementation effort that a blind replacement would
   # duplicate.
   def implementation_work_produced?
+    return true if external_metadata["interrupted_docker_exec"]
+
     failed_workspace_retained? || unpublished_result_commit_sha.present? || result_commit_sha.present? || !no_observable_work?
   end
 
@@ -2777,6 +2779,7 @@ class AgentRun < ApplicationRecord
   def retry!(decision_point: "agent_run.retry", signals: {}, result: {})
     with_lock do
       update!(status: "retried")
+      AgentRuns::DockerInterruption.resolve(self) if external_metadata["interrupted_docker_exec"]
       log_orchestration_decision(
         action: "retry",
         decision_point: decision_point,
