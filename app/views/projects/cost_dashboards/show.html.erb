@@ -386,10 +386,9 @@
     <% if policy(@project).update? %>
       <% existing_types = budgets.map { |b| b[:budget_type] } %>
       <%# Include the submitted budget_type when the create form has errors, so the user can correct the error %>
-      <% available_types = if @cost_budget&.errors&.any? && @cost_budget.budget_type.present? %>
-        <% (CostBudget::BUDGET_TYPES - existing_types) | [@cost_budget.budget_type] %>
-      <% else %>
-        <% CostBudget::BUDGET_TYPES - existing_types %>
+      <% available_types = CostBudget::BUDGET_TYPES - existing_types %>
+      <% if @cost_budget&.errors&.any? && @cost_budget.budget_type.present? %>
+        <% available_types |= [@cost_budget.budget_type] %>
       <% end %>
       <% if available_types.any? %>
         <div class="mt-4 overflow-hidden rounded-lg bg-white shadow">
