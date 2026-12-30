@@ -20,12 +20,10 @@ queue_as :within_30_seconds
       .exists?
   end
 
-
   def self.workflow_status(run_id, attempt)
     handle = Paid.temporal_client.workflow_handle("source-closure-recovery-#{run_id}-#{attempt}")
     handle.describe(rpc_options: Temporalio::Client::RPCOptions.new(timeout: 5, override_retry: false)).status
   end
-
 
   def perform(agent_run_id, operator_id: nil, expected_retry_at: nil, observed_revision: nil)
     agent_run = AgentRun.find_by(id: agent_run_id)
