@@ -59,9 +59,9 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
   end
 
   before do
-    Rails.application.reloader.prepare!
     Knowledge::CollectorRunner.reset_registry!
     Knowledge::CollectorRunner.register("routes", Knowledge::Collectors::RoutesCollector)
+
     allow(ProjectVersion).to receive(:create_or_find_by!).and_return(instance_double(ProjectVersion))
     allow(CollectorRun).to receive(:create_or_find_by!).and_return(collector_run)
     allow(mock_container).to receive(:connection).and_return(Docker.connection)
