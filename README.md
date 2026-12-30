@@ -211,10 +211,6 @@ bin/dev                 # Start Rails, JS/CSS watchers, GoodJob, and the split T
 | `QDRANT_URL` | Qdrant REST endpoint for knowledge search | `http://localhost:6333` |
 | `QDRANT_API_KEY` | Qdrant API key — **required in production** (set via Rails credentials `qdrant.api_key` or this env var; credentials take precedence) | _(none; raises in production if unset)_ |
 | `AGENT_TIMEOUT` | Agent execution timeout in seconds | `3600` |
-| `CLAUDE_CONFIG_DIR` | Host path to `~/.claude/` for Claude Code subscription auth | _(none)_ |
-| `CODEX_CONFIG_DIR` | Host path to `~/.codex/` for Codex subscription auth | _(none)_ |
-| `CODEX_HOME` | Alternate Codex config root if `CODEX_CONFIG_DIR` is not set | _(none)_ |
-| `GEMINI_CONFIG_DIR` | Host path to `~/.gemini/` for Gemini subscription auth | _(none)_ |
 | `PAID_PROXY_PORT` | Port the secrets proxy listens on (used by agent containers) | `3000` |
 | `PAID_DATABASE_PASSWORD` | Production database password | _(none)_ |
 
@@ -328,32 +324,29 @@ By default, provider tests and real agent runs use the same containerized auth p
 
 1. Paid-managed proxy auth using an API key on the `web` service.
 2. Stored provider API-key auth using an API key saved in Paid. For Claude, Codex, Gemini, and Cursor agent runs, Paid keeps the stored key server-side and routes provider calls through the secrets proxy.
-3. Subscription auth using local CLI login state that Paid copies into the agent container.
+3. Subscription auth using account-scoped credentials captured through **Operations → Runner Logins**.
 
 OpenCode and KiloCode direct-outbound API-key entries are the exception: Paid writes their runtime provider config inside the agent container because those tools can target upstream APIs that the secrets proxy does not cover.
 
 ### Claude
 
 - Proxy auth: set `ANTHROPIC_API_KEY` on the `web` service.
-- Subscription auth: run `claude login` on the host or devcontainer and make `~/.claude/.credentials.json` visible to Paid.
-- If Claude credentials live outside the default location, set `CLAUDE_CONFIG_DIR` to the directory containing `.credentials.json`.
+- Subscription auth: connect Claude through **Operations → Runner Logins**.
 
 ### Codex and OpenCode
 
 - Proxy auth: set `OPENAI_API_KEY` on the `web` service.
-- Subscription auth: sign in with the Codex CLI and make `~/.codex/auth.json` visible to Paid.
-- If Codex credentials live outside the default location, set `CODEX_CONFIG_DIR` or `CODEX_HOME`.
-- OpenCode uses the same OpenAI proxy key path and does not currently have a separate subscription-auth mount in Paid.
+- Subscription auth: connect Codex or OpenCode through **Operations → Runner Logins**.
+- OpenCode uses its own managed credential and native auth materialization.
 
-### Gemini
+### Gemini and Copilot
 
-- Proxy auth: set `GOOGLE_API_KEY` on the `web` service.
-- Subscription auth: run `gemini auth login` and make `~/.gemini/oauth_creds.json` visible to Paid.
-- If Gemini credentials live outside the default location, set `GEMINI_CONFIG_DIR`.
+- Gemini proxy auth: set `GOOGLE_API_KEY` on the `web` service.
+- Subscription auth requires managed credentials. Interactive login flows for these runners are not registered yet; host CLI sessions are not forwarded.
 
 ### After Updating Auth
 
-- Restart the `web` and `worker` services so new env vars and credential mounts are picked up.
+- Runner Login credentials are available to new runs immediately. Restart services only after changing API-key environment configuration.
 - Re-run `Test Agent` from the Providers page.
 - In Docker Compose, adding a variable to `.env` is not enough by itself unless the compose service actually passes it through.
 - If a provider still fails, compare the error with the expected file/env setup above:

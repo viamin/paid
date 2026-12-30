@@ -97,6 +97,13 @@ RSpec.describe Tools::TriggerAgentRun do
     it "persists an explicit host alongside selected-only routing" do
       runner = project.effective_owner.runners.find_by!(runner_key: "claude")
       host = create(:docker_host, :local, account: account)
+      create(:runner_credential, account: account, created_by: project.effective_owner,
+        runner_key: "claude", token: JSON.generate(
+          "claudeAiOauth" => {
+            "accessToken" => "managed-access", "refreshToken" => "managed-refresh",
+            "expiresAt" => 12.hours.from_now.iso8601
+          }
+        ))
 
       result = tool.call(project_id: project.id, issue_id: issue.id, confirmed: true,
         runner_id: runner.id, selected_runner_only: true, container_host: host.identifier)

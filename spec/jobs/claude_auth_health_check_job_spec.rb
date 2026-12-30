@@ -44,27 +44,20 @@ RSpec.describe ClaudeAuthHealthCheckJob do
       described_class.perform_now
 
       expect(Runners::AuthHealth).to have_received(:call).with(
-        account: target_account,
-        host_forwarded_status_by_runner_key: kind_of(Hash)
+        account: target_account
       )
       expect(Rails.logger).to have_received(:info).with(completed_log_payload)
     end
 
-    it "reuses the same host-forwarded cache across accounts" do
+    it "checks each account without sharing authentication state" do
       create_list(:account, 2)
-      caches = []
-      allow(Runners::AuthHealth).to receive(:call) do |**kwargs|
-        caches << kwargs.fetch(:host_forwarded_status_by_runner_key)
-        []
-      end
+      allow(Runners::AuthHealth).to receive(:call).and_return([])
 
       described_class.perform_now
 
-      expected_account_count = Account.count
-
-      expect(Runners::AuthHealth).to have_received(:call).exactly(expected_account_count).times
-      expect(caches.size).to eq(expected_account_count)
-      expect(caches.map(&:object_id).uniq.size).to eq(1)
+      Account.find_each do |account|
+        expect(Runners::AuthHealth).to have_received(:call).with(account: account).once
+      end
     end
   end
 end
