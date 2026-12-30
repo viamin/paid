@@ -50,16 +50,24 @@ dev_supervisor_prepare_logging() {
   touch "$(dev_supervisor_tmux_log)" "$(dev_supervisor_overmind_log)"
 }
 
+# The cleaned-environment contract for supervisor invocations: variables the
+# Bundler session may set that must not leak into the supervisor tooling.
+# Shared by dev_supervisor_run_clean and the setsid-based quit path in
+# bin/dev-update, which builds its own env invocation but must not restate
+# the list. Keep any new variable in both consumers by editing only here.
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+DEV_SUPERVISOR_CLEAN_ENV_ARGS=(
+  -u BUNDLE_BIN_PATH
+  -u BUNDLE_GEMFILE
+  -u BUNDLER_SETUP
+  -u BUNDLER_VERSION
+  -u RUBYLIB
+  -u RUBYOPT
+  -u RUBYGEMS_GEMDEPS
+)
+
 dev_supervisor_run_clean() {
-  env \
-    -u BUNDLE_BIN_PATH \
-    -u BUNDLE_GEMFILE \
-    -u BUNDLER_SETUP \
-    -u BUNDLER_VERSION \
-    -u RUBYLIB \
-    -u RUBYOPT \
-    -u RUBYGEMS_GEMDEPS \
-    "$@"
+  env "${DEV_SUPERVISOR_CLEAN_ENV_ARGS[@]}" "$@"
 }
 
 # The supported Overmind installation is the RubyGems distribution bin/dev

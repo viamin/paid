@@ -473,15 +473,7 @@ stop_overmind_services() {
       # prebuilt-tmux PATH when the RubyGems launcher was resolved.
       # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
       local quit_output
-      local -a quit_command=(env
-        -u BUNDLE_BIN_PATH
-        -u BUNDLE_GEMFILE
-        -u BUNDLER_SETUP
-        -u BUNDLER_VERSION
-        -u RUBYLIB
-        -u RUBYOPT
-        -u RUBYGEMS_GEMDEPS
-      )
+      local -a quit_command=(env "${DEV_SUPERVISOR_CLEAN_ENV_ARGS[@]}")
       if [ -n "${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX:-}" ]; then
         quit_command+=("PATH=${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX}:${PATH}")
       fi
@@ -821,8 +813,9 @@ start_dev() {
 
   if overmind_running; then
     log "Overmind is already running, restarting processes."
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     local restart_output
-    restart_output="$(dev_supervisor_run_overmind overmind restart 2>&1)"
+    restart_output="$(dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" restart 2>&1)"
     log_command_output "overmind restart" "$restart_output"
     log "Overmind process restart requested."
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-003

@@ -460,6 +460,28 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       command
     end
 
+    # The payload path the installed gem's own activation selects: with the
+    # gem installed and its generated launcher on PATH, resolution must
+    # produce exactly this path. A rename or move inside the gem — or a gem
+    # whose launcher no longer matches the generated form while still
+    # printing a preamble — fails here instead of silently falling back to
+    # the PATH invocation, which would re-pollute supervisor status.
+    def expected_real_payload
+      output, status = Open3.capture2e(development_shell_gem_env, "bash", "-c", <<~BASH)
+        source "#{supervisor_script}"
+        launcher="$(command -v overmind 2>/dev/null)" || exit 0
+        dev_supervisor_overmind_gem_launcher "$launcher" || exit 0
+        dev_supervisor_run_clean ruby -e '
+          spec = Gem::Specification.find_by_name("overmind")
+          print File.join(spec.full_gem_path, "libexec", "overmind")
+        ' 2>/dev/null || exit 0
+      BASH
+      return nil unless status.success?
+
+      command = output.strip
+      command.empty? ? nil : command
+    end
+
     def real_tmux_available?
       _out, status = Open3.capture2e("bash", "-c", "command -v tmux >/dev/null 2>&1 && tmux -V")
       status.success?
@@ -507,6 +529,14 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
         printf '%s\\n' "$?" > "#{File.join(dir, 'well-formed')}"
         printf '%s' "$out"
       BASH
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    it "resolves the installed gem's own payload path rather than silently falling back" do
+      expected = expected_real_payload
+      skip "the supported Overmind installation is not available" if expected.nil?
+
+      expect(resolved_real_payload).to eq(expected)
     end
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
