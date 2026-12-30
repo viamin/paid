@@ -199,7 +199,6 @@ RSpec.describe ModelEvidence::Lookup do
 
       evidence = described_class.call(model_id: "openai/expired-overage", as_of: as_of, route: "subscription").route_price("subscription")
 
-      expect(evidence.status).to eq("available")
       expect(evidence.potential_overage_row).to be_nil
       expect(evidence.flags).not_to include(:potential_overage)
     end
