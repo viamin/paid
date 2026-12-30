@@ -230,12 +230,26 @@ RSpec.describe EditorCache do
     expect(external.read).to eq("preserve me")
   end
 
-  it "replaced candidate is not deleted" do
+  it "preserves a candidate modified after inspection" do
     candidate = cache("vendor.extension-1.0.0")
     expected = candidate.stat
     candidate.write("fresh download")
     EditorCache.remove_entry(candidate, expected)
     expect(candidate).to exist
+  end
+
+  it "preserves a replacement inode with the original timestamp" do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-023
+    candidate = cache("vendor.extension-1.0.0")
+    expected = candidate.lstat
+    replacement = candidate.dirname / "replacement"
+    replacement.write("fresh download")
+    File.utime(expected.atime, expected.mtime, replacement)
+    replacement.rename(candidate)
+
+    expect(candidate.lstat.ino).not_to eq(expected.ino)
+    expect(candidate.mtime).to eq(expected.mtime)
+    EditorCache.remove_entry(candidate, expected)
+    expect(candidate.read).to eq("fresh download")
   end
 
   it "refuses an intermediate symlink introduced after server discovery" do

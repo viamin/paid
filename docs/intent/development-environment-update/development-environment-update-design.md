@@ -35,6 +35,9 @@ protected. Unknown entries, directory symlinks and user/session data stay intact
 If a same-UID process's memory mappings or file descriptors cannot be read,
 cleanup skips deletion because active editor assets cannot be ruled out.
 Removal uses directory descriptors and refuses redirected cleanup roots.
+Immediately before removal, cleanup compares the candidate's device, inode
+and modification time with the inspected entry. A replacement can preserve
+the original timestamp, so a timestamp match alone is insufficient.
 
 A nonblocking lock serializes cleanup. Startup bounds it to 15 seconds, followed
 by a two-second termination grace period; a visible warning allows startup to
