@@ -13,10 +13,16 @@ export default class extends Controller {
     const content = this.textareaTarget.value.trim()
     if (!content || this.sendButtonTarget.disabled) return
 
-    this.element.dispatchEvent(new window.CustomEvent("chat-input:send", {
+    const sendEvent = new window.CustomEvent("chat-input:send", {
       bubbles: true,
       detail: { content }
-    }))
+    })
+    this.element.dispatchEvent(sendEvent)
+
+    // chat#sendMessage marks the event undelivered when ActionCable could not
+    // send the command. Keep the draft so the user can retry instead of losing
+    // their text; only clear the composer once the send actually left.
+    if (sendEvent.detail.delivered === false) return
 
     this.textareaTarget.value = ""
     this.resize()
