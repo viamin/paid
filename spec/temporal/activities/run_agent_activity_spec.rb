@@ -2883,7 +2883,9 @@ RSpec.describe Activities::RunAgentActivity do
     allow(activity).to receive(:logger).and_return(logger)
 
     allow(container_service).to receive(:execute).twice do |command, **opts|
-      if command.first == "claude"
+      if command[2].include?("PAID_CLAUDE_SUBSCRIPTION_AUTH")
+        expect(command[0..1]).to eq(%w[sh -c])
+        expect(Shellwords.split(command[2])).to include("claude")
         rate_limit_failure
       else
         expect(command[0..1]).to eq(%w[sh -c])
@@ -4642,6 +4644,21 @@ RSpec.describe Activities::RunAgentActivity do
         expect(activity.execute(agent_run_id: agent_run.id)).to include(success: true, final_runner: "cursor")
         expect(agent_run.reload.runners_attempted.first).to include("error_type" => "auth_expired")
         expect(agent_run).not_to be_auth_expired
+      end
+
+      # @spec RUNNER-FALLBACK-026
+      it "classifies the missing Claude login guard as expired authentication" do
+        command = activity.send(:subscription_auth_command, "claude", [ "claude", "-p" ], "hello")
+        stdout, stderr, status = Open3.capture3({ "PAID_CLAUDE_SUBSCRIPTION_AUTH" => "0" }, *command)
+        expect(status.exitstatus).to eq(78)
+        allow(container_service).to receive(:execute).and_return(
+          Containers::Provision::Result.failure(error: "exit 78", stdout:, stderr:, exit_code: status.exitstatus)
+        )
+
+        expect { activity.execute(agent_run_id: agent_run.id) }
+          .to raise_error(Temporalio::Error::ApplicationError, /All runners exhausted/)
+        expect(agent_run.reload).to be_auth_expired
+        expect(agent_run.runners_attempted.first).to include("error_type" => "auth_expired")
       end
 
       # @spec RUNNER-FALLBACK-006
@@ -6987,6 +7004,87 @@ RSpec.describe Activities::RunAgentActivity do
         allow(git_ops).to receive_messages(head_sha: "sha123", commit_uncommitted_changes: false, has_changes_since?: false)
       end
 
+      it "skips a failed Claude login before executing the fallback on the same container" do # @spec RUNNER-FALLBACK-026
+        primary = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        RunnerAuthMaterialization.create!(account: project.account, project: project, agent_run: agent_run,
+          runner_key: "claude", auth_source: "none", container_id: agent_run.container_id, materialized_at: Time.current)
+        allow(container_service).to receive(:execute).and_return(exec_success)
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:final_runner]).to eq("cursor")
+        expect(agent_run.reload.runners_attempted.first).to include(
+          "runner" => "claude", "success" => false, "error_message" => /renewal/
+        )
+        expect(container_service).to have_received(:execute).once
+      end
+
+      it "allows Claude on a replacement container after a failed renewal" do # @spec RUNNER-FALLBACK-026
+        primary = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        RunnerAuthMaterialization.create!(account: project.account, project: project, agent_run: agent_run,
+          runner_key: "claude", auth_source: "none", container_id: "previous-container", materialized_at: Time.current)
+        allow(container_service).to receive(:execute).and_return(exec_success)
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(agent_run.reload.runners_attempted.first).to include("runner" => "claude", "success" => true)
+      end
+
+      it "allows a distinct Claude API-key runner after a subscription renewal failure" do # @spec RUNNER-FALLBACK-026
+        primary = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+        fallback = create(:runner, :api_key, runner_key: "claude", user: user, provider_api_key: key)
+        user.settings.update!(fallback_runners: [ fallback.routing_key ])
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        RunnerAuthMaterialization.create!(account: project.account, project: project, agent_run: agent_run,
+          runner_key: "claude", auth_source: "none", container_id: agent_run.container_id, materialized_at: Time.current)
+        allow(container_service).to receive(:execute).and_return(exec_success)
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(agent_run.reload.runners_attempted.last).to include("runner" => fallback.routing_key, "success" => true)
+        expect(container_service).to have_received(:execute).once
+      end
+
+      it "keeps the API-key attempt isolated from the configured subscription fallback" do # @spec RUNNER-FALLBACK-026
+        key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+        primary = create(:runner, :api_key, runner_key: "claude", user: user, provider_api_key: key)
+        subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        user.settings.update!(fallback_runners: [ subscription.routing_key ])
+        commands = []
+        allow(container_service).to receive(:execute) do |command, **_options|
+          commands << command
+          exec_success
+        end
+
+        activity.execute(agent_run_id: agent_run.id)
+
+        expect(commands.first[2]).to include("-u CLAUDE_CODE_OAUTH_TOKEN")
+        expect(commands.first[2]).to include('ANTHROPIC_API_KEY="paid-run:$AGENT_RUN_ID:$PROXY_TOKEN"')
+      end
+
+      it "executes the configured subscription fallback after a failed API-key attempt" do # @spec RUNNER-FALLBACK-026
+        key = create(:provider_api_key, user: user, api_service_type: "anthropic")
+        primary = create(:runner, :api_key, runner_key: "claude", user: user, provider_api_key: key)
+        subscription = user.runners.find_by!(runner_key: "claude", auth_type: "subscription")
+        agent_run.update!(runner: primary, agent_type: "claude_code")
+        user.settings.update!(fallback_runners: [ subscription.routing_key ])
+        commands = []
+        allow(container_service).to receive(:execute) do |command, **_options|
+          commands << command
+          commands.size == 1 ? exec_failure : exec_success
+        end
+
+        result = activity.execute(agent_run_id: agent_run.id)
+
+        expect(result[:success]).to be true
+        expect(commands.last[2]).to include("PAID_CLAUDE_SUBSCRIPTION_AUTH")
+        expect(agent_run.reload.runners_attempted.last).to include("runner" => "claude", "success" => true)
+      end
+
       it "falls back on rate limit and records the runner switch" do
         call_count = 0
         allow(container_service).to receive(:execute) do |_command, **_options|
@@ -8226,9 +8324,7 @@ RSpec.describe Activities::RunAgentActivity do
         })
 
         expect(container_service).to receive(:execute) do |command, options|
-          expect(command).to include("claude")
-          expect(command).to include(a_string_starting_with("--mcp-config="))
-          expect(command).not_to include("--mcp-config")
+          expect_claude_mcp_command(command)
           expect(options).to include(timeout: anything)
         end.and_return(exec_success)
 
@@ -8242,9 +8338,7 @@ RSpec.describe Activities::RunAgentActivity do
         })
 
         expect(container_service).to receive(:execute) do |command, options|
-          expect(command).to include("claude")
-          expect(command).to include(a_string_starting_with("--mcp-config="))
-          expect(command).not_to include("--mcp-config")
+          expect_claude_mcp_command(command)
           expect(options).to include(timeout: anything)
         end.and_return(exec_success)
 
@@ -8255,15 +8349,19 @@ RSpec.describe Activities::RunAgentActivity do
         expect(container_service).to receive(:execute) do |command, options|
           # Variadic --mcp-config must use --flag=value so it does not swallow
           # the trailing positional prompt.
-          mcp_flag = command.find { |part| part.to_s.start_with?("--mcp-config=") }
-
-          expect(command).to include("claude")
-          expect(mcp_flag).to be_present
-          expect(command).not_to include("--mcp-config")
+          expect_claude_mcp_command(command)
           expect(options).to include(timeout: anything)
         end.and_return(exec_success)
 
         activity.execute(agent_run_id: agent_run.id)
+      end
+
+      def expect_claude_mcp_command(command)
+        expect(command[0..1]).to eq(%w[sh -c])
+        expect(command[2]).to include("PAID_CLAUDE_SUBSCRIPTION_AUTH")
+        arguments = Shellwords.split(command[2])
+        expect(arguments).to include("claude", a_string_starting_with("--mcp-config="))
+        expect(arguments).not_to include("--mcp-config")
       end
 
       it "does not reuse a cached plan when MCP servers change between executions" do

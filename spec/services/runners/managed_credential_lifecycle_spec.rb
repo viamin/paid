@@ -421,7 +421,7 @@ RSpec.describe Runners::ManagedCredentialLifecycle do # @spec SUBSCRIPTION-RUNNE
       expect(outcome).to eq(:not_needed)
     end
 
-    it "does not touch non-rotating runners" do
+    it "does not touch runners without server refresh" do
       credential = create_credential(runner_key: "gemini", token: "opaque")
       outcome = described_class.refresh_if_near_expiry!(credential, runner_key: "gemini", provision: true)
 

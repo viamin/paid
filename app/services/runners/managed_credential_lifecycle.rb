@@ -27,7 +27,7 @@ module Runners
     CLAUDE_LEASE_TTL_SECONDS = 90
     CLAUDE_LEASE_RENEW_INTERVAL_SECONDS = 30
     # The harness reads CLAUDE_CONFIG_DIR from process-global ENV and does not
-    # accept request-local environment overrides, so OMP exchanges cannot overlap.
+    # accept request-local environment overrides, so Claude and OMP exchanges cannot overlap.
     OMP_REFRESH_MUTEX = Mutex.new
     LOCKFILE_BASE_PATHS = {
       "codex" => "/tmp/codex-managed-auth",
@@ -244,7 +244,7 @@ module Runners
       # pass lease_held to avoid trying to reacquire it through another descriptor.
       def refresh_if_near_expiry!(credential, runner_key:, provision: false, lease_held: false, timeout: nil)
         return :no_credential unless credential
-        return :not_rotating unless rotating?(runner_key)
+        return :not_rotating unless server_refresh_runner?(runner_key)
         return :not_needed unless near_expiry?(credential, runner_key: runner_key)
         return :unsupported_refresh unless refresh_supported?(runner_key)
 
@@ -505,8 +505,13 @@ module Runners
         end
       end
 
+      # Claude supports server renewal without opting into container harvest.
+      def server_refresh_runner?(runner_key)
+        runner_key.to_s == "claude" || rotating?(runner_key)
+      end
+
       def refreshable?(credential, runner_key:)
-        return false unless rotating?(runner_key) && refresh_supported?(runner_key)
+        return false unless server_refresh_runner?(runner_key) && refresh_supported?(runner_key)
 
         parsed = parsed_secret(credential, runner_key: runner_key)
         return false unless parsed&.refreshable?
@@ -580,8 +585,8 @@ module Runners
 
       def apply_omp_refresh_result!(credential, payload)
         parsed = ClaudeCredentials::Secret.parse(payload.to_s)
-        raise ArgumentError, "OMP refresh response is not a Claude credentials payload" unless parsed.native_credentials_json?
-        raise ArgumentError, "OMP refresh response is missing an access token" if parsed.oauth_token.blank?
+        raise ArgumentError, "Expected a Claude credentials payload" unless parsed.native_credentials_json?
+        raise ArgumentError, "Claude refresh response is missing an access token" if parsed.oauth_token.blank?
 
         credential.assign_attributes(
           token: parsed.credentials_json,
