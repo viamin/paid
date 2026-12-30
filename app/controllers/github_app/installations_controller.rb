@@ -61,7 +61,8 @@ module GithubApp
       session[INSTALL_STATE_SESSION_KEY] = {
         token: state,
         account_id: current_account.id,
-        issued_at: Time.current.to_i
+        issued_at: Time.current.to_i,
+        return_to: normalized_return_to(params[:return_to])
       }
 
       redirect_to validated_install_uri(state: state).to_s, allow_other_host: true
@@ -72,8 +73,8 @@ module GithubApp
 
     # GET /github_app/callback
     # Handles the post-install redirect from GitHub. Persists the
-    # GithubInstallation record asynchronously and redirects the user to
-    # the integrations page.
+    # GithubInstallation record asynchronously and redirects the user to the
+    # originating setup page, or the integrations page by default.
     def callback
       installation_id = params[:installation_id].to_i
       setup_action = params[:setup_action].presence
@@ -82,11 +83,12 @@ module GithubApp
       # via `setup_url` (no prior /install call), the session has no state and
       # we fall back to the currently signed-in account.
       account_id = session_account_id || current_account&.id
+      @callback_return_path = callback_return_path
 
       clear_install_state!
 
       if installation_id.zero?
-        redirect_to integrations_path, alert: "Missing installation_id from GitHub callback."
+        redirect_to callback_return_path, alert: "Missing installation_id from GitHub callback."
         return
       end
 
@@ -106,7 +108,7 @@ module GithubApp
         setup_action: setup_action
       )
 
-      redirect_to integrations_path,
+      redirect_to callback_return_path,
         notice: "GitHub App installation received. Repository details will appear shortly."
     end
 
@@ -136,14 +138,16 @@ module GithubApp
 
       if params[:state].to_s.blank? ||
           !ActiveSupport::SecurityUtils.secure_compare(install_state_value(stored, :token).to_s, params[:state].to_s)
+        @callback_return_path = callback_return_path
         clear_install_state!
-        redirect_to integrations_path, alert: "GitHub App installation state did not match."
+        redirect_to callback_return_path, alert: "GitHub App installation state did not match."
         return
       end
 
       if install_state_value(stored, :issued_at).to_i < (Time.current - INSTALL_STATE_TTL).to_i
+        @callback_return_path = callback_return_path
         clear_install_state!
-        redirect_to integrations_path, alert: "GitHub App installation request expired. Please try again."
+        redirect_to callback_return_path, alert: "GitHub App installation request expired. Please try again."
         return
       end
 
@@ -185,6 +189,10 @@ module GithubApp
 
     def clear_install_state!
       session.delete(INSTALL_STATE_SESSION_KEY)
+    end
+
+    def callback_return_path
+      @callback_return_path || normalized_return_to(install_state_value(install_state, :return_to)) || integrations_path
     end
 
     def session_account_id

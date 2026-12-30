@@ -30,7 +30,12 @@ module Github
     end
 
     def self.slug
-      Rails.application.credentials.dig(:"paid-code-reviewer-app-slug").to_s.strip.downcase.presence || APP_SLUG
+      configured_slug || APP_SLUG
+    end
+
+    def self.configured_slug
+      ENV["PAID_CODE_REVIEWER_APP_SLUG"].presence&.strip&.downcase.presence ||
+        Rails.application.credentials.dig(:"paid-code-reviewer-app-slug").to_s.strip.downcase.presence
     end
 
     def self.bot_login
@@ -75,7 +80,8 @@ module Github
 
       installation = installation_response
       slug = installation["app_slug"]
-      if slug.present? && !self.class.slug.casecmp?(slug)
+      expected_slug = self.class.configured_slug
+      if slug.present? && expected_slug.present? && !expected_slug.casecmp?(slug)
         raise ConfigurationError, "The reviewer App slug does not match the GitHub installation. Check the reviewer credentials."
       end
       installation.fetch("id")

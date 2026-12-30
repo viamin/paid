@@ -14,6 +14,7 @@ RSpec.describe Github::ReviewBotInstallationToken do
     before do
       allow(ENV).to receive(:[]).and_call_original
       allow(ENV).to receive(:[]).with("PAID_CODE_REVIEWER_APP_ID").and_return(nil)
+      allow(ENV).to receive(:[]).with("PAID_CODE_REVIEWER_APP_SLUG").and_return(nil)
       allow(credentials).to receive(:dig).and_call_original
       allow(credentials).to receive(:dig).with(:"paid-code-reviewer-app-id").and_return(123)
       allow(credentials).to receive(:dig).with(:"paid-code-reviewer-app-slug").and_return("custom-reviewer")
@@ -27,6 +28,13 @@ RSpec.describe Github::ReviewBotInstallationToken do
     it "prefers the environment ID over the credentials" do
       allow(ENV).to receive(:[]).with("PAID_CODE_REVIEWER_APP_ID").and_return("456")
       expect(described_class.app_id).to eq("456")
+    end
+
+    it "prefers the environment slug over the credentials" do
+      allow(ENV).to receive(:[]).with("PAID_CODE_REVIEWER_APP_SLUG").and_return("env-reviewer")
+
+      expect(described_class.slug).to eq("env-reviewer")
+      expect(described_class.bot_logins).to eq(%w[env-reviewer env-reviewer[bot]])
     end
 
     it "keeps the original defaults for missing or blank credentials" do
@@ -101,11 +109,24 @@ RSpec.describe Github::ReviewBotInstallationToken do
 
     # @spec REVIEW-VERIFY-012
     it "rejects a mismatched reviewer identity before minting a token" do
+      allow(described_class).to receive(:configured_slug).and_return("paid-code-reviewer")
       stub_request(:get, "https://api.github.com/repos/acme/widgets/installation")
         .to_return(status: 200, body: { id: 77, app_slug: "different-reviewer" }.to_json,
           headers: { "Content-Type" => "application/json" })
       expect { service.fetch }.to raise_error(described_class::ConfigurationError, /slug/)
       expect(WebMock).not_to have_requested(:post, "https://api.github.com/app/installations/77/access_tokens")
+    end
+
+    it "accepts a custom App identity without a configured slug" do
+      allow(described_class).to receive(:configured_slug).and_return(nil)
+      stub_request(:get, "https://api.github.com/repos/acme/widgets/installation")
+        .to_return(status: 200, body: { id: 77, app_slug: "custom-reviewer" }.to_json,
+          headers: { "Content-Type" => "application/json" })
+      stub_request(:post, "https://api.github.com/app/installations/77/access_tokens")
+        .to_return(status: 201, body: { token: "ghs_installation_token" }.to_json,
+          headers: { "Content-Type" => "application/json" })
+
+      expect(service.fetch).to eq("ghs_installation_token")
     end
 
     it "raises a configuration error when the app is not configured" do

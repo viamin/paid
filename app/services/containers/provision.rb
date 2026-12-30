@@ -215,6 +215,21 @@ module Containers
       CODEX_NOTIFY_LINE
     end
 
+    def self.codex_config_toml_body(proxy_base_url:)
+      escaped_base_url = proxy_base_url.to_s.gsub("\\", "\\\\").gsub('"', '\\"')
+      <<~TOML
+        model_provider = "paid"
+
+        [model_providers.paid]
+        name = "Paid OpenAI proxy"
+        base_url = "#{escaped_base_url}/api/proxy/openai/v1"
+        env_key = "OPENAI_API_KEY"
+        wire_api = "responses"
+        supports_websockets = false
+        env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }
+      TOML
+    end
+
     def compatibility_validate_backend_mount_support!(record_telemetry: false)
       validate_backend_mount_support!(record_telemetry: record_telemetry)
     end
@@ -1853,19 +1868,7 @@ module Containers
     # runner configuration.
     # @spec CONTAINER-RUNTIME-098
     def seed_codex_config!(auth_source: RunnerAuthAttempt::AUTH_SOURCE_API_KEY_PROXY)
-      # The harness's [chatgpt] config does not select a custom HTTP provider.
-      # Keep the proxy identity in the execution environment for runner fallback.
-      config_toml = <<~TOML
-        model_provider = "paid"
-
-        [model_providers.paid]
-        name = "Paid OpenAI proxy"
-        base_url = "#{toml_string_escape(proxy_base_url)}/api/proxy/openai/v1"
-        env_key = "OPENAI_API_KEY"
-        wire_api = "responses"
-        supports_websockets = false
-        env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }
-      TOML
+      config_toml = self.class.codex_config_toml_body(proxy_base_url: proxy_base_url)
       content = [ codex_notify_line, codex_model_config_line, config_toml ].compact.join("\n\n")
 
       write_container_file("/home/agent/.codex/config.toml", content)

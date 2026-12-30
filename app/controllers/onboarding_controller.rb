@@ -172,7 +172,7 @@ class OnboardingController < ApplicationController
     if installation_id
       installation = active_installation(installation_id)
       project.github_installation = installation
-      installation.cached_repositories unless installation.repository_selection == "all"
+      refresh_installation_repositories(installation) unless installation.repository_selection == "all"
       unless installation.covers_repository?(project.full_name)
         raise ArgumentError, "Grant the GitHub App access to #{project.full_name} and try again."
       end
@@ -180,6 +180,12 @@ class OnboardingController < ApplicationController
       project.github_token = current_account.github_tokens.active.find_by(id: token_id)
       raise ArgumentError, "Choose an active GitHub token for this workspace." unless project.github_token
     end
+  end
+
+  def refresh_installation_repositories(installation)
+    installation.cached_repositories
+  rescue Github::InstallationRepositories::Error, Github::AppJwt::Error => e
+    raise ArgumentError, "GitHub App repository access could not be refreshed. #{e.message}"
   end
 
   def fetch_and_save_project(project)

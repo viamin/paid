@@ -137,6 +137,8 @@ RSpec.describe "Onboarding" do
       # @spec ONBOARD-CHAT-018
       it "preserves the repository and selected installation when the user needs to retry" do
         Onboarding::CompleteStep.call(account: account, step: "github_token")
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+        allow(Github::InstallationRepositories).to receive(:fetch).and_return(installation.accessible_repositories)
         patch onboarding_path, params: { step: "first_project", project: project_params.merge(repo: "private") }
         document = Nokogiri::HTML(response.body)
         expect(document.at_css("input[name='project[repo]']")["value"]).to eq("private")
@@ -145,6 +147,8 @@ RSpec.describe "Onboarding" do
 
       it "keeps the project step retryable for an uncovered repository or a second credential" do
         Onboarding::CompleteStep.call(account: account, step: "github_token")
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+        allow(Github::InstallationRepositories).to receive(:fetch).and_return(installation.accessible_repositories)
         expect(Github::AppInstallation).not_to receive(:token_for)
         token = create(:github_token, account: account)
         [ project_params.merge(repo: "private"), project_params.merge(github_token_id: token.id) ].each do |attrs|
@@ -153,6 +157,19 @@ RSpec.describe "Onboarding" do
         end
         expect(account.projects.reload).to be_empty
         expect(account.onboarding_steps.find_by!(step: "first_project")).to be_in_progress
+      end
+
+      # @spec ONBOARD-CHAT-018
+      it "renders a retryable error when the App repository refresh fails" do
+        Onboarding::CompleteStep.call(account: account, step: "github_token")
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+        allow(Github::InstallationRepositories).to receive(:fetch)
+          .and_raise(Github::AppJwt::ConfigurationError, "GitHub App private key is invalid")
+
+        patch onboarding_path, params: { step: "first_project", project: project_params }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("repository access could not be refreshed")
       end
     end
 

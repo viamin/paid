@@ -5637,6 +5637,17 @@ RSpec.describe Containers::Provision do
     end
   end
 
+  describe ".codex_config_toml_body" do
+    it "generates the provider table used by the seeded Codex config" do
+      body = described_class.codex_config_toml_body(proxy_base_url: "http://localhost:8080")
+
+      expect(body).to include('model_provider = "paid"')
+      expect(body).to include("[model_providers.paid]")
+      expect(body).to include('base_url = "http://localhost:8080/api/proxy/openai/v1"')
+      expect(body).to include('env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }')
+    end
+  end
+
   describe "#cleanup_execution_preparation" do
     let(:service) { described_class.new(agent_run: agent_run, project: project) }
     let(:cleanup_steps) { [ { "PAID_PREPARATION_TARGET" => "/x", "PAID_PREPARATION_STATE_DIR" => "/x.state" } ] }

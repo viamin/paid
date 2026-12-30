@@ -107,11 +107,12 @@ ${CODEX_CONFIG_TOML_BODY}"
         fail "notify line has unexpected shape: ${CODEX_NOTIFY_LINE}"
     fi
 
-    # Validate the TOML body has a [chatgpt] section header
-    if echo "$CODEX_CONFIG_TOML_BODY" | grep -qE '^\[chatgpt\]'; then
-        pass "config body contains [chatgpt] section"
+    # Validate the TOML body uses Paid's configured provider table.
+    if echo "$CODEX_CONFIG_TOML_BODY" | grep -qE '^model_provider = "paid"' && \
+        echo "$CODEX_CONFIG_TOML_BODY" | grep -qE '^\[model_providers\.'; then
+        pass "config body contains the Paid model provider table"
     else
-        fail "config body missing [chatgpt] section"
+        fail "config body missing the Paid model provider table"
     fi
 
     # If codex CLI is available, run a config validation check
