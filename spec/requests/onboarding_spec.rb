@@ -183,6 +183,19 @@ RSpec.describe "Onboarding" do
       end
 
       # @spec ONBOARD-CHAT-018
+      it "keeps the project step retryable for an unexpected refresh failure" do
+        Onboarding::CompleteStep.call(account: account, step: "github_token")
+        allow(Github::AppRegistry).to receive(:configured?).and_return(true)
+        allow(Github::InstallationRepositories).to receive(:fetch)
+          .and_raise(WebMock::NetConnectNotAllowedError, "blocked by test")
+
+        patch onboarding_path, params: { step: "first_project", project: project_params }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("repository access could not be refreshed")
+      end
+
+      # @spec ONBOARD-CHAT-018
       it "renders a retryable error when the App cannot authenticate the repository request" do
         Onboarding::CompleteStep.call(account: account, step: "github_token")
         allow(Github::AppRegistry).to receive(:configured?).and_return(true)

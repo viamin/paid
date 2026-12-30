@@ -187,7 +187,7 @@ class OnboardingController < ApplicationController
   # refreshed here. A failed refresh keeps the step retryable.
   def refresh_installation_repositories(installation)
     installation.cached_repositories
-  rescue Github::InstallationRepositories::Error, Github::AppJwt::Error => e
+  rescue StandardError => e
     raise ArgumentError, "GitHub App repository access could not be refreshed. #{e.message}"
   end
 
