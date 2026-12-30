@@ -784,7 +784,7 @@ class ProcessRunQueueJob < ApplicationJob
 
     parked = false
     AgentRun.transaction do
-      queued_run = AgentRun.unclaimed.lock.find_by(id: agent_run.id)
+      queued_run = AgentRun.scheduler_unclaimed.lock.find_by(id: agent_run.id)
       next unless queued_run
 
       metadata = queued_run.external_metadata.deep_dup
