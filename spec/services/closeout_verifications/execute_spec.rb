@@ -13,12 +13,16 @@ RSpec.describe CloseoutVerifications::Execute do
   end
   let(:mapping) { approve_mapping }
   let(:recipe) { create(:pre_commit_requirement, project:, account: project.account, enabled: true, command: "bin/fixture-check") }
-  let(:source_pr) { create(:issue, :pull_request, project:, github_number: 42, pr_review_phase: "merged", merged_commit_sha: "a" * 40) }
+  let(:source_pr) do
+    create(:issue, :pull_request, project:, parent_issue: issue, github_number: 42, github_state: "closed",
+      pr_review_phase: "merged", merged_commit_sha: "a" * 40, last_scanned_head_sha: "b" * 40)
+  end
   let(:issue) { create(:issue, project:) }
   let(:maintainer) { create(:user, :owner, account: project.account) }
   let(:project) { create(:project) }
 
   before do
+    source_pr
     allow(TechnicalPrerequisites::CapabilityInspection).to receive(:call).and_return(
       TechnicalPrerequisites::CapabilityInspection::Result.new(host: "local", compatible_hosts: [ "local" ],
         failures: {}, requirements_error: nil, tool_sidecars_enabled: false, setup_action: nil))
@@ -163,6 +167,105 @@ RSpec.describe CloseoutVerifications::Execute do
       described_class.call(agent_run:, dispatch_id:)
       described_class.call(agent_run:, dispatch_id:)
       expect(TechnicalPrerequisites::ValidateExecution).to have_received(:call).once
+    end
+  end
+
+  context "with an admitted hosted CI observation" do
+    let(:mapping) do
+      StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue:, attributes: {
+        criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+        target_shape: "source_pr_merged_revision", execution_path: "hosted_ci",
+        target_key: ".github/workflows/ci.yml", freshness_seconds: 60
+      })
+    end
+    let(:read_client) { instance_double(GithubClient) }
+    let(:hosted_result) do
+      CloseoutVerifications::CollectHostedCi::Result.new("passed", nil,
+        { "kind" => "hosted_ci", "environment" => "github_actions", "provider_outcome" => "success",
+          "coverage_outcome" => "complete", "summary" => { "example_count" => 12, "full_rspec_execution_complete" => true } })
+    end
+
+    before do
+      allow(project).to receive(:client).and_return(read_client)
+      allow(CloseoutVerifications::HostedCiContract).to receive(:resolve).and_return(
+        key: ".github/workflows/ci.yml", version: "paid_rspec_full_v1:123:#{'c' * 40}", digest: "d" * 64)
+      allow(CloseoutVerifications::CollectHostedCi).to receive(:call).and_return(hosted_result)
+      allow(TechnicalPrerequisites::ValidateExecution).to receive(:call)
+      allow(PartialCloseouts::AutoAudit).to receive(:call)
+      allow(agent_run).to receive(:project).and_return(project)
+      agent_run.update!(expected_remote_head_sha: "b" * 40, closeout_environment: "github_actions",
+        external_metadata: agent_run.external_metadata.merge("closeout_verification" => { "hosted_ci" => {
+          "run_id" => 51, "attempt" => 2, "expected_head_sha" => "b" * 40, "base_ref" => "main"
+        } }))
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-011
+    it "leaves a legacy delivery queued for the ordinary capacity scheduler" do
+      expect { described_class.call(agent_run:) }.to have_enqueued_job(ProcessRunQueueJob)
+
+      expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(CloseoutVerifications::CollectHostedCi).not_to have_received(:call)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002 HOSTED-CI-EVIDENCE-007
+    it "collects only after a matching dispatch without fabricating a native command result" do
+      execute_verification(agent_run:)
+
+      expect(agent_run.reload.status).to eq("completed")
+      evidence = agent_run.verification_result.fetch("closeout_verification")
+      expect(evidence.fetch("hosted_ci")).to eq(hosted_result.evidence)
+      expect(evidence).not_to have_key("technical_evidence")
+      expect(TechnicalPrerequisites::ValidateExecution).not_to have_received(:call)
+      expect(CloseoutVerifications::CollectHostedCi).to have_received(:call).with(
+        client: read_client, repository: project.full_name, target: { key: mapping.target_key,
+          version: mapping.target_version, digest: mapping.target_digest }, run_id: 51, attempt: 2,
+        expected_head_sha: "b" * 40, source_pr_number: 42, expected_base_ref: "main", deadline: kind_of(Numeric))
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "does not collect again on a duplicate terminal delivery" do
+      dispatch_id = native_dispatch_id(agent_run)
+      2.times { described_class.call(agent_run:, dispatch_id:) }
+
+      expect(CloseoutVerifications::CollectHostedCi).to have_received(:call).once
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-001 HOSTED-CI-EVIDENCE-007
+    it "retains a collected result as stale when reviewed authority is revoked during collection" do
+      allow(CloseoutVerifications::CollectHostedCi).to receive(:call) do
+        mapping.update!(status: "revoked", invalidated_at: Time.current, invalidated_by: maintainer)
+        hosted_result
+      end
+
+      execute_verification(agent_run:)
+
+      expect(agent_run.reload.verification_result.dig("closeout_verification", "outcome")).to eq("stale")
+      expect(agent_run.verification_result.dig("closeout_verification", "hosted_ci")).to eq(hosted_result.evidence)
+      expect(PartialCloseouts::AutoAudit).not_to have_received(:call)
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "releases a mismatched remote dispatch without collecting against local unreserved resources" do
+      execute_verification(agent_run:, host: "remote")
+
+      expect(agent_run.reload).to have_attributes(status: "queued", started_at: nil)
+      expect(agent_run.external_metadata).not_to have_key(TechnicalPrerequisites::ExecutionAdmission::DISPATCH_KEY)
+      expect(CloseoutVerifications::CollectHostedCi).not_to have_received(:call)
+      expect(AgentRun.capacity_inflight_for_host("remote").where(id: agent_run.id)).not_to exist
+    end
+
+    # @spec HOSTED-CI-EVIDENCE-002
+    it "accepts a configured local-driver alias rather than requiring a literal host name" do
+      local = Containers::Backends::LocalDocker.new(identifier: "control-plane")
+      registry = Containers::HostRegistry::Registry.new(default_host: "control-plane", fallback_policy: "disabled", hosts: [
+        Containers::HostRegistry::HostDefinition.new(identifier: "control-plane", backend: local, max_concurrent_runs: 2, fallback_enabled: false)
+      ])
+      allow(Containers).to receive(:host_registry).and_return(registry)
+
+      execute_verification(agent_run:, host: "control-plane")
+
+      expect(agent_run.reload.status).to eq("completed")
+      expect(CloseoutVerifications::CollectHostedCi).to have_received(:call).once
     end
   end
 

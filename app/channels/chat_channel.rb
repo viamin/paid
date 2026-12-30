@@ -32,10 +32,14 @@ class ChatChannel < ApplicationCable::Channel
     TenantContext.with_system_access do
       content = data["content"].to_s
       return if content.blank?
-      return transmit_event("error", { message: "You are not authorized to send messages" }) unless authorized_to_send_messages?
-      return transmit_event("error", { message: "Rate limit exceeded" }) if rate_limited?
+      # Every guard here rejects before ProcessMessageJob persists the user
+      # message, so the send never became a turn: flag the error retryable so
+      # the client restores the composer draft and onboarding starter questions
+      # (@spec ONBOARD-CHAT-017).
+      return transmit_event("error", { message: "You are not authorized to send messages", retryable: true }) unless authorized_to_send_messages?
+      return transmit_event("error", { message: "Rate limit exceeded", retryable: true }) if rate_limited?
       if content.length > ChatSessions::SendMessage::MAX_CONTENT_LENGTH
-        return transmit_event("error", { message: "Message exceeds maximum length" })
+        return transmit_event("error", { message: "Message exceeds maximum length", retryable: true })
       end
 
       stream_message_id = SecureRandom.uuid
@@ -50,7 +54,9 @@ class ChatChannel < ApplicationCable::Channel
     end
   rescue StandardError => e
     Rails.logger.error(message: "chat_channel.send_message_failed", session_id: @chat_session&.id, error: e.message)
-    transmit_event("error", { message: "An unexpected error occurred" })
+    # The channel never persists the user message (ProcessMessageJob does), so a
+    # failure here left no rendered turn: retryable, like the guards above.
+    transmit_event("error", { message: "An unexpected error occurred", retryable: true })
   end
 
   def resolve_tool_call(data)
