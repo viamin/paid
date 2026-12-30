@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Recovers eligible reviewed retry generations without restarting terminal runs.
-# @spec STAGED-CLOSEOUT-ADOPTION-015
+# @spec STAGED-CLOSEOUT-ADOPTION-015 STAGED-CLOSEOUT-ADOPTION-021
 class CloseoutVerificationRetrySweepJob < ApplicationJob
 queue_as :within_5_minutes
 
@@ -33,10 +33,18 @@ queue_as :within_5_minutes
        AND retry_enrollments.project_id = agent_runs.project_id
        AND retry_enrollments.enabled = TRUE
     SQL
-      .where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: %w[queued completed failed])
+      .where(goal: AgentRun::CLOSEOUT_VERIFICATION_GOAL, synthetic: true, status: %w[queued completed failed timeout])
       .where(projects: { active: true }, issues: { github_state: "open" })
       .where("retry_mappings.status = 'approved' AND retry_mappings.invalidated_at IS NULL")
-      .where("agent_runs.status = 'queued' OR retry_mappings.retry_policy ? 'max_renewals' OR retry_mappings.retry_policy->>'max_attempts' IN ('2', '3')")
+      .where(<<~SQL.squish)
+        agent_runs.status = 'queued'
+        OR retry_mappings.retry_policy ? 'max_renewals'
+        OR retry_mappings.retry_policy->>'max_attempts' IN ('2', '3')
+        OR EXISTS (
+          SELECT 1 FROM staged_closeout_policy_amendments
+          WHERE staged_closeout_policy_amendments.staged_closeout_mapping_id = retry_mappings.id
+        )
+      SQL
   end
 
   def reconcile(run)

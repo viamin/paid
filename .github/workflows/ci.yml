@@ -605,6 +605,15 @@ jobs:
         if: steps.setup_ruby.outcome == 'failure'
         run: bundle install --jobs 4 --retry 3
 
+      - name: Install supported Overmind supervisor
+        # Match bin/dev's standalone gem installation. REQUIRE_REAL_OVERMIND
+        # makes missing tools or launcher drift fail the real-gem examples.
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
+        run: |
+          bin/retry-with-process-group gem install overmind
+          tmux -V
+          echo "REQUIRE_REAL_OVERMIND=1" >> "$GITHUB_ENV"
+
       - name: Prepare test bundle
         run: bin/prepare-test-bundle
 
@@ -1053,6 +1062,15 @@ jobs:
       - name: Install Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
         run: bundle install --jobs 4 --retry 3
+
+      - name: Install supported Overmind supervisor
+        # Match bin/dev's standalone gem installation. REQUIRE_REAL_OVERMIND
+        # makes missing tools or launcher drift fail the real-gem examples.
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
+        run: |
+          bin/retry-with-process-group gem install overmind
+          tmux -V
+          echo "REQUIRE_REAL_OVERMIND=1" >> "$GITHUB_ENV"
 
       - name: Prepare test bundle
         run: bin/prepare-test-bundle

@@ -37,7 +37,7 @@ module CloseoutVerifications
     attr_reader :project, :target_revision, :mapping_ids
 
     def mappings
-      scope = project.staged_closeout_mappings.approved.where(stage: "live_environment").includes(:issue)
+      scope = project.staged_closeout_mappings.approved.where(stage: "live_environment").includes(:issue, :policy_amendments)
       scope = scope.where(id: mapping_ids) unless mapping_ids.nil?
       scope.order(:id)
     end

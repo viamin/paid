@@ -313,13 +313,31 @@ the caller's generation; pre-stop abort reopens only unchanged workers.
 
 ### Overmind status compatibility
 
-The installed Overmind Ruby wrapper prints the absolute tmux executable path
-before its native status table. Accept that single known preamble in both
-supervisor validation and process discovery; retain strict table and process
-identity checks. Unknown output remains unavailable. Report discovery failures
-separately from unsupported admission capability so a failed status read does
-not misclassify capable workers as legacy. Dirty or changed worker source still
-requires task-safe drained bootstrap before immutable rolling generations.
+The supported Overmind installation is the RubyGems distribution `bin/dev`
+installs. RubyGems puts a generated Ruby launcher on PATH; before exec'ing the
+native CLI that launcher validates tmux with `system("which tmux")`, which
+prints the resolved tmux path on stdout ahead of every command's real output,
+so a machine-read status would gain a first line the strict parser must
+reject.
+
+The normal supervisor invocation therefore resolves the native payload that
+launcher wraps — the gem's `libexec/overmind`, selected the same way the
+launcher's `Gem.activate_bin_path` activation selects the installed gem — and
+invokes the payload directly with the launcher's PATH, the gem's prebuilt tmux
+directory first when the gem ships one. This preserves the launcher's
+argument passing, `OVERMIND_SOCKET` Unix control binding, exit status and
+error output for start/status/stop/restart/quit without its stdout preamble,
+so the supported installation yields a strictly parseable status response.
+A command that is not the generated overmind launcher, or a gem whose payload
+cannot be resolved, keeps the existing PATH invocation, and no general stdout
+filtering or host command/path selection is introduced. Parser-side, accept
+the single known wrapper preamble per DEVELOPMENT-ENVIRONMENT-UPDATE-009 and
+retain strict table and process identity checks, so an unrecognized launcher
+or wrapper still fails closed. Unknown output remains unavailable. Report
+discovery failures separately from unsupported admission capability so a
+failed status read does not misclassify capable workers as legacy. Dirty or
+changed worker source still requires task-safe drained bootstrap before
+immutable rolling generations.
 
 ## Migrations After Pull
 

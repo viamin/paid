@@ -2,7 +2,7 @@
 
 require "rails_helper"
 
-# @spec STAGED-CLOSEOUT-ADOPTION-001 STAGED-CLOSEOUT-ADOPTION-002
+# @spec STAGED-CLOSEOUT-ADOPTION-001 STAGED-CLOSEOUT-ADOPTION-002 STAGED-CLOSEOUT-ADOPTION-021
 RSpec.describe "Staged closeout adoption settings" do
   let(:account) { create(:account) }
   let(:owner) { create(:user, :owner, account:) }
@@ -32,8 +32,8 @@ RSpec.describe "Staged closeout adoption settings" do
     original = approve_mapping(issue:, recipe:)
 
     get project_staged_closeout_adoption_path(project), params: { issue_id: issue.id }
-    expect(response).to have_http_status(:ok)
     expect(response.body).to include("The report renders", "Approve reviewed check", recipe.name, "Reviewed by", "Reviewed at", "Review history")
+    expect_default_retry_policy_form
 
     post mappings_project_staged_closeout_adoption_path(project), params: {
       issue_id: issue.id,
@@ -80,6 +80,13 @@ RSpec.describe "Staged closeout adoption settings" do
                     target_shape: "source_pr_head", execution_path: "technical_prerequisite",
                     target_key: recipe.id, freshness_seconds: 3600 }
     )
+  end
+
+  def expect_default_retry_policy_form
+    form = Nokogiri::HTML.parse(response.body)
+    expect(form.at_css('input[name="mapping[retry_policy][max_attempts]"]')["value"]).to eq("2")
+    expect(form.at_css('input[name="mapping[retry_policy][max_renewals]"]')["value"]).to eq("1")
+    expect(form.at_css('input[name="mapping[retry_policy][retryable_outcomes][]"][value="timeout"]')["checked"]).to eq("checked")
   end
 
   def hosted_mapping_dependencies
