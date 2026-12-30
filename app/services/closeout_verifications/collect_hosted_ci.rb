@@ -325,7 +325,7 @@ module CloseoutVerifications
           reject!("wrong_identity", "candidate_parents_mismatch")
         end
       end
-      tree = record(client.tree(repository, candidate, recursive: true))
+      tree = record(client.tree(repository, tree_sha, recursive: true))
       unless tree["truncated"] == false && tree["sha"] == tree_sha &&
           tree["tree"].is_a?(Array) && tree["tree"].size <= 100_000 && tree["tree"].all? { |entry| entry.is_a?(Hash) && entry["path"].is_a?(String) }
         reject!("unavailable", "candidate_inventory_unavailable")

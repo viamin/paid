@@ -123,6 +123,16 @@ RSpec.describe CloseoutVerifications::CollectHostedCi, :no_db do
       expected_head_sha: head, source_pr_number: 9, deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5)
   end
 
+  # @spec HOSTED-CI-EVIDENCE-005
+  it "looks up the candidate tree by its tree object identity rather than a commit alias" do
+    alias_tree = resource(sha: candidate, truncated: false, tree: tree.tree)
+    allow(client).to receive(:tree).with("owner/repo", candidate, recursive: true).and_return(alias_tree)
+    allow(client).to receive(:tree).with("owner/repo", "d" * 40, recursive: true).and_return(tree)
+
+    expect(collect.outcome).to eq("passed")
+    expect(client).to have_received(:tree).with("owner/repo", "d" * 40, recursive: true)
+  end
+
   # @spec HOSTED-CI-EVIDENCE-003 HOSTED-CI-EVIDENCE-005
   it "verifies all shards, inventory, receipts and reports before claiming complete RSpec execution" do
     result = collect
