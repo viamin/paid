@@ -59,7 +59,7 @@ module CloseoutVerifications
 
     # @spec STAGED-CLOSEOUT-ADOPTION-015
     def merged_revision_mappings
-      mappings = project.staged_closeout_mappings.where(issue: source_issue).approved.where(stage: "merged_revision")
+      mappings = project.staged_closeout_mappings.where(issue: source_issue).approved.where(stage: "merged_revision").includes(:policy_amendments)
       mappings = mappings.where(id: mapping_ids) unless mapping_ids.nil?
       mappings.order(:id)
     end

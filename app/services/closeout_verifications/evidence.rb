@@ -74,7 +74,7 @@ module CloseoutVerifications
     def self.renewal_blocker_for_record(record)
       return "renewal_evidence_unavailable" unless record.present?
       return "result_current" if record["current"]
-      return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"]
+      return "renewal_evidence_invalid" if incomplete?(record) || record["evidence_truncated"] || !record["receipt_integrity_recorded"]
       return if record["stale_reasons"] == [ "verification_expired" ]
 
       "renewal_evidence_invalid"
@@ -106,7 +106,7 @@ module CloseoutVerifications
       return records if rows.empty?
 
       issues_by_id = issues.index_by(&:id)
-      mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project).index_by(&:id)
+      mappings = StagedCloseoutMapping.where(id: rows.filter_map(&:mapping_id)).includes(:project, :policy_amendments).index_by(&:id)
       preparations = ImmutableInputs.builds_for(rows, issues:)
       auxiliary_project_ids = preparations.empty? ? [] : ImmutableInputs.projects_with_auxiliary_inputs(issues.map(&:project_id).uniq)
       merged_shas = merged_shas_for(issues_by_id, rows)
@@ -237,6 +237,7 @@ module CloseoutVerifications
         "cleanup_completed" => technical.dig("cleanup", "completed"),
         "evidence_truncated" => native_output_truncated?(native) || strings.values.any? { |value, limit| value.bytesize > limit },
         "receipt_digest" => row.receipt_digest.presence || Digest::SHA256.hexdigest(JSON.generate(evidence.except("recorded_at"))),
+        "receipt_integrity_recorded" => receipt_integrity_recorded?(row, mapping:, evidence:),
         "current" => reasons.empty?,
         "stale_reasons" => reasons
       }
@@ -279,23 +280,15 @@ module CloseoutVerifications
       end
       reasons << "intent_changed" if mapping.criterion_digest != StagedCloseoutMapping.digest_for(issue:, criterion_key: mapping.criterion_key)
       reasons << "environment_changed" if environment_changed?(evidence, mapping)
-      if RetryPolicy.version_bound?(mapping) ||
-          (RetryPolicy.separate_budgets?(mapping) && evidence.key?("immutable_inputs"))
+      # Prepared-input provenance is a version-bound claim. A time-bound
+      # renewal may retain it, but must not become stale merely because that
+      # optional proof is unavailable or changes.
+      if RetryPolicy.version_bound?(mapping)
         unless ImmutableInputs.current?(row:, mapping:, evidence:, build: preparation, auxiliary_project_ids:)
           reasons << "immutable_inputs_unavailable_or_changed"
         end
       end
-      if RetryPolicy.version_bound?(mapping) ||
-          (RetryPolicy.separate_budgets?(mapping) && mapping.execution_path == "technical_prerequisite")
-        if row.receipt_digest.present? && row.receipt_digest != receipt_digest_for(evidence)
-          reasons << "receipt_integrity_changed"
-        end
-        if row.verification_result["closeout_verification_digest"] != receipt_digest_for(evidence)
-          reasons << "receipt_integrity_unavailable_or_changed"
-        end
-        native = evidence.dig("technical_evidence", "native")
-        reasons << "native_evidence_unavailable" unless native.is_a?(Hash) && native["exit_code"].is_a?(Integer)
-      end
+      reasons.concat(receipt_integrity_reasons(row, mapping:, evidence:))
       expected = { "source_issue_id" => issue.id, "criterion" => row.criterion_key, "source_pr_number" => row.pr_number,
         "merged_commit_sha" => row.base_sha, "recipe_version" => row.recipe_version,
         "recipe_digest" => row.recipe_digest, "mapping_id" => row.mapping_id }
@@ -304,6 +297,40 @@ module CloseoutVerifications
       reasons
     end
     private_class_method :stale_reasons
+
+    # Under a reviewed renewal policy, a changed recorded technical receipt is stale.
+    # Only version-bound currentness requires the integrity record itself;
+    # time-bound evidence without one, such as a setup failure that produced no
+    # native result, stays usable and is only ineligible for renewal.
+    # @spec STAGED-CLOSEOUT-ADOPTION-020 STAGED-CLOSEOUT-ADOPTION-021
+    def self.receipt_integrity_reasons(row, mapping:, evidence:)
+      version_bound = RetryPolicy.version_bound?(mapping)
+      return [] unless version_bound ||
+        (RetryPolicy.reviewed_receipt_bindings?(mapping) && mapping.execution_path == "technical_prerequisite")
+
+      digest = receipt_digest_for(evidence)
+      recorded = row.verification_result["closeout_verification_digest"]
+      reasons = []
+      reasons << "receipt_integrity_changed" if row.receipt_digest.present? && row.receipt_digest != digest
+      reasons << "receipt_integrity_unavailable_or_changed" if recorded != digest && (version_bound || recorded.present?)
+      reasons << "native_evidence_unavailable" if version_bound && !native_result?(evidence)
+      reasons
+    end
+    private_class_method :receipt_integrity_reasons
+
+    # @spec STAGED-CLOSEOUT-ADOPTION-020
+    def self.receipt_integrity_recorded?(row, mapping:, evidence:)
+      return true unless mapping&.execution_path == "technical_prerequisite"
+
+      row.verification_result["closeout_verification_digest"] == receipt_digest_for(evidence) && native_result?(evidence)
+    end
+    private_class_method :receipt_integrity_recorded?
+
+    def self.native_result?(evidence)
+      native = evidence.dig("technical_evidence", "native")
+      native.is_a?(Hash) && native["exit_code"].is_a?(Integer)
+    end
+    private_class_method :native_result?
 
     def self.live_target?(row, mapping)
       row.target_revision.present? || mapping&.stage == "live_environment"

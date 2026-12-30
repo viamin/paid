@@ -36,9 +36,17 @@ module Dashboard
       tier_feasibility = Runners::TierFeasibility.new
       projects = auto_pick_projects
       handoff_counts = handoff_counts_by_project(projects)
-      inputs = projects.to_h { |project| [ project.id, breakdown_inputs(project, tier_feasibility) ] }
+      eligible_by_project = projects.to_h do |project|
+        scope = Automation::Strategies::AutoPick::DefaultCandidateSource.eligible_scope(project, tier_feasibility:)
+        [ project.id, materialize_eligible_scope(scope) ]
+      end
+      candidates = eligible_by_project.values.map { |scope| Issue.where(id: scope) }.reduce(&:or)
+      produced_work = ProducedWorkHolds.call(scope: candidates, projects:)
+      inputs = projects.to_h do |project|
+        [ project.id, breakdown_inputs(project, eligible: eligible_by_project.fetch(project.id), produced_work:) ]
+      end
       excluded = inputs.values.map { |input| input.fetch(:excluded) }.reduce(&:or)
-      held_issues = HeldWorkDetails.call(excluded:, projects:)
+      held_issues = HeldWorkDetails.call(excluded:, projects:, produced_work:)
       projects.map do |project|
         breakdown_for(
           project,
@@ -72,12 +80,10 @@ module Dashboard
     end
 
     # @spec OPERATOR-INBOX-002D QUEUE-HANDOFF-001 QUEUE-HANDOFF-002 QUEUE-HANDOFF-003 QUEUE-HANDOFF-005
-    def breakdown_inputs(project, tier_feasibility)
+    def breakdown_inputs(project, eligible:, produced_work:)
       open = Issue.where(project: project, github_state: "open", is_pull_request: false)
-      eligible_scope = Automation::Strategies::AutoPick::DefaultCandidateSource
-        .eligible_scope(project, tier_feasibility: tier_feasibility)
-      eligible = materialize_eligible_scope(eligible_scope)
-      eligible_count = eligible.count
+      eligible = eligible.where("eligible_issues.id NOT IN (?)", produced_work.keys) if produced_work.any?
+      eligible_count = eligible.spawn.count
       excluded = open.where.not(id: eligible)
       row = excluded.pick(
         Arel.sql("COUNT(*)"),

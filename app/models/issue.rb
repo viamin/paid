@@ -1568,14 +1568,19 @@ class Issue < ApplicationRecord
     auto_pick_failure_streak.last
   end
 
+  # @spec EAGER-QUEUE-020
+  def auto_pick_retry_backoff_active?(completed_at:)
+    completed_at + auto_pick_reenqueue_delay.to_i > Time.current
+  end
+
   # The failed create_pr producer that holds a fresh implementation attempt
   # out of ordinary issue admission, or nil when admission may mint one.
   # A manual producer can push a durable result before post-push processing
   # fails, so the produced-work half is intentionally independent of
   # +auto_pick+. Rate-limit recovery remains owned by automatic producers.
   # @spec EAGER-QUEUE-018 AGENT-RETRY-017
-  def auto_pick_create_pr_admission_hold
-    failed_create_pr_runs.each do |run|
+  def auto_pick_create_pr_admission_hold(preloaded_runs: nil)
+    failed_create_pr_runs(preloaded_runs:).each do |run|
       return if retry_window_cleared_for?(run) || run.partial_closeout_reaudit_failure?
       return run if admission_hold?(run)
     end
@@ -1609,7 +1614,12 @@ class Issue < ApplicationRecord
 
   private
 
-  def failed_create_pr_runs
+  def failed_create_pr_runs(preloaded_runs: nil)
+    if preloaded_runs
+      return preloaded_runs.select { |run| run.persisted? && run.create_pr_goal? && run.status.in?(AgentRun::FAILURE_STATUSES) }
+        .sort_by { |run| [ run.created_at, run.id ] }.reverse
+    end
+
     agent_runs.where(goal: "create_pr", status: AgentRun::FAILURE_STATUSES)
       .order(created_at: :desc, id: :desc)
   end
