@@ -69,6 +69,8 @@
   <% end %>
 <% end %>
 
+<%# @spec AGENT-RETRY-020 — A parked rate-limited run owns its own recovery
+    deadline, so the retry form stays hidden until that deadline passes. %>
 <% if show_retry && agent_run.recoverable_rate_limited? %>
   <p class="text-sm text-gray-600">This run is scheduled to resume after <%= agent_run.rate_limited_until %>.</p>
 <% elsif show_retry && !agent_run.retried? %>
