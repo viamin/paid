@@ -605,6 +605,10 @@
   queue delay and retries; expiry SHALL return through the ordinary parked
   recovery and cleanup path without replacing the original record or renewing
   exhausted capacity.
+  The sweep SHALL reconcile a bounded batch of expired claims, using elapsed
+  time across UTC offsets and advancing past live claims. Only a confirmed
+  Temporal timeout for the same recovery attempt and claim timestamp SHALL
+  release ownership. Missing or unavailable status SHALL preserve the claim.
   The periodic reconciliation sweep SHALL schedule a bounded batch of
   unscheduled, unclaimed recoveries for recoverable assessment failures when
   the current limit permits another claim and automatic admission is open.
