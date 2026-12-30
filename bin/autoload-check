@@ -2,7 +2,9 @@
 # frozen_string_literal: true
 
 # Detects autoloaded constants referenced during Rails boot.
-# Based on https://island94.org/2024/07/on-the-importance-of-rails-code-reloading
+# Based on Ben Sheldon's work on Rails code reloading and autoloading.
+# Blog post: https://island94.org/2024/07/on-the-importance-of-rails-code-reloading
+# SF Ruby meetup talk (March 2024): https://www.youtube.com/watch?v=9-PWz9nbrT8&t=275s
 # and https://gist.github.com/bensheldon/ba6532c4216c11dd9ba03487c5a06ee4
 #
 # Usage: bin/autoload-check

@@ -77,7 +77,7 @@ RSpec.describe "Docker host management", system_driver: :rack_test, type: :syste
 
   # @spec CONTAINER-RUNTIME-057
   it "keeps the inventory and setup within a phone viewport", system_driver: :paid_cuprite do
-    page.driver.resize(390, 844)
+    page.current_window.resize_to(390, 844)
     [ docker_hosts_path, setup_docker_host_path(docker_host) ].each do |path|
       visit path
       expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")).to be(true)
