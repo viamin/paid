@@ -23,7 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
-from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES
+from dev_executor_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES
 from rolling_worker_handoff import Handoff, HandoffError, read_json
 from worker_admission import process_start_ticks, write_json
 
