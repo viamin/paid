@@ -1629,3 +1629,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Existing placement constraints and global policy limits SHALL remain enforced.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.
+
+- [x] **CONTAINER-RUNTIME-094** — Before a safety-net auto-commit, Paid SHALL
+  reject changed nondeleted index blobs larger than 104857600 bytes using
+  bounded metadata-only inspection, without executing filters or hooks for
+  inspection. Boundary-size blobs, ordinary source, deletions and small staged
+  large-file-storage pointers SHALL remain eligible under existing guards.
+  Missing, malformed or over-budget metadata SHALL fail closed. Rejection
+  SHALL preserve staged source and artifact evidence and report at most three
+  object IDs/sizes without contents or new retry authority.
+  *Tests:* `spec/services/containers/git_operations_blob_size_spec.rb`.
+  *Code:* `Containers::GitOperations#commit_uncommitted_changes`.

@@ -1771,3 +1771,18 @@ After provider verification, refresh the staged path list before counting and
 validation so changes staged during that I/O receive the same guards.
 Recheck the incoming parent after provider I/O; a changed or unavailable parent
 retains the ordinary count.
+
+### Blob size validation before auto-commit (#6298)
+
+Before the safety-net commit, inspect changed, nondeleted index object metadata
+and reject blobs larger than GitHub's 100 MiB limit (104857600 bytes). The
+publication guard also checks newly reachable history, including intermediate
+blobs absent from the final tree; its contract belongs to
+[PR branch publication](../pr-branch-publish-integrity/pr-branch-publish-integrity-design.md).
+Use NUL-delimited raw index metadata and object IDs, never path interpolation,
+contents, text conversion, filters or hooks. Bound each scan to 100000 objects,
+30 seconds and three diagnostic object IDs/sizes; unavailable or incomplete
+metadata fails closed. Preserve source hunks, index, history and existing
+count/path/lockfile controls. A staged large-file-storage pointer is measured as
+the Git blob it actually stores; no asset conversion or storage-policy change
+is authorized. Rejection grants no additional attempt or success.
