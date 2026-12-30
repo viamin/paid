@@ -15,7 +15,11 @@ RSpec.describe Containers::Provision do
     end
   end
 
-  describe "failed Claude renewal during initial provisioning" do # @spec RUNNER-FALLBACK-024
+  before do
+    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
+  end
+
+  describe "failed Claude renewal during initial provisioning" do # @spec RUNNER-FALLBACK-026
     let(:fallback) do
       key = create(:provider_api_key, user: user, api_service_type: "openai")
       create(:runner, :api_key, user: user, runner_key: "codex", provider_api_key: key)
@@ -25,8 +29,7 @@ RSpec.describe Containers::Provision do
       user.settings.update!(fallback_enabled: true, fallback_runners: [ fallback.routing_key ])
       create(:runner_credential, account: user.account, created_by: user, runner_key: "claude",
         token: file_fixture("claude_credentials_expired.json").read)
-      allow(AgentHarness::Authentication).to receive(:exchange_refresh_token).with(:claude)
-        .and_raise(AgentHarness::AuthenticationError, "renewal failed")
+      allow(Runners::RefreshClaudeCredential).to receive(:call).and_return(false)
       allow(service).to receive(:write_container_file)
     end
 
@@ -73,13 +76,21 @@ RSpec.describe Containers::Provision do
       user.settings.update!(fallback_runners: [ runner.routing_key ])
 
       expect { service.send(:seed_claude_credentials!) }.not_to raise_error
+      expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
+      expect(service).not_to have_received(:write_container_file)
+    end
 
-      expect(RunnerAuthMaterialization.find_by!(agent_run: run, runner_key: "claude", container_id: container.id))
-        .to have_attributes(auth_source: "none", runner_credential_id: nil)
+    it "does not depend on an unused Claude login when fallbacks are disabled" do
+      run.update!(runner: fallback)
+      user.settings.update!(fallback_enabled: false)
+      expect(service.send(:claude_subscription_auth?)).to be(false)
+      expect { service.send(:seed_claude_credentials!) }.not_to raise_error
+      expect(Runners::RefreshClaudeCredential).not_to have_received(:call)
+      expect(service).not_to have_received(:write_container_file)
     end
   end
 
-  describe "a Claude API-key primary with a configured Claude subscription fallback" do # @spec RUNNER-FALLBACK-024
+  describe "a Claude API-key primary with a configured Claude subscription fallback" do # @spec RUNNER-FALLBACK-026
     let(:api_key_runner) do
       key = create(:provider_api_key, user: user, api_service_type: "anthropic")
       create(:runner, :api_key, user: user, runner_key: "claude", provider_api_key: key)

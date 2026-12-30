@@ -38,7 +38,7 @@ module Paid
       raise Error, "unknown generation operation" unless MODES.include?(mode)
       raise Error, "a pinned source revision requires explicit snapshot mode" if revision && mode != "snapshot"
 
-      private_directory(@directory)
+      self.class.private_directory(@directory)
       WorkerAdmission.with_controller_lock(File.join(@directory, "update.lock")) do
         transition = File.join(@directory, "executor-transition.json")
         if File.exist?(transition) || File.symlink?(transition)
@@ -52,15 +52,15 @@ module Paid
       end
     end
 
-    private
-
-    def private_directory(path)
+    def self.private_directory(path)
       FileUtils.mkdir_p(path, mode: 0o700)
       info = File.lstat(path)
       unless info.directory? && info.uid == Process.uid && (info.mode & 0o077).zero?
         raise Error, "generation directory must be private and owned by this user"
       end
     end
+
+    private
 
     def managed(state, mode, revision)
       phase = state.fetch("phase")
@@ -201,7 +201,7 @@ module Paid
         raise Error, "old worker roles do not share one slot pool"
       end
       directory = File.join(@directory, SecureRandom.hex(16))
-      private_directory(directory)
+      self.class.private_directory(directory)
       state = { "phase" => "starting", "target" => target, "old_revision" => old.fetch("agent").fetch("revision"),
                 "old_readiness" => old_directory, "new_readiness" => directory, "source" => File.join(directory, "source"),
                 "handoff" => File.join(directory, "handoff"), "pool" => pool, "generation" => File.basename(directory) }

@@ -5,7 +5,7 @@ require "temporalio/activity/definition"
 # Stub inputs and activity return values used to generate the checked-in
 # Temporal replay-history fixtures (see
 # `spec/fixtures/temporal/replay_histories/` and
-# `script/temporal/export_replay_histories.rb`).
+# `scripts/temporal/export_replay_histories.rb`).
 #
 # These stubs produce SYNTHETIC histories, not staging captures: the
 # export script drives each workflow through a time-skipping test

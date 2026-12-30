@@ -294,7 +294,7 @@ module Runners
         end
 
         payload = case runner_key.to_s
-        when "claude", "omp"
+        when "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"

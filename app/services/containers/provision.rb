@@ -718,6 +718,9 @@ module Containers
       end
       cancellation_path = cancellable ? register_execution_cancellation : nil
       cmd_array = cancellable_command(cmd_array, cancellation_path) if cancellation_path
+      if cancellable && stdin_data && backend.is_a?(Backends::RemoteDocker)
+        exec_options[:recoverable] = true
+      end
       input_sizes = execution_input_sizes(cmd_array, env)
       input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
       log_system("container.execute.input_sizes", **input_sizes)
@@ -966,7 +969,7 @@ module Containers
         e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
-      rescue Docker::Error::DockerError => e
+      rescue Docker::Error::DockerError, DockerExecWithStdin::InterruptedExec => e
         # Log partial output first — raise_if_watchdog_timeout! may re-raise.
         log_partial_output(stdout_buffer, stderr_buffer)
 
@@ -1005,6 +1008,10 @@ module Containers
           )
           raise
         end
+
+        # An unconfirmed detached command can still be running. Keep the
+        # replay guard unless a deliberate stop explained the lost reader.
+        raise if e.is_a?(DockerExecWithStdin::InterruptedExec)
 
         # If exec raised after the overall wall-clock deadline and the watchdog
         # has not already classified this as a startup/idle timeout, treat it
@@ -4067,7 +4074,10 @@ module Containers
 
     def claude_subscription_auth?
       return false unless subscription_auth_allowed_for?("claude")
-      return false if claude_api_key_selection? && !claude_subscription_runner_in_chain?
+      if agent_run&.runner
+        return false unless claude_subscription_runner_in_chain?
+        return false if optional_claude_auth? && !claude_managed_runner_credential
+      end
 
       return true if claude_managed_secret && !claude_managed_secret.blank?
 
@@ -4075,15 +4085,8 @@ module Containers
       paths.any? { |base| File.file?(File.join(base, ".credentials.json")) }
     end
 
-    # A Claude API-key selection authenticates with its own provider key, so
-    # the container needs the Claude subscription login only when the admitted
-    # candidate chain can still attempt a Claude subscription runner. A
-    # configured subscription fallback keeps that login eligible; the API-key
-    # attempt keeps its own credential isolation at dispatch time.
-    def claude_api_key_selection?
-      agent_run&.runner&.api_key? && agent_run.runner.runner_key == "claude"
-    end
-
+    # Only subscription attempts in the admitted chain require a managed login.
+    # An optional refresh is deferred until that candidate actually executes.
     def claude_subscription_runner_in_chain?
       resolved_run_runner_candidates.any? do |candidate|
         candidate.runner_key == "claude" && candidate.subscription?
@@ -4123,6 +4126,29 @@ module Containers
         if secret.present?
           claude_subscription_auth_provider.materialize(secret: secret)
         end
+    end
+
+    # @spec RUNNER-FALLBACK-026
+    def claude_renewal_fallback_available?
+      return false unless agent_run && !agent_run.selected_runner_only? && resolved_user_settings
+
+      tier = agent_run.model_selection&.tier
+      resolved_run_runner_candidates.any? do |candidate|
+        next false if candidate.blocked_by_time_window?
+        next false unless candidate.enabled_for_agent_runs? && runnable_runner?(candidate)
+        # The failed renewal affects every candidate that authenticates with
+        # the managed Claude subscription login, including the selected one.
+        next false if candidate.runner_key == "claude" && !candidate.api_key?
+        next false unless Runners::TierCapability.supports_tier?(candidate, tier, user: resolved_user_settings.user)
+        next candidate.effective_api_secret.present? if candidate.api_key?
+
+        managed = managed_subscription_credential_for(candidate.runner_key)
+        next false unless managed && managed_subscription_runner_auth_enabled_for?(candidate.runner_key)
+
+        status = subscription_auth_provider_for(candidate.runner_key)&.status(secret: managed.token)
+        status&.materializable? && (backend.supports_host_paths? ||
+          Runners::SubscriptionAuthMaterializers.remote_safe?(candidate.runner_key))
+      end
     end
 
     def optional_claude_auth?
@@ -4169,6 +4195,15 @@ module Containers
       readiness = Runners::ManagedCredentialLifecycle.readiness(credential.reload, runner_key: "claude")
       unless readiness == :fresh
         return true unless refresh
+        if outcome == :refresh_failed && readiness == :refreshable &&
+            !materialization_provenance_for("claude") && claude_renewal_fallback_available?
+          unless record_unmanaged_materialization!("claude", :none)
+            raise ProvisionError, "Could not confirm Claude credential state for this container"
+          end
+          # The failed login is recorded for dispatch. Do not write credentials.
+          log_system("container.claude_renewal_failed_fallback_available")
+          return true
+        end
 
         message = readiness == :refreshable ? "Managed Claude renewal is temporarily unavailable" :
           "Managed Claude credential requires reconnecting"

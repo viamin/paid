@@ -53,7 +53,7 @@
   or provider routing policies before execution.
   *Code:* `Activities::RunAgentActivity`, `Runners::ResolveTierModel`.
 
-- [x] **RUNNER-FALLBACK-024** — When initial managed Claude renewal fails and
+- [x] **RUNNER-FALLBACK-026** — When initial managed Claude renewal fails and
   the credential remains refreshable, provisioning SHALL continue without
   writing that credential only if another admitted candidate is enabled,
   container-executable, compatible with the requested tier and eligible
@@ -67,7 +67,10 @@
   subscription login whenever the admitted candidate chain can attempt a
   Claude subscription runner, and a Claude API-key attempt SHALL keep its own
   credential isolation. Selected-only runs and runs without an eligible
-  fallback SHALL fail provisioning.
+  fallback SHALL fail provisioning when the primary requires that login.
+  A non-Claude primary SHALL proceed without renewing an unused login,
+  including when fallback is disabled. A missing subscription login at
+  dispatch SHALL be classified as expired authentication.
   *Tests:* `spec/services/containers/provision_claude_fallback_spec.rb`,
   `spec/services/containers/provision_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`.

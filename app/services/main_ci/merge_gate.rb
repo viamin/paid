@@ -47,16 +47,31 @@ module MainCi
       end
     end
 
-    def allowed?(project:, number:, head_sha:, client:, context: nil)
+    def allowed?(**options)
+      denial_reason(**options).nil?
+    end
+
+    def denial_reason(project:, number:, head_sha:, client:, context: nil)
       policy = Policy.current(project)
-      return false unless policy.valid?
+      return "Project identity or recovery configuration could not be verified" unless policy.valid?
 
       scope = ExecutionScope.read(project: project, number: number, head_sha: head_sha, client: client, context: context)
-      return false unless scope
+      return "Could not verify the current PR test scope or default-branch test policy" unless scope
+      unless policy.enabled?
+        return unless scope[:scope] == "selected"
+
+        return manual_denial(project, number, client, scope)
+      end
+
+      "Required main CI recovery blocks this merge" unless recovery_allowed?(project, number, head_sha, client, policy, scope)
+    rescue GithubClient::Error, JSON::ParserError, KeyError, TypeError, ArgumentError
+      "Could not verify current main CI evidence or PR references"
+    end
+
+    def recovery_allowed?(project, number, head_sha, client, policy, scope)
       selected = scope[:scope] == "selected"
-      return false if selected && (!policy.enabled? || !policy.executor_available?)
+      return false if selected && !policy.executor_available?
       return false if selected && (scope.fetch(:required_workflows) - policy.workflows).any?
-      return true unless policy.enabled?
 
       state = MainCiState.uncached { MainCiState.includes(:repair_run).find_by(project: project) }
       return false unless state
@@ -81,8 +96,45 @@ module MainCi
       context = client.pull_request_ci_context(project.full_name, number)
       ExecutionScope.valid_context?(context, head_sha:) && context[:base_ref] == verification.head[:branch] &&
         context[:default_branch] == verification.head[:branch]
-    rescue GithubClient::Error
-      false
+    end
+
+    # @spec MAIN-CI-012
+    def manual_denial(project, number, client, scope)
+      return "Selected tests require a valid policy authorizing manual auto-merge or a full PR run" unless scope[:manual_policy]
+
+      refs = scope.fetch(:context)
+      return "Selected tests require a PR targeting the default branch" unless refs[:default_branch] == refs[:base_ref]
+
+      # Use the same uncached refs for both push queries and recheck them before the write.
+      head = { branch: refs[:default_branch], sha: refs[:default_sha] }
+      snapshot = Snapshot.new(project: project, client: client, head: head)
+      unless full_main_verified?(snapshot, client, project.full_name, scope[:manual_policy])
+        return "Selected tests require successful full push verification on the current default branch"
+      end
+      return "Could not verify the tested base against the default branch. Rerun PR CI" unless compatible_base?(project, client, scope, head)
+
+      "PR or default branch changed during verification" unless client.pull_request_ci_context(project.full_name, number) == refs
+    end
+
+    def compatible_base?(project, client, scope, head)
+      base = scope.fetch(:base_sha)
+      tip = head.fetch(:sha)
+      return true if base == tip
+
+      repo = project.full_name
+      comparison = client.compare(repo, base, tip)
+      return false unless comparison&.status == "ahead" && comparison.merge_base_commit&.sha == base
+      return false unless ExecutionScope.current_policy(client, repo, base) == scope[:manual_policy].data
+
+      snapshot = Snapshot.new(project: project, client: client, head: head, sha: base)
+      full_main_verified?(snapshot, client, repo, scope[:manual_policy])
+    end
+
+    def full_main_verified?(snapshot, client, repo, policy)
+      runs = snapshot.green_runs(workflows: policy.workflows.keys)
+      runs&.all? do |run|
+        ExecutionScope.full_push_verified?(client, repo, run, policy.workflows.fetch(run[:path]))
+      end
     end
 
     def repair?(state, number, head_sha)

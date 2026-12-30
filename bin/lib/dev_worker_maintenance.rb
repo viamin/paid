@@ -161,29 +161,3 @@ module Paid
     end
   end
 end
-
-if $PROGRAM_NAME == __FILE__
-  begin
-    $stdout.sync = true
-    input = JSON.parse($stdin.readline)
-    controller = Paid::DevWorkerMaintenance.new(input.fetch("root"), input.fetch("readiness"), timeout: input.fetch("timeout"))
-    state = input.fetch("state")
-    result = case input.fetch("operation")
-    when "drain"
-      controller.drain(state) do
-        if input["revalidate"]
-          puts JSON.generate("preflight" => nil)
-          raise Paid::WorkerAdmission::AdmissionError, "executor revalidation rejected" unless $stdin.gets == "ready\n"
-        end
-      end
-    else raise ArgumentError, "unknown maintenance operation"
-    end
-    puts JSON.generate("result" => { "status" => result, "state" => state })
-  rescue Paid::WorkerAdmission::AdmissionError => error
-    puts JSON.generate("admission_error" => error.message)
-    exit 1
-  rescue StandardError => error
-    warn error.class.name
-    exit 1
-  end
-end

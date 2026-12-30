@@ -42,7 +42,7 @@ RSpec.describe WorkflowReplayFixtures do
           "GOOD_JOB_ENABLE_CRON" => "false",
           "PAID_SKIP_DATABASE_RUNTIME_ROLE_GUARD" => "true"
         },
-        "bundle", "exec", "ruby", "-r", preload.to_s, "script/temporal/replay_cold_worker.rb",
+        "bundle", "exec", "ruby", "-r", preload.to_s, "scripts/temporal/replay_cold_worker.rb",
         chdir: Rails.root.to_s
       )
     end
