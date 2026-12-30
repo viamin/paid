@@ -53,7 +53,8 @@ class ClaudeLoginSessionsController < ApplicationController
       code: request.request_parameters[:authorization_code]
     )
 
-    if result.success?
+    # @spec RUNNER-PROVISIONING-003 — a stale tab can submit after completion.
+    if result.success? || @claude_login_session.completed?
       redirect_to claude_login_session_path(@claude_login_session.external_id), status: :see_other
     else
       flash.now[:alert] = result.error_message

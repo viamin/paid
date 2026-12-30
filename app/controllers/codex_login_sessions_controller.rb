@@ -55,6 +55,9 @@ class CodexLoginSessionsController < ApplicationController
       redirect_to codex_login_session_path(@codex_login_session.external_id),
         notice: "Codex credential captured from the device-code login."
     elsif result[:status] == :failed
+      # @spec RUNNER-PROVISIONING-003 — a stale poll may target a completed session.
+      return redirect_to codex_login_session_path(@codex_login_session.external_id), status: :see_other if @codex_login_session.completed?
+
       flash.now[:alert] = result[:error]
       render :show, status: :unprocessable_content
     else

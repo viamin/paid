@@ -216,6 +216,25 @@ RSpec.describe "ClaudeLoginSessions" do
       )
       expect(response).to redirect_to(claude_login_session_path(session_record.external_id))
     end
+
+    # @spec RUNNER-PROVISIONING-003
+    it "shows the existing setup offer when a stale tab resubmits a completed login" do
+      allow(ClaudeLoginSessions::SubmitCode).to receive(:call).and_call_original
+      credential = create(:runner_credential, account:, created_by: owner_user, runner_key: "claude",
+        name: "Existing connection", expires_at: 2.days.from_now)
+      session_record.update!(status: "completed", runner_credential: credential)
+
+      expect {
+        patch claude_login_session_path(session_record.external_id), params: {
+          authorization_code: "code-123", session_token: session_record.session_token
+        }
+        follow_redirect!
+      }.not_to change { [ Runner.count, RunnerCredential.count ] }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(credential.name, "Create runner")
+      expect(response.body).not_to include(credential.token)
+    end
   end
 
   describe "GET /claude_login_sessions/:id" do

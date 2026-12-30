@@ -209,6 +209,19 @@ RSpec.describe "CodexLoginSessions" do
       expect(response).to redirect_to(codex_login_session_path(session_record.external_id))
     end
 
+    # @spec RUNNER-PROVISIONING-003
+    it "handles a stale poll after completion when the saved credential has been removed" do
+      session_record.update!(status: "completed", runner_credential: nil)
+      expect {
+        patch codex_login_session_path(session_record.external_id), params: { session_token: "stale" }
+        follow_redirect!
+      }.not_to change { [ Runner.count, RunnerCredential.count ] }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("This connection is no longer available")
+      expect(response.body).not_to include("Create runner")
+    end
+
     it "still forwards a mismatched session_token so the flow can reject it" do
       flow = instance_double(CodexLoginSessions::DeviceFlow, poll!: { status: :failed, completed: false, error: "The Connect Codex login session token is invalid." })
       allow(CodexLoginSessions::DeviceFlow).to receive(:new).with(session: session_record).and_return(flow)
