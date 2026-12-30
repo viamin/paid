@@ -118,14 +118,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -362,14 +362,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -474,6 +474,15 @@ jobs:
           --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
       qdrant:
         image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
@@ -481,6 +490,7 @@ jobs:
 
     env:
       BUNDLE_FROZEN: "true"
+      REDIS_URL: redis://localhost:6379/15
       RSPEC_SHARD_INDEX: ${{ matrix.shard }}
       RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
@@ -561,14 +571,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -914,6 +924,15 @@ jobs:
           --health-start-interval=1s
           --health-timeout=5s
           --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
       qdrant:
         image: mirror.gcr.io/qdrant/qdrant:v1.13.2
         ports:
@@ -921,6 +940,7 @@ jobs:
 
     env:
       BUNDLE_FROZEN: "true"
+      REDIS_URL: redis://localhost:6379/15
       RECOVERABLE: ${{ needs.shard-status.outputs.recoverable }}
       RSPEC_SHARD_COUNT: ${{ needs.mcp-write-tool-inventory.outputs.shard_count }}
       RSPEC_IMPACT_RECORD_EXECUTION: "true"
@@ -1000,14 +1020,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1372,14 +1392,14 @@ jobs:
         if: always() && !cancelled()
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: always() && !cancelled() && steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1554,14 +1574,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1721,14 +1741,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1928,14 +1948,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -1972,14 +1992,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false
@@ -2081,14 +2101,14 @@ jobs:
       - name: Set up Ruby
         id: setup_ruby
         continue-on-error: true
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: true
 
       - name: Recover Ruby dependencies after cache failure
         if: steps.setup_ruby.outcome == 'failure'
-        uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b
         with:
           ruby-version: .tool-versions
           bundler-cache: false

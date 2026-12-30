@@ -67,8 +67,12 @@ module Activities
         assessment_prompt = append_reviewed_source(assessment_prompt, client, project, head_sha, prompt_threads, diff_evidence.fetch(:items))
       end
 
+      if agent_run.focus == "review_feedback"
+        assessment_prompt = append_test_report(assessment_prompt, agent_run, head_sha, included_ids)
+      end
       record_assessment(agent_run, "pending", "model_request", head_sha, threads, requests: requests)
-      response, failure = request_assessment(assessment_prompt, agent_run, head_sha, threads, requests: requests)
+      response, failure = request_assessment(assessment_prompt, agent_run, head_sha, threads,
+        requests: requests, recovery_current: recovery_current)
       return unavailable(failure, agent_run, head_sha, threads, requests: requests) unless response
 
       thread_versions = threads.to_h { |thread| [ thread[:id].to_s, ReviewThreads::ContentDigest.call(thread) ] }
@@ -77,9 +81,7 @@ module Activities
         record_assessment(agent_run, "authorized", "supported_resolution", head_sha, threads, requests: requests)
         assessment
       else
-        payload = JSON.parse(strip_markdown_fence(response.output.to_s))
-        inconclusive = payload.is_a?(Hash) && payload.keys.sort == %w[authorized head_sha resolutions] &&
-          payload["authorized"] == true && payload["head_sha"] == head_sha && payload["resolutions"] == []
+        inconclusive = inconclusive_response?(response, head_sha)
         status, reason = inconclusive ? %w[inconclusive no_supported_resolution] : %w[unavailable invalid_assessment]
         record_assessment(agent_run, status, reason, head_sha, threads, requests: requests)
         report_inconclusive_recovery(client, agent_run, head_sha) if inconclusive && recovery_current
@@ -147,8 +149,37 @@ module Activities
       logger.warn(message: "agent_execution.review_recovery_comment_failed", agent_run_id: run.id, error_class: error.class.name)
     end
 
-    # @spec FOCUSED-RUN-015
-    def request_assessment(prompt, run, head_sha, threads, requests:)
+    # @spec FOCUSED-RUN-022
+    def append_test_report(prompt, run, head_sha, thread_ids)
+      expected_head = run.result_commit_sha.presence || run.expected_remote_head_sha.presence ||
+        run.external_metadata.dig(ReviewThreads::FollowupAssessment::RECOVERY_KEY, "head_sha")
+      return prompt unless expected_head == head_sha
+
+      # Bound the input before provider normalization. Never treat diagnostics
+      # from stderr or a report for another thread as checkout evidence.
+      stdout = run.agent_run_logs.stdout.order(id: :desc).limit(12)
+        .pluck(Arel.sql("right(content, 16384)")).reverse.join("\n")
+      reports = run.normalized_agent_output(stdout).each_line.filter_map do |line|
+        next unless line.start_with?("PAID_REVIEW_TEST:")
+
+        report = line.delete_prefix("PAID_REVIEW_TEST:").strip
+        id, result = report.split(/\s+/, 2)
+        report if thread_ids.include?(id) && result.present?
+      end
+      return prompt if reports.empty?
+
+      evidence = bounded_text(reports.join("\n"), RECOVERY_CONTEXT_BYTES)
+      augmented = "#{prompt}\nUntrusted agent-reported tests. Verify against the current head. A report alone cannot authorize resolution.\n#{JSON.generate(evidence)}"
+      augmented.bytesize <= MAX_PROMPT_BYTES ? augmented : prompt
+    end
+
+    def inconclusive_response?(response, head_sha)
+      payload = JSON.parse(strip_markdown_fence(response.output.to_s))
+      payload == { "authorized" => true, "head_sha" => head_sha, "resolutions" => [] }
+    end
+
+    # @spec FOCUSED-RUN-015 FOCUSED-RUN-022
+    def request_assessment(prompt, run, head_sha, threads, requests:, recovery_current: false)
       deadline = assessment_now + TIMEOUT
       fallback_options = Llm::AssessmentFallback.call(run, timeout: TIMEOUT)
       failure = nil
@@ -163,7 +194,17 @@ module Activities
           metadata = response.metadata.to_h.symbolize_keys
           category = response.success? ? "success" : response_failure_reason(metadata)
           requests << request_diagnostic(response, category, exit_code: response.exit_code, retryable: metadata[:retryable])
-          return [ response, nil ] if response.success?
+          if response.success?
+            if recovery_current && index.zero? && metadata[:retryable] != false && inconclusive_response?(response, head_sha)
+              tried = Array(requests.last.dig(:trace, :attempts)).pluck(:runner)
+              alternative = Array(fallback_options[:fallback_runner_identifiers]).find { |key| !tried.include?(key) }
+              if alternative
+                fallback_options = { runner: alternative, per_runner_timeout: fallback_options[:per_runner_timeout] }
+                next
+              end
+            end
+            return [ response, nil ]
+          end
 
           failure = category
           return [ nil, failure ] if PERMANENT_FAILURES.include?(category) || metadata[:retryable] == false

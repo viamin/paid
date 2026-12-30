@@ -135,20 +135,33 @@ Missing, duplicate or failed scope evidence blocks authorization. When a caller
 omits the provider merge head, resolve fresh PR refs and pin the final merge
 request to that head before authorizing it. Provider merge writes must target
 the configured project repository; case differences do not change that identity. Full fallback
-retains normal merge requirements; selected evidence additionally requires an
-enabled, available recovery executor, healthy fully verified current main, and
-an unchanged tested base/PR head. Recovery's required workflow set must cover
+retains normal merge requirements. Selected evidence requires healthy fully
+verified current main and an unchanged PR head. When automatic recovery is
+enabled, the tested base must equal the current tip, the executor must be
+available and its required workflow set must cover
 all workflows required by the protected test-impact policy. Already-merged
 observations retain the same persisted project/repository identity check. Current refs are read without the shared GET
 cache. Policy absence preserves legacy full-verification behavior; unavailable
 or malformed policy does not authorize selective evidence.
 
-Disabling recovery suppresses its background state and repair work, not final
-execution-scope authorization. Repository-side selective execution can remain
-configured independently, so disabled recovery must still reject selected proof.
-Unavailable current refs or scope evidence fail closed rather than being assumed
-full. An early disabled-recovery return would bypass this boundary; ordinary
-full-test merges remain eligible when their scope can be established.
+With automatic recovery disabled, the reviewed default-branch selective policy
+may explicitly authorize manual recovery for auto-merge through
+`selective_acceptance.manual_auto_merge: true`. Paid validates the policy using
+the selector's rules. It checks the latest push runs and each named required job
+at the current tip and verifies the full test scope on
+that revision. A pending or failed push blocks the next selected merge until
+the operator restores green main. A passing selected run may survive a main
+advance when GitHub confirms that the tested base is an ancestor of the current
+tip, both revisions have complete green push verification and the same
+test-impact policy applies. The selected result covers the original integration
+only. Changes introduced by combining it with later commits can surface in
+the next full main run. The gate rechecks the PR and default refs
+after reading provider evidence. Manual recovery needs no executor or stored
+recovery state. A CI-only trial without explicit merge authorization retains
+full-test merge requirements.
+
+When the final CI gate denies a review auto-merge, the activity records the
+reason on the blocked attempt. The next attempt checks fresh evidence.
 
 Recovery branches created by Dispatch retain the `paid/main-ci-recovery-`
 prefix. CI forces these PRs through full execution before prediction; the

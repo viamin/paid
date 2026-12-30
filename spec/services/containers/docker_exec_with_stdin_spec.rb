@@ -151,6 +151,51 @@ RSpec.describe Containers::DockerExecWithStdin, :no_db do
       allow(Docker::Exec).to receive(:create).and_return(execution)
     end
 
+    context "when the stream resets after Docker allocates the exec" do
+      let(:fresh) { instance_double(Docker::Connection) }
+
+      before do
+        allow(connection).to receive_messages(url: "tcp://docker:2376", options: { scheme: "https", read_timeout: 60 })
+        allow(connection).to receive(:post).and_raise(Excon::Error::Socket.new(Errno::ECONNRESET.new))
+        allow(Docker::Connection).to receive(:new).and_return(fresh)
+      end
+
+      it "inspects the original command once on a fresh bounded connection" do # @spec CONTAINER-RUNTIME-096
+        allow(fresh).to receive(:get).with("/exec/exec-1/json").and_return(
+          { "Running" => true, "ExitCode" => nil, "ProcessConfig" => { "arguments" => [ "private" ] } }.to_json
+        )
+        expect {
+          described_class.call(container:, command: [ "cat" ], stdin: StringIO.new("input"), wait: 60)
+        }.to raise_error(described_class::InterruptedExec) { |error|
+          expect(error.diagnostics).to include(exec_id: "exec-1", running: true, exit_code: nil)
+          expect(error.diagnostics.to_json).not_to include("private")
+        }
+        expect(Docker::Connection).to have_received(:new).with("tcp://docker:2376",
+          hash_including(scheme: "https", timeout: 3, read_timeout: 3, retry_limit: 0))
+        expect(connection).to have_received(:post).once
+        expect(fresh).to have_received(:get).once
+      end
+
+      it "keeps the result unknown if inspection fails" do # @spec CONTAINER-RUNTIME-096
+        allow(fresh).to receive(:get).and_raise(Docker::Error::TimeoutError)
+        expect {
+          described_class.call(container:, command: [ "cat" ], stdin: StringIO.new("input"), wait: 60)
+        }.to raise_error(described_class::InterruptedExec) { |error|
+          expect(error.diagnostics).to include(running: nil, exit_code: nil)
+        }
+      end
+
+      it "does not renew an expired deadline to inspect the exec" do # @spec CONTAINER-RUNTIME-096
+        allow(described_class).to receive(:monotonic_now).and_return(100.0, 100.0, 100.0, 101.0)
+        allow(container).to receive(:connection=)
+        allow(described_class).to receive(:deadline_connection).and_return(connection)
+        expect(Docker::Connection).not_to receive(:new)
+        expect {
+          described_class.call(container:, command: [ "cat" ], stdin: StringIO.new("input"), wait: 1, deadline: 1)
+        }.to raise_error(described_class::InterruptedExec) { |error| expect(error.diagnostics[:running]).to be_nil }
+      end
+    end
+
     # @spec LLM-ROUTING-013
     it "preserves the Docker timeout type across the HTTP upgrade wrapper" do
       original_error = Docker::Error::TimeoutError.new("Docker operation deadline expired")

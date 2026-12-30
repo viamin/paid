@@ -9,7 +9,7 @@ services:
       - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}
       - --web.enable-lifecycle
     volumes:
-      - ./prometheus:/etc/prometheus:ro
+      - ./docker/observability/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
     # /etc/prometheus/metrics_token is consumed by the `paid` scrape job's
       # `authorization.credentials_file`. The token file at
@@ -42,8 +42,8 @@ services:
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3001}
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./docker/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "3001:3000"
     networks:
@@ -57,7 +57,7 @@ services:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --config.expand-env
     volumes:
-      - ./alertmanager:/etc/alertmanager:ro
+      - ./docker/observability/alertmanager:/etc/alertmanager:ro
     ports:
       - "9093:9093"
     networks:
@@ -70,7 +70,7 @@ services:
     command:
       - -config.file=/etc/loki/config.yml
     volumes:
-      - ./loki:/etc/loki:ro
+      - ./docker/observability/loki:/etc/loki:ro
       - loki-data:/loki
     ports:
       - "3100:3100"
@@ -86,7 +86,7 @@ services:
     command:
       - -config.file=/etc/promtail/config.yml
     volumes:
-      - ./promtail:/etc/promtail:ro
+      - ./docker/observability/promtail:/etc/promtail:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     ports:
       - "9080:9080"
