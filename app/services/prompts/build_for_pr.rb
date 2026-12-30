@@ -148,6 +148,7 @@ module Prompts
     end
 
     def unresolved_review_thread_ids
+      return [] if technical_acceptance?
       return [] if focus == "ci_fix" && paired_repair_enabled? && !paired_pr_repair
       return [] unless trusted_review_threads.any?
 
@@ -334,11 +335,14 @@ module Prompts
     end
 
     # @spec AUTO-MERGE-012
-    def technical_acceptance_sections
-      metadata = agent_run&.external_metadata || {}
-      return [] unless metadata.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+    def technical_acceptance?
+      agent_run&.external_metadata&.key?(PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY)
+    end
 
-      evidence = metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
+    def technical_acceptance_sections
+      return [] unless technical_acceptance?
+
+      evidence = agent_run.external_metadata[PullRequests::TechnicalMergeBlockers::FOLLOWUP_METADATA_KEY]
       unless issue&.project_id == project.id && issue.github_number == pr_number &&
           PullRequests::TechnicalMergeBlockers.followup_current?(issue: issue.reload, evidence:, head_sha: pr_data.head.sha)
         raise ArgumentError, "Technical acceptance task no longer matches the current PR"
@@ -429,6 +433,7 @@ module Prompts
     end
 
     def priority_list
+      return "1. Verify the recorded technical acceptance conditions for this PR" if technical_acceptance?
       return focused_priority_list if use_focused_priority_list?
 
       dynamic_priority_list
@@ -700,6 +705,8 @@ module Prompts
     # untrusted, the included section is omitted but the excluded inputs
     # are still recorded so the audit trail captures who tried to inject.
     def review_section_with_excluded
+      return [] if technical_acceptance?
+
       excluded = excluded_review_thread_inputs
       excluded += excluded_top_level_review_inputs if standalone_review_feedback_context?
       return [] if excluded.empty? && !includes_code_review_feedback?
@@ -723,7 +730,9 @@ module Prompts
           "  - **#{c[:author]}**#{" (#{location})" if location.present?}: #{c[:body]}"
         end.join("\n")
 
-        "**Thread** (#{thread[:comments].first&.dig(:path) || "general"}):\n#{comments}"
+        heading = "**Thread** (#{thread[:comments].first&.dig(:path) || "general"}):"
+        heading += " Thread ID: #{thread[:id]}" if focus == "review_feedback" && thread[:id].present?
+        "#{heading}\n#{comments}"
       end.join("\n\n")
 
       review_text = trusted_top_level_reviews.map do |review|
@@ -966,6 +975,7 @@ module Prompts
     end
 
     def include_section?(section) # @spec FOCUSED-RUN-003
+      return false if technical_acceptance?
       return true if general_or_label_action_focus?
       return true if section.in?(%i[ci_failures code_review]) && paired_pr_repair
 
@@ -1069,16 +1079,19 @@ module Prompts
     def focused_priority_item
       return "Investigate the CI diagnostic and the inline review finding at the same location" if paired_pr_repair
 
-      if focus == "review_feedback" && agent_run&.external_metadata&.key?(ReviewThreads::FollowupAssessment::RECOVERY_KEY)
-        return "Recheck the unresolved review findings against the current checkout, including relevant tests. " \
-          "Make and validate focused fixes for supported findings. Cite file and test evidence for findings already addressed. " \
-          "If a finding remains inconclusive, report the specific missing evidence in your final summary and leave the thread open."
+      # @spec FOCUSED-RUN-022
+      if focus == "review_feedback"
+        return "Address the unresolved code review comments on this PR. Run a focused regression test before editing " \
+          "to check each finding against the current checkout. " \
+          "Use an existing test or a temporary test in the isolated checkout. If it reproduces the finding, fix it and rerun the test. " \
+          "If it already passes, explain how it exercises the reported behavior and avoid unrelated edits. " \
+          "In your final answer report each result on a separate line starting with PAID_REVIEW_TEST: followed by the thread ID, " \
+          "test location, behavior checked and observed result. If inconclusive, identify the specific missing evidence and leave the thread open."
       end
 
       {
         "tdd_test_revision" => "Revise the proposed tests using the rejected test-review feedback",
         "ci_fix" => "Fix the failing CI checks on this PR",
-        "review_feedback" => "Address the unresolved code review comments on this PR",
         "merge_conflict" => "Resolve the merge conflicts on this PR",
         "conversation" => "Address the actionable conversation comments on this PR",
         "performance_regression" => "Fix the page load regression this PR introduced",

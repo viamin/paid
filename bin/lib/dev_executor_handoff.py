@@ -20,7 +20,7 @@ import time
 import uuid
 from urllib.parse import quote
 
-from dev_worker_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, SDK_SUPERVISOR_ARGUMENTS, Generations, private_directory, readiness_paths
+from dev_executor_generations import BOOTSTRAP_ENVIRONMENT_OVERRIDES, Generations, private_directory, readiness_paths
 from dev_worker_snapshot import SourceSnapshot
 from rolling_worker_handoff import Handoff, HandoffError, cohort_check, read_json, service_check, source_check
 from worker_admission import AdmissionError, Drain, process_start_ticks, write_json
@@ -282,10 +282,11 @@ class ExecutorHandoff:
         # defers before any signal instead of binding a different supervisor.
         primary_options = ['--root', str(source), '--procfile', str(procfile),
                            '--socket', primary_socket]
+        supervisor_arguments = self.manager.supervisor_arguments()
         primary_commands = [['start', *primary_options],
-                            ['start', *SDK_SUPERVISOR_ARGUMENTS, *primary_options]]
+                            ['start', *supervisor_arguments, *primary_options]]
         sdk_commands = [
-            ['start', *SDK_SUPERVISOR_ARGUMENTS, '--root', str(source),
+            ['start', *supervisor_arguments, '--root', str(source),
              '--procfile', str(generation / name), '--socket', str(generation / 'overmind.sock')]
             for name in ('Procfile', 'Procfile.startup')]
         deadline = time.monotonic() + 5
