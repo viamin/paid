@@ -46,8 +46,11 @@ module AgentRuns
     end
 
     def self.defer(run, reason:, available_at: nil)
-      run.with_lock do
-        next unless run.queued? && run.temporal_workflow_id.nil?
+      # The scheduler may have a tentative runner or host in memory. Lock the
+      # persisted queue entry so a deferral never saves that assignment.
+      AgentRun.transaction do
+        run = AgentRun.scheduler_unclaimed.lock.find_by(id: run.id)
+        next unless run
 
         metadata = run.external_metadata.dup
         count = metadata.fetch(DEFERRALS_KEY, 0).to_i + 1
@@ -64,6 +67,7 @@ module AgentRuns
         else
           run.update_columns(external_metadata: metadata)
         end
+        run
       end
     end
   end

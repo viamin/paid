@@ -1921,12 +1921,13 @@ class AgentRun < ApplicationRecord
   # Note: if the transaction commits but the subsequent workflow start fails,
   # ProcessRunQueueJob leaves the workflow id in place and keeps the run
   # claimed so StaleRunDetectorJob can cancel a potentially orphaned workflow.
-  def self.claim_next_queued_run(target_id:)
+  def self.claim_next_queued_run(target_id:, expected_attributes: {}, assignment: {})
     transaction do
       run = unclaimed.where(id: target_id).lock("FOR UPDATE SKIP LOCKED").first
       return nil unless run
+      return nil unless expected_attributes.all? { |key, value| run[key] == value }
 
-      run.update!(temporal_workflow_id: CLAIMED_SENTINEL)
+      run.update!(**assignment, temporal_workflow_id: CLAIMED_SENTINEL)
       run
     end
   end
@@ -3277,6 +3278,24 @@ class AgentRun < ApplicationRecord
   # (Runner-agnostic queue; see #2563). Runs created through the
   # runner-resolving enqueue paths pre-#2563 have a non-nil runner_id and
   # are treated as pinned.
+  # @spec RUNNER-FALLBACK-028
+  def execution_assignment_owned?
+    temporal_workflow_id.present? || container_id.present? || runner_handle.present? ||
+      worktree_path.present? || worktree.present?
+  end
+
+  # @spec RUNNER-FALLBACK-027
+  def fresh_queue_selection_attributes
+    metadata = external_metadata.deep_dup
+    metadata.except!("planned_container_host", "host_placement_decision", "provisioning_started_at", "infrastructure_spend")
+    if metadata.dig("container_host_selection", "source") == "api_runner_default"
+      metadata.delete("container_host_selection")
+      metadata.delete("runner_selection_mode") unless metadata["requested_runner_selection_mode"] == "selected_only"
+    end
+    { runner: metadata["runner_selection_mode"] == "selected_only" ? runner : nil,
+      external_metadata: metadata }
+  end
+
   def runner_unbound?
     runner_id.nil?
   end

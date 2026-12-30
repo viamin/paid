@@ -5182,7 +5182,82 @@ RSpec.describe AgentRun do
     end
   end
 
+  describe "fresh queue selection" do
+    # @spec RUNNER-FALLBACK-028
+    it "ignores a stale host plan after a queue claim is released" do
+      run = create(:agent_run, :queued, external_metadata: { "planned_container_host" => "old-host" })
+      expect(run).not_to be_execution_assignment_owned
+      run.update!(temporal_workflow_id: AgentRun::CLAIMED_SENTINEL)
+      expect(run).to be_execution_assignment_owned
+    end
+
+    # @spec RUNNER-FALLBACK-027
+    it "retains provenance and privacy without inheriting an admitted API assignment" do
+      run = create(:agent_run, :with_default_runner)
+      run.update!(runner: run.project.effective_owner.runners.find_by!(runner_key: "claude"), external_metadata: {
+        "runner_selection_mode" => "selected_only",
+        "container_host_selection" => { "source" => "api_runner_default", "preferred_host" => "local", "fallback" => "disabled" },
+        "planned_container_host" => "local", "zdr_required" => true,
+        "manual_retry_attempt" => 2
+      })
+
+      attributes = run.fresh_queue_selection_attributes
+
+      expect(attributes[:runner]).to be_nil
+      expect(attributes[:external_metadata]).to include("zdr_required" => true, "manual_retry_attempt" => 2)
+      expect(attributes[:external_metadata]).not_to have_key("planned_container_host")
+      expect(attributes[:external_metadata]).not_to have_key("runner_selection_mode")
+      expect(attributes[:external_metadata]).not_to have_key("container_host_selection")
+    end
+
+    # @spec RUNNER-FALLBACK-027
+    it "retains an explicit selected-only runner and host on a fresh retry" do
+      run = create(:agent_run, :with_default_runner)
+      runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
+      run.update!(runner:, external_metadata: {
+        "runner_selection_mode" => "selected_only",
+        "container_host_selection" => { "explicit_host" => "local" }, "planned_container_host" => "local"
+      })
+
+      attributes = run.fresh_queue_selection_attributes
+
+      expect(attributes[:runner]).to eq(runner)
+      expect(attributes[:external_metadata]).to include(
+        "runner_selection_mode" => "selected_only", "container_host_selection" => { "explicit_host" => "local" })
+      expect(attributes[:external_metadata]).not_to have_key("planned_container_host")
+    end
+  end
+
   describe ".claim_next_queued_run" do
+    # @spec RUNNER-FALLBACK-027
+    it "claims the admitted runner and planned host together" do
+      run = create(:agent_run, :with_default_runner, :queued)
+      runner = run.project.effective_owner.runners.find_by!(runner_key: "claude")
+      snapshot = run.attributes.slice("runner_id", "external_metadata", "updated_at")
+
+      claimed = described_class.claim_next_queued_run(target_id: run.id,
+        expected_attributes: snapshot,
+        assignment: { runner_id: runner.id, external_metadata: { "planned_container_host" => "local" } })
+
+      expect(claimed).to have_attributes(runner_id: runner.id, temporal_workflow_id: described_class::CLAIMED_SENTINEL)
+      expect(run.reload.external_metadata["planned_container_host"]).to eq("local")
+      expect(described_class.claim_next_queued_run(target_id: run.id)).to be_nil
+    end
+
+    # @spec RUNNER-FALLBACK-027
+    it "rejects a stale assignment when request constraints change before the claim" do
+      run = create(:agent_run, :queued)
+      snapshot = run.attributes.slice("runner_id", "external_metadata", "updated_at")
+      run.update!(external_metadata: { "zdr_required" => true })
+
+      claimed = described_class.claim_next_queued_run(target_id: run.id,
+        expected_attributes: snapshot, assignment: { external_metadata: { "planned_container_host" => "local" } })
+
+      expect(claimed).to be_nil
+      expect(run.reload.temporal_workflow_id).to be_nil
+      expect(run.external_metadata).to eq("zdr_required" => true)
+    end
+
     it "claims a specific queued run by setting temporal_workflow_id" do
       run = create(:agent_run, :queued)
 

@@ -43,7 +43,7 @@ module AgentRuns
       AgentRun.create!(
         project: original.project,
         initiating_user: original.initiating_user,
-        runner: original.runner,
+        runner: original.fresh_queue_selection_attributes[:runner],
         agent_type: original.agent_type,
         custom_prompt: original.custom_prompt,
         plan_doc_source: original.plan_doc_source,
@@ -54,7 +54,7 @@ module AgentRuns
         **original.maintenance_context_attributes,
         trigger_type: "manual",
         status: "queued",
-        external_metadata: original.external_metadata.merge(
+        external_metadata: original.fresh_queue_selection_attributes[:external_metadata].merge(
           AgentRun::MANUAL_RETRY_ATTEMPT_METADATA_KEY => attempt,
           AgentRun::MANUAL_RETRY_PARENT_METADATA_KEY => original.id
         )

@@ -80,13 +80,13 @@ module AgentRuns
     def create_successor!(original, attempt)
       AgentRun.create!(
         project: original.project, issue: original.issue, initiating_user: original.initiating_user,
-        runner: original.runner, agent_type: original.agent_type, custom_prompt: original.custom_prompt,
+        runner: original.fresh_queue_selection_attributes[:runner], agent_type: original.agent_type, custom_prompt: original.custom_prompt,
         plan_doc_source: original.plan_doc_source, goal: original.goal, priority_tier: original.priority_tier,
         review_depth_snapshot: original.review_depth_snapshot,
         **original.maintenance_context_attributes,
         source_pull_request_number: original.source_pull_request_number,
         trigger_type: "manual", status: "queued",
-        external_metadata: original.external_metadata.merge(
+        external_metadata: original.fresh_queue_selection_attributes[:external_metadata].merge(
           AgentRun::MANUAL_RETRY_ATTEMPT_METADATA_KEY => attempt,
           AgentRun::MANUAL_RETRY_PARENT_METADATA_KEY => original.id,
           "manual_recovery_authorization" => true

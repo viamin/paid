@@ -30,12 +30,15 @@ RSpec.describe RetryTimedOutIssueGoalJob do
       expect(new_run.external_metadata[AgentRuns::TimeoutIssueGoalRetryPolicy::OPERATION_KEY]).to eq(
         agent_run.reload.external_metadata[AgentRuns::TimeoutIssueGoalRetryPolicy::OPERATION_KEY]
       )
+      expect(new_run.external_metadata).not_to have_key("planned_container_host")
     end
 
     it "marks the original run as retried" do
       agent_run = create_timed_out_issue_goal_run
 
+      agent_run.update!(external_metadata: agent_run.external_metadata.merge("planned_container_host" => "original-host"))
       described_class.perform_now(agent_run.id)
+      expect(agent_run.reload.external_metadata["planned_container_host"]).to eq("original-host")
 
       expect(agent_run.reload.status).to eq("retried")
       event = OrchestrationDecision.last

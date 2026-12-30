@@ -350,3 +350,27 @@
   ordinary admission and bounded fallback behavior.
   *Code:* `Activities::RunAgentActivity`.
   *Tests:* `spec/temporal/activities/run_agent_activity_spec.rb`.
+
+- [ ] **RUNNER-FALLBACK-027** — New unowned queued work and fresh retries SHALL
+  retain requested selection intent and privacy requirements without persisting
+  automatic runner or derived host assignments. Dispatch SHALL resolve current
+  eligible runner/host candidates through existing policy, credential, circuit,
+  rate-limit, time-window, quota and capacity checks. Deferrals and lost claims
+  SHALL leave no tentative assignment; successful admission SHALL persist the
+  pair with exclusive ownership. Soft preferences SHALL permit eligible fallback;
+  explicit strict constraints SHALL remain authoritative with a waiting reason.
+  Attempt provenance, budgets, deadlines, idempotency and audit records SHALL remain.
+  *Tests:* `spec/jobs/process_run_queue_job_spec.rb`, `spec/models/agent_run_spec.rb`,
+  `spec/requests/agent_runs_spec.rb`, `spec/services/agent_runs/bind_runner_spec.rb`,
+  `spec/services/containers/resolve_host_for_run_spec.rb`, `spec/temporal/activities/queue_agent_run_activity_spec.rb`.
+  *Code:* `AgentRun`, `AgentRuns::BindRunner`, `AgentRuns::AdmissionInbox`,
+  `ProcessRunQueueJob`, `Projects::AgentRunsController`.
+
+- [ ] **RUNNER-FALLBACK-028** — Automatic startup and bounded resume SHALL
+  preserve a recorded runner and agent type when a workflow claim, container,
+  runner handle or worktree owns execution, while
+  revalidating eligibility before launch. A planned host alone SHALL NOT confer
+  ownership. Unclaimed automatic work and claimed
+  legacy work without a recorded runner SHALL retain default resolution.
+  *Tests:* `spec/temporal/activities/create_agent_run_activity_spec.rb`.
+  *Code:* `Activities::CreateAgentRunActivity`.

@@ -19,6 +19,9 @@ RSpec.describe ProjectDelegation::SelectPosture do
     expect(ProjectDelegationPosture.where(project:).sole.revision).to eq(2)
     expect(audit_events(project).order(:id).map { |event| event.metadata.fetch("revision") }).to eq([ 1, 2 ])
   ensure
+    # These actor gates outlive account teardown and project IDs can be reused by migration specs.
+    FeatureFlags.disable!(:project_delegation, project:) if project
+    FeatureFlags.disable!(:automation_phases, project:) if project
     account&.destroy!
   end
 

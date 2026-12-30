@@ -495,7 +495,8 @@ module Activities
     end
 
     def refresh_automatic_run_runner!(agent_run)
-      return [ agent_run.runner_id, agent_run.agent_type ] if !agent_run.automatic? || agent_run.selected_runner_only?
+      return [ agent_run.runner_id, agent_run.agent_type ] if !agent_run.automatic? || agent_run.selected_runner_only? ||
+        (agent_run.runner_id.present? && agent_run.execution_assignment_owned?)
 
       resolve_runner_selection(
         project: agent_run.project,

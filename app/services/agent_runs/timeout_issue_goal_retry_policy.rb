@@ -91,10 +91,10 @@ module AgentRuns
     def successor_attributes(original, operation_key, retry_number)
       {
         project: original.project, issue: original.issue, initiating_user: original.initiating_user,
-        runner: original.runner, agent_type: original.agent_type, custom_prompt: original.custom_prompt,
+        runner: original.fresh_queue_selection_attributes[:runner], agent_type: original.agent_type, custom_prompt: original.custom_prompt,
         source_pull_request_number: original.source_pull_request_number, goal: original.goal,
         trigger_type: "manual", status: "queued",
-        external_metadata: original.external_metadata.merge(
+        external_metadata: original.fresh_queue_selection_attributes[:external_metadata].merge(
           "automatic_authorization" => true, OPERATION_KEY => operation_key, RETRY_ATTEMPT_KEY => retry_number
         )
       }

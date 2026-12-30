@@ -217,12 +217,14 @@ class ProcessRunQueueJob < ApplicationJob
           next
         end
 
-        # Auth-dependent placement must use the runner actually selected for
-        # this attempt, including a runner resolved by an earlier reroute.
-        # Every goal binds here so placement sees the resolved runner's auth
-        # type. Strict API runner placement is recorded only after admission.
-        # @spec CONTAINER-RUNTIME-089 @spec LLM-ROUTING-015
-        if !next_run.native_queue_run? && Containers::ApiRunnerHost.for(project: next_run.project).present?
+        expected_assignment = next_run.attributes.slice("runner_id", "agent_type", "external_metadata", "updated_at")
+        unless next_run.native_queue_run?
+          if next_run.runner_id && blocked_runner_ids.include?(next_run.runner_id)
+            reroute_unavailable_runner(next_run, blocked_runner_ids, skipped_ids, reroute_cache,
+              disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
+            next if skipped_ids.include?(next_run.id) || blocked_runner_ids.include?(next_run.runner_id)
+            expected_assignment["external_metadata"] = next_run.external_metadata
+          end
           next unless bind_queued_runner(next_run, blocked_runner_ids,
             disabled_runner_ids: execution_control_snapshot[:disabled_runner_ids])
         end
@@ -419,7 +421,12 @@ class ProcessRunQueueJob < ApplicationJob
         # transitioned this run between peek and claim. Skip it and continue
         # processing the queue rather than stopping entirely.
         begin
-          agent_run = AgentRun.claim_next_queued_run(target_id: next_run.id)
+          agent_run = AgentRun.claim_next_queued_run(target_id: next_run.id,
+            expected_attributes: expected_assignment,
+            assignment: {
+              runner_id: next_run.runner_id, agent_type: next_run.agent_type,
+              external_metadata: next_run.external_metadata.merge("planned_container_host" => selected_host)
+            })
         rescue ActiveRecord::RecordInvalid => e
           # The run is in a state that can never pass validation (e.g. an
           # agent_type that drifted out of AGENT_TYPES), so claiming it — which
@@ -550,7 +557,7 @@ class ProcessRunQueueJob < ApplicationJob
   # context park without another resolver call.
   def reroute_unavailable_runner(agent_run, blocked_runner_ids, skipped_ids, reroute_cache, disabled_runner_ids: nil,
     available_at: nil, park_reason: nil)
-    if agent_run.selected_runner_only?
+    if agent_run.selected_runner_only? || agent_run.execution_assignment_owned?
       return park_run_for_capacity(agent_run, available_at, park_reason) if available_at && park_reason.present?
       return park_run_for_time_window(agent_run, available_at) if available_at
 
@@ -572,7 +579,7 @@ class ProcessRunQueueJob < ApplicationJob
       return apply_cached_reroute(agent_run, cached) unless blocked_runner_ids.include?(cached[:runner_id])
     end
 
-    agent_run.update_columns(runner_id: nil)
+    agent_run.runner = nil
     if AgentRuns::BindRunner.call(agent_run: agent_run, exclude_runner_ids: blocked_runner_ids,
                                     disabled_runner_ids: disabled_runner_ids)
       cache_reroute_resolution(agent_run, original_id, cache_key, reroute_cache)
@@ -589,7 +596,7 @@ class ProcessRunQueueJob < ApplicationJob
       # runners in +blocked_runner_ids+ are NOT time-window-blocked, so counting
       # them (by not excluding) correctly suppresses parking while they recover.
       park_until = available_at || Runners::TimeWindowPark.call(agent_run)
-      agent_run.update_columns(runner_id: original_id)
+      agent_run.runner_id = original_id
       if park_until
         if park_reason.present?
           park_run_for_capacity(agent_run, park_until, park_reason)
@@ -609,12 +616,17 @@ class ProcessRunQueueJob < ApplicationJob
     return unless policy&.zdr_required
     return if agent_run.external_metadata.to_h["zdr_required"] == true
 
-    agent_run.update_columns(external_metadata: agent_run.external_metadata.to_h.merge("zdr_required" => true))
+    # This requirement survives parking and retries even when the original
+    # runner is later disabled. Only the privacy requirement is durable here.
+    metadata = agent_run.external_metadata.to_h.merge("zdr_required" => true)
+    updated = AgentRun.unclaimed.where(id: agent_run.id, external_metadata: agent_run.external_metadata)
+      .update_all(external_metadata: metadata)
+    agent_run.external_metadata = metadata if updated.positive?
   end
 
   def apply_cached_reroute(agent_run, cached)
-    agent_run.update_columns(runner_id: cached[:runner_id], agent_type: cached[:agent_type])
-    log_runner_reroute(agent_run, cached[:from_key], cached[:to_key])
+    agent_run.assign_attributes(runner_id: cached[:runner_id], agent_type: cached[:agent_type])
+    log_runner_reroute(agent_run, cached)
   end
 
   def cache_reroute_resolution(agent_run, original_id, cache_key, reroute_cache)
@@ -622,9 +634,9 @@ class ProcessRunQueueJob < ApplicationJob
     to_key = runner_routing_key(agent_run.runner_id)
     reroute_cache[cache_key] = {
       runner_id: agent_run.runner_id, agent_type: agent_run.agent_type,
-      from_key: from_key, to_key: to_key
+      from_key: from_key, to_key: to_key, logged_run_ids: Set.new
     }
-    log_runner_reroute(agent_run, from_key, to_key)
+    log_runner_reroute(agent_run, reroute_cache.fetch(cache_key))
   end
 
   def reroute_cache_key(agent_run, original_id)
@@ -635,13 +647,16 @@ class ProcessRunQueueJob < ApplicationJob
     Runner.find_by(id: runner_id)&.routing_key
   end
 
-  def log_runner_reroute(agent_run, from_key, to_key)
-    return unless from_key && to_key
+  def log_runner_reroute(agent_run, cached)
+    return unless cached[:from_key] && cached[:to_key]
+    return unless cached[:logged_run_ids].add?(agent_run.id)
 
-    agent_run.log_runner_switch!(from_key, to_key, "dispatch_reroute")
+    agent_run.log_runner_switch!(cached[:from_key], cached[:to_key], "dispatch_reroute")
   end
 
   def log_preflight_skip(agent_run, result)
+    ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "process_run_queue",
+      agent_run: agent_run, runner: agent_run.runner, metadata: { reason: result.reason })
     Rails.logger.info(
       message: "process_run_queue.preflight_skip",
       agent_run_id: agent_run.id,
@@ -751,6 +766,8 @@ class ProcessRunQueueJob < ApplicationJob
   # runner-agnostic-queue equivalent of the pre-#2563 "no runner
   # available, schedule retry" path on the enqueue side.
   def log_no_runnable_runner(agent_run)
+    ExecutionAuditEvents::Lifecycle.record(event_name: "execution.rejected", actor_id: "process_run_queue",
+      agent_run: agent_run, metadata: { reason: "no_runnable_runner" })
     Rails.logger.info(
       message: "process_run_queue.no_runnable_runner",
       agent_run_id: agent_run.id,
@@ -793,8 +810,8 @@ class ProcessRunQueueJob < ApplicationJob
   def park_run_for_capacity(agent_run, available_at, reason)
     return if available_at.blank?
 
-    AgentRuns::AdmissionInbox.defer(agent_run, reason:, available_at:)
-    return unless agent_run.rate_limited?
+    parked = AgentRuns::AdmissionInbox.defer(agent_run, reason:, available_at:)
+    return unless parked&.rate_limited?
 
     Rails.logger.info(
       message: "process_run_queue.capacity_parked",
@@ -1548,6 +1565,7 @@ class ProcessRunQueueJob < ApplicationJob
   # Bundled with #1041 because knowledge fallback testing surfaced this
   # stranded-run bug; splitting would leave the failure path broken on main.
   def force_fail_run(agent_run, error:)
+    agent_run.reload
     agent_run.assign_attributes(
       status: "failed",
       completed_at: Time.current,
@@ -1647,6 +1665,7 @@ class ProcessRunQueueJob < ApplicationJob
     return metadata if selection["explicit_host"].present? || selection["preferred_host"].present?
 
     metadata.merge(
+      "requested_runner_selection_mode" => metadata["runner_selection_mode"],
       "runner_selection_mode" => "selected_only",
       "container_host_selection" => {
         "preferred_host" => planned_host, "fallback" => "disabled", "source" => "api_runner_default"

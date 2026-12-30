@@ -381,3 +381,20 @@ into that environment or change provider circuit state. Recovery requires
 verified environment repair and normal admission, preserving finite budgets and
 history. A review still requires a real qualified verdict. Exit 137 alone does
 not identify OOM or a signal sender; unavailable terminal provenance stays unknown.
+
+## Queue assignment lifecycle
+
+New unowned queue entries retain requested runner/host constraints and privacy
+requirements. Automatic choices are tentative until dispatch owns a claim and
+admits the runner/host pair. `BindRunner` and the existing queue scheduler resolve
+against current eligibility; deferral or a lost claim must not persist a tentative
+assignment. Explicit selected-only constraints remain authoritative. Fresh retries
+carry request intent and attempt provenance, not the previous admitted placement.
+
+Startup and bounded resume preserve a recorded assignment when a workflow claim,
+container, runner handle or worktree owns execution. A leftover host plan without
+a claim or active resource does not establish ownership. Startup and resume
+still validate runner eligibility before launch. This does not authorize rerouting
+owned resources or relaxing privacy policy. Container placement follows
+CONTAINER-RUNTIME-089; queue admission retains its existing concurrency and budget
+authority. Unknown provider credits remain unknown.

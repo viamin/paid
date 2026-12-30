@@ -414,7 +414,7 @@ class ProjectsController < ApplicationController
       return
     end
 
-    host_attrs = Containers::ResolveHostForRun.call(
+    host_attrs = Containers::ResolveHostForRun.for_queue(
       project: @project,
       runner: runner,
       account: current_account
@@ -423,7 +423,7 @@ class ProjectsController < ApplicationController
     agent_run = AgentRun.create!(
       project: @project,
       initiating_user: current_user,
-      runner: runner,
+      runner: nil,
       agent_type: Runner.agent_type_for(runner.runner_key),
       goal: "lid_planning",
       plan_doc_source: lid_planning_params[:plan_doc_source],
