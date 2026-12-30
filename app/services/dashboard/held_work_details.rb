@@ -11,22 +11,23 @@ module Dashboard
 
     def self.call(...) = new(...).call
 
-    def initialize(excluded:, projects:)
+    def initialize(excluded:, projects:, produced_work: {})
       @excluded = excluded
       @projects = projects
+      @produced_work = produced_work
     end
 
     def call
       issue_ids = held_issue_ids
       blockers = dependency_blockers(issue_ids)
       actions = decision_actions(issue_ids)
-      diagnostics = no_progress_diagnostics
+      diagnostics = no_progress_diagnostics.merge(produced_work)
       held_issues(issue_ids, blockers, actions, diagnostics).group_by { |held_issue| held_issue.issue.project_id }
     end
 
     private
 
-    attr_reader :excluded, :projects
+    attr_reader :excluded, :projects, :produced_work
 
     def held_issue_ids
       Issue.connection.select_values(ranked_held_issues_sql).map!(&:to_i)
@@ -54,7 +55,8 @@ module Dashboard
 
     def held_issue_candidate_scopes
       [ local_dependency_blocker_scope, deployment_dependency_blocker_scope, external_dependency_blocker_scope,
-       design_amendment_action_scope, feature_decision_action_scope, no_progress_hold_scope ]
+       design_amendment_action_scope, feature_decision_action_scope, no_progress_hold_scope,
+       AgentRun.where(issue_id: produced_work.keys) ]
     end
 
     def held_issues(issue_ids, blockers, actions, diagnostics)

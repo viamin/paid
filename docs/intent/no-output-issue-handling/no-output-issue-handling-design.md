@@ -361,3 +361,13 @@ remaining work is recorded — not only on the internal
 matching to Paid-authored comments, so activity retries never double-post and
 a forged marker from another author cannot suppress the evidence. When no
 gaps remain, the parent is completed and updated exactly as a full closeout.
+
+## Delivery across runner fallback
+
+Source-issue implementation delivery is measured from the run's original base
+commit, falling back to its first captured head when no base was recorded.
+A later runner starts on the same workspace and may inherit already-committed
+work. Its clean status does not establish a no-output run. Run-wide changes
+continue through existing PR discovery and publication; this does not establish
+acceptance or waive draft-readiness checks. Existing-PR repair retains its own
+pre-run baseline.

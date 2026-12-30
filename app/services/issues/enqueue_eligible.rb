@@ -6,12 +6,19 @@ module Issues
       new(...).call
     end
 
-    def initialize(issue, project:, skip_project_gate: false, no_runner_retry_count: 0, recover_idle_timeout: false)
+    # @spec ISSUE-ENHANCEMENT-013 ISSUE-ENHANCEMENT-015 EAGER-QUEUE-020
+    def self.goal_for(issue, project:)
+      return "create_pr" if issue.paid_state == "completed" && issue.last_analyzer_sufficient_context
+
+      Automation::FeatureActivation.issue_auto_enhance_enabled?(project:, issue:) ? "analyze_issue" : "create_pr"
+    end
+
+    def initialize(issue, project:, skip_project_gate: false, no_runner_retry_count: 0, reconcile_produced_work: false)
       @issue = issue
       @project = project
       @skip_project_gate = skip_project_gate
       @no_runner_retry_count = no_runner_retry_count
-      @recover_idle_timeout = recover_idle_timeout
+      @reconcile_produced_work = reconcile_produced_work
     end
 
     def call
@@ -30,9 +37,13 @@ module Issues
       return nil unless confidence_delivery_released?
 
       run = issue.with_lock { enqueue_current_issue } # @spec MANUAL-RUN-RETRY-010
-      return run unless @recover_idle_timeout && @held_source
+      return run unless @held_source
+      unless @reconcile_produced_work
+        record_recovery_hold(:inspection_pending)
+        return run
+      end
 
-      recover_idle_timeout
+      reconcile_produced_work
     end
 
     private
@@ -73,8 +84,8 @@ module Issues
         agent_run.auto_pick = true
         if hold
           agent_run.external_metadata = {
-            AgentRuns::IdleTimeoutRecovery::SOURCE_KEY => hold.id,
-            AgentRuns::IdleTimeoutRecovery::BRANCH_KEY => hold.branch_name
+            AgentRuns::ProducedWorkRecovery::SOURCE_KEY => hold.id,
+            AgentRuns::ProducedWorkRecovery::BRANCH_KEY => hold.branch_name
           }
         end
       end
@@ -101,17 +112,25 @@ module Issues
     end
 
     # @spec EAGER-QUEUE-020
-    def recover_idle_timeout
-      @recovery = AgentRuns::IdleTimeoutRecovery.new(issue:, project:)
+    def reconcile_produced_work
+      @recovery = AgentRuns::ProducedWorkRecovery.new(issue:, project:)
       @verified_source = @recovery.verify(@held_source)
-      return unless @verified_source
+      return record_recovery_hold(@recovery.reason) unless @verified_source
 
       issue.with_lock do
         project.reload
-        next unless project.id == issue.project_id && project.active?
-
-        enqueue_current_issue
+        run = enqueue_current_issue if project.id == issue.project_id && project.active?
+        reason = @recovery.reason
+        reason = :admission_changed if reason.nil? || reason == :artifacts_absent
+        RecordProducedWorkHold.call(issue:, source: @held_source, reason: run ? :artifacts_absent : reason,
+          evidence: @recovery.evidence, successor: run)
+        run
       end
+    end
+
+    def record_recovery_hold(reason)
+      RecordProducedWorkHold.call(issue:, source: @held_source, reason:, evidence: @recovery&.evidence || {})
+      nil
     end
 
     def verified_recovery?(hold)
@@ -138,15 +157,8 @@ module Issues
       false
     end
 
-    # @spec ISSUE-ENHANCEMENT-013 @spec ISSUE-ENHANCEMENT-015
     def seeded_goal
-      # A `completed` issue re-entering eligibility on the strength of a prior
-      # enhancement/analysis verdict has already been assessed ready for
-      # implementation (#3851) — seed `create_pr` directly instead of
-      # restarting the analyze/enhance loop from scratch.
-      return "create_pr" if issue.paid_state == "completed" && issue.last_analyzer_sufficient_context
-
-      Automation::FeatureActivation.issue_auto_enhance_enabled?(project:, issue:) ? "analyze_issue" : "create_pr"
+      self.class.goal_for(issue, project:)
     end
 
     def blocking_runs

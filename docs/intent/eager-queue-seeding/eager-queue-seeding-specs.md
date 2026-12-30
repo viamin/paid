@@ -149,17 +149,25 @@
   `spec/services/issues/enqueue_eligible_admission_hold_spec.rb`.
 
 - [x] **EAGER-QUEUE-020** — When the periodic sweep encounters a held
-  source-issue implementation whose latest attempt stopped on an idle timeout
-  with only runner output, Paid SHALL verify the repository, branch, PR history
+  failed source-issue implementation with only historical runner output, Paid SHALL verify the repository, branch, PR history
   and owning workspace before admitting one linked recovery per issue failure
   window. Paid SHALL recheck the source and admission limits under the issue
   lock and verify the recovery at dequeue. Recorded or newly discovered work,
   unavailable evidence, another owner, a pause, a guardrail stop or exhausted
   allowance SHALL prevent replacement. When an inventory read fails transiently
   after claim, Paid SHALL release the claim and retain the queued recovery.
-  *Code:* `AgentRuns::IdleTimeoutRecovery`, `Issues::EnqueueEligible`,
-  `AgentRuns::RecheckIssueEligibility`.
-  *Test:* `spec/services/issues/bulk_enqueue_eligible_idle_timeout_recovery_spec.rb`.
+  Every held outcome SHALL record source identity, artifact evidence, recovery
+  ownership and the missing capability or next action in orchestration audit and
+  Inbox. Dashboard eligibility SHALL distinguish this hold from runnable unseeded
+  work. Retained or pushed work SHALL remain owned by its producer; absence SHALL
+  never be inferred from expiry or unavailable inventory. Historical execution,
+  failure counters and source status SHALL remain unchanged.
+  *Code:* `AgentRuns::ProducedWorkRecovery`, `Issues::EnqueueEligible`,
+  `AgentRuns::RecheckIssueEligibility`, `Issues::RecordProducedWorkHold`,
+  `Dashboard::ProducedWorkHolds`.
+  *Test:* `spec/services/issues/bulk_enqueue_eligible_produced_work_recovery_spec.rb`,
+  `spec/services/issues/enqueue_eligible_recovery_concurrency_spec.rb`,
+  `spec/services/dashboard/eligibility_breakdown_spec.rb`.
 
 ## Failed-run retry cap
 
