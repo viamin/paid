@@ -166,8 +166,13 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
   def copy_supervisor_tooling(root)
     destination = File.join(root, "bin", "lib")
     FileUtils.mkdir_p(destination)
-    %w[dev_supervisor.sh dev_worker_admission.sh worker_admission.py worker_admission_cohort.py].each do |name|
+    %w[dev_supervisor.sh dev_worker_admission.sh worker_admission.rb worker_admission_cohort.rb worker_admission_drain.rb worker_admission_pidfd.rb].each do |name|
       FileUtils.cp(File.join(repo_root, "bin", "lib", name), File.join(destination, name))
+    end
+    paid_lib = File.join(root, "lib", "paid")
+    FileUtils.mkdir_p(paid_lib)
+    %w[temporal_worker_config.rb worker_admission.rb worker_admission].each do |name|
+      FileUtils.cp_r(File.join(repo_root, "lib", "paid", name), paid_lib)
     end
     FileUtils.cp(File.join(repo_root, "bin", "dev"), File.join(root, "bin", "dev"))
     FileUtils.chmod(0o755, File.join(root, "bin", "dev"))
@@ -201,7 +206,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
   end
 
   describe "the resolved native payload" do
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "selects the same prerelease payload and tmux as the generated launcher" do
       Dir.mktmpdir("overmind-versions", exec_tmpdir) do |dir|
         install_fixture_overmind_gem(dir, version: "2.5.1")
@@ -226,7 +231,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "emits strictly parseable status without the launcher's tmux probe preamble" do
       Dir.mktmpdir("overmind-fixture", exec_tmpdir) do |dir|
         stubbin = File.join(dir, "stubbin")
@@ -252,7 +257,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "preserves exact arguments, socket binding and the gem's prebuilt tmux PATH" do
       Dir.mktmpdir("overmind-fixture", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir)
@@ -273,7 +278,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "preserves the payload's exit status and error output" do
       Dir.mktmpdir("overmind-fixture", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir)
@@ -287,7 +292,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "keeps malformed, unknown and empty payload output unavailable" do
       Dir.mktmpdir("overmind-fixture", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir)
@@ -310,7 +315,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "keeps the PATH command when overmind is not the generated launcher" do
       Dir.mktmpdir("overmind-fixture", exec_tmpdir) do |dir|
         stubbin = File.join(dir, "stubbin")
@@ -335,7 +340,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "keeps the launcher invocation when the gem payload cannot be resolved" do
       Dir.mktmpdir("overmind-fixture", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir, payload: "#!/usr/bin/env bash\nexit 0\n")
@@ -351,7 +356,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
   end
 
   describe "worker cohort discovery through the normal entrypoint" do
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "resolves the actual worker cohort with the supported tool installation" do
       Dir.mktmpdir("overmind-discovery", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir)
@@ -375,7 +380,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "defers discovery when the supported tool reports unknown status output" do
       Dir.mktmpdir("overmind-discovery", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir)
@@ -437,7 +442,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       [ env, fixture_gem_layout(gem_home) ]
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "starts the supervisor through the resolved payload without the launcher preamble" do
       Dir.mktmpdir("overmind-dev", exec_tmpdir) do |dir|
         env, layout = prepare_bin_dev_fixture(dir)
@@ -570,7 +575,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       BASH
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "detects an installed gem independently of an unrecognized launcher" do
       Dir.mktmpdir("overmind-unrecognized", exec_tmpdir) do |dir|
         gem_home = install_fixture_overmind_gem(dir)
@@ -583,12 +588,12 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "resolves the installed gem's own payload path rather than silently falling back" do
       expect_real_installation
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "omits the real launcher's tmux probe prefix while preserving its errors" do
       expect_real_installation
 
@@ -607,7 +612,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "yields a strictly parseable status response from a live real session" do
       expect_real_installation
       require_real_tmux
@@ -637,7 +642,7 @@ RSpec.describe "Overmind invocation through the supported RubyGems installation"
       end
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     it "discovers the live worker cohort through the normal entrypoint" do
       expect_real_installation
       require_real_tmux

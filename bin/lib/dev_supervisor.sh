@@ -55,7 +55,7 @@ dev_supervisor_prepare_logging() {
 # Shared by dev_supervisor_run_clean and the setsid-based quit path in
 # bin/dev-update, which builds its own env invocation but must not restate
 # the list. Keep any new variable in both consumers by editing only here.
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
 DEV_SUPERVISOR_CLEAN_ENV_ARGS=(
   -u BUNDLE_BIN_PATH
   -u BUNDLE_GEMFILE
@@ -81,7 +81,7 @@ dev_supervisor_run_clean() {
 # socket binding, exit status and errors without its stdout preamble. A
 # command that is not the generated overmind launcher, or a gem whose payload
 # cannot be resolved, keeps the existing PATH invocation.
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
 # Set by dev_supervisor_resolve_overmind; every supervisor call site passes
 # ${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind} as the executable word.
 DEV_SUPERVISOR_OVERMIND_COMMAND=""

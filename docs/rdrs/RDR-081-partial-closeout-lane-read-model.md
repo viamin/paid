@@ -35,7 +35,7 @@ with the number of stalls.
 
 ### Measured cost
 
-`script/inbox/measure_partial_closeout_lane.rb` measures the request path
+`scripts/inbox/measure_partial_closeout_lane.rb` measures the request path
 against a migrated database with tenant row-level-security policies enabled
 (114 policies) and a runtime role that does not bypass RLS. The recorded run
 is `docs/performance/partial-closeout-lane-2026-10-28.json`.

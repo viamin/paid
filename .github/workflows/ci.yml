@@ -590,7 +590,7 @@ jobs:
       - name: Install supported Overmind supervisor
         # Match bin/dev's standalone gem installation. REQUIRE_REAL_OVERMIND
         # makes missing tools or launcher drift fail the real-gem examples.
-        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
         run: |
           bin/retry-with-process-group gem install overmind
           tmux -V
@@ -1048,7 +1048,7 @@ jobs:
       - name: Install supported Overmind supervisor
         # Match bin/dev's standalone gem installation. REQUIRE_REAL_OVERMIND
         # makes missing tools or launcher drift fail the real-gem examples.
-        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
         run: |
           bin/retry-with-process-group gem install overmind
           tmux -V

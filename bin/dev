@@ -37,7 +37,7 @@ fi
 # Resolve the native CLI behind the installed RubyGems launcher so every
 # supervisor command below emits strictly parseable output; the launcher's
 # `which tmux` probe would otherwise pollute each command's stdout.
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
 dev_supervisor_resolve_overmind
 
 # Parse our own flags before they're handed to overmind. --detach (or -D, or

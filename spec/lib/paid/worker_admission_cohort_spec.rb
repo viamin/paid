@@ -133,6 +133,14 @@ RSpec.describe Paid::WorkerAdmission do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-0
     expect { cohort.discover(status) }.to raise_error(error, /cohort changed/)
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-006
+  it "ignores an unrelated process that exits during the proc scan" do
+    process_record(123, 1, 1230)
+    allow(cohort).to receive(:process_record).and_call_original
+    allow(cohort).to receive(:process_record).with(File.join(proc_root, "123")).and_raise(Errno::ESRCH)
+    expect(cohort.discover(status)).to eq(expected)
+  end
+
   it "bounds status and process metadata before interpreting them" do
     expect { cohort.discover(status + " " * 65_536) }.to raise_error(error, /bound/)
     File.binwrite(File.join(proc_root, "12/cmdline"), "x" * 131_073)

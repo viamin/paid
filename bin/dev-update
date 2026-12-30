@@ -52,7 +52,7 @@ fi
 
 # Resolve the native CLI behind the installed RubyGems launcher so the
 # stop/status commands below emit and consume strictly parseable output.
-# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
 dev_supervisor_resolve_overmind
 SCRIPT_LOG="log/dev-update/dev-update.log"
 START_DEV_LOG="log/dev-update/dev-start.log"
@@ -471,7 +471,7 @@ stop_overmind_services() {
       # The invocation keeps the same cleaned environment the supervisor
       # runner applies, including the resolved native payload and the gem's
       # prebuilt-tmux PATH when the RubyGems launcher was resolved.
-      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
       local quit_output
       local -a quit_command=(env "${DEV_SUPERVISOR_CLEAN_ENV_ARGS[@]}")
       if [ -n "${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX:-}" ]; then
@@ -813,7 +813,7 @@ start_dev() {
 
   if overmind_running; then
     log "Overmind is already running, restarting processes."
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
     local restart_output
     restart_output="$(dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" restart 2>&1)"
     log_command_output "overmind restart" "$restart_output"

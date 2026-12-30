@@ -47,6 +47,17 @@ RSpec.describe MainCi::ExecutionScope, :no_db do
     expect(read_scope).to be_nil
   end
 
+  # @spec MAIN-CI-012
+  it "fails closed on missing PR evidence under manual auto-merge" do
+    policy["source_inspection_audit_complete"] = true
+    policy["selective_acceptance"] = { "decision" => "go", "recovery_mode" => "manual", "manual_auto_merge" => true }
+    allow(client).to receive_messages(file_content: policy.to_json, full_verification_runs: [ run ])
+    job[:steps] = []
+    expect(read_scope).to be_nil
+    allow(client).to receive(:full_verification_runs).and_return([])
+    expect(read_scope).to be_nil
+  end
+
   # @spec MAIN-CI-009
   it "rejects an unsuccessful or malformed verification step" do
     marker[:conclusion] = "failure"
