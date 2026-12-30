@@ -15,6 +15,15 @@ module ChatSessions
   class SendMessage
     include FallbackLoop
 
+    # Raised by the pre-persist guards (content and session-state validation),
+    # which run before `persist_user_message`, so no user turn was rendered yet.
+    # Distinguishing these from an ArgumentError raised later in the turn (e.g.
+    # one re-raised by AgentLoop after the user message was already broadcast)
+    # lets the job flag only these as retryable (@spec ONBOARD-CHAT-017).
+    # Subclasses ArgumentError so existing callers that rescue ArgumentError
+    # (controllers, API) keep their current behavior.
+    class PrePersistRejection < ArgumentError; end
+
     attr_reader :chat_session, :actor, :content, :llm_client, :stream_message_id,
       :transport_attempt_message, :chat_turn
 
@@ -86,17 +95,17 @@ module ChatSessions
     end
 
     def validate_content!
-      raise ArgumentError, "content cannot be blank" if content.blank?
-      raise ArgumentError, "content exceeds maximum length of #{MAX_CONTENT_LENGTH} characters" if content.length > MAX_CONTENT_LENGTH
+      raise PrePersistRejection, "content cannot be blank" if content.blank?
+      raise PrePersistRejection, "content exceeds maximum length of #{MAX_CONTENT_LENGTH} characters" if content.length > MAX_CONTENT_LENGTH
     end
 
     def validate_session_state!
-      raise ArgumentError, "Chat session is archived." if chat_session.status == "archived"
+      raise PrePersistRejection, "Chat session is archived." if chat_session.status == "archived"
       return if chat_session.status == "active"
       return if resumable_closed_session?
-      raise ArgumentError, "workspace chat sessions cannot be resumed" if chat_session.closed_workspace_session?
+      raise PrePersistRejection, "workspace chat sessions cannot be resumed" if chat_session.closed_workspace_session?
 
-      raise ArgumentError, "chat session must be active"
+      raise PrePersistRejection, "chat session must be active"
     end
 
     def resumable_closed_session?
