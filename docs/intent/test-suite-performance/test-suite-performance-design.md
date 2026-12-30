@@ -625,9 +625,9 @@ acceptance record retains the recovery-rehearsal revision. The CI-only trial
 requires `recovery_mode: manual` and an evidence reference under `docs/` ending
 in `.md`; missing, unsupported or unsafe values retain full execution. Automatic
 handling requires separate qualification under #5473. CI-only trials do not
-require a Paid worker transition. Paid still requires enabled,
-healthy recovery before automatically merging selected-test proof; CI trial
-authorization does not relax that merge gate. The kill switch immediately
+require a Paid worker transition. Selected auto-merge requires healthy full
+verification of current main and either available automatic recovery or an
+explicit manual auto-merge decision in the protected policy. The kill switch immediately
 restores full verification. Main pushes always run the full suite and coverage
 gate; selected PR evidence cannot publish a baseline.
 
@@ -655,9 +655,9 @@ Revalidate PR and target-branch identity in the final gate: the checked-out
 merge commit, its parents, the PR head and the target branch must still match
 the planned candidate. The final gate does not compare the tested base with the
 live default-branch tip. The tested merge commit is immutable, so a
-default-branch advance during the run cannot invalidate the executed receipts;
-the advance instead retains full scope for the next plan and denies merge
-authorization until a fresh run binds the current base. A compatible older
+default-branch advance during the run cannot invalidate the executed receipts.
+The advance retains full scope for the next plan. Manual auto-merge may reuse
+the original selected evidence under MAIN-CI-012. A compatible older
 verified baseline remains eligible: include every intervening main change in
 the cumulative delta. This does not establish that the current tip is healthy;
 the merge gate still requires current verified main. Changed integration inputs,
@@ -680,12 +680,11 @@ available; an authorized selected execution always records its scope.
 The final verification step names its scope in the existing job metadata. Paid
 reads that step in the current CI attempt when authorizing a merge and rejects
 missing, conflicting or incomplete scope for selective execution,
-and requires enabled, available, healthy main recovery for selected results.
+and checks the approved recovery mode and current full main verification for selected results.
 The scope record retains the tested integration and base revisions. Merge
-authorization rechecks that base against current verified main, even when main
-advanced after CI completed. A default-branch advance during the run therefore
-leaves the final gate green while merge authorization still denies the merge
-until a fresh run binds the current base.
+authorization checks the tested base against verified main under the applicable
+recovery policy. Automatic recovery requires the current tip. Manual auto-merge
+allows a verified ancestor with the same policy.
 This uses GitHub evidence and the existing main-recovery merge gate rather than
 making CI call the operating devcontainer. The stable required check retains
 its existing name, and planning uses an existing runner rather than another
@@ -707,7 +706,7 @@ job.
 | Routing inputs | Fixed consumer set: web spec directories plus specs depending on url-helper users | Full fallback; boot both revisions and compare route tables | Routes are drawn at boot and never traced. The fixed set covers route recognition and link building at roughly a third of the suite; a route-table comparison would be narrower but adds two application boots and route-diff logic to every routing change. |
 | Development container, non-verification workflows and JavaScript manifests | Audited known inputs with always-run readers | Full fallback | They do not change how the RSpec shards execute: shards run outside the development container, the excluded workflows define or produce RSpec verification, and every shard installs and builds JavaScript and stylesheets regardless of selection. |
 | Documentation Markdown | Audited known input across `docs/`, with every spec reader always-run and a reader-inventory guard | Intent Markdown only; per-document consumer mapping in the policy | Documentation-only changes otherwise rerun the whole suite although only a few specs read Paid's Markdown. Always-run readers reuse the existing audit mechanism; a consumer map would add policy schema and planner logic for a small reader set. The guard turns an unreviewed new reader into a failing check rather than a silent miss. |
-| Default-branch advance during a run | Green final gate, denied merge authorization | Fail the final gate on any default-branch advance | The tested merge commit is immutable, so an advance cannot invalidate the executed receipts, and the merge gate still requires the tested base to equal current verified main. Failing the gate on the advance turned unrelated default-branch traffic into a red required check that no push of the PR could clear. |
+| Default-branch advance during a run | Green final gate, recovery-specific merge authorization | Fail the final gate on any default-branch advance | The tested merge commit is immutable, so an advance cannot invalidate the executed receipts, and the merge gate checks the tested base under the active recovery policy. Failing the gate on the advance turned unrelated default-branch traffic into a red required check that no push of the PR could clear. |
 
 ### Open rollout decisions
 
