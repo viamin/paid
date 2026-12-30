@@ -259,10 +259,13 @@ stored in `external_metadata["planned_container_host"]`, and the real
 `container_host` is persisted only once a backend creates or claims a concrete
 resource.
 
-`AgentRun.active_count_for_host` and `AgentRun#workspace_volume_host` mirror
-that rule: before a real container records ownership, per-host admission and
-workspace-volume cleanup both route by the planned host metadata instead of
-charging blank rows to the local backend.
+`AgentRun.capacity_inflight_for_host` and `AgentRun#workspace_volume_host` mirror
+that rule. A labeled container can appear in Docker while setup is still
+running. The orphan sweep uses the same host-scoped active-run query as
+admission to protect it on the planned backend until Paid records ownership.
+Once recorded, the actual host takes precedence so stale containers on other
+hosts remain eligible for cleanup. The sweep logs the host and run ID when
+removing an orphan.
 
 Remote volume deletion explicitly uses the owning backend connection; a Docker
 volume handle alone does not select the deletion daemon. A missing volume on
