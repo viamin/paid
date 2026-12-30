@@ -182,7 +182,7 @@ RSpec.describe WorkflowReplayFixtures, :no_db do
   # against current code (real `patched` returns false for the markerless guard)
   # must reproduce that exact sequence, proving the compatibility branch keeps
   # #5288 replay-safe. Regenerate with
-  # script/temporal/export_review_followup_histories.rb.
+  # scripts/temporal/export_review_followup_histories.rb.
   # @spec FOCUSED-RUN-011, TEMPORAL-ORCHESTRATION-010
   describe "legacy follow-up review-resolution replay" do
     let(:legacy_fixture_dir) { Rails.root.join("spec/fixtures/temporal/review_followup_replay_histories") }

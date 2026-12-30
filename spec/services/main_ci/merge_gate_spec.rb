@@ -69,8 +69,164 @@ RSpec.describe MainCi::MergeGate do
       } ])
     end
 
+    context "with explicitly authorized manual recovery" do
+      let(:manual_policy) { JSON.parse(Rails.root.join(".github/test-impact-policy.json").read) }
+      let(:system_job) do
+        { id: 10, run_id: 11, head_sha: base, name: "system", status: "completed", conclusion: "success", steps: [] }
+      end
+      let(:main_marker) { { name: "Verified test scope full base  integration #{base}", status: "completed", conclusion: "success" } }
+
+      before do
+        project.update!(review_settings: {})
+        allow(client).to receive(:file_content).and_return(manual_policy.to_json)
+        allow(client).to receive(:full_verification_runs).with(project.full_name, sha: base, branch: "main", event: "push").and_return(
+          impact_policy.fetch("required_workflows").keys.map.with_index do |path, index|
+            { id: 10 + index, run_attempt: 2, path: path, event: "push", head_branch: "main", head_sha: base,
+              status: "completed", conclusion: "success" }
+          end
+        )
+        allow(client).to receive(:workflow_attempt_jobs).with(project.full_name, run_id: 10, attempt: 2).and_return([ {
+          id: 9, run_id: 10, head_sha: base, name: "test", status: "completed", conclusion: "success", steps: [ main_marker ]
+        } ])
+        allow(client).to receive(:workflow_attempt_jobs).with(project.full_name, run_id: 11, attempt: 2).and_return([ system_job ])
+      end
+
+      def allowed?
+        described_class.allowed?(project: project, number: 42, head_sha: head, client: client)
+      end
+
+      # @spec MAIN-CI-012
+      it "allows a selected PR on fully verified main without an executor or stored recovery state" do
+        MainCiState.find_by!(project: project).destroy!
+        allow(ENV).to receive(:[]).with("PAID_EXECUTOR_REVISION").and_return(nil)
+        expect(allowed?).to be(true)
+      end
+
+      # @spec MAIN-CI-012
+      it "requires explicit manual merge authorization" do
+        manual_policy.fetch("selective_acceptance").delete("manual_auto_merge")
+        allow(client).to receive(:file_content).and_return(manual_policy.to_json)
+        expect(allowed?).to be(false)
+      end
+
+      # @spec MAIN-CI-012
+      it "rejects a policy the selector would reject even with explicit merge authorization" do
+        manual_policy.fetch("selective_acceptance").delete("evidence")
+        allow(client).to receive(:file_content).and_return(manual_policy.to_json)
+        expect(allowed?).to be(false)
+      end
+
+      # @spec MAIN-CI-012
+      it "requires exactly one successful named job from the correct run even when the workflow is green" do
+        [ [], [ system_job, system_job ], [ system_job.merge(conclusion: "skipped") ],
+          [ system_job.merge(head_sha: head) ], [ system_job.merge(run_id: 12) ] ].each do |jobs|
+          allow(client).to receive(:workflow_attempt_jobs).with(project.full_name, run_id: 11, attempt: 2).and_return(jobs)
+          expect(allowed?).to be(false)
+        end
+      end
+
+      # @spec MAIN-CI-012
+      it "rejects missing, pending or failing current main workflows" do
+        push = { sha: base, branch: "main", event: "push" }
+        runs = client.full_verification_runs(project.full_name, **push)
+        allow(client).to receive(:full_verification_runs).with(project.full_name, **push).and_return(runs.take(1))
+        expect(allowed?).to be(false)
+        %w[in_progress failure].each do |result|
+          latest = runs.last.merge(id: 12, status: result == "failure" ? "completed" : result, conclusion: result)
+          allow(client).to receive(:full_verification_runs).with(project.full_name, **push).and_return(runs + [ latest ])
+          expect(allowed?).to be(false)
+        end
+      end
+
+      # @spec MAIN-CI-012
+      it "explains a blocked manual merge without attempting the write" do
+        system_job[:conclusion] = "skipped"
+        adapter = Automation::Providers::Github::RepositoryProvider.new(project, client: client)
+        expect(client).not_to receive(:merge_pull_request)
+        expect { adapter.merge_pull_request(repo: project.full_name, number: 42, method: :squash) }
+          .to raise_error(Automation::Providers::RepositoryProvider::TechnicalMergeBlocked, /full push verification on the current default branch/)
+      end
+
+      # @spec MAIN-CI-012
+      it "requires full test scope for the exact current main revision" do
+        main_marker[:name] = "Verified test scope full base  integration #{'d' * 40}"
+        expect(allowed?).to be(false)
+        main_marker[:name] = "Verified test scope selected base #{base} integration #{base}"
+        expect(allowed?).to be(false)
+      end
+
+      # @spec MAIN-CI-012
+      it "does not bypass an enabled recovery policy when the executor is unavailable" do
+        project.update!(review_settings: { "main_ci_recovery" => {
+          "enabled" => true, "executor_revision" => "f" * 40, "required_workflows" => impact_policy.fetch("required_workflows").keys
+        } })
+        expect(allowed?).to be(false)
+      end
+
+      # @spec MAIN-CI-012
+      it "rejects a default branch advance during verification" do
+        allow(client).to receive(:pull_request_ci_context).and_return(refs, refs.merge(default_sha: "d" * 40))
+        expect(allowed?).to be(false)
+      end
+
+      # @spec MAIN-CI-012
+      it "rejects a tested base with no verified ancestry" do
+        marker[:name] = "Verified test scope selected base #{'d' * 40} integration #{'c' * 40}"
+        allow(client).to receive(:compare).and_return(double(status: "diverged"))
+        expect(allowed?).to be(false)
+      end
+
+      context "when main advanced after selected CI" do
+        def tested_base
+          "d" * 40
+        end
+
+        before do
+          marker[:name] = "Verified test scope selected base #{tested_base} integration #{'c' * 40}"
+          allow(client).to receive(:compare).with(project.full_name, tested_base, base)
+            .and_return(double(status: "ahead", merge_base_commit: double(sha: tested_base)))
+          runs = client.full_verification_runs(project.full_name, sha: base, branch: "main", event: "push")
+          allow(client).to receive(:full_verification_runs).with(project.full_name, sha: tested_base, branch: "main", event: "push")
+            .and_return(runs.map { |run| run.merge(id: run[:id] + 10, head_sha: tested_base) })
+          allow(client).to receive(:workflow_attempt_jobs).with(project.full_name, run_id: 20, attempt: 2).and_return([ {
+            id: 19, run_id: 20, head_sha: tested_base, name: "test", status: "completed", conclusion: "success",
+            steps: [ main_marker.merge(name: "Verified test scope full base  integration #{tested_base}") ]
+          } ])
+          allow(client).to receive(:workflow_attempt_jobs).with(project.full_name, run_id: 21, attempt: 2)
+            .and_return([ system_job.merge(id: 20, run_id: 21, head_sha: tested_base) ])
+        end
+
+        # @spec MAIN-CI-012
+        it "accepts the same PR head tested against a fully verified ancestor" do
+          expect(allowed?).to be(true)
+          expect(client).to have_received(:file_content).with(project.full_name, path: ".github/test-impact-policy.json", ref: base).once
+          expect(client).not_to have_received(:default_branch_head)
+        end
+
+        # @spec MAIN-CI-012
+        it "denies an ancestor with a skipped required job" do
+          allow(client).to receive(:workflow_attempt_jobs).with(project.full_name, run_id: 21, attempt: 2).and_return([])
+          expect(allowed?).to be(false)
+        end
+
+        # @spec MAIN-CI-012
+        it "denies a changed selection policy" do
+          allow(client).to receive(:file_content).with(project.full_name, path: ".github/test-impact-policy.json", ref: tested_base)
+            .and_return(impact_policy.to_json)
+          expect(allowed?).to be(false)
+        end
+
+        # @spec MAIN-CI-012
+        it "denies a base without complete push evidence" do
+          allow(client).to receive(:full_verification_runs).with(project.full_name, sha: tested_base, branch: "main", event: "push")
+            .and_return([])
+          expect(allowed?).to be(false)
+        end
+      end
+    end
+
     # @spec MAIN-CI-009
-    it "allows selected verification only with available recovery and healthy current main" do
+    it "allows selected verification with available recovery and healthy current main" do
       expect(described_class.allowed?(project: project, number: 42, head_sha: head, client: client)).to be(true)
     end
 

@@ -16,7 +16,7 @@
 #
 # When a workflow's history shape or stubbed inputs change, re-run:
 #
-#     bin/rails runner script/temporal/export_replay_histories.rb
+#     bin/rails runner scripts/temporal/export_replay_histories.rb
 #
 # and commit the regenerated JSON alongside the workflow change.
 

@@ -83,7 +83,11 @@ module Containers
         with_deadline(container, deadline) { container.exec(command, **options, &block) }
       end
 
-      def exec_in_container_with_stdin(container, command, stdin:, wait:, deadline: nil, **options, &block)
+      def exec_in_container_with_stdin(container, command, stdin:, wait:, deadline: nil, recoverable: false, **options, &block)
+        if recoverable
+          return RemoteAgentExec.call(backend: self, container:, command:, stdin:, wait:, deadline:, **options, &block)
+        end
+
         deadline_options = deadline ? { deadline: deadline } : {}
         DockerExecWithStdin.call(container:, command:, stdin:, wait:, **deadline_options, **options, &block)
       end

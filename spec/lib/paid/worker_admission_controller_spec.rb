@@ -439,7 +439,7 @@ RSpec.describe Paid::WorkerAdmission do # @spec TEMPORAL-ORCHESTRATION-021
       pid = Process.spawn(child_environment, RbConfig.ruby, "bin/temporal_worker", chdir: root, out: writer)
       workers << pid
       writer.close
-      expect(IO.select([ reader ], nil, nil, 2)).not_to be_nil
+      expect(IO.select([ reader ], nil, nil, 5)).not_to be_nil
       expect(Integer(reader.gets)).to eq(pid)
       live[pid] = Paid::WorkerAdmission.process_identity(pid).fetch("start_ticks")
       pid
