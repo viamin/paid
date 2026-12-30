@@ -21,6 +21,23 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     )
   end
 
+  # @spec CONTAINER-RUNTIME-096 EAGER-QUEUE-018
+  it "keeps one specific interruption notice when a replacement is rejected" do
+    issue = create(:issue, project:, github_state: "open")
+    producer = create(:agent_run, :failed, project:, issue:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "read_output" } })
+    notice = AgentRuns::DockerInterruption.publish(producer)
+    replacement = queued_auto_pick_run(issue:)
+
+    expect(Notifications::Publish).not_to receive(:call)
+    expect(described_class.call(replacement)).to be(true)
+    expect(Notification.active.blocking.where(subject: producer)).to contain_exactly(notice)
+    expect(notice.reload.title).to include("output")
+
+    producer.retry!
+    expect(Notification.active.blocking.where(subject: producer)).to be_empty
+  end
+
   context "with queued technical acceptance work" do # @spec AUTO-MERGE-012
     let(:pr_issue) { create(:issue, :pull_request, project:) }
     let(:run) do

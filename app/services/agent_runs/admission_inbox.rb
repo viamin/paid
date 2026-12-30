@@ -12,6 +12,7 @@ module AgentRuns
 
     def self.preserved_work(run)
       return if run.recoverable_rate_limited?
+      return DockerInterruption.publish(run) if run.external_metadata["interrupted_docker_exec"]
 
       message = "Inspect run ##{run.id} for a saved revision, pull request or retained workspace. " \
                 "If no result can be recovered, use Retry on the run page to authorize a fresh attempt."

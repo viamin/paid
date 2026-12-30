@@ -1520,13 +1520,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   credentials from diagnostics. For the main agent command, Paid SHALL
   preserve eligible workspace evidence, notify the operator and prevent
   automatic activity replay whenever output remains incomplete, even if
-  the exit status is zero. An interrupted implementation SHALL block blind
-  replacement even without retained files. Paid SHALL resolve the interruption
-  notice when the user retries the run.
+  the exit status is zero. Rechecking preserved work SHALL keep the specific
+  interruption notice until the user retries the run. An interrupted
+  implementation SHALL block blind replacement even without retained files.
   *Tests:* `spec/services/containers/docker_exec_with_stdin_spec.rb`,
-  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  `spec/temporal/activities/run_agent_activity_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
   *Code:* `Containers::DockerExecWithStdin`, `Activities::RunAgentActivity`,
-  `AgentRuns::DockerInterruption`, `AgentRun`.
+  `AgentRuns::AdmissionInbox`, `AgentRuns::DockerInterruption`, `AgentRun`.
 
 - [x] **CONTAINER-RUNTIME-095** — For remote Docker agent commands with framed
   stdin, Paid SHALL verify the input length, launch the command once detached
