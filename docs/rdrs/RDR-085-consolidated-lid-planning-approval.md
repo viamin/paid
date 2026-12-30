@@ -66,28 +66,26 @@ Serious alternatives:
 
 | Assumption | Status | Verification method | Concrete evidence or plan | If wrong |
 | --- | --- | --- | --- | --- |
-| A complete package is practical to review without losing essential early clarification. | Pending | Bounded planning walkthrough. | Use one well-defined change and one ambiguous change; retain proposed artifacts, questions and owner feedback before Final. | Retain stage approvals or narrow eligible planning work. |
-| Existing approval and conformance capabilities can bind this workflow to exact intent revisions. | Pending | Read-only capability mapping and state-transition prototype. | Map RDR-066/067 and phase authorization to approval, rejection, source drift and material-change cases in the owning LLD; do not infer enforcement from prompts. | Revise scope and implementation design before Final. |
-| Repository instruction authority can be reconciled without silently overriding mandatory stops. | Verified constraint; mechanism pending | Inspect vendored workflow and define explicit configuration precedence. | The workflow's three rules mandate phase stops; specify an authorized Paid-owned policy overlay or supported upstream configuration before Final. | Keep stage approvals for conflicting repositories. |
+| A complete package is practical to review without losing essential early clarification. | Partially evidenced; practical review unresolved | Two bounded planning walkthroughs and inspectable feedback. | [W1 and W2](../experiments/lid-planning-approval/walkthroughs.md) retain briefs, proposed arrow artifacts, decisions, questions and outcomes. Agent construction is demonstrated; actual owner usability feedback is not supplied. | Retain stage approvals or narrow eligible planning work. |
+| Existing approval and conformance capabilities can bind this workflow to exact intent revisions. | Feasible at planning-model scope; integration unimplemented | Source mapping and revision/state prototype. | [Shared capability map](../intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#shared-capability-handoff) identifies reuse and missing atomic rechecks; [executable model](../experiments/lid-planning-approval/model.test.mjs) exercises approval, rejection, drift and races as serialized transitions. | Revise integration design before Final if shared capabilities cannot support the subject without changing authority. |
+| Repository instruction authority can be reconciled without silently overriding mandatory stops. | Constraint verified; explicit opt-in mechanism specified | Inspect vendored workflow and define supported version negotiation. | [Proposed overlay contract](../intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#repository-instruction-precedence-and-proposed-overlay) requires owner adoption and retains stage stops on conflict; implementation and activation remain future work. | Keep stage approvals for conflicting repositories. |
 
 ## Prior-RDR impact
 
-- **RDR-051:** retain Full/Scoped detection, planning artifacts, coherence
-  reporting and external-agent parity. Add an independent approval policy;
-  do not redefine existing coverage values.
-- **RDR-066:** reuse feature-intent approval lifecycle where applicable; the
-  new workflow must not create a second competing approval record.
-- **RDR-067:** preserve approved-intent conformance and invalidation on material
-  change. Consolidation affects proposed planning, not approved scope.
-- **RDR-077 / RDR-078:** effective phase policy and bounded authorization still
-  govern execution. Plan approval cannot widen grants or inherit authority.
-- **RDR-080:** project delegation remains governed by its settled-intent
-  contract. Provisional agent choices cannot be treated as settled intent.
+| Pair | Governing contract and resolution | LLD owner |
+| --- | --- | --- |
+| 085 / 051 | Keep shipped detection, Full/Scoped semantics, docs-only artifacts, correction loop and soft coherence. Consolidation adds timing only; no override. | [LID-aware runs](../intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md). |
+| 085 / 066 | Reuse feature authorization/readiness, immutable approval revisions and merged-design release. Editorial planning correspondence cannot waive exact current-head feature approval. Do not silently enroll standalone or confidence-driven work into whole-feature approval. No override. | [Feature approval](../intent/feature-approval/feature-approval-design.md); planning package correspondence stays in LID-aware runs. |
+| 085 / 067 | Approved product scope changes require design amendment and conformance; a planning approval or editorial verdict cannot issue a product-scope exception. No override. | [Approved-intent amendment](../intent/approved-intent-amendment/approved-intent-amendment-design.md) and [merge guard](../intent/approved-intent-merge-guard/approved-intent-merge-guard-design.md). |
+| 085 / 077 | Shared effective phase policy governs execution and keeps its rollout guard. Planning approval is an additional prerequisite, not a phase grant; caller-owned safety gates still apply. No override. | [Automation phases](../intent/automation-phases/automation-phases-design.md). |
+| 085 / 078 | Bounded consent, same-work lineage, exclusive stop and reassessment govern delegated execution. Package approval cannot expand or revive that consent. No override. | [Bounded phase authorization](../intent/bounded-phase-authorization/bounded-phase-authorization-design.md). |
+| 085 / 080 | Settled-intent delegation requires current evidence and policy; provisional choices remain unsettled. Switching planning mode cannot enable downstream delegation or refresh stale evidence. No override. | [Project delegation](../intent/project-delegation/project-delegation-design.md). |
 
-No predecessor is overridden by this proposal. Before Final, reconcile each
-pair against current owning intent and identify any necessary narrowing for
-owner review. This is a proposed Paid approval workflow, not a claim that
-upstream LID 1.3.0 already supports skipping its mandatory stops.
+No predecessor is narrowed or overridden. The editorial clarification preserves
+an existing stricter feature-release contract; it does not change the accepted
+recommendation's independent authority boundaries. Upstream LID 1.3.0 still
+requires its mandatory stops. The supported Paid overlay is a future opt-in
+contract, not an assertion of existing upstream configuration support.
 
 ## Rollout Guard
 
@@ -103,7 +101,8 @@ choice after closeout; changing its default requires a separate decision.
 Before Final, demonstrate a bounded planning-only walkthrough and a
 revision/state prototype for approval, rejection, essential clarification and
 material source changes. Record exact artifacts, results and owner feedback;
-these are planned validation, not completed tests.
+the retained [planning evidence](../experiments/lid-planning-approval/README.md)
+distinguishes completed model checks from unresolved practical review evidence.
 
 Implementation acceptance then exercises both approval policies across Full,
 Scoped and disabled LID, native and external-agent surfaces, stale/duplicate
@@ -112,8 +111,8 @@ devcontainer results; no production environment currently exists.
 
 ## LID handoff
 
-- HLD: [human-final-say platform boundary](../high-level-design.md); pending
-  acceptance reconciliation, with no new runtime authority in this proposal.
+- HLD: [human-final-say platform boundary](../high-level-design.md); reconciled
+  to Accepted, not Final, with explicit repository adoption and shared authority.
 - Owning LLD: [LID-aware agent runs](../intent/lid-aware-agent-runs/lid-aware-agent-runs-design.md#proposed-planning-approval-policy).
 - EARS: [LID-RUNS-008 through LID-RUNS-013](../intent/lid-aware-agent-runs/lid-aware-agent-runs-specs.md#proposed-planning-approval-policy).
 - Repository procedure: [vendored workflow](../lid/workflow.md) remains intact;
@@ -124,13 +123,58 @@ devcontainer results; no production environment currently exists.
 
 ## Finalization record
 
-Accepted by the owner at the revision recorded above; not Final. Decisive
-assumption validation, repository-policy precedence, revision binding and pairwise prior-RDR
-reconciliation remain outstanding. The LLD and EARS below are proposed intent.
-Finalization must record contradictions and resolutions, assumption evidence,
-decisive proof, cross-component effects and review proportionality under the
-[authoring contract](future-authoring-contract.md). Filing or merging this
-proposal is not acceptance and does not change Paid's own current workflow.
+**Outcome: Accepted, not Final.** The owner acceptance remains valid for the
+unchanged recommendation. This record supplies the required finalization analysis;
+it does not assert that every prerequisite has been satisfied.
+
+1. **Contradictions and resolutions.** Vendored mandatory phase stops conflict
+   with a Paid setting interpreted as automatic override: require explicit
+   repository-owner adoption of the versioned overlay and fail back to stage
+   stops. Editorial carry-forward conflicts with exact-head feature release if
+   read as blanket approval inheritance: preserve that release check. Shared
+   approval services exist, but reads before the model lock do not prove the
+   new atomic package transition: specify current-fact rechecks. Proposed intent
+   is now distinguished from shipped behavior across HLD/LLD/EARS.
+2. **Assumption evidence.** The table above links actual retained evidence and
+   failure consequences. W1 demonstrates package construction; W2 retains an
+   essential question without inventing its answer. Practical review remains
+   unresolved. The model establishes serialized state consistency, not live
+   authorization, database concurrency, semantic assessment quality or UI usability.
+3. **Decisive proof in scope.** The [experiment](../experiments/lid-planning-approval/README.md)
+   maps each criterion to its smallest check before model construction. Ten
+   focused checks exercise stage defaults, repository conflict, approval,
+   rejection, duplicate/conflicting responses, stale identity, source materiality,
+   unknown assessment and policy rollback. Source inspection identifies the
+   integration seam rather than inferring enforcement from prompt text. These
+   are necessary planning evidence, not sufficient Final or delivery proof.
+4. **Cross-component effects.** The pairwise table records each predecessor and
+   owning LLD. Planning owns package identity/correspondence; existing feature,
+   conformance and effective-policy services own authorization and release.
+   Native/API/MCP surfaces must share that contract. No runtime, configuration,
+   vendored procedure or feature policy was changed by this planning work.
+5. **Proportionality.** Authority and six predecessor contracts justify retained
+   walkthroughs, a state model, a separate read-only edge probe and explicit
+   evidence limits. Components, state transitions and identity live in the LLD;
+   observable obligations remain LID-RUNS-008–013, unchecked until implementation.
+   This avoids expanding the RDR into a competing implementation specification.
+
+**Concrete remaining Final condition (#6177):** attach inspectable practical
+review evidence for the complete-package assumption and resolve any resulting
+feedback; record the relevant component-owner review of the proposed shared
+approval/overlay handoff required by the authoring contract. Do not re-request
+acceptance of the unchanged recommendation. Any material recommendation change
+needs explicit acceptance of its new revision. Unavailable PR-review access is
+not evidence of acceptance or rejection. Keep this condition visible rather than
+converting agent-written walkthroughs into human evidence.
+
+Issue #6158 remains blocked by Final RDR-085 and merged LID-RUNS-008–013 claims.
+Its inspected dependency block requires Acceptance of #6159 and Acceptance of
+the finalization issue. Its live labels were `enhancement` and `P2`: the body mentions a tracking
+label, but that label was absent at inspection. No label was removed or fabricated
+and no execution eligibility was granted. After Final and merge, normal controls
+must reconcile that stale label description and verify actual eligibility; a
+merged planning document alone does not release work. #6158 remains open and owns
+runtime implementation and criterion-level closeout.
 
 ## Closeout and post-mortem trigger
 

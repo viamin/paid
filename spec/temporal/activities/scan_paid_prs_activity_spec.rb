@@ -238,6 +238,50 @@ RSpec.describe Activities::ScanPaidPrsActivity do
       end
     end
 
+    # @spec TEMPORAL-ORCHESTRATION-036, STAGED-CI-001
+    context "with collectors from an earlier execution" do
+      let(:other_project) { create(:project, auto_scan_prs: true, pr_action_labels: [], auto_fix_merge_conflicts: false) }
+      let(:other_pr) do
+        create(:issue, :pull_request, project: other_project, github_number: 42,
+          labels: [ "paid-generated", "paid-automation" ], pr_review_phase: "ready")
+      end
+      let(:scan_pairs) { [ [ project, pull_request ], [ other_project, other_pr ] ] }
+
+      before do
+        scan_pairs.each do |proj, pr|
+          stub_github_for_pr(proj: proj, checks: [ { name: "ci", conclusion: "success" } ], reviews: [])
+          activity.execute(project_id: proj.id)
+          proj.update!(review_settings: proj.review_settings.merge(
+            "ci_stages" => { "ready_checks" => [ "Ready CI" ] }
+          ))
+          pr.reload.update!(last_pr_scan_at: nil)
+        end
+      end
+
+      it "uses current settings and clients across repeated scans of two projects", :aggregate_failures do
+        scan_pairs.each do |proj, pr|
+          expect(pr.reload.auto_merge_blockers.fetch("failed").pluck("reason_code")).not_to include("checks_not_green")
+          replacement = instance_double(GithubClient, client: octokit_client,
+            rate_limit_remaining!: 100, recent_repository_label_events: {}, issue_events: [],
+            recent_issue_events: [], check_run_log: "")
+          allow(GithubClient).to receive(:new).and_return(replacement)
+          stub_github_for_pr(proj: proj, client: replacement, checks: [ { name: "ci", conclusion: "success" } ], reviews: [])
+
+          activity.execute(project_id: proj.id)
+
+          expect(replacement).to have_received(:check_runs_for_ref).with(proj.full_name, "abc123").once
+          expect(replacement).to have_received(:pull_request_reviews).with(proj.full_name, 42).once
+          expect(pr.reload.auto_merge_blockers.fetch("failed").pluck("reason_code")).to include("checks_not_green")
+        end
+      end
+
+      it "replaces collectors inherited by a scanner copy" do
+        activity.dup.execute(project_id: project.id)
+
+        expect(pull_request.reload.auto_merge_blockers.fetch("failed").pluck("reason_code")).to include("checks_not_green")
+      end
+    end
+
     it "reuses successful empty signal collections" do
       expect(activity).to receive(:fetch_check_runs).once.and_call_original
       expect(activity).to receive(:fetch_reviews).once.and_call_original
@@ -3710,6 +3754,23 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(result)).to be_empty
         expect(decision_types(result)).not_to include("queue_create_pr_run")
         expect(no_change_run.reload.external_metadata.dig(ReviewThreads::FollowupAssessment::KEY, "head_sha")).to eq("older")
+      end
+
+      it "admits independent technical evidence on a ready PR with parked feedback" do # @spec FOCUSED-RUN-022
+        review_pr.update!(pr_review_phase: "ready")
+        stub_github_for_pr(draft: false, review_threads: [ review_thread ],
+          reviews: [ { id: 1, user_login: "copilot", state: "COMMENTED", body: "I found issues.", submitted_at: 1.hour.ago } ])
+        allow(github_client).to receive(:pull_request_review_comments).with(project.full_name, 42)
+          .and_return([ { pull_request_review_id: 1 } ])
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY).merge("head_sha" => "older")
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        evidence = { "head_sha" => "abc123", "entries" => [ { "key" => "acceptance" } ] }
+        allow(PullRequests::TechnicalMergeBlockers).to receive(:followup_evidence).and_return(evidence)
+
+        result = activity.execute(project_id: project.id)
+        expect(automation_scan_results(result).sole.fetch(:triggers).pluck(:type)).to eq([ "technical_merge_blocker" ])
+        expect(result[:automation_results].flat_map { |scan| scan[:decisions] }).to include(
+          hash_including(type: "queue_create_pr_run", focus_evidence: { technical_merge_blocker_followup: evidence.deep_symbolize_keys }))
       end
 
       # @spec FOCUSED-RUN-014
@@ -15500,6 +15561,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
   # Helper to stub GitHub API calls with sensible defaults.
   # Override specific parameters to test different signal combinations.
   def stub_github_for_pr(
+    proj: project,
+    client: github_client,
     mergeable: true,
     draft: false,
     author_login: "someone-else",
@@ -15537,32 +15600,32 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     multi_page = recent_multi_page
     recent.define_singleton_method(:multi_page?) { multi_page }
 
-    allow(github_client).to receive(:pull_request)
-      .with(project.full_name, pr_number)
+    allow(client).to receive(:pull_request)
+      .with(proj.full_name, pr_number)
       .and_return(pr_data)
-    allow(github_client).to receive(:check_runs_for_ref)
-      .with(project.full_name, head_sha)
+    allow(client).to receive(:check_runs_for_ref)
+      .with(proj.full_name, head_sha)
       .and_return(checks)
-    allow(github_client).to receive(:workflow_runs_for_sha)
-      .with(project.full_name, head_sha)
+    allow(client).to receive(:workflow_runs_for_sha)
+      .with(proj.full_name, head_sha)
       .and_return(workflow_runs)
-    allow(github_client).to receive(:review_threads)
-      .with(project.full_name, pr_number)
+    allow(client).to receive(:review_threads)
+      .with(proj.full_name, pr_number)
       .and_return(review_threads)
-    allow(github_client).to receive(:recent_issue_comments)
-      .with(project.full_name, pr_number)
+    allow(client).to receive(:recent_issue_comments)
+      .with(proj.full_name, pr_number)
       .and_return(recent)
-    allow(github_client).to receive(:issue_comments)
-      .with(project.full_name, pr_number)
+    allow(client).to receive(:issue_comments)
+      .with(proj.full_name, pr_number)
       .and_return(issue_comments)
-    allow(github_client).to receive(:pull_request_reviews)
-      .with(project.full_name, pr_number)
+    allow(client).to receive(:pull_request_reviews)
+      .with(proj.full_name, pr_number)
       .and_return(reviews)
-    allow(github_client).to receive(:pull_request_review_comments)
-      .with(project.full_name, pr_number)
+    allow(client).to receive(:pull_request_review_comments)
+      .with(proj.full_name, pr_number)
       .and_return([])
-    allow(github_client).to receive(:commit)
-      .with(project.full_name, head_sha)
+    allow(client).to receive(:commit)
+      .with(proj.full_name, head_sha)
       .and_return(commit_data)
   end
 

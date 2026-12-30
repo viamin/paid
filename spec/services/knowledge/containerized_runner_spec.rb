@@ -354,7 +354,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     it "renews the lease before each workspace setup command" do
       described_class.new(project: project, commit_sha: commit_sha).run
 
-      # chown(workspace), mkdir, database.yml stub, chmod(workspace), chown(writable), chmod(writable)
+      # chown(workspace), mkdir, database.yml stub, chmod(workspace), chmod(writable), chown(writable)
       expect(collector_run).to have_received(:renew_container_lease!).with(token: "lease-token-abc").exactly(6).times
     end
 
@@ -395,8 +395,16 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect(mock_container).to have_received(:archive_in_stream).with("/workspace")
     end
 
+    # @spec KNOWLEDGE-018
     it "enforces root ownership and read-only permissions after seeding" do
       described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(Docker::Container).to have_received(:create).with(hash_including(
+        "User" => "agent",
+        "HostConfig" => hash_including(
+          "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ], "SecurityOpt" => [ "no-new-privileges:true" ]
+        )
+      ))
 
       # chown to root so the agent user cannot restore write permissions
       expect(mock_container).to have_received(:exec).with(
@@ -456,6 +464,60 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    context "when inspection exhausts the Rails directory setup deadline" do
+      before do
+        monotonic_time = 100.0
+        inspections = 0
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { monotonic_time }
+        allow(Docker::Container).to receive(:get).with("collector123", {}, anything) do
+          inspections += 1
+          monotonic_time += 30 if inspections == 2
+          mock_container
+        end
+      end
+
+      # @spec KNOWLEDGE-017
+      it "raises a retryable error without executing mkdir and cleans up" do
+        expect {
+          described_class.new(project: project, commit_sha: commit_sha).run
+        }.to raise_error(
+          Knowledge::ContainerizedRunner::ProvisionError,
+          "Failed to create Rails writable directories: Trusted setup deadline exhausted"
+        ) do |error|
+          expect(error.cause).to be_a(Docker::Error::TimeoutError)
+        end
+
+        expect(mock_container).to have_received(:exec).once.with(
+          [ "/usr/bin/chown", "-R", "root:root", "/workspace" ], anything
+        )
+        expect(Knowledge::CollectorRunner).not_to have_received(:call)
+        expect(mock_container).to have_received(:stop)
+        expect(mock_container).to have_received(:delete)
+        expect(mock_volume).to have_received(:remove)
+        expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+        expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
+      end
+    end
+
+    # @spec KNOWLEDGE-018
+    it "sets Rails write permissions before handing ownership to the agent" do
+      expect(mock_container).to receive(:exec).with(
+        [ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ],
+        hash_including(user: "root", Privileged: true)
+      ).ordered.and_return([ [], [], 0 ])
+      expect(mock_container).to receive(:exec).with(
+        [ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
+      ).ordered.and_return([ [], [], 0 ])
+      expect(mock_container).to receive(:exec).with(
+        [ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
+      ).ordered.and_return([ [], [], 0 ])
+
+      expect(described_class.new(project: project, commit_sha: commit_sha).run).to eq(runner_result)
+    end
+
     # @spec KNOWLEDGE-017 KNOWLEDGE-018
     it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
@@ -494,8 +556,15 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
         Knowledge::ContainerizedRunner::ProvisionError,
-        /Failed to grant Rails writable directory permissions/
+        "Failed to grant Rails writable directory permissions: " \
+        "Trusted setup exited with 1 stderr: Operation not permitted"
       )
+      expect(Knowledge::CollectorRunner).not_to have_received(:call)
+      expect(mock_container).not_to have_received(:exec).with(
+        [ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], anything
+      )
+      expect(mock_container).to have_received(:delete).with(force: true)
+      expect(mock_volume).to have_received(:remove)
     end
 
     # @spec KNOWLEDGE-017 KNOWLEDGE-018

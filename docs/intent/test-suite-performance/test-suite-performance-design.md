@@ -642,7 +642,10 @@ with all five normal shards and dropped-shard recovery. Bind it to the workflow
 run and attempt, tested merge commit, PR head and base, policy and baseline.
 Read the tested base from the checked-out merge commit's first parent. PR event
 and API base SHAs can be historical; they do not establish the current branch
-tip. Keep target-branch identity and current default-branch tip checks.
+tip. Keep target-branch identity and current default-branch tip checks: planning
+requires the tested merge commit to integrate the current default-branch tip,
+because a candidate created before a default-branch advance omits those changes
+from its selected delta.
 
 Before automatic shadow activation, `PAID_TIA_BOOTSTRAP_SHA` may opt one exact
 main push revision into full collection. This breaks the map-bootstrap cycle
@@ -654,7 +657,13 @@ trusted main-push producer and retains all complete-green, verified-main
 ancestry and recipe checks. Clear the SHA after retaining the verified baseline receipt.
 This opt-in grants no selective-execution or merge authority.
 
-Revalidate PR and default-branch identity in the final gate. A compatible older
+Revalidate PR and target-branch identity in the final gate: the checked-out
+merge commit, its parents, the PR head and the target branch must still match
+the planned candidate. The final gate does not compare the tested base with the
+live default-branch tip. The tested merge commit is immutable, so a
+default-branch advance during the run cannot invalidate the executed receipts;
+the advance instead retains full scope for the next plan and denies merge
+authorization until a fresh run binds the current base. A compatible older
 verified baseline remains eligible: include every intervening main change in
 the cumulative delta. This does not establish that the current tip is healthy;
 the merge gate still requires current verified main. Changed integration inputs,
@@ -680,7 +689,9 @@ missing, conflicting or incomplete scope for selective execution,
 and requires enabled, available, healthy main recovery for selected results.
 The scope record retains the tested integration and base revisions. Merge
 authorization rechecks that base against current verified main, even when main
-advanced after CI completed.
+advanced after CI completed. A default-branch advance during the run therefore
+leaves the final gate green while merge authorization still denies the merge
+until a fresh run binds the current base.
 This uses GitHub evidence and the existing main-recovery merge gate rather than
 making CI call the operating devcontainer. The stable required check retains
 its existing name, and planning uses an existing runner rather than another
@@ -702,6 +713,7 @@ job.
 | Routing inputs | Fixed consumer set: web spec directories plus specs depending on url-helper users | Full fallback; boot both revisions and compare route tables | Routes are drawn at boot and never traced. The fixed set covers route recognition and link building at roughly a third of the suite; a route-table comparison would be narrower but adds two application boots and route-diff logic to every routing change. |
 | Development container, non-verification workflows and JavaScript manifests | Audited known inputs with always-run readers | Full fallback | They do not change how the RSpec shards execute: shards run outside the development container, the excluded workflows define or produce RSpec verification, and every shard installs and builds JavaScript and stylesheets regardless of selection. |
 | Documentation Markdown | Audited known input across `docs/`, with every spec reader always-run and a reader-inventory guard | Intent Markdown only; per-document consumer mapping in the policy | Documentation-only changes otherwise rerun the whole suite although only a few specs read Paid's Markdown. Always-run readers reuse the existing audit mechanism; a consumer map would add policy schema and planner logic for a small reader set. The guard turns an unreviewed new reader into a failing check rather than a silent miss. |
+| Default-branch advance during a run | Green final gate, denied merge authorization | Fail the final gate on any default-branch advance | The tested merge commit is immutable, so an advance cannot invalidate the executed receipts, and the merge gate still requires the tested base to equal current verified main. Failing the gate on the advance turned unrelated default-branch traffic into a red required check that no push of the PR could clear. |
 
 ### Open rollout decisions
 

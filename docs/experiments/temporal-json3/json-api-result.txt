@@ -1,0 +1,10 @@
+
+JSON
+  runs against the requested JSON 3.1 and MultiJson contracts
+  rejects the SDK's positional parser options
+  round-trips keyword options and preserves their effect
+  keeps object-addition tags as ordinary data
+  forwards MultiJson parser options to JSON as keywords
+
+Finished in 0.00408 seconds (files took 0.06654 seconds to load)
+5 examples, 0 failures

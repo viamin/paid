@@ -46,7 +46,7 @@ import unittest
 from unittest.mock import patch
 
 from dev_executor_handoff import ExecutorHandoff, process_gone
-from dev_worker_generations import Generations, readiness_paths
+from dev_executor_generations import Generations, readiness_paths
 from rolling_worker_handoff import Handoff, HandoffError
 from worker_admission import AdmissionError, process_start_ticks, read_json, write_json
 
