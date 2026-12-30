@@ -283,6 +283,11 @@ module Models
       runner = agent_run.runner
       return nil unless model && runner
 
+      # A retired provider cannot run any model: report it as incompatible
+      # instead of building a runtime for a provider that no longer exists.
+      # @spec DIRECT-OUTBOUND-CATALOG-013
+      return retired_provider_result(runner) if runner.retired_api_provider?
+
       evidence = Runners::VerifiedModels.new(runner)
       if LlmModel::TIERS.any? { |tier| evidence.model_for(tier, project: agent_run.project, goal: agent_run.goal) == model.model_id }
         return Runners::ModelCompatibility::Result.new(supported: true, source: "verified_recovery")
@@ -293,6 +298,15 @@ module Models
         model_id: model.model_id,
         auth_type: runner.auth_type,
         provider_runtime: runner.agent_harness_runner_runtime
+      )
+    end
+
+    def retired_provider_result(runner)
+      Runners::ModelCompatibility::Result.new(
+        supported: false,
+        reason: runner.retired_api_provider_notice,
+        incompatibility_type: :provider_mismatch,
+        source: "paid_retired_provider"
       )
     end
 

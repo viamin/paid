@@ -43,7 +43,12 @@
                       <%= link_to api_key.name, provider_api_key_path(api_key), class: "hover:text-indigo-600" %>
                     </td>
                     <td class="px-3 py-4 text-sm text-gray-500">
-                      <%= api_key.display_api_service_type %>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span><%= api_key.display_api_service_type %></span>
+                        <% if api_key.retired_provider? %>
+                          <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Provider Retired</span>
+                        <% end %>
+                      </div>
                     </td>
                     <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
                       <%= api_key.runners.size %>

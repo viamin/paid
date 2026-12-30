@@ -70,6 +70,22 @@ RSpec.describe AgentRuns::RunnerResolver do
       expect(agent_type).to eq("claude_code")
     end
 
+    # @spec DIRECT-OUTBOUND-CATALOG-014
+    it "does not route a run to a runner whose provider retired its direct API" do
+      project = create(:project, :with_default_runner)
+      owner = project.created_by
+      retired_runner = RetiredApiProviders.create_runner(user: owner)
+
+      runner_id, agent_type = described_class.call(
+        project: project,
+        goal: "create_pr",
+        requested_runner_id: retired_runner.id
+      )
+
+      expect(runner_id).not_to eq(retired_runner.id)
+      expect(agent_type).to eq("claude_code")
+    end
+
     it "falls back to the first enabled runnable runner when the saved setting points to a disabled runner" do
       allow(RunnerSupport).to receive(:container_executable_runner_keys).and_return(%w[claude cursor])
 

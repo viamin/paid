@@ -225,6 +225,33 @@ RSpec.describe RunnerSupport do
         "zai_coding" => "z.ai (Coding Plan)"
       )
     end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "does not offer a retired provider as a supported service type" do
+      expect(described_class::API_SERVICE_TYPES).not_to include("inception")
+    end
+  end
+
+  # @spec DIRECT-OUTBOUND-CATALOG-012
+  describe "RETIRED_API_SERVICE_TYPES" do
+    it "records the retired provider with its shutdown date and notice" do
+      entry = described_class::RETIRED_API_SERVICE_TYPES.fetch("inception")
+
+      expect(entry).to include(label: "InceptionLabs")
+      expect(entry.fetch(:notice)).to include("December 28, 2026")
+      expect(entry.fetch(:rejection)).to include("InceptionLabs retired its direct API")
+    end
+
+    it "reports a retired service type and its notice" do
+      expect(described_class.retired_api_service_type?("inception")).to be(true)
+      expect(described_class.retired_api_service_type_notice("inception")).to include("InceptionLabs shut down")
+      expect(described_class.retired_api_service_type_rejection("inception")).to include("no longer supported")
+    end
+
+    it "does not report a supported service type as retired" do
+      expect(described_class.retired_api_service_type?("openrouter")).to be(false)
+      expect(described_class.retired_api_service_type_notice("openrouter")).to be_nil
+    end
   end
 
   describe ".api_service_type_for" do
@@ -262,6 +289,11 @@ RSpec.describe RunnerSupport do
       expect(described_class.api_service_type_label("openrouter")).to eq("OpenRouter")
       expect(described_class.api_service_type_label("anthropic")).to eq("Anthropic")
       expect(described_class.api_service_type_label("minimax")).to eq("MiniMax")
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "keeps the label of a retired provider for historical records" do
+      expect(described_class.api_service_type_label("inception")).to eq("InceptionLabs")
     end
 
     it "titleizes unknown types" do

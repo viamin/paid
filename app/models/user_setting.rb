@@ -312,14 +312,16 @@ class UserSetting < ApplicationRecord
   # Returns runners enabled for agent runs for a user.
   # Filtered to container-executable runners only, since non-executable
   # runners would cause immediate "All runners exhausted" failures
-  # in RunAgentActivity.
+  # in RunAgentActivity. Runners whose provider retired its direct API are
+  # excluded: they can no longer execute a request.
+  # @spec DIRECT-OUTBOUND-CATALOG-014
   def self.enabled_agent_runners(user = nil, identifiers: false)
     executable_keys = RunnerSupport.container_executable_runner_keys
     return [ "claude" ] & executable_keys unless user
     return executable_keys if user.new_record?
 
     runner_identifiers_for(
-      user.runners.kept_only.for_agent_runs.where(runner_key: executable_keys).ordered,
+      user.runners.kept_only.without_retired_providers.for_agent_runs.where(runner_key: executable_keys).ordered,
       identifiers: identifiers
     )
   end
@@ -333,14 +335,16 @@ class UserSetting < ApplicationRecord
   # Fallback is a modifier of the agent-run usage permission, never a bypass:
   # candidates must be enabled for both agent runs and fallback. Filtered to
   # container-executable runners only, since non-executable runners would cause
-  # immediate failures during fallback in RunAgentActivity.
+  # immediate failures during fallback in RunAgentActivity. Runners whose
+  # provider retired its direct API are excluded for the same reason.
+  # @spec DIRECT-OUTBOUND-CATALOG-014
   def self.fallback_candidate_runners(user, identifiers: false)
     executable_keys = RunnerSupport.container_executable_runner_keys
     return [ "claude" ] & executable_keys unless user
     return executable_keys if user.new_record?
 
     runner_identifiers_for(
-      user.runners.kept_only.for_agent_runs.for_fallback.where(runner_key: executable_keys).ordered,
+      user.runners.kept_only.without_retired_providers.for_agent_runs.for_fallback.where(runner_key: executable_keys).ordered,
       identifiers: identifiers
     )
   end
@@ -351,13 +355,15 @@ class UserSetting < ApplicationRecord
 
   # Returns canonical runner keys that have API-key-based entries configured
   # as rate-limit fallbacks. These are only used when the subscription entry
-  # for the same runner_key is rate-limited.
+  # for the same runner_key is rate-limited. Runners whose provider retired
+  # its direct API are excluded.
+  # @spec DIRECT-OUTBOUND-CATALOG-014
   def self.rate_limit_fallback_runners(user)
     return [] unless user
     return [] if user.new_record?
 
     executable_keys = RunnerSupport.container_executable_runner_keys
-    user.runners.kept_only.api_key.rate_limit_fallback.for_agent_runs.for_fallback
+    user.runners.kept_only.without_retired_providers.api_key.rate_limit_fallback.for_agent_runs.for_fallback
       .where(runner_key: executable_keys)
       .distinct
       .pluck(:runner_key)
@@ -800,7 +806,7 @@ class UserSetting < ApplicationRecord
     lean_keys = RunnerSupport.lean_runner_keys
     return if lean_keys.empty?
 
-    lean_runners = user.runners.kept_only.for_agent_runs.where(runner_key: lean_keys)
+    lean_runners = user.runners.kept_only.without_retired_providers.for_agent_runs.where(runner_key: lean_keys)
     lean_runner = lean_runners.min_by { |runner| lean_keys.index(runner.runner_key) }
     lean_runner&.routing_key
   end
@@ -981,7 +987,7 @@ class UserSetting < ApplicationRecord
 
     executable_keys = RunnerSupport.container_executable_runner_keys
     self.class.runner_identifiers_for(
-      user.runners.kept_only.for_agent_runs.where(runner_key: executable_keys).ordered,
+      user.runners.kept_only.without_retired_providers.for_agent_runs.where(runner_key: executable_keys).ordered,
       identifiers: true
     )
   end
@@ -992,7 +998,7 @@ class UserSetting < ApplicationRecord
 
     executable_keys = RunnerSupport.container_executable_runner_keys
     self.class.runner_identifiers_for(
-      user.runners.kept_only.for_agent_runs.for_fallback.where(runner_key: executable_keys).ordered,
+      user.runners.kept_only.without_retired_providers.for_agent_runs.for_fallback.where(runner_key: executable_keys).ordered,
       identifiers: true
     )
   end

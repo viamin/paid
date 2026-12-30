@@ -695,23 +695,23 @@ RSpec.describe Runner do
     end
 
     it "requires a model id for kilocode api_key providers" do
-      api_key = create(:provider_api_key, user: runner.user, api_service_type: "inception")
+      api_key = create(:provider_api_key, user: runner.user, api_service_type: "zai_coding")
       runner.auth_type = "api_key"
       runner.provider_api_key = api_key
       runner.runner_key = "kilocode"
-      runner.config = { "kilocode" => { "api_provider" => "inception", "model" => "" } }
+      runner.config = { "kilocode" => { "api_provider" => "zai_coding", "model" => "" } }
 
       expect(runner).not_to be_valid
       expect(runner.errors[:config]).to include("must include a KiloCode model id")
     end
 
     it "requires kilocode preflight timeout overrides to be positive integers" do
-      api_key = create(:provider_api_key, user: runner.user, api_service_type: "inception")
-      create(:llm_model, model_id: "glm-5.1", provider: "inception", tier: "mid")
+      api_key = create(:provider_api_key, user: runner.user, api_service_type: "zai_coding")
+      create(:llm_model, model_id: "glm-5.1", provider: "zai_coding", tier: "mid")
       runner.auth_type = "api_key"
       runner.provider_api_key = api_key
       runner.runner_key = "kilocode"
-      runner.config = { "kilocode" => { "api_provider" => "inception", "model" => "glm-5.1", "preflight_timeout_seconds" => "0" } }
+      runner.config = { "kilocode" => { "api_provider" => "zai_coding", "model" => "glm-5.1", "preflight_timeout_seconds" => "0" } }
 
       expect(runner).not_to be_valid
       expect(runner.errors[:config]).to include("must include a KiloCode preflight timeout of at least 1 second")
@@ -1670,6 +1670,130 @@ RSpec.describe Runner do
 
       expect(omp_runner.omp_api_provider).to eq("deepseek")
       expect(omp_runner).to be_valid
+    end
+  end
+
+  describe "retired provider" do
+    let(:account) { create(:account, slug: "retired-provider-#{SecureRandom.hex(6)}") }
+    let(:user) { create(:user, account: account, email: "retired-provider-#{SecureRandom.hex(6)}@example.com") }
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "refuses a new runner that targets a retired provider" do
+      api_key = RetiredApiProviders.create_api_key(user: user)
+
+      runner = build(
+        :runner,
+        user: user,
+        runner_key: "opencode",
+        auth_type: "api_key",
+        provider_api_key: api_key,
+        config: { "opencode" => { "api_provider" => "inception", "model" => "mercury-2" } }
+      )
+
+      expect(runner).not_to be_valid
+      expect(runner.errors[:base].join).to include("InceptionLabs retired its direct API")
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "refuses a new KiloCode runner that targets a retired provider" do
+      api_key = RetiredApiProviders.create_api_key(user: user)
+
+      runner = build(
+        :runner,
+        user: user,
+        runner_key: "kilocode",
+        auth_type: "api_key",
+        provider_api_key: api_key,
+        config: { "kilocode" => { "api_provider" => "inception", "model" => "mercury-2" } }
+      )
+
+      expect(runner).not_to be_valid
+      expect(runner.errors[:base].join).to include("InceptionLabs retired its direct API")
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "refuses to repoint a stored runner at a retired provider" do
+      api_key = RetiredApiProviders.create_api_key(user: user)
+      runner = RetiredApiProviders.create_runner(user: user)
+      runner.provider_api_key = api_key
+
+      expect(runner).not_to be_valid
+      expect(runner.errors[:base].join).to include("InceptionLabs retired its direct API")
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-013
+    it "refuses to build a runtime for a runner whose provider retired" do
+      runner = RetiredApiProviders.create_runner(user: user)
+
+      expect { runner.agent_harness_runner_runtime }.to raise_error(
+        AgentHarness::ConfigurationError,
+        /InceptionLabs shut down the Mercury API/
+      )
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-013
+    it "refuses KiloCode and free-policy runtimes instead of redirecting the credential" do
+      runner = RetiredApiProviders.create_runner(user: user, runner_key: "kilocode")
+
+      expect { runner.kilocode_runner_runtime }.to raise_error(AgentHarness::ConfigurationError, /InceptionLabs/)
+      expect { runner.free_model_policy_runner_runtime(project: nil, model_id: "mercury-2") }
+        .to raise_error(AgentHarness::ConfigurationError, /InceptionLabs/)
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-014
+    it "keeps a stored runner for a retired provider out of the agent-run candidates" do
+      runner = RetiredApiProviders.create_runner(user: user)
+      supported = create(:runner, user:, runner_key: "claude", auth_type: "subscription")
+
+      expect(UserSetting.enabled_agent_runners(user)).not_to include(runner.routing_key)
+      expect(UserSetting.fallback_candidate_runners(user)).not_to include(runner.routing_key)
+      expect(user.runners.kept_only.without_retired_providers).to include(supported)
+      expect(user.runners.kept_only.without_retired_providers).not_to include(runner)
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-014
+    it "recognises a key-less runner whose legacy config names a retired provider" do
+      credential = create(:integration_credential, account: account, created_by: user, service_key: "opencode")
+      runner = build(:runner, user: user, runner_key: "opencode", auth_type: "api_key", integration_credential: credential,
+        config: { "opencode" => { "api_provider" => "inception", "model" => "mercury-2" } })
+      runner.save!(validate: false)
+
+      expect(runner.reload.retired_api_provider?).to be(true)
+      expect(user.runners.kept_only.without_retired_providers).not_to include(runner)
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "lets the owner replace a retired credential with another provider" do
+      runner = RetiredApiProviders.create_runner(user: user)
+      replacement = create(:provider_api_key, user: user, api_service_type: "openrouter")
+      create(:llm_model, model_id: "moonshotai/kimi-k2-0905", provider: "openrouter", tier: "mid")
+
+      runner.provider_api_key = replacement
+      runner.config = { "opencode" => { "api_provider" => "openrouter", "model" => "moonshotai/kimi-k2-0905" } }
+
+      expect(runner).to be_valid
+      expect(runner.save).to be(true)
+      expect(runner.reload.retired_api_provider?).to be(false)
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "lets the owner delete a runner and key for a retired provider" do
+      runner = RetiredApiProviders.create_runner(user: user)
+      api_key = runner.provider_api_key
+
+      expect(runner.destroy).to be_truthy
+      expect(api_key.reload).to be_present
+      expect(api_key.destroy).to be_truthy
+    end
+
+    # @spec DIRECT-OUTBOUND-CATALOG-012
+    it "keeps historical run and usage records for a retired provider" do
+      runner = RetiredApiProviders.create_runner(user: user)
+      project = create(:project, account: account, created_by: user)
+      agent_run = create(:agent_run, project: project, runner: runner)
+
+      expect(agent_run.reload.runner).to eq(runner)
+      expect(runner.api_usage_attempts).to be_empty
     end
   end
 

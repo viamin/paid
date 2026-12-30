@@ -148,7 +148,10 @@ module AgentRuns
       override_model_id ||= override_model_id_for(project)
       return nil if override_model_id.blank?
 
+      # The candidate scan reads each runner's provider_api_key (retired
+      # provider check), so it is preloaded instead of queried per candidate.
       scope = owner.runners.kept_only.for_agent_runs
+        .includes(:provider_api_key)
         .where(runner_key: container_executable_runner_keys)
         .where.not(id: exclude_runner_ids)
         .ordered
@@ -245,10 +248,12 @@ module AgentRuns
 
     # @spec RUNNER-SCHED-005
     # @spec EXEC-DISABLE-003
+    # @spec DIRECT-OUTBOUND-CATALOG-014
     def runner_runnable?(runner)
       return false if runner.blocked_by_time_window?
       return false unless runner.execution_enabled_for_agent_runs?(disabled_runner_ids: disabled_runner_ids)
       return false unless runner.effective_privacy_policy(project:, required_zdr:).eligible
+      return false if runner.retired_api_provider?
       container_executable_runner_key?(runner.runner_key)
     end
 

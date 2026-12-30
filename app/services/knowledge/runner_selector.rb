@@ -75,7 +75,7 @@ module Knowledge
 
     # @spec ISSUE-ANALYSIS-003 ISSUE-ANALYSIS-014 ISSUE-ANALYSIS-019 LLM-ROUTING-005 LLM-ROUTING-008 LLM-ROUTING-010 LLM-ROUTING-011
     def standalone_chat_runners
-      user_setting.user.runners.kept_only.for_chat.ordered.select do |runner|
+      user_setting.user.runners.kept_only.without_retired_providers.for_chat.ordered.select do |runner|
         isolated_text_capable?(runner)
       end
     end

@@ -22,7 +22,6 @@ module KnownDirectOutboundModels
     [ "anthropic", "anthropic/claude-opus-4" ] => "anthropic",
     [ "openai", "gpt-4o" ] => "openai",
     [ "openai", "gpt-5.5" ] => "openai",
-    [ "inception", "mercury-2" ] => "inception",
     [ "deepseek", "deepseek-chat" ] => "deepseek",
     [ "minimax", "MiniMax-M2.7" ] => "minimax",
     [ "minimax", "MiniMax-M2.7-highspeed" ] => "minimax",

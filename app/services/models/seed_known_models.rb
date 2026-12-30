@@ -605,7 +605,7 @@ module Models
       },
       # Catalog coverage for Runner::DIRECT_OUTBOUND_API_PROVIDERS (RDR-065):
       # deepseek, mistral, and xai are in the RubyLLM registry (unlike
-      # MiniMax/zai/inception below), so the registry merge backfills
+      # MiniMax/zai below), so the registry merge backfills
       # up-to-date pricing/context/capability fields over these snapshot
       # values whenever the fetch succeeds.
       {
@@ -728,28 +728,6 @@ module Models
         capability_score: 8.7,
         tier: "mid"
       },
-      # Inception Labs (diffusion-based code model) is not in the RubyLLM
-      # registry either, so pricing/context are conservative estimates
-      # pending published figures — same rationale as zai/MiniMax above.
-      # model_id matches the id already used by
-      # spec/support/known_direct_outbound_models.rb and the
-      # kilocode-inception smoke scenario.
-      {
-        model_id: "mercury-2",
-        display_name: "Mercury Coder 2",
-        provider: "inception",
-        family: "mercury",
-        category: "coding",
-        context_window: 128_000,
-        max_output_tokens: 16_000,
-        input_cost_per_million: 0.25,
-        output_cost_per_million: 1.0,
-        supports_vision: false,
-        supports_tools: true,
-        supports_json_output: false,
-        capability_score: 7.9,
-        tier: "mid"
-      },
       # Pareto row (RDR-065 D3): openrouter/pareto-code is OpenRouter's Pareto
       # Router, not a fixed model — OpenRouter chooses the actual backing
       # coding model per request server-side. This row exists so the model
@@ -841,6 +819,9 @@ module Models
         .to_set
     end
 
+    # Deactivates, never deletes, rows dropped from KNOWN_MODELS, including
+    # models of a retired provider (mercury-2).
+    # @spec DIRECT-OUTBOUND-CATALOG-015
     def retire_stale_seeded_models
       desired_ids = KNOWN_MODELS.filter_map { |attrs| attrs[:model_id] }
       retired = 0
