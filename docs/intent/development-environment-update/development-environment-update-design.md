@@ -698,12 +698,19 @@ drain and revalidates the bound source inside the acknowledgement block.
 Launch planning returns an explicit command without executing it. Recovery
 uses the recorded target, verifies the observed boots and records retirement
 evidence before releasing the four launch gates under the shared pool lock.
+For an existing protocol 1 launch file, the coordinator renders the recorded
+plan with both Python and Ruby shell quoting. It accepts only an exact match
+and preserves the existing file. New plans use Ruby quoting.
 
 The executor delegates process discovery to `bin/lib/dev_executor_supervisor.rb`.
 It uses the worker controller's bounded process inventory and verifies primary
 ownership through `bin/lib/dev_executor_primary.rb`. The target must have a
 detached Overmind process that owns its socket and a complete live service
 inventory. The handoff journal retains process identities across recovery.
+Before release, the supervisor resolves each Temporal role to its worker
+descendant and compares the PID and start time with that role's readiness
+record. A matching worker outside the assigned process tree cannot establish
+ownership.
 
 An absent editing-checkout Overmind socket, including a command failure normalized
 by the generation manager, may use an orphaned primary tmux

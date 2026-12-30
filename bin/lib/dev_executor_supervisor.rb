@@ -94,6 +94,7 @@ module Paid
           raise Error, "supervisor process identity changed"
         end
       end
+      verify_worker_ownership(target, rows, records, workers)
       jobs = metadata(File.join(state.fetch("readiness"), "paid-worker-ready-jobs"))
       pid = jobs.fetch("pid")
       unless jobs["revision"] == state["revision"] && records.key?(pid)
@@ -118,6 +119,20 @@ module Paid
     end
 
     private
+
+    def verify_worker_ownership(target, rows, records, workers)
+      supervisors = WorkerAdmission::Drain::ROLES.to_h do |role|
+        row = rows["worker_#{role}"]
+        raise Error, "missing Temporal supervisor role" unless row
+
+        [ role, identity(row.fetch("pid"), records) ]
+      end
+      actual = WorkerAdmission.supervisor_cohort(target, supervisors, records)
+      expected = workers.transform_values do |worker|
+        { "pid" => worker.fetch("pid"), "start_ticks" => worker.fetch("process_start_ticks") }
+      end
+      raise Error, "supervised Temporal worker identity changed" unless actual == expected
+    end
 
     def identity(pid, records)
       ticks = records.fetch(pid).fetch("start_ticks")

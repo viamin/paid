@@ -21,14 +21,14 @@
 # seeded projects. Everything is seeded inside a transaction that is rolled
 # back afterwards, so the measured database is left unchanged.
 
-ENV["RAILS_ENV"] ||= "test"
-ENV["PAID_SKIP_DATABASE_RUNTIME_ROLE_GUARD"] = "true"
-
-require_relative "../../config/environment"
-require "factory_bot_rails"
-
-Rails.application.eager_load!
-FactoryBot.reload
+if $PROGRAM_NAME == __FILE__
+  ENV["RAILS_ENV"] ||= "test"
+  ENV["PAID_SKIP_DATABASE_RUNTIME_ROLE_GUARD"] = "true"
+  require_relative "../../config/environment"
+  require "factory_bot_rails"
+  Rails.application.eager_load!
+  FactoryBot.reload
+end
 
 module Script
   module InboxMeasurement
@@ -92,15 +92,16 @@ module Script
       def scenarios
         @seeded_projects = 0
         @seeded_stalled_issues = 0
-        TenantContext.with_system_access { @account = create(:account) }
-
-        TenantContext.with(@account) do
-          ActiveRecord::Base.transaction do
+        measured = nil
+        ActiveRecord::Base.transaction(requires_new: true) do
+          TenantContext.with_system_access { @account = create(:account) }
+          TenantContext.with(@account) do
             measured = PROJECT_COUNTS.map { |count| measure(count) }
             @eligibility_report = eligibility_sql_report
-            measured
           end
+          raise ActiveRecord::Rollback
         end
+        measured
       end
 
       # One operator who owns exactly `count` projects, each holding a
@@ -216,5 +217,7 @@ module Script
   end
 end
 
-Automation::Strategies::AutoPick::DefaultCandidateSource.singleton_class.prepend(Script::InboxMeasurement::EligibleScopeProbe)
-Script::InboxMeasurement::MeasurePartialCloseoutLane.call
+if $PROGRAM_NAME == __FILE__
+  Automation::Strategies::AutoPick::DefaultCandidateSource.singleton_class.prepend(Script::InboxMeasurement::EligibleScopeProbe)
+  Script::InboxMeasurement::MeasurePartialCloseoutLane.call
+end

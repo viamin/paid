@@ -191,6 +191,24 @@ RSpec.describe Paid::DevExecutorHandoff do
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
+  it "retries the exact Python protocol 1 Procfile with a spaced path and rejects edits" do
+    allow(self).to receive(:target).and_return(File.join(root, "paid worktree"))
+    FileUtils.mkdir_p(readiness, mode: 0o700)
+    record("stopped")
+    procfile
+    plan = controller.run("launch-plan")
+    file = File.join(readiness, "Procfile")
+    legacy = File.read(file).gsub(/=([^ ]+\\ [^ ]+)/) { "='#{Regexp.last_match(1).delete('\\')}'" }
+    expect(legacy).to include("TMPDIR='#{readiness}'")
+    File.write(file, legacy)
+
+    expect(controller.run("launch-plan")).to eq(plan)
+    expect(File.read(file)).to eq(legacy)
+    File.write(file, legacy.sub("bin/dev-web", "bin/dev-web --changed"))
+    expect { controller.run("launch-plan") }.to raise_error(error, /definition changed/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-016
   it "rejects injected or redirected launch settings before invoking the target probe" do
     record("stopped")
     expect(preflight).not_to receive(:preflight)

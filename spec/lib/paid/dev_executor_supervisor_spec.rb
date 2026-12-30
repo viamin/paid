@@ -299,24 +299,56 @@ RSpec.describe Paid::DevExecutorSupervisor do
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
     it "requires a single healthy pinned descendant and a pinned GoodJob process" do
-      expect(supervisor.target_services(state, {}).fetch("web")).to eq("pid" => 102, "start_ticks" => 1020)
+      expect(supervisor.target_services(state, target_service_workers).fetch("web")).to eq("pid" => 102, "start_ticks" => 1020)
       allow(supervisor).to receive(:verify_target_health).with(101).and_return(true)
-      expect { supervisor.target_services(state, {}) }.to raise_error(error, /web process ownership/)
+      expect { supervisor.target_services(state, target_service_workers) }.to raise_error(error, /web process ownership/)
       File.write(path(201, "environ"), "PAID_EXECUTOR_REVISION=wrong")
-      expect { supervisor.target_services(state, {}) }.to raise_error(error, /assertion/)
+      expect { supervisor.target_services(state, target_service_workers) }.to raise_error(error, /assertion/)
     end
 
-    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
-    it "checks the target workers, service identity, capacity and pin together with the live services" do
-      workers = { "agent" => 301, "poll" => 302 }.to_h do |role, pid|
-        process(pid, 1, %w[ruby], cwd: target)
+    def target_service_workers
+      @target_service_workers ||= target_workers
+    end
+
+    def target_workers(agent_parent: 300, poll_parent: 400)
+      File.open(File.join(target, "Procfile.dev"), "a") do |file|
+        file.puts("worker_agent: bin/dev-temporal-worker", "worker_poll: bin/dev-temporal-worker")
+      end
+      worker_status = status + "worker_agent 300 running\nworker_poll 400 running\n"
+      [ 300, 400 ].each { |pid| process(pid, 1, %w[sh], cwd: target) }
+      workers = { "agent" => [ 301, agent_parent ], "poll" => [ 302, poll_parent ] }.to_h do |role, (pid, parent)|
+        process(pid, parent, [ "ruby", "bin/temporal_worker", "--mode=#{role}" ], cwd: target, exe: "ruby")
         File.binwrite(path(pid, "environ"), pin)
         [ role, { "pid" => pid, "process_start_ticks" => pid * 10, "workspace" => target, "revision" => state.fetch("revision"),
                   "service_identity" => "b" * 64, "profiles" => { role => {} }, "slot_pool" => {} } ]
       end
       state["old"] = workers.transform_values(&:dup)
-      allow(supervisor).to receive(:snapshot).and_return(workers)
-      allow(supervisor).to receive(:check_source)
+      allow(supervisor).to receive_messages(overmind_status: worker_status, snapshot: workers, check_source: nil)
+      workers
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+    it "rejects a worker orphaned outside its supervisor pane" do
+      target_workers(agent_parent: 1)
+      expect { supervisor.verify_target(state) }.to raise_error(error, /supervisor role/)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+    it "rejects workers started under each other's supervisor panes" do
+      target_workers(agent_parent: 400, poll_parent: 300)
+      expect { supervisor.verify_target(state) }.to raise_error(error, /supervisor role/)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+    it "rejects a supervised worker with a different start time from readiness" do
+      workers = target_workers
+      workers.fetch("agent")["process_start_ticks"] += 1
+      expect { supervisor.verify_target(state) }.to raise_error(error, /identity changed/)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
+    it "checks the target workers, service identity, capacity and pin together with the live services" do
+      workers = target_workers
       expect(supervisor.verify_target(state)).to include("workers" => workers, "jobs" => { "pid" => 201, "start_ticks" => 2010 })
       workers.fetch("agent")["profiles"] = {}
       expect { supervisor.verify_target(state) }.to raise_error(error, /capacity changed/)
@@ -333,25 +365,25 @@ RSpec.describe Paid::DevExecutorSupervisor do
       allow(supervisor).to receive(:verify_target_health).with(102) do
         File.write(path(102, "stat"), File.read(path(102, "stat")).sub("1020", "1021"))
       end
-      expect { supervisor.target_services(state, {}) }.to raise_error(error, /identity changed/)
+      expect { supervisor.target_services(state, target_service_workers) }.to raise_error(error, /identity changed/)
     end
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017
     it "only accepts an erased Ruby environment under the exact pinned launcher" do
       [ "", "\0puma\0" ].each do |environment|
         File.binwrite(path(102, "environ"), environment)
-        expect(supervisor.target_services(state, {}).fetch("web").fetch("pid")).to eq(102)
+        expect(supervisor.target_services(state, target_service_workers).fetch("web").fetch("pid")).to eq(102)
       end
       [ "OTHER=value", "PAID_EXECUTOR_REVISION=wrong", pin + pin ].each do |environment|
         File.binwrite(path(102, "environ"), environment)
-        expect { supervisor.target_services(state, {}) }.to raise_error(error, /web process ownership/)
+        expect { supervisor.target_services(state, target_service_workers) }.to raise_error(error, /web process ownership/)
       end
       File.write(path(102, "environ"), "")
       cmdline(101, %w[bash foreign-script])
-      expect { supervisor.target_services(state, {}) }.to raise_error(error, /web process ownership/)
+      expect { supervisor.target_services(state, target_service_workers) }.to raise_error(error, /web process ownership/)
       cmdline(101, %w[bash bin/dev-web])
       File.write(path(101, "environ"), "PAID_EXECUTOR_REVISION=wrong")
-      expect { supervisor.target_services(state, {}) }.to raise_error(error, /web process ownership/)
+      expect { supervisor.target_services(state, target_service_workers) }.to raise_error(error, /web process ownership/)
     end
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-017

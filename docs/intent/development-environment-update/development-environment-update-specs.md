@@ -68,6 +68,9 @@
   SHALL NOT repeat uncertain signals. The Ruby coordinator SHALL read existing
   protocol 1 journals under the workspace update lock and return a launch
   plan without starting a process. Recovery SHALL NOT issue another plan.
+  A stopped protocol 1 launch retry SHALL accept an existing private Procfile
+  only if it exactly matches the recorded inputs rendered with the original
+  Python quoting or current Ruby quoting.
   Idle preflight SHALL count live GoodJob advisory claims and row claims with
   active or unknown owners. Unclaimed interrupted history and claims owned
   only by natively inactive processes SHALL remain available for recovery
@@ -86,7 +89,9 @@
   transition only after verifying exact new worker boots, clean target source,
   matching executor assertions, unchanged services/profiles/shared capacity,
   loaded GoodJob identity, target-owned web health and a detached healthy
-  supervisor. Web identity SHALL use supervisor ancestry, source pins and
+  supervisor. Each Temporal worker SHALL descend from its assigned Overmind
+  role and match the PID and start time in that role's readiness record.
+  Web identity SHALL use supervisor ancestry, source pins and
   actual listener ownership rather than process-title text. When Ruby erases all
   kernel environment entries while rewriting its title, web source provenance
   SHALL require its exact source-pinned `bin/dev-web` parent, stable owned process

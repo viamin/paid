@@ -789,6 +789,10 @@ RLS (`scripts/inbox/measure_partial_closeout_lane.rb`; the recorded run is
 | 10 | 20 | 275–296 | 1,766.98–1,969.26 ms |
 | 20 | 40 | 545–566 | 3,491.42–5,222.79 ms |
 
+The benchmark seeds the account and all four scenarios in one transaction.
+It retains the report in memory and rolls back the fixtures before printing.
+An exception also rolls back the fixtures.
+
 The cost is per project, not per stall: batching inside one invocation
 (`PARTIAL-CLOSEOUT-026`) keeps the query count flat in the number of
 candidates, and the admission statement itself plans in 23–32 ms against

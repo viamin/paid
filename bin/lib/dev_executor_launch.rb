@@ -82,7 +82,7 @@ module Paid
       content = launch_definition
       if present?(file)
         info = File.lstat(file)
-        unless info.file? && info.uid == Process.uid && (info.mode & 0o077).zero? && File.binread(file, content.bytesize + 1) == content
+        unless info.file? && info.uid == Process.uid && (info.mode & 0o077).zero? && matching_launch_definition?(file, content)
           raise Error, "executor launch definition changed"
         end
       else
@@ -95,6 +95,21 @@ module Paid
       @state["launch_plan"] = plan
       save("launching")
       plan
+    end
+
+    def matching_launch_definition?(file, content)
+      return true if File.binread(file, content.bytesize + 1) == content
+
+      # Protocol 1 may have written the file before the Ruby port. Compare
+      # the exact rendering of the verified inputs, never parsed shell text.
+      legacy = launch_definition { |value| legacy_shell_quote(value) }
+      File.binread(file, legacy.bytesize + 1) == legacy
+    end
+
+    def legacy_shell_quote(value)
+      return value if value.match?(%r{\A[a-zA-Z0-9_@%+=:,./-]+\z})
+
+      "'#{value.gsub("'") { %q('"'"') }}'"
     end
 
     def launch_definition
@@ -111,7 +126,10 @@ module Paid
         elsif name.start_with?("worker_")
           values["WORKER_READINESS_FILE"] = worker_paths(readiness).fetch(name.delete_prefix("worker_"))
         end
-        assignments = values.map { |key, value| "#{key}=#{Shellwords.escape(value)}" }
+        assignments = values.map do |key, value|
+          quoted = block_given? ? yield(value) : Shellwords.escape(value)
+          "#{key}=#{quoted}"
+        end
         "#{name}: #{assignments.join(' ')} #{command}"
       end
       raise Error, "executor launch definition has missing or duplicate operating roles" unless roles.sort == ROLES
