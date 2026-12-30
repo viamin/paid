@@ -1220,12 +1220,9 @@ module Projects
       end
     end
 
-    # Clear auto-generated prompts on retry so PreparePrPromptActivity rebuilds
-    # them with current state (service containers, CI status, review threads).
-    # Any prepare_pr_prompt phase in the "prompt" phase group—completed or
-    # failed—means the prompt was auto-generated, so we clear it regardless of
-    # phase status. User-supplied prompts (no such prepare_pr_prompt phase) are
-    # preserved as-is.
+    # A manual retry here would restart review-thread coding against a
+    # superseded assessment: a newer focused run already covers the feedback.
+    # @spec FOCUSED-RUN-021
     def superseded_review_retry?
       return false unless @agent_run.status == "no_output" && @agent_run.source_pull_request_number.present?
       return false unless @agent_run.external_metadata.key?(ReviewThreads::FollowupAssessment::KEY)
@@ -1235,6 +1232,12 @@ module Projects
       ReviewThreads::FollowupAssessment.superseded?(@agent_run, history:)
     end
 
+    # Clear auto-generated prompts on retry so PreparePrPromptActivity rebuilds
+    # them with current state (service containers, CI status, review threads).
+    # Any prepare_pr_prompt phase in the "prompt" phase group—completed or
+    # failed—means the prompt was auto-generated, so we clear it regardless of
+    # phase status. User-supplied prompts (no such prepare_pr_prompt phase) are
+    # preserved as-is.
     def prompt_for_retry(agent_run)
       if agent_run.agent_run_phases.exists?(phase_key: "prepare_pr_prompt", phase_group: "prompt")
         nil

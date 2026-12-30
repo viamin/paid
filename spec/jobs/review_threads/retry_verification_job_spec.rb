@@ -68,6 +68,22 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
     end
 
     it_behaves_like "an admitted verification retry"
+
+    it "rechecks authorization without the run row lock held" do # @spec FOCUSED-RUN-020
+      depths = []
+      allow(client).to receive(:issue_events).with(project.full_name, pr.github_number) do
+        depths << ActiveRecord::Base.connection.open_transactions
+        [ OpenStruct.new(event: "labeled", label: OpenStruct.new(name: project.automation_label_name),
+          actor: OpenStruct.new(login: "viamin"), created_at: 1.hour.ago) ]
+      end
+      outside_job = ActiveRecord::Base.connection.open_transactions
+
+      described_class.perform_now(run.id)
+
+      expect(depths).not_to be_empty
+      expect(depths).to all(eq(outside_job))
+      expect(run.reload.external_metadata.dig(described_class::RETRY_KEY, "attempts")).to eq(1)
+    end
   end
 
   context "with an external author and a trusted feature label" do

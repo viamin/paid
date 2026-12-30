@@ -108,8 +108,10 @@ module ReviewThreads
       AgentRun.find_by(id: arguments.first)&.project&.account
     end
 
-    # Check the owner outside the database transaction. Claim rechecks the
-    # current evidence and allowance under the run lock after the RPC.
+    # Check the owner outside the database transaction so the Temporal RPC
+    # never waits on the run row lock. Claim likewise checks authorization
+    # before taking the lock and rechecks only the observed scope and the
+    # allowance under it.
     def pending_owner_active?(run)
       return false unless run.external_metadata.dig(FollowupAssessment::KEY, "status") == "pending"
       return false if run.temporal_workflow_id.blank?
@@ -126,10 +128,16 @@ module ReviewThreads
       true
     end
 
+    # current? can round-trip to GitHub for author trust, so it runs before
+    # the run lock to keep that call out of the critical section. The
+    # rechecks below stay local, and perform re-runs current? after the
+    # assessment as the authoritative gate before any resolution.
     def claim(run, observed:, workflow_id:)
+      return unless current?(run)
+
       run.with_lock do
         next unless run.temporal_workflow_id == workflow_id && run.external_metadata[FollowupAssessment::KEY] == observed
-        next unless self.class.due?(run) && current?(run)
+        next unless self.class.due?(run)
         unless CostBudgets::Check.call(run.project, agent_run: run, read_only: true).fetch(:allowed)
           AgentRuns::AdmissionInbox.publish(run, "Verification budget exhausted",
             "Review the project cost budget before requesting another verification attempt.")
