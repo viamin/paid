@@ -70,6 +70,10 @@ module Runners
         @transferred
       end
 
+      def ensure_owned!
+        raise CredentialBusyError unless @acquired
+      end
+
       def release!
         @file.flock(File::LOCK_UN) if @acquired
       ensure
@@ -189,8 +193,10 @@ module Runners
         return :revoked if credential.revoked?
         return :requires_reconnect if runner_key.to_s == "claude" && claude_refresh_rejected?(credential)
         return :fresh unless near_expiry?(credential, runner_key: runner_key)
-        return :fresh if credential.active? && !refreshable?(credential, runner_key: runner_key)
-        return :unsupported_refresh unless rotating?(runner_key) && refresh_supported?(runner_key)
+        return :unsupported_refresh if expired?(credential, runner_key: runner_key) &&
+          (!rotating?(runner_key) || !refresh_supported?(runner_key))
+        return :fresh unless rotating?(runner_key)
+        return :fresh unless refresh_supported?(runner_key)
         return :missing_refresh_material unless refreshable?(credential, runner_key: runner_key)
 
         :refreshable
@@ -222,10 +228,15 @@ module Runners
       def near_expiry?(credential, runner_key:)
         return false unless credential
 
-        expiry = credential.expires_at || parsed_secret(credential, runner_key: runner_key)&.expires_at
+        expiry = credential_expiry(credential, runner_key: runner_key)
         return false if expiry.nil?
 
         expiry <= REFRESH_WINDOW_SECONDS.seconds.from_now
+      end
+
+      def expired?(credential, runner_key:)
+        expiry = credential_expiry(credential, runner_key: runner_key)
+        expiry.present? && expiry <= Time.current
       end
 
       # Claude refresh shares the execution lease and performs provider I/O
@@ -264,13 +275,16 @@ module Runners
           return with_managed_auth_lease(runner_key:, credential:, timeout: lock_timeout) { refresh.call }
         end
 
-        credential.with_lock do
+        refresh = lambda do
           if (provision && runner_key.to_s != "codex") || near_expiry?(credential.reload, runner_key: runner_key)
             exchange_refresh_token!(credential, runner_key: runner_key) ? :refreshed : :refresh_failed
           else
             :not_needed
           end
         end
+        return refresh.call if lease_held
+
+        credential.with_lock(&refresh)
       rescue AgentHarness::AuthenticationError, AgentHarness::Error, Error, ArgumentError,
              JSON::ParserError, SystemCallError, ActiveRecord::RecordNotFound, ActiveRecord::StatementInvalid,
              Redis::BaseError, RedisClient::Error, RefreshClaudeCredential::Error => e
@@ -283,6 +297,7 @@ module Runners
       # into the canonical credential. Raises InvalidRefreshResponse (or the
       # harness errors) on failure; callers that need a non-raising outcome use
       # refresh_if_near_expiry! instead.
+      # @spec SUBSCRIPTION-RUNNER-AUTH-019
       def exchange_refresh_token!(credential, runner_key:)
         if runner_key.to_s == "claude"
           return with_managed_auth_lease(runner_key:, credential:) { RefreshClaudeCredential.call(credential:) }
@@ -293,13 +308,20 @@ module Runners
           end
         end
 
+        expected_generation = credential.updated_at
         payload = case runner_key.to_s
         when "omp"
           exchange_omp_refresh_token(credential)
         else
           raise ArgumentError, "Unsupported managed refresh runner: #{runner_key}"
         end
-        apply_omp_refresh_result!(credential, payload)
+        credential.with_lock do
+          if credential.revoked? || credential.updated_at != expected_generation
+            raise InvalidRefreshResponse.new("Managed credential changed during refresh", reason: "materialization_stale")
+          end
+
+          apply_omp_refresh_result!(credential, payload)
+        end
         true
       rescue RefreshCodexCredential::Error => e
         raise InvalidRefreshResponse.new(e.message, reason: e.reason)
@@ -378,8 +400,10 @@ module Runners
         "#{base_path}-#{digest}.lock"
       end
 
-      # Claude fails closed on contention; other providers retain their existing
-      # timeout policy. A transferred lease belongs to its recovery thread.
+      # Holds the per-credential lockfile lease around one container exec so
+      # concurrent runs sharing the credential cannot interleave rotations.
+      # Lock contention is surfaced to the caller so it can retry rather than
+      # materializing or refreshing credentials without a lease.
       def with_managed_auth_lease(runner_key:, credential:, timeout: DEFAULT_LOCK_TIMEOUT_SECONDS)
         return with_shared_claude_lease(credential:, timeout:) { |lease| yield lease } if runner_key.to_s == "claude"
 
@@ -389,12 +413,17 @@ module Runners
         unless acquired
           Rails.logger.warn(message: "runners.managed_credential_lifecycle.lease_timeout",
             runner_key: runner_key, credential_id: credential&.id, lock_timeout_seconds: timeout)
+          raise CredentialBusyError
         end
 
         lease = ManagedAuthLease.new(file:, acquired:)
         yield lease
       ensure
-        lease&.release! unless lease&.transferred?
+        if lease
+          lease.release! unless lease.transferred?
+        else
+          file&.close unless file&.closed?
+        end
       end
 
       private
@@ -460,6 +489,10 @@ module Runners
         credential_scope(account:, runner_key:).first ||
           account.runner_credentials.where(auth_kind: "oauth_token").for_runner(runner_key)
             .order(created_at: :desc, id: :desc).first
+      end
+
+      def credential_expiry(credential, runner_key:)
+        credential.expires_at || parsed_secret(credential, runner_key: runner_key)&.expires_at
       end
 
       def parsed_secret(credential, runner_key:)
@@ -579,7 +612,6 @@ module Runners
 
         current = CodexCredentials::Secret.parse(credential.token.to_s)
         return rejection_result("rotated_credential_identity_mismatch") unless codex_account_identity_matches?(current, parsed)
-
         return rejection_result("rotated_credential_billing_mismatch") if parsed.api_key_billed?
 
         if parsed.tokens == current.tokens
