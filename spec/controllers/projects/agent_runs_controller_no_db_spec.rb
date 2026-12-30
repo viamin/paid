@@ -169,7 +169,7 @@ RSpec.describe Projects::AgentRunsController, :no_db do
     let(:controller) { described_class.new }
 
     it "returns false when the current user has no settings object" do
-      allow(controller).to receive(:current_user).and_return(double(settings: nil))
+      allow(controller).to receive(:rls_safe_current_user).and_return(double(settings: nil))
 
       expect(controller.send(:marketplace_auto_attach_enabled_for_current_user?)).to be(false)
     end
@@ -262,7 +262,7 @@ RSpec.describe Projects::AgentRunsController, :no_db do
     let(:runner) { instance_double(Runner, subscription?: true, id: 42, requires_direct_outbound?: false) }
     let(:eligible_hosts_scope) { [ host ] }
     let(:placement_ready_scope) { double(ordered: eligible_hosts_scope) }
-    let(:auth_source) { instance_double(Runners::SubscriptionAuthEligibility::AuthSource, managed?: false, host_forwarded?: false) }
+    let(:auth_source) { instance_double(Runners::SubscriptionAuthEligibility::AuthSource, managed?: false) }
     let(:docker_hosts) { double(placement_ready_for_restricted_agent_runs: placement_ready_scope) }
     let(:account) { instance_double(Account, docker_hosts:) }
 

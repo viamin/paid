@@ -92,10 +92,6 @@ services:
       # same value into the Prometheus scraper via a secret mount, so the
       # two stay in sync.
       METRICS_TOKEN: ${METRICS_TOKEN:-}
-      # Set CLAUDE_CONFIG_DIR to the Docker-host path to ~/.claude/ for subscription auth.
-      # When set, agent containers mount this directory and use native Claude Code auth.
-      # When unset, falls back to API key mode (set ANTHROPIC_API_KEY in Rails credentials).
-      CLAUDE_CONFIG_DIR: ${CLAUDE_CONFIG_DIR:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       QDRANT_URL: http://qdrant:6333
       QDRANT_API_KEY: ${QDRANT_API_KEY:-}
@@ -210,7 +206,6 @@ services:
       - RAILS_LOG_TO_STDOUT=1
       - PAID_LOG_FORMAT=json
       - PAID_PROXY_PORT=3000
-      - CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY:-}

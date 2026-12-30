@@ -2567,72 +2567,13 @@ RSpec.describe AgentRun do
       end
 
       # @spec CONTAINER-RUNTIME-016
-      it "records Codex-auth provenance after its owned cleanup" do
-        service = Containers::Provision.new(agent_run: run)
-        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
+      it "retains historical auth telemetry during cleanup" do
+        metadata = { "codex_host_auth_snapshot" => { "container_id" => "historical-container", "digest" => "historical-digest" } }
+        run.update_column(:external_metadata, metadata)
+
         expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
 
-        expect(service.send(:record_codex_host_auth_digest!, "owned-digest")).to be(true)
-        expect(run.reload.external_metadata.fetch("codex_host_auth_snapshot")).to eq(
-          "container_id" => "stale-container", "digest" => "owned-digest"
-        )
-      end
-
-      # @spec CONTAINER-RUNTIME-016
-      it "rejects stale Codex-auth provenance after cleanup loses ownership", :aggregate_failures do
-        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
-        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
-          external_metadata: { "codex_host_auth_snapshot" => replacement })
-        service = Containers::Provision.new(agent_run: run)
-        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
-
-        run.clear_execution_environment_reference_if_unchanged!("stale-container")
-
-        service.send(:record_codex_host_auth_digest!, "stale-owner")
-        persisted = described_class.find(run.id)
-        expect(persisted).to have_attributes(container_id: "replacement", container_host: "remote")
-        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
-      end
-
-      # @spec CONTAINER-RUNTIME-016
-      it "rejects stale Codex-auth provenance after the replacement reference is cleared", :aggregate_failures do
-        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
-        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
-          external_metadata: { "codex_host_auth_snapshot" => replacement })
-        service = Containers::Provision.new(agent_run: run)
-        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
-
-        run.clear_execution_environment_reference_if_unchanged!("stale-container")
-
-        # The replacement completes its own cleanup: the conditional clear drops its
-        # persisted reference while deliberately retaining its auth snapshot.
-        replacement_run = described_class.find(run.id)
-        expect(replacement_run.clear_execution_environment_reference_if_unchanged!("replacement")).to be(true)
-        run.reload
-
-        service.send(:record_codex_host_auth_digest!, "stale-owner")
-        persisted = described_class.find(run.id)
-        expect(persisted).to have_attributes(container_id: nil, container_host: nil)
-        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
-      end
-
-      # @spec CONTAINER-RUNTIME-016
-      it "rejects stale Codex-auth provenance after owned cleanup precedes a cleared replacement", :aggregate_failures do
-        service = Containers::Provision.new(agent_run: run)
-        allow(service).to receive(:container).and_return(instance_double(Docker::Container, id: "stale-container"))
-        expect(run.clear_execution_environment_reference_if_unchanged!("stale-container")).to be(true)
-
-        replacement = { "container_id" => "replacement", "digest" => "replacement-owner" }
-        described_class.where(id: run.id).update_all(container_id: "replacement", container_host: "remote",
-          external_metadata: { "codex_host_auth_snapshot" => replacement })
-        replacement_run = described_class.find(run.id)
-        expect(replacement_run.clear_execution_environment_reference_if_unchanged!("replacement")).to be(true)
-        run.reload
-
-        service.send(:record_codex_host_auth_digest!, "stale-owner")
-        persisted = described_class.find(run.id)
-        expect(persisted).to have_attributes(container_id: nil, container_host: nil)
-        expect(persisted.external_metadata.fetch("codex_host_auth_snapshot")).to eq(replacement)
+        expect(run.reload.external_metadata).to eq(metadata)
       end
 
       # @spec CONTAINER-RUNTIME-016
@@ -2983,20 +2924,21 @@ RSpec.describe AgentRun do
           expect(agent_run.reload).to have_attributes(container_id: "replacement", external_metadata: replacement_metadata)
         end
 
-        def with_synthetic_codex_auth
-          Dir.mktmpdir("synthetic-codex-auth") do |directory|
-            create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
-            File.write(File.join(directory, "auth.json"), '{"refresh_token":"synthetic-fixture-only"}')
-            allow(ENV).to receive(:[]).with("CODEX_HOME").and_return(directory)
-            yield
-          end
+        def with_managed_codex_auth(project)
+          create(:llm_model, :openai, model_id: "gpt-5.1", tier: "mid", capability_score: 9.0)
+          runner = create(:runner, user: project.effective_owner, runner_key: "codex")
+          create(:runner_credential, account: project.account, created_by: project.effective_owner,
+            runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
+          yield runner
         end
 
         %w[dead missing].each do |state|
-          # @spec CONTAINER-RUNTIME-016
-          it "reprovisions a #{state} environment with host Codex authentication and records provenance" do
-            with_synthetic_codex_auth do
-              run = create(:agent_run, worktree_path: worktree_path, container_id: "stale-container")
+          # @spec CONTAINER-RUNTIME-016 SUBSCRIPTION-RUNNER-AUTH-016
+          it "reprovisions a #{state} environment with managed Codex authentication" do
+            project = create(:project)
+            with_managed_codex_auth(project) do |runner|
+              run = create(:agent_run, project: project, runner: runner, worktree_path: worktree_path,
+                container_id: "stale-container")
               if state == "dead"
                 allow(Docker::Container).to receive(:get).with("stale-container").and_return(dead_container_double("stale-container"))
               end
@@ -3005,7 +2947,9 @@ RSpec.describe AgentRun do
 
               expect(result).to be_success
               expect(run.reload.container_id).to eq("abc123container")
-              expect(run.external_metadata.dig("codex_host_auth_snapshot", "container_id")).to eq("abc123container")
+              expect(RunnerAuthMaterialization.find_by!(agent_run: run, runner_key: "codex")).to have_attributes(
+                auth_source: "managed", container_id: "abc123container"
+              )
             end
           end
         end

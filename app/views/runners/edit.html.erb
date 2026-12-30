@@ -24,7 +24,7 @@
       <% if @runner.subscription? %>
         <div class="rounded-lg bg-white p-6 shadow">
           <h2 class="text-lg font-semibold text-gray-900">Runner Login connection</h2>
-          <p class="mt-1 text-sm text-gray-500">Runner Logins manage OAuth connections for this subscription runner. They are separate from API keys and host-forwarded credentials.</p>
+          <p class="mt-1 text-sm text-gray-500">Runner Logins manage OAuth connections for this subscription runner. Subscription runs require these managed connections; API keys are configured separately.</p>
 
           <% if @managed_runner_oauth_connection %>
             <% connection = @managed_runner_oauth_connection %>
