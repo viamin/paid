@@ -1257,10 +1257,14 @@ RSpec.describe Containers::StandaloneTextExecutor do
     end
 
     # @spec LLM-ROUTING-005 SUBSCRIPTION-RUNNER-AUTH-005
-    it "harvests managed Claude native credentials when the container closes" do
+    it "harvests managed Claude native credentials once during execution" do
       claude_user = create(:user, account: account)
       claude_runner = claude_user.runners.kept_only.find_by!(runner_key: "claude", auth_type: "subscription")
-      credential.update!(runner_key: "claude")
+      credential.update!(runner_key: "claude", expires_at: 8.hours.from_now,
+        token: JSON.generate("claudeAiOauth" => { "accessToken" => "access", "refreshToken" => "refresh",
+          "expiresAt" => 8.hours.from_now.iso8601 }))
+      allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis)
+        .and_return(instance_double(Redis, set: true, eval: 1))
       calls = []
       stub_text_exec do |_c, command, _options = {}|
         calls << command
@@ -1272,7 +1276,7 @@ RSpec.describe Containers::StandaloneTextExecutor do
       executor.close
 
       expect(calls.count { |command| command.include?(described_class::MATERIALIZE_COMMAND) }).to eq(1)
-      expect(calls).to include(Runners::ManagedCredentialLifecycle.rotation_read_command("claude"))
+      expect(calls.count(Runners::ManagedCredentialLifecycle.rotation_read_command("claude"))).to eq(1)
     end
   end
 end
