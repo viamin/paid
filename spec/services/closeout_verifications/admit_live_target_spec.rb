@@ -13,6 +13,10 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     FeatureFlags.enable!(:automation_phases, project:)
     project.update!(automation_phase_settings: { "phases" => { "operations" => true } })
     StagedCloseoutAdoption::Enroll.call(project:, actor: maintainer, enabled: true)
+    persist_assessment!
+  end
+
+  def persist_assessment!
     create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
       "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
       "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
@@ -60,11 +64,7 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     first = described_class.call(project:, target_revision:).runs.sole
     first.update!(status: "failed", completed_at: Time.current,
       verification_result: { "closeout_verification" => { "outcome" => "unavailable" } })
-    create(:agent_run, :completed, project:, issue:, reconciliation: { "assessment" => {
-      "source_revision" => PartialCloseouts::Assessment.source_revision_for(issue),
-      "intent_revision" => PartialCloseouts::Assessment.intent_revision_for(issue),
-      "criteria" => [ { "criterion" => "Live evidence", "state" => "unmet" } ], "gaps" => []
-    } })
+    persist_assessment!
     replacement = mapping(retry_policy:)
 
     admitted = described_class.call(project:, target_revision:).runs.sole
@@ -73,6 +73,28 @@ RSpec.describe CloseoutVerifications::AdmitLiveTarget do
     expect(admitted).to have_attributes(closeout_mapping_id: replacement.id,
       closeout_verification_generation: 1)
     expect(first.reload.closeout_verification_generation).to eq(0)
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "amends a one-shot live allowance counting only failures on the current target revision" do
+    previous = ENV["PAID_DEPLOYED_REVISION"]
+    ENV["PAID_DEPLOYED_REVISION"] = target_revision
+    reviewed = mapping
+    [ "development:fixture:superseded", target_revision ].each do |revision|
+      described_class.call(project:, target_revision: revision).runs.sole.update!(status: "failed",
+        completed_at: 2.minutes.ago, verification_result: { "closeout_verification" => { "outcome" => "setup_failed",
+          "technical_evidence" => { "cleanup" => { "completed" => true } } } })
+    end
+    persist_assessment!
+
+    result = StagedCloseoutAdoption::PolicyAmendments.amend(mapping: reviewed, project:, actor: maintainer,
+      retry_policy: CloseoutVerifications::RetryPolicy.default_policy)
+
+    expect(result.preview.summary).to include(eligible: true, remaining_attempts: 1)
+    expect(described_class.call(project:, target_revision:).runs.sole)
+      .to have_attributes(closeout_mapping_id: reviewed.id, closeout_verification_generation: 1)
+  ensure
+    ENV["PAID_DEPLOYED_REVISION"] = previous
   end
 
   # @spec STAGED-CLOSEOUT-ADOPTION-012
