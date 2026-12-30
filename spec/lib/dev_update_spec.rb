@@ -1166,6 +1166,28 @@ RSpec.describe "bin/dev-update" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  it "clears bundler env before quitting overmind through the setsid path" do
+    Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
+      script_path = prepare_script_fixture(dir, start_overmind_running: true)
+      create_stale_socket(dir)
+      env = poll_env.merge(bundler_contaminated_env(dir))
+      stdout, stderr, status = Open3.capture3(env, script_path, "--full", chdir: dir)
+
+      expect(status.success?).to be(true), -> { "stdout: #{stdout}\nstderr: #{stderr}" }
+      expect(File.exist?(File.join(dir, "overmind-quit-ran"))).to be(true)
+      log = overmind_invocation_log(dir)
+      expect(log).to include("CMD=quit")
+      quit_block = log.split("\n--\n").find { |block| block.lines.first&.start_with?("CMD=quit") }
+      expect(quit_block).not_to be_nil
+      # The setsid quit invocation must apply the same cleaned-environment
+      # contract dev_supervisor_run_clean owns; any restated partial list
+      # leaks the missing variable here.
+      %w[BUNDLE_GEMFILE BUNDLE_BIN_PATH BUNDLER_SETUP BUNDLER_VERSION RUBYLIB RUBYOPT RUBYGEMS_GEMDEPS].each do |name|
+        expect(quit_block).not_to include("#{name}="), "leaked #{name} into the quit invocation"
+      end
+    end
+  end
+
   it "clears bundler env before calling bin/setup" do
     Dir.mktmpdir("dev-update-spec", exec_tmpdir) do |dir|
       script_path = prepare_script_fixture(dir, capture_bundler_env_in_setup: true)

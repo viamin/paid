@@ -30,7 +30,7 @@ module StagedCloseoutAdoption
     end
 
     def mappings
-      @mappings ||= project.staged_closeout_mappings.includes(:issue).order(:issue_id, :criterion_key, :revision)
+      @mappings ||= project.staged_closeout_mappings.includes(:issue, :policy_amendments).order(:issue_id, :criterion_key, :revision)
     end
 
     def mapping_results
@@ -40,7 +40,8 @@ module StagedCloseoutAdoption
     end
 
     def serialize(result)
-      result.mapping.slice(*MAPPING_FIELDS).merge("eligibility_reason" => result.reason)
+      result.mapping.slice(*MAPPING_FIELDS).merge("effective_retry_policy" => result.mapping.effective_retry_policy,
+        "eligibility_reason" => result.reason)
     end
 
     def automatic_run_reason

@@ -519,6 +519,8 @@ Rails.application.routes.draw do
         controller: "projects/staged_closeout_adoptions", path: "projects/:project_id/staged_closeout_adoption" do
         post :mappings, action: :create_mapping
         delete "mappings/:id", action: :revoke_mapping
+        post "mappings/:id/policy_amendment", action: :amend_policy
+        post "mappings/:id/policy_amendment/preview", action: :preview_policy_amendment
       end
       get "projects/:project_id/design_artifact_findings", to: "design_artifact_findings#index"
       post "projects/:project_id/design_artifact_findings/:id/resolve", to: "design_artifact_findings#resolve"

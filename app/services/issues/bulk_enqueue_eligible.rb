@@ -9,14 +9,14 @@ module Issues
     end
 
     def initialize(project:, limit: nil, skip_project_gate: false, after_issue_id: nil, through_issue_id: nil,
-                   page_size: nil, recover_idle_timeout: false)
+                   page_size: nil, reconcile_produced_work: false)
       @project = project
       @limit = limit
       @skip_project_gate = skip_project_gate
       @after_issue_id = after_issue_id
       @through_issue_id = through_issue_id
       @page_size = page_size
-      @recover_idle_timeout = recover_idle_timeout
+      @reconcile_produced_work = reconcile_produced_work
     end
 
     def call # @spec EAGER-QUEUE-003
@@ -69,7 +69,7 @@ module Issues
     attr_reader :page_size
 
     def recovery_options
-      @recover_idle_timeout ? { recover_idle_timeout: true } : {}
+      @reconcile_produced_work ? { reconcile_produced_work: true } : {}
     end
 
     def issues
@@ -79,6 +79,7 @@ module Issues
     end
 
     def reconcile_project_holds
+      RecordProducedWorkHold.reconcile_project(project)
       release_confidence_delivery_holds
       discover_agent_planning_holds
       reconcile_agent_planning_holds

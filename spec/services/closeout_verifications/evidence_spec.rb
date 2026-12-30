@@ -381,6 +381,79 @@ RSpec.describe CloseoutVerifications::Evidence do
     expect(outcome.reason).to eq("renewal_evidence_invalid")
   end
 
+  def approve_default_mapping
+    StagedCloseoutAdoption::Mappings.approve(project:, actor: maintainer, issue: source_issue, attributes: {
+      criterion_key: "Merged evidence", stage: "merged_revision", phase: "release_deployment",
+      target_shape: "source_pr_merged_revision", execution_path: "technical_prerequisite",
+      target_key: recipe.id, freshness_seconds: 60
+    })
+  end
+
+  def record_receipt_digest_without_native_result(run)
+    receipt = run.verification_result.fetch("closeout_verification")
+    run.update!(closeout_receipt_digest: described_class.receipt_digest(receipt),
+      verification_result: run.verification_result.merge("closeout_verification_digest" => described_class.receipt_digest_for(receipt)))
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "keeps a default-policy failure receipt without a native result usable" do
+    persist_assessment!
+    mapping = approve_default_mapping
+    record_receipt_digest_without_native_result(create_verification_run(mapping:, outcome: "setup_failed"))
+
+    expect(described_class.records_for(source_issue).sole).to include("current" => true, "stale_reasons" => [])
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "does not require immutable-input provenance for time-bound default evidence" do
+    persist_assessment!
+    mapping = approve_default_mapping
+    run = create_verification_run(mapping:, outcome: "passed")
+    receipt = run.verification_result.fetch("closeout_verification").merge("immutable_inputs" => { "build_id" => -1 })
+    run.update!(closeout_receipt_digest: described_class.receipt_digest(receipt),
+      verification_result: { "closeout_verification" => receipt,
+                             "closeout_verification_digest" => described_class.receipt_digest_for(receipt) })
+
+    expect(described_class.records_for(source_issue).sole).to include("current" => true, "stale_reasons" => [])
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-020 STAGED-CLOSEOUT-ADOPTION-021
+  it "renews expired default-policy evidence only when its receipt integrity was recorded" do
+    persist_assessment!
+    mapping = approve_default_mapping
+    run = create_verification_run(mapping:, outcome: "passed")
+    receipt = run.verification_result.fetch("closeout_verification")
+      .merge("technical_evidence" => { "cleanup" => { "completed" => true } })
+    run.update!(verification_result: { "closeout_verification" => receipt })
+    create(:agent_run, :completed, project:, issue: source_issue,
+      pull_request_number: source_pr.github_number, result_commit_sha: "b" * 40)
+
+    travel 61.seconds do
+      expect(described_class.records_for(source_issue).sole).to include("stale_reasons" => [ "verification_expired" ],
+        "receipt_integrity_recorded" => false)
+      expect(CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: source_pr.merged_commit_sha).reason)
+        .to eq("renewal_evidence_invalid")
+
+      record_valid_receipt_digest(run)
+      expect(CloseoutVerifications::Admit.call(source_pr:, merge_commit_sha: source_pr.merged_commit_sha)).to be_admitted
+    end
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "keeps evidence usable after a policy-only amendment to a one-shot mapping" do
+    persist_assessment!
+    mapping = approve_mapping
+    create_verification_run(mapping:, outcome: "passed")
+    persist_assessment!
+    expect(described_class.records_for(source_issue).sole).to include("current" => true)
+
+    StagedCloseoutAdoption::PolicyAmendments.amend(mapping:, project:, actor: maintainer,
+      retry_policy: CloseoutVerifications::RetryPolicy.default_policy)
+
+    expect(mapping.policy_amendments.count).to eq(1)
+    expect(described_class.records_for(source_issue).sole).to include("current" => true, "stale_reasons" => [])
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-020
   it "keeps the legacy receipt digest stable when no stored digest exists" do
     persist_assessment!
@@ -475,6 +548,26 @@ RSpec.describe CloseoutVerifications::Evidence do
     records = described_class.records_for(source_issue)
 
     expect(records.map { |record| record["criterion_key"] }).to contain_exactly("Merged evidence", "Second check")
+  end
+
+  # @spec STAGED-CLOSEOUT-ADOPTION-021
+  it "resolves every mapping's effective allowance with one amendment query" do
+    persist_assessment!(criterion_keys: %w[Merged\ evidence Second\ check])
+    mappings = [ approve_mapping(criterion_key: "Merged evidence"), approve_mapping(criterion_key: "Second check") ]
+    mappings.each { |mapping| create_verification_run(mapping:, outcome: "passed") }
+    amendment_queries = []
+    callback = lambda do |*, payload|
+      next if payload[:name] == "SCHEMA"
+
+      amendment_queries << payload[:sql] if payload[:sql].include?("staged_closeout_policy_amendments")
+    end
+
+    records = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      described_class.records_for(source_issue)
+    end
+
+    expect(records.size).to eq(2)
+    expect(amendment_queries.size).to eq(1)
   end
 
   it "marks a record stale when the pinned mapping has since been revoked" do
