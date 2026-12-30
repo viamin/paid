@@ -64,6 +64,24 @@ RSpec.describe MutationSweeps::Run do # @spec QUALITY-LOOPS-014
       expect(QualityMetric.last.mutation_kill_rate).to be_nil
     end
 
+    it "prepares the locked dependencies for a Bundler sweep that does not run mutant directly" do
+      PreCommitRequirement.find_by(name: "mutant").update!(command: "bundle exec rake mutant")
+
+      described_class.call(project:)
+
+      expect(container_service).to have_received(:execute)
+        .with(array_including("sh", "-ec"), hash_including(timeout: 5.minutes, stream: true)).once
+    end
+
+    it "skips the dependency stage for a sweep command that does not use Bundler" do
+      PreCommitRequirement.find_by(name: "mutant").update!(command: "bin/mutant run")
+
+      described_class.call(project:)
+
+      expect(container_service).to have_received(:execute).once
+      expect(container_service).not_to have_received(:execute).with(array_including("sh", "-ec"), anything)
+    end
+
     it "rejects a report without any mutation" do
       allow(MutantResultsReader).to receive(:read_in_container).and_return(report.merge(total_mutations: 0))
       expect { described_class.call(project:) }.to raise_error(/reported zero total mutations/)

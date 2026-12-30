@@ -6,6 +6,9 @@ module MutationSweeps
     include Containers::QualityHooks
 
     SWEEP_TIMEOUT = 90.minutes
+    # Any Bundler-based sweep resolves its gems from the locked bundle, so the
+    # dependency stage prepares it. Other commands manage their own runtime.
+    BUNDLER_COMMAND = /(?:\A|\s)bundle\s+exec(?:\s|\z)/.freeze
 
     def self.call(...)
       new(...).call
@@ -58,7 +61,7 @@ module MutationSweeps
         git = Containers::GitOperations.new(container_service: container, agent_run:, network_git_env: git_env)
         git.clone_and_checkout_branch(branch_name: project.default_branch, persist: false)
         @revision = git.head_sha
-        prepare_bundle(container) if command.match?(/(?:\A|\s)bundle exec mutant run(?:\s|\z)/)
+        prepare_bundle(container) if bundler_command?
 
         @stage = "mutation"
         directory = File.join(MutantResultsReader::RESULTS_DIRECTORY, SecureRandom.hex(16))
@@ -88,8 +91,14 @@ module MutationSweeps
         error_class: error.class.name)
     end
 
+    def bundler_command?
+      command.match?(BUNDLER_COMMAND)
+    end
+
     def prepare_bundle(container)
       @stage = "dependencies"
+      # The restricted sweep network has no package-registry route; locked gems
+      # must therefore be supplied by the runtime or a local cache.
       result = container.execute([ "sh", "-ec", <<~'SH' ], timeout: 5.minutes, stream: true)
         test -f Gemfile || exit 10
         test -f Gemfile.lock || exit 11
