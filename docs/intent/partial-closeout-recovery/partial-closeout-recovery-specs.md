@@ -1979,3 +1979,18 @@ merged PR evidence is omitted, or source issue text or a PR description changes 
   `spec/services/partial_closeouts/audit_evidence_spec.rb`,
   `spec/services/llm/analyze_partial_closeout_spec.rb`.
   *Issue:* #6100.
+
+- [x] **PARTIAL-CLOSEOUT-077** — When a current one-time design-delivery
+  authorization has an authoritatively observed merge, Paid SHALL admit explicit
+  revision-pinned delivery evidence for only its named issue without requiring a
+  closing keyword, SHALL verify all reviewed criteria and full issue scope in a
+  report-only audit, and SHALL use guarded closeout only for complete cited
+  acceptance. When issue sync records the target as closed before the worker
+  first attaches that evidence — the authorized merge's own closing keyword, for
+  example — the association SHALL still be admitted for that already-closed
+  named target and, absent a current accepted audit, the retry SHALL report
+  `externally_closed` without marking delivery complete; audit admission and
+  guarded closeout remain the only acceptance authority. Partial or ambiguous
+  acceptance and remaining implementation work SHALL remain open. Retries SHALL
+  reconcile provider closure and release eligible dependents through existing
+  admission without duplicate work.

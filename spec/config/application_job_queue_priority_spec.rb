@@ -64,6 +64,8 @@ RSpec.describe ApplicationJob, :no_db do
         DependabotAutoMergeJob
         DependencyBackfillJob
         DependencyCycleReconciliationJob
+        DesignDeliveryJob
+        DesignDeliverySweepJob
         DiagnoseErrorJob
         DockerDiskCleanupJob
         DockerOrphanCleanupJob

@@ -29,6 +29,7 @@ module Tools
       "Tools::RequestAcceptanceAudit",
       "Tools::RequestLayeredVerificationAudit",
       "Tools::ManageSharedDeliveryEvidence",
+      "Tools::ManageDesignDelivery",
       "Tools::RecordOperatorAcceptanceReport",
       "Tools::ListLayeredVerificationReviewPackages",
       "Tools::GetLayeredVerificationReviewPackage",

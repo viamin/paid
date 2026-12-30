@@ -14,13 +14,14 @@ module Issues
 
     def self.call(...) = new(...).call
 
-    def initialize(issue:, actor:, reason:, client: nil, authorization_metadata: {}, authorization_check: nil)
+    def initialize(issue:, actor:, reason:, client: nil, authorization_metadata: {}, authorization_check: nil, reconcile_observed_closure: false)
       @issue = issue
       @actor = actor
       @reason = reason.to_s.strip
       @client = client
       @authorization_metadata = authorization_metadata
       @authorization_check = authorization_check
+      @reconcile_observed_closure = reconcile_observed_closure
     end
 
     def call # @spec PARTIAL-CLOSEOUT-006 PARTIAL-CLOSEOUT-037 UPSTREAM-ISSUE-008 STAGED-CLOSEOUT-ADOPTION-013
@@ -78,7 +79,7 @@ module Issues
     def begin_closeout
       return failure(:closeout_closing, "GitHub closure is already in progress.") if issue.closeout_closing?
 
-      validation = validate_closeout
+      validation = validate_closeout(allow_observed_closure: @reconcile_observed_closure)
       return validation unless validation.success?
 
       @attempted_evidence_digest = CloseoutEvidence.call(issue).digest

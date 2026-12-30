@@ -221,6 +221,11 @@ Rails.application.configure do
       class: "DependencyCycleReconciliationJob",
       description: "Reconcile persisted effective dependency cycles"
     },
+    design_delivery_sweep: {
+      cron: "3-59/5 * * * *",
+      class: "DesignDeliverySweepJob",
+      description: "Resume explicitly authorized design delivery after merge or missed events"
+    },
     partial_closeout_acceptance_audit_sweep: {
       cron: "11-59/15 * * * *",
       class: "PartialCloseoutAcceptanceAuditSweepJob",

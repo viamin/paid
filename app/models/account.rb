@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Account < ApplicationRecord
+  has_many :design_delivery_authorizations, dependent: :destroy
   has_many :dependabot_alert_coverages, dependent: :destroy
   has_many :work_items, dependent: :destroy
   has_many :work_item_project_mappings, dependent: :destroy

@@ -34,6 +34,7 @@ RSpec.describe Tools::Registry do
       request_layered_verification_audit
       reassess_conflict_repair_scope
       manage_shared_delivery_evidence
+      manage_design_delivery
       record_operator_acceptance_report
       approve_layered_verification_review_package
       resolve_verified_layered_verification_finding
