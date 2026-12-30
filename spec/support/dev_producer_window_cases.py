@@ -1,4 +1,5 @@
 """@spec DEVELOPMENT-ENVIRONMENT-UPDATE-026"""
+import hashlib
 import io
 import json
 import os
@@ -30,7 +31,9 @@ from worker_admission import process_start_ticks, write_json
 # The shim mirrors GoodJob 4.24.1's CronEntry firing checks: per-key override
 # arrays consulted on every firing, independently of any queue pause setting.
 RAILS_SHIM = r"""#!/usr/bin/env python3
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -38,8 +41,10 @@ root = Path.cwd()
 (root / 'tmp').mkdir(exist_ok=True)
 script = sys.argv[2]
 arguments = sys.argv[3:]
+payload = sys.stdin.read()
+request = json.loads(payload) if payload else None
 with (root / 'tmp/rails-calls.log').open('a') as stream:
-    stream.write(json.dumps({'script': script, 'arguments': arguments}) + '\n')
+    stream.write(json.dumps({'script': script, 'arguments': arguments, 'payload': request}) + '\n')
 if (root / 'tmp/rails-fail').exists():
     print('simulated rails failure', file=sys.stderr)
     sys.exit(1)
@@ -47,7 +52,11 @@ if 'producer_paused' in script and (root / 'tmp/rails-fail-pause').exists():
     print('simulated pause failure', file=sys.stderr)
     sys.exit(1)
 entries = json.loads((root / 'tmp/cron-entries.json').read_text())
-settings_path = root / 'tmp/cron-settings.json'
+store = 'other-settings.json' if os.environ.get('DATABASE_URL') == 'postgresql:///producer_other' else 'cron-settings.json'
+settings_path = root / 'tmp' / store
+database_identity = hashlib.sha256(str(settings_path).encode()).hexdigest()
+if request and request['database_identity'] != database_identity:
+    sys.exit(1)
 settings = json.loads(settings_path.read_text())
 enabled = list(settings['enabled'])
 disabled = list(settings['disabled'])
@@ -64,10 +73,10 @@ if 'producer_baseline' in script:
     baseline = [{'key': candidate['key'], 'enabled_by_default': candidate['enabled_by_default'],
                  'enabled': is_enabled(candidate), 'explicitly_enabled': candidate['key'] in enabled}
                 for candidate in entries]
-    print('producer_baseline:' + json.dumps(baseline))
+    print('producer_baseline:' + json.dumps({'database_identity': database_identity, 'entries': baseline}))
 elif 'producer_paused' in script:
     paused = []
-    for key in json.loads(arguments[0]):
+    for key in request['entries']:
         candidate = entry(key)
         if candidate is None or not is_enabled(candidate):
             continue
@@ -85,11 +94,11 @@ elif 'producer_paused' in script:
         sys.exit(0)
     if (root / 'tmp/rails-foreign-pause-receipt').exists():
         paused.append('not_in_baseline')
-    print('producer_paused:' + json.dumps(paused))
+    print('producer_paused:' + json.dumps({'database_identity': database_identity, 'entries': paused}))
 elif 'producer_restored' in script:
     restored = []
     absent = []
-    for record in json.loads(arguments[0]):
+    for record in request['entries']:
         key = record['key']
         candidate = entry(key)
         if candidate is None:
@@ -103,7 +112,10 @@ elif 'producer_restored' in script:
             disabled.remove(key)
         restored.append(key)
     settings_path.write_text(json.dumps({'enabled': enabled, 'disabled': disabled}))
-    print('producer_restored:' + json.dumps({'restored': restored, 'absent': absent}))
+    if (root / 'tmp/rails-foreign-database-receipt').exists():
+        database_identity = '0' * 64
+    print('producer_restored:' + json.dumps({'database_identity': database_identity,
+                                             'entries': {'restored': restored, 'absent': absent}}))
 else:
     print('unknown probe', file=sys.stderr)
     sys.exit(1)
@@ -150,6 +162,9 @@ class ProducerWindowCases(unittest.TestCase):
 
     # -- fixture helpers ---------------------------------------------------
 
+    def database_identity(self):
+        return hashlib.sha256(str(self.root / 'tmp/cron-settings.json').encode()).hexdigest()
+
     def settings(self):
         return json.loads((self.root / 'tmp/cron-settings.json').read_text())
 
@@ -176,7 +191,7 @@ class ProducerWindowCases(unittest.TestCase):
         state = {'protocol': 1, 'kind': 'goodjob-producer-window', 'phase': phase,
                  'window_id': window_id, 'opened_at': opened, 'deadline': deadline,
                  'retained': ['docker_orphan_cleanup'], 'baseline': baseline or DEFAULT_BASELINE,
-                 'owned': list(owned),
+                 'owned': list(owned), 'database_identity': self.database_identity(),
                  'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())},
                  'watcher': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
         write_json(self.window.journal, state)
@@ -262,7 +277,7 @@ class ProducerWindowCases(unittest.TestCase):
         result = self.window.status()
         self.assertEqual(result['phase'], 'restored')
         self.assertEqual(json.loads(self.window.journal.read_text())['phase'], 'restored')
-        self.assertEqual([entry['key'] for entry in json.loads(self.calls()[-1]['arguments'][0])], state['owned'])
+        self.assertEqual([entry['key'] for entry in self.calls()[-1]['payload']['entries']], state['owned'])
         self.assertEqual(sorted(self.settings()['enabled']), sorted(DEFAULT_SETTINGS['enabled']))
         self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
 
@@ -362,6 +377,7 @@ class ProducerWindowCases(unittest.TestCase):
         mutations = (
             reference.replace('"protocol": 1', '"protocol": 2'),
             reference.replace('goodjob-producer-window', 'foreign-window'),
+            reference.replace(self.database_identity(), ''),
             reference.replace('"phase": "active"', '"phase": "unknown"'),
             reference.replace('"deadline": ', '"deadline": "x", "unused": '),
             reference.replace('"owned": ["foo", "bar"]', '"owned": ["foo", "bar", "foo"]'),
@@ -466,11 +482,11 @@ class ProducerWindowCases(unittest.TestCase):
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
     def test_pause_only_covers_entries_still_enabled_at_pause_time(self):
-        paused = self.window.pause(['already_disabled', 'foo'])
+        paused = self.window.pause(['already_disabled', 'foo'], self.database_identity())
         self.assertEqual(paused, ['foo'])
         settings = self.settings()
         self.assertEqual(settings['disabled'], DEFAULT_SETTINGS['disabled'] + ['foo'])
-        restored = self.window.restore_entries([DEFAULT_BASELINE[1]])
+        restored = self.window.restore_entries([DEFAULT_BASELINE[1]], self.database_identity())
         self.assertEqual(restored['restored'], ['foo'])
         self.assertEqual(restored['absent'], [])
         self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
@@ -479,7 +495,7 @@ class ProducerWindowCases(unittest.TestCase):
     def test_vanished_entries_are_reported_as_absent_at_restoration(self):
         (self.root / 'tmp/cron-entries.json').write_text(
             json.dumps([entry for entry in DEFAULT_ENTRIES if entry['key'] != 'bar']))
-        restored = self.window.restore_entries([DEFAULT_BASELINE[2], DEFAULT_BASELINE[1]])
+        restored = self.window.restore_entries([DEFAULT_BASELINE[2], DEFAULT_BASELINE[1]], self.database_identity())
         self.assertEqual(restored['restored'], ['foo'])
         self.assertEqual(restored['absent'], ['bar'])
         self.assertNotIn('bar', self.settings()['disabled'])
@@ -524,6 +540,77 @@ class ProducerWindowCases(unittest.TestCase):
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(main(), 1)
             self.assertIn('window identity', json.loads(stderr.getvalue())['reason'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_changed_database_defers_release_and_expired_status(self):
+        self.window.open(120)
+        self.kill_watcher()
+        original = self.settings()
+        other = self.root / 'tmp/other-settings.json'
+        other.write_text(json.dumps(DEFAULT_SETTINGS))
+        changed = ProducerWindow(self.root)
+        changed.environment['DATABASE_URL'] = 'postgresql:///producer_other'
+        for action in (changed.release, changed.status):
+            with self.subTest(action=action.__name__):
+                state = json.loads(self.window.journal.read_text())
+                state.update(opened_at=time.time() - 61, deadline=time.time() - 1)
+                write_json(self.window.journal, state)
+                before = self.window.journal.read_bytes()
+                with self.assertRaises(WindowError):
+                    action()
+                self.assertEqual(self.window.journal.read_bytes(), before)
+                self.assertEqual(self.settings(), original)
+                self.assertEqual(json.loads(other.read_text()), DEFAULT_SETTINGS)
+        self.assertEqual(self.window.release()['phase'], 'restored')
+        self.assertEqual(self.settings()['disabled'], DEFAULT_SETTINGS['disabled'])
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_large_inventory_round_trips_release_and_expiry(self):
+        entries = [{'key': 'producer_' + str(index) + '_' + 'x' * 180, 'enabled_by_default': True}
+                   for index in range(1500)]
+        (self.root / 'tmp/cron-entries.json').write_text(json.dumps(entries))
+        for mode in ('release', 'expiry'):
+            with self.subTest(mode=mode):
+                self.window.open(120)
+                self.kill_watcher()
+                self.assertEqual(len(self.settings()['disabled']), 1502)
+                if mode == 'release':
+                    self.window.release()
+                else:
+                    state = json.loads(self.window.journal.read_text())
+                    state.update(opened_at=time.time() - 61, deadline=time.time() - 1)
+                    write_json(self.window.journal, state)
+                    watcher = self.watcher_process(state)
+                    try:
+                        stdout, stderr = watcher.communicate(timeout=30)
+                        self.assertEqual(watcher.returncode, 0, stderr + stdout)
+                    finally:
+                        if watcher.poll() is None:
+                            watcher.kill()
+                            watcher.communicate()
+                self.assertEqual(self.settings(), DEFAULT_SETTINGS)
+                self.assertEqual(self.window.read()['phase'], 'restored')
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_foreign_database_receipt_does_not_complete_journal(self):
+        self.window.open(120)
+        self.kill_watcher()
+        before = self.window.journal.read_bytes()
+        (self.root / 'tmp/rails-foreign-database-receipt').touch()
+        with self.assertRaisesRegex(WindowError, 'database identity mismatch'):
+            self.window.release()
+        self.assertEqual(self.window.journal.read_bytes(), before)
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-026
+    def test_pause_rejects_database_change_since_baseline(self):
+        identity, _ = self.window.baseline()
+        other = self.root / 'tmp/other-settings.json'
+        other.write_text(json.dumps(DEFAULT_SETTINGS))
+        self.window.environment['DATABASE_URL'] = 'postgresql:///producer_other'
+        with self.assertRaises(WindowError):
+            self.window.pause(['foo'], identity)
+        self.assertEqual(self.settings(), DEFAULT_SETTINGS)
+        self.assertEqual(json.loads(other.read_text()), DEFAULT_SETTINGS)
 
     # -- helpers ------------------------------------------------------------
 

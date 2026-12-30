@@ -449,7 +449,7 @@ Tracking: [#6353](https://github.com/viamin/paid/issues/6353).
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-026** — When an operator needs a finite
   GoodJob producer drain for an accepted-executor transition, the supported
   producer window SHALL capture the exact per-key cron enabled baseline and
-  explicit enabled-array membership
+  explicit enabled-array membership and a non-secret GoodJob database identity
   through a read-only development probe, pause exactly the currently enabled
   cron entries except an operator-retained critical set through the public
   `CronEntry` API, and record the baseline, owned keys and a fixed restoration
@@ -465,7 +465,11 @@ Tracking: [#6353](https://github.com/viamin/paid/issues/6353).
   than as an active bounded window.
   A concurrent active window, a foreign or malformed journal, a
   non-development environment, or failed probe evidence SHALL defer before any
-  entry changes. The window SHALL NOT force-complete jobs, remove containers,
+  entry changes. Pause and restoration SHALL verify the captured database identity
+  in the mutating transaction and its completion receipt; a mismatch SHALL leave
+  the journal incomplete and entries untouched. Every admitted inventory SHALL
+  support release and deadline restoration without command-line argument limits.
+  The window SHALL NOT force-complete jobs, remove containers,
   signal workers, pause retained entries, or extend its recorded deadline, and
   the executor coordinator SHALL neither open nor restore it.
   *Code:* `bin/dev-producer-window`, `bin/lib/dev_producer_window.py`.

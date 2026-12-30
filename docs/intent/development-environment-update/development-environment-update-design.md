@@ -679,7 +679,12 @@ restoration timer. Natural idle observations are sufficient and a busy cohort
 defers. The supported optional producer drain is the bounded GoodJob cron
 window (`bin/dev-producer-window`, DEVELOPMENT-ENVIRONMENT-UPDATE-026): it
 captures an exact per-key enabled baseline including explicit enabled-array
-membership, pauses the currently enabled cron
+membership and a non-secret fingerprint of the actual GoodJob database connection.
+Pause and restoration verify that fingerprint inside their transaction before
+changing entries and return it in their completion receipt. A mismatch leaves
+the journal active and both databases untouched. Bounded mutation payloads use
+stdin so every admitted inventory can be restored without argv size limits.
+The window pauses the currently enabled cron
 entries except retained critical producers through the public `CronEntry`
 API, and restores exactly the owned baseline through a detached controller no
 later than a fixed deadline recorded at open. Status validates the recorded

@@ -40,24 +40,40 @@ BASELINE_MARKER = 'producer_baseline:'
 PAUSE_MARKER = 'producer_paused:'
 RESTORE_MARKER = 'producer_restored:'
 
-BASELINE_PROBE = '''
+DATABASE_PROBE = """
+require "digest"
 require "json"
 raise "Development producer window required" unless Rails.env.development?
+def producer_database_identity
+  connection = GoodJob::Setting.connection
+  identity = connection.select_rows(<<~SQL).first
+    SELECT current_database(), inet_server_addr()::text, inet_server_port(), current_schema(), oid
+    FROM pg_database WHERE datname = current_database()
+  SQL
+  # Unix sockets have no server address; retain their configured endpoint.
+  config = GoodJob::Setting.connection_db_config.configuration_hash
+  identity.concat([config[:host], config[:port]]) if identity[1].nil?
+  Digest::SHA256.hexdigest(JSON.generate(identity))
+end
+"""
+
+BASELINE_PROBE = DATABASE_PROBE + '''
+database_identity = producer_database_identity
 enabled = GoodJob::Setting.find_by(key: GoodJob::Setting::CRON_KEYS_ENABLED)&.value || []
 entries = GoodJob::CronEntry.all.map do |entry|
   { "key" => entry.key.to_s, "enabled_by_default" => entry.enabled_by_default?, "enabled" => entry.enabled?,
     "explicitly_enabled" => enabled.include?(entry.key.to_s) }
 end
 raise "Producer inventory exceeds its bound" if entries.length > 4096
-puts "producer_baseline:" + JSON.generate(entries)
+puts "producer_baseline:" + JSON.generate({ "database_identity" => database_identity, "entries" => entries })
 '''
 
-PAUSE_PROBE = '''
-require "json"
-keys = JSON.parse(ARGV.fetch(0))
-raise "Development producer window required" unless Rails.env.development?
+PAUSE_PROBE = DATABASE_PROBE + '''
+request = JSON.parse($stdin.read)
+keys = request.fetch("entries")
 paused = []
 GoodJob::Setting.transaction do
+  raise "Producer database changed" unless producer_database_identity == request.fetch("database_identity")
   entries = GoodJob::CronEntry.all.index_by { |entry| entry.key.to_s }
   keys.each do |key|
     entry = entries[key]
@@ -66,16 +82,16 @@ GoodJob::Setting.transaction do
     paused << key
   end
 end
-puts "producer_paused:" + JSON.generate(paused)
+puts "producer_paused:" + JSON.generate({ "database_identity" => request.fetch("database_identity"), "entries" => paused })
 '''
 
-RESTORE_PROBE = '''
-require "json"
-baseline = JSON.parse(ARGV.fetch(0))
-raise "Development producer window required" unless Rails.env.development?
+RESTORE_PROBE = DATABASE_PROBE + '''
+request = JSON.parse($stdin.read)
+baseline = request.fetch("entries")
 restored = []
 absent = []
 GoodJob::Setting.transaction do
+  raise "Producer database changed" unless producer_database_identity == request.fetch("database_identity")
   entries = GoodJob::CronEntry.all.index_by { |entry| entry.key.to_s }
   baseline.each do |record|
     key = record.fetch("key")
@@ -94,12 +110,18 @@ GoodJob::Setting.transaction do
     restored << key
   end
 end
-puts "producer_restored:" + JSON.generate({ "restored" => restored, "absent" => absent })
+puts "producer_restored:" + JSON.generate({ "database_identity" => request.fetch("database_identity"),
+                                           "entries" => { "restored" => restored, "absent" => absent } })
 '''
 
 
 class WindowError(RuntimeError):
     """The bounded producer window cannot proceed without touching entries."""
+
+
+def validate_database_identity(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value):
+        raise WindowError('malformed producer window database identity')
 
 
 def validate_keys(keys, label):
@@ -172,9 +194,10 @@ class ProducerWindow:
         self.environment = {key: value for key, value in os.environ.items()
                             if not key.startswith('GIT_') and key not in BOOTSTRAP_ENVIRONMENT_OVERRIDES}
 
-    def command(self, arguments, *, timeout=60):
+    def command(self, arguments, *, timeout=60, payload=None):
         result = subprocess.run(arguments, cwd=self.root, env=self.environment,
-                                capture_output=True, timeout=timeout, check=False)
+                                capture_output=True, timeout=timeout, check=False,
+                                input=None if payload is None else json.dumps(payload).encode())
         if result.returncode:
             # Rails output can contain database details; retain only its category.
             raise WindowError('producer window operation failed: ' + Path(arguments[0]).name)
@@ -195,6 +218,7 @@ class ProducerWindow:
         validate_keys(state.get('owned'), 'owned keys')
         if set(state['retained']) & set(state['owned']):
             raise WindowError('malformed producer window keys')
+        validate_database_identity(state.get('database_identity'))
         validate_baseline(state.get('baseline'))
         if not set(state['owned']) <= {entry['key'] for entry in state['baseline']}:
             raise WindowError('malformed producer window keys')
@@ -208,22 +232,31 @@ class ProducerWindow:
         return self.journal.exists() or self.journal.is_symlink()
 
     def baseline(self):
-        return validate_baseline(probe_output(
-            self.command(['bin/rails', 'runner', BASELINE_PROBE]), BASELINE_MARKER))
+        value = probe_output(self.command(['bin/rails', 'runner', BASELINE_PROBE]), BASELINE_MARKER)
+        if not isinstance(value, dict):
+            raise WindowError('producer baseline is unavailable')
+        validate_database_identity(value.get('database_identity'))
+        return value['database_identity'], validate_baseline(value.get('entries'))
 
-    def pause(self, keys):
+    def mutate(self, probe, marker, entries, database_identity):
+        validate_database_identity(database_identity)
+        value = probe_output(self.command(['bin/rails', 'runner', probe], payload={
+            'database_identity': database_identity, 'entries': entries}), marker)
+        if not isinstance(value, dict) or value.get('database_identity') != database_identity:
+            raise WindowError('producer window database identity mismatch')
+        return value.get('entries')
+
+    def pause(self, keys, database_identity):
         validate_keys(keys, 'pause request')
-        paused = validate_keys(probe_output(
-            self.command(['bin/rails', 'runner', PAUSE_PROBE, json.dumps(keys)]), PAUSE_MARKER), 'pause receipt')
+        paused = validate_keys(self.mutate(PAUSE_PROBE, PAUSE_MARKER, keys, database_identity), 'pause receipt')
         if not set(paused) <= set(keys):
             raise WindowError('malformed producer window pause receipt')
         return paused
 
-    def restore_entries(self, entries):
+    def restore_entries(self, entries, database_identity):
         entries = validate_restore_entries(entries)
         keys = [entry['key'] for entry in entries]
-        value = probe_output(self.command(['bin/rails', 'runner', RESTORE_PROBE, json.dumps(entries)]),
-                             RESTORE_MARKER)
+        value = self.mutate(RESTORE_PROBE, RESTORE_MARKER, entries, database_identity)
         if (not isinstance(value, dict) or set(value) != {'restored', 'absent'}):
             raise WindowError('malformed producer window restoration')
         validate_keys(value['restored'], 'restored keys')
@@ -248,14 +281,14 @@ class ProducerWindow:
                                           'release or await its restoration')
                     self.restore(state)
                     self.archive(state)
-            baseline = self.baseline()
+            database_identity, baseline = self.baseline()
             intended = sorted(entry['key'] for entry in baseline
                               if entry['enabled'] and entry['key'] not in retained)
             opened = time.time()
             state = {'protocol': 1, 'kind': 'goodjob-producer-window', 'phase': 'active',
                      'window_id': uuid.uuid4().hex, 'opened_at': opened,
                      'deadline': opened + seconds, 'retained': retained,
-                     'baseline': baseline, 'owned': intended,
+                     'baseline': baseline, 'owned': intended, 'database_identity': database_identity,
                      'owner': {'pid': os.getpid(), 'start_ticks': process_start_ticks(os.getpid())}}
             # The journal precedes the pause so a crash can never leave an
             # unrestorable pause. The watcher precedes it too: a Rails process
@@ -268,7 +301,7 @@ class ProducerWindow:
                 self.journal.unlink(missing_ok=True)
                 raise
             try:
-                paused = self.pause(intended)
+                paused = self.pause(intended, database_identity)
             except Exception:
                 self.restore_after_pause_failure(state)
                 raise
@@ -336,7 +369,7 @@ class ProducerWindow:
             return state
         owned = set(state['owned'])
         baseline = [entry for entry in state['baseline'] if entry['key'] in owned]
-        value = self.restore_entries(baseline)
+        value = self.restore_entries(baseline, state['database_identity'])
         state.update(phase='restored', restored=value['restored'], absent=value['absent'],
                      restored_at=time.time())
         write_json(self.journal, state)
