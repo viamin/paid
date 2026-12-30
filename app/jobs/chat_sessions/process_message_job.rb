@@ -44,7 +44,18 @@ queue_as :within_5_seconds
         output: assistant_message&.tokens_output
       }
     })
+  rescue ChatSessions::SendMessage::PrePersistRejection => e
+    # Content/session-state validation runs before persist_user_message, so no
+    # user turn was rendered: retryable, so the client restores the composer
+    # draft and onboarding starter questions (@spec ONBOARD-CHAT-017).
+    broadcast_error(chat_session_id, stream_message_id, e.message, retryable: true)
   rescue ArgumentError => e
+    # An ArgumentError that is not a pre-persist rejection reaches here only
+    # after persist_user_message already broadcast (and rendered) the user's
+    # message — e.g. AgentLoop#invoke_llm_client re-raising a non-arity
+    # ArgumentError. It is NOT retryable: re-showing the starter questions and
+    # restoring the composer draft would duplicate the already-rendered turn on
+    # resend (@spec ONBOARD-CHAT-017).
     broadcast_error(chat_session_id, stream_message_id, e.message)
   rescue NotImplementedError => e
     broadcast_error(chat_session_id, stream_message_id, e.message)
@@ -54,8 +65,10 @@ queue_as :within_5_seconds
     classify_interrupted_turn!(chat_session:, stream_message_id:) if executions > 1
     broadcast_error(chat_session_id, stream_message_id, e.message)
   rescue ChatSessions::TokenLimitExceededError => e # @spec CHAT-API-014
+    # check_token_limit! rejects before persist_user_message, so this send was
+    # never rendered as a turn: retryable (@spec ONBOARD-CHAT-017).
     broadcast_error(chat_session_id, stream_message_id, e.message,
-      limit_type: e.limit_type, limit: e.limit, used: e.used)
+      limit_type: e.limit_type, limit: e.limit, used: e.used, retryable: true)
   rescue AgentHarness::RateLimitError => e
     # @spec CHAT-API-017
     Rails.logger.warn(

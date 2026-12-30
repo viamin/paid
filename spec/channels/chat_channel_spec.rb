@@ -182,7 +182,10 @@ RSpec.describe ChatChannel do
         perform :send_message, content: "Hello"
       }.not_to have_broadcasted_to("chat_session:#{chat_session.id}")
 
-      expect(transmissions.last).to include("type" => "error", "message" => "You are not authorized to send messages")
+      # @spec ONBOARD-CHAT-017 — the guard rejects before the job persists the
+      # user message, so the client restores its retry affordance.
+      expect(transmissions.last).to include("type" => "error",
+        "message" => "You are not authorized to send messages", "retryable" => true)
     end
 
     it "enforces the per-user per-session rate limit" do
@@ -194,7 +197,9 @@ RSpec.describe ChatChannel do
         perform :send_message, content: "Hello"
       }.not_to have_broadcasted_to("chat_session:#{chat_session.id}")
 
-      expect(transmissions.last).to include("type" => "error", "message" => "Rate limit exceeded")
+      # @spec ONBOARD-CHAT-017
+      expect(transmissions.last).to include("type" => "error",
+        "message" => "Rate limit exceeded", "retryable" => true)
     end
 
     it "rejects content exceeding maximum length" do
@@ -204,7 +209,9 @@ RSpec.describe ChatChannel do
 
       perform :send_message, content: long_content
 
-      expect(transmissions.last).to include("type" => "error", "message" => "Message exceeds maximum length")
+      # @spec ONBOARD-CHAT-017
+      expect(transmissions.last).to include("type" => "error",
+        "message" => "Message exceeds maximum length", "retryable" => true)
     end
   end
 
