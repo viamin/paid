@@ -236,6 +236,17 @@
 
 ## Safety Controls
 
+- [ ] **TOOLCHAIN-PIN-056** — Before a published Temporal SDK is accepted for
+  the JSON `~> 3.1` compatibility path (#5415), qualification SHALL demonstrate
+  unmodified published dependency resolution with MultiJson `>= 1.21.2`, normal
+  client loading, keyword-option conversion and explicit object-additions
+  migration behavior in isolation, before the runtime owner's SDK/server
+  matrix. An incompatible resolution SHALL retain its failure evidence and
+  SHALL NOT authorize operating pin changes or imply quiescence acceptance.
+  *Partial checks:* `docs/experiments/temporal-json3/json_api_spec.rb` covers
+  only the JSON/MultiJson API prerequisite; published SDK acceptance remains
+  open in `docs/experiments/temporal-json3/README.md`.
+
 - [x] **TOOLCHAIN-PIN-050** — When a resolved version was published more
   recently than the configured quarantine period, `bin/update` SHALL report it
   and SHALL NOT apply it, so a compromised release yanked within hours is never

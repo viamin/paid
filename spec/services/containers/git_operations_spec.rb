@@ -17,6 +17,12 @@ RSpec.describe Containers::GitOperations do
   let(:success_result) { Containers::Provision::Result.success(stdout: "", stderr: "", exit_code: 0) }
   let(:failure_result) { Containers::Provision::Result.failure(error: "git failed", stdout: "", stderr: "error", exit_code: 1) }
 
+  before do
+    metadata = Containers::Provision::Result.success(stdout: "ok\n", stderr: "", exit_code: 0)
+    allow(container_service).to receive(:execute)
+      .with(array_including("paid-git-blobs"), timeout: 30, stream: false).and_return(metadata)
+  end
+
   # Helper (not a `let`) so we stay within the RSpec/MultipleMemoizedHelpers
   # limit. Resolves the "claude" subscription runner used throughout the
   # specs for trailer setup, creating it on first access.

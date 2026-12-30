@@ -195,13 +195,17 @@
 
 - [x] **CONTAINER-RUNTIME-003** — When a run has been admitted to a host but no
   concrete backend resource has yet recorded `container_host`, the system SHALL
-  attribute per-host capacity accounting and workspace-volume cleanup to
-  `external_metadata["planned_container_host"]` so multi-host admission and
-  cleanup route to the owning backend instead of the local default.
+  attribute per-host capacity accounting, agent container protection and
+  workspace-volume cleanup to `external_metadata["planned_container_host"]`.
+  The orphan sweep SHALL protect containers for running and claimed runs on
+  that backend during provisioning. A recorded host SHALL take precedence.
+  The sweep SHALL log the backend, run ID and reason for orphan removal.
   *Tests:* `spec/services/capacity/run_admission_spec.rb`,
   `spec/jobs/process_run_queue_job_spec.rb`,
+  `spec/jobs/docker_orphan_cleanup_job_spec.rb`,
   `spec/models/agent_run_spec.rb`
-  *Code:* `AgentRun.active_count_for_host`, `AgentRun#workspace_volume_host`
+  *Code:* `AgentRun.capacity_inflight_for_host`, `AgentRun#workspace_volume_host`,
+  `DockerOrphanCleanupJob`
 
 - [x] **CONTAINER-RUNTIME-004** — When an agent run needs project service
   containers, the system SHALL record `service_container_ids` before container
@@ -1509,6 +1513,45 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   `spec/services/containers/backends/remote_docker_spec.rb`.
   *Code:* `Containers::Backends::LocalDocker`, `Containers::Backends::RemoteDocker`.
 
+- [x] **CONTAINER-RUNTIME-096** — When an upgraded Docker exec stream resets
+  after an exec ID has been allocated, Paid SHALL inspect that same exec once
+  on a fresh, bounded connection and report its state or an unknown outcome.
+  Paid SHALL preserve any existing deadline and exclude command content and
+  credentials from diagnostics. For the main agent command, Paid SHALL
+  preserve eligible workspace evidence, notify the operator and prevent
+  automatic activity replay whenever output remains incomplete, even if
+  the exit status is zero. An interrupted implementation SHALL block blind
+  replacement even without retained files. Paid SHALL resolve the interruption
+  notice when the user retries the run.
+  *Tests:* `spec/services/containers/docker_exec_with_stdin_spec.rb`,
+  `spec/temporal/activities/run_agent_activity_spec.rb`.
+  *Code:* `Containers::DockerExecWithStdin`, `Activities::RunAgentActivity`,
+  `AgentRuns::DockerInterruption`, `AgentRun`.
+
+- [x] **CONTAINER-RUNTIME-095** — For remote Docker agent commands with framed
+  stdin, Paid SHALL verify the input length, launch the command once detached
+  and recover output after a connection reset within the original deadline.
+  The input SHALL be private to the container and unlinked before launch.
+  If launch fails before a start request, Paid SHALL attempt to remove the
+  staged input within the original deadline. An output limit breach SHALL
+  be identified separately from a transport failure.
+  It SHALL deliver the missing bytes once, use the original Docker exec's
+  terminal exit code and never start a replacement command for recovery.
+  Paid SHALL verify both output lengths against the completion record and
+  preserve UTF-8 characters across read boundaries. A deliberate abort or
+  watchdog stop SHALL retain its classification if the reader is interrupted.
+  Paid SHALL log the failed read operation, attempt and underlying error
+  class or reader status, including when a retry succeeds. On interruption
+  Paid SHALL retain those details with the last confirmed exec state and
+  identify the affected operation in the Inbox without exposing payloads.
+  The output copy SHALL be bounded, private to the container and excluded
+  from the checkout. Unavailable, incomplete or truncated output SHALL
+  follow CONTAINER-RUNTIME-096. Local and interactive execs retain their
+  original transport.
+  *Tests:* `spec/services/containers/remote_agent_exec_spec.rb`,
+  `spec/services/containers/provision_spec.rb`.
+  *Code:* `Containers::RemoteAgentExec`, `Containers::Provision`.
+
 - [x] **CONTAINER-RUNTIME-083** — Optional preparation SHALL reuse a verified
   compatible registered image or join one scheduler-owned preparation per
   project/host/fingerprint. Image building, admission deferral and registration
@@ -1629,3 +1672,14 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   Existing placement constraints and global policy limits SHALL remain enforced.
   *Tests:* `spec/jobs/process_run_queue_job_spec.rb`.
   *Code:* `ProcessRunQueueJob#build_host_admission_evaluations`.
+
+- [x] **CONTAINER-RUNTIME-094** — Before a safety-net auto-commit, Paid SHALL
+  reject changed nondeleted index blobs larger than 104857600 bytes using
+  bounded metadata-only inspection, without executing filters or hooks for
+  inspection. Boundary-size blobs, ordinary source, deletions and small staged
+  large-file-storage pointers SHALL remain eligible under existing guards.
+  Missing, malformed or over-budget metadata SHALL fail closed. Rejection
+  SHALL preserve staged source and artifact evidence and report at most three
+  object IDs/sizes without contents or new retry authority.
+  *Tests:* `spec/services/containers/git_operations_blob_size_spec.rb`.
+  *Code:* `Containers::GitOperations#commit_uncommitted_changes`.

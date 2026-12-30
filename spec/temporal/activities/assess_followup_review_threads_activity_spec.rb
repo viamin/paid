@@ -436,6 +436,50 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       "thread_versions" => ReviewThreads::FollowupAssessment.versions_for([ thread ], project: project))
   end
 
+  it "supplies bounded test evidence and asks a different verifier after an inconclusive recovery" do # @spec FOCUSED-RUN-022
+    recovery = ReviewThreads::FollowupAssessment
+    scope = recovery.recovery_scope("current-head", recovery.versions_for([ thread ], project:))
+    agent_run.update!(focus: "review_feedback", external_metadata: {
+      recovery::RECOVERY_KEY => { "head_sha" => "current-head", "scope" => scope }
+    })
+    agent_run.log!("stdout", "PAID_REVIEW_TEST: thread_1 spec/input_spec.rb passed on the checkout")
+    agent_run.log!("stdout", "PAID_REVIEW_TEST: other_thread irrelevant evidence")
+    allow(Llm::AssessmentFallback).to receive(:call).and_return(fallback_runner_identifiers: [ "runner:42" ], per_runner_timeout: 60)
+    inconclusive = instance_double(AgentHarness::Response, success?: true, exit_code: 0, metadata: {},
+      output: { authorized: true, head_sha: "current-head", resolutions: [] }.to_json)
+    allow(Llm::Request).to receive(:call).and_return(inconclusive, response)
+
+    result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+    expect(result[:authorized]).to be(true)
+    expect(Llm::Request).to have_received(:call).with(hash_including(runner: "runner:42",
+      prompt: include("spec/input_spec.rb", "untrusted"))).once
+    expect(Llm::Request).not_to have_received(:call).with(hash_including(prompt: include("irrelevant evidence")))
+  end
+
+  it "excludes stderr and reports for a different checkout from the assessment" do # @spec FOCUSED-RUN-022
+    agent_run.update!(focus: "review_feedback", expected_remote_head_sha: "current-head")
+    agent_run.log!("stderr", "PAID_REVIEW_TEST: thread_1 unrelated diagnostic")
+    described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+    agent_run.update!(expected_remote_head_sha: "old-head")
+    agent_run.log!("stdout", "PAID_REVIEW_TEST: thread_1 stale result")
+    described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+    expect(Llm::Request).not_to have_received(:call).with(hash_including(prompt: include("unrelated diagnostic")))
+    expect(Llm::Request).not_to have_received(:call).with(hash_including(prompt: include("stale result")))
+  end
+
+  it "honors explicit nonretryability after an inconclusive assessment" do # @spec FOCUSED-RUN-022
+    recovery = ReviewThreads::FollowupAssessment
+    scope = recovery.recovery_scope("current-head", recovery.versions_for([ thread ], project:))
+    agent_run.update!(focus: "review_feedback", external_metadata: {
+      recovery::RECOVERY_KEY => { "head_sha" => "current-head", "scope" => scope }
+    })
+    allow(Llm::AssessmentFallback).to receive(:call).and_return(fallback_runner_identifiers: [ "runner:42" ], per_runner_timeout: 60)
+    allow(response).to receive_messages(metadata: { retryable: false },
+      output: { authorized: true, head_sha: "current-head", resolutions: [] }.to_json)
+    expect(described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])[:authorized]).to be(false)
+    expect(Llm::Request).to have_received(:call).once
+  end
+
   it "posts one status note across repeated inconclusive recovery assessment" do # @spec FOCUSED-RUN-014
     recovery = ReviewThreads::FollowupAssessment
     scope = recovery.recovery_scope("current-head", recovery.versions_for([ thread ], project:))
