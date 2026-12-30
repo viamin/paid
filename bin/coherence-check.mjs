@@ -366,12 +366,30 @@ function gitOk(args, extraEnv = {}) {
   return result.status === 0 ? result.stdout : null;
 }
 
+// @spec LID-RUNS-016
+// Compare the whole claim, keeping its opening line as the report excerpt.
+function claimText(lines, start) {
+  const opening = lines[start];
+  if (opening.startsWith('|')) return opening;
+
+  const heading = opening.startsWith('###');
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = lines[end];
+    if (matchDeclaration(line) || /^#{1,3}\s/.test(line)) break;
+    if (!heading && /^(?:#{4,6}|[-*+]|\d+[.)])\s/.test(line)) break;
+    end++;
+  }
+  while (end > start + 1 && lines[end - 1].trim() === '') end--;
+  return lines.slice(start, end).join('\n');
+}
+
 function parseDeclarationSites(content) {
   const sites = [];
   const lines = content.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const declaration = matchDeclaration(lines[i]);
-    if (declaration) sites.push({ id: declaration.id, line: i + 1, text: lines[i] });
+    if (declaration) sites.push({ id: declaration.id, line: i + 1, text: lines[i], claim: claimText(lines, i) });
   }
   return sites;
 }
@@ -379,7 +397,7 @@ function parseDeclarationSites(content) {
 function addSites(map, sites, file) {
   for (const site of sites) {
     if (!map.has(site.id)) map.set(site.id, []);
-    map.get(site.id).push({ file, line: site.line, text: site.text });
+    map.get(site.id).push({ file, line: site.line, text: site.text, claim: site.claim });
   }
 }
 
@@ -475,13 +493,15 @@ function resolveTargetRef() {
 }
 
 function resolveBaseRef(target) {
+  const mergeBase = gitOk(['merge-base', target.sha, 'HEAD']);
+  if (mergeBase) return { ref: mergeBase.trim(), sha: mergeBase.trim() };
+
+  // A shallow checkout can hide the ancestry of a locally available base.
+  if (gitOk(['rev-parse', '--is-shallow-repository'])?.trim() !== 'true') return null;
   const recorded = (process.env.LID_BASE_SHA || '').trim();
   if (recorded && gitOk(['cat-file', '-e', `${recorded}^{commit}`]) !== null) {
-    return { ref: recorded, sha: recorded };
+    return { ref: recorded, sha: recorded, shallowFallback: true };
   }
-
-  const mergeBase = gitOk(['merge-base', target.ref, 'HEAD']);
-  if (mergeBase) return { ref: mergeBase.trim(), sha: mergeBase.trim() };
 
   return null;
 }
@@ -594,6 +614,7 @@ function checkSpecIdCollisions(codeRefs) {
   }
 
   const notes = [];
+  if (base.shallowFallback) notes.push('common ancestor unavailable in shallow history; used recorded base');
   if (target.refreshUnavailable) {
     notes.push('target tip refresh unavailable; used local target ref');
   }
@@ -609,8 +630,8 @@ function checkSpecIdCollisions(codeRefs) {
       if (baseIds.has(id) || !targetNew.has(id)) continue;
       // A head declaration byte-identical to the target's declaration is an
       // adopted claim, not an independent allocation.
-      const headTexts = new Set(headList.map(site => site.text));
-      if (targetSites.get(id).some(site => headTexts.has(site.text))) continue;
+      const headClaims = new Set(headList.map(site => site.claim));
+      if (targetSites.get(id).some(site => headClaims.has(site.claim))) continue;
       collisions.push({ id, headSites: headList, targetSites: targetSites.get(id), codeRefs: codeRefs.get(id) });
     }
   }

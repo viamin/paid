@@ -91,9 +91,10 @@ in the same soft-block channel as the existing sections:
   command. `bin/coherence-check.mjs` resolves the target ref from that env
   (or auto-detects `origin/HEAD` / `origin/main` / `origin/master` when run
   standalone), refreshes the target tip with a bounded `--depth 1` fetch
-  (best-effort; local ref on failure), and resolves the base from
-  `LID_BASE_SHA`, falling back to `git merge-base <target> HEAD`. When
-  neither resolves, the section is skipped with an advisory note — no
+  (best-effort; local ref on failure), and uses `git merge-base <target> HEAD`
+  so later integrations count even after the target advances. When shallow
+  history hides the common ancestor, a readable `LID_BASE_SHA` provides a
+  fallback. When neither resolves, the section is skipped with an advisory note — no
   findings, no failure. For an upstream-mode project the real merge target
   is the upstream repository's default branch, which the container's
   `origin` remote (always the fork — `Containers::GitOperations#clone_repo`)
@@ -110,12 +111,15 @@ in the same soft-block channel as the existing sections:
   refinements keep reconciled states clean: when the target tip is already an
   ancestor of HEAD (the branch merged the target), independent-allocation
   detection is skipped in favor of tree-level duplicate scanning; and a head
-  declaration whose text is byte-identical to the target's declaration for
-  the same ID is treated as an adopted claim, not an independent allocation.
+  declaration whose complete claim is byte-identical to the target's claim
+  for the same ID is treated as adopted. Heading claims include the section
+  through the next peer or higher heading. List and bold claims include
+  continuation lines through the next declaration, heading or peer list item.
+  Table claims use the declaration row.
   No keyword or semantic content judgments are used.
 - **Duplicate declarations in the proposed integration tree.** The check
   simulates the textual integration with `git merge-tree --write-tree` using
-  the recorded integration base
+  the same resolved integration base
   (building a snapshot commit from the working tree through a temporary
   index, so uncommitted and ignored local source are included and the real
   index is never touched) and reports an ID whenever some (file, declaration-text) site

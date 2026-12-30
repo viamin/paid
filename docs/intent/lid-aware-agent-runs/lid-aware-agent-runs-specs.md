@@ -91,8 +91,10 @@
   ref and integration base, it SHALL compare the set of spec IDs newly declared
   in the proposed head (including uncommitted working-tree changes) since the
   base against the set of IDs newly declared on the target tip since the same
-  base, and SHALL report each intersection as an independently allocated
-  collision. When either the target ref or the base cannot be resolved, or
+  base, and SHALL report each intersection subject to LID-RUNS-016 as an independently allocated
+  collision. The check SHALL use the current common ancestor, falling back
+  to the recorded base only when shallow history prevents resolving it.
+  When either the target ref or the base cannot be resolved, or
   when the effective merge target is not reachable from the container's
   `origin` remote (an upstream-mode project, whose PR base is the upstream
   repository's default branch rather than the fork's own, and whose
@@ -106,8 +108,8 @@
 
 - [x] **LID-RUNS-016** — The collision rule SHALL be structural: an ID
   declared at the common base SHALL NOT be reported as a collision when the
-  head amends or leaves unchanged that existing claim, and a head declaration
-  byte-identical to the target's declaration of the same ID, or a target tip
+  head amends or leaves unchanged that existing claim, and a complete head claim
+  byte-identical to the target's claim of the same ID, or a target tip
   already merged into the head, SHALL be treated as an adopted or reconciled
   claim rather than an independent allocation. Each reported collision SHALL
   cite the head and target declaration sites and the head's `@spec` code and
@@ -118,7 +120,7 @@
   *Test:* `spec/lib/coherence_check_script_spec.rb`.
 
 - [x] **LID-RUNS-017** — When the textual integration of the proposed head
-  with the target tip (computed via `git merge-tree` using the recorded
+  with the target tip (computed via `git merge-tree` using the resolved
   integration base, with uncommitted
   and ignored working-tree state captured through a temporary index so the real
   index and working tree are not modified) would leave some (file, declaration-text)

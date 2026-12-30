@@ -334,6 +334,39 @@ RSpec.describe CoherenceCheckScript do
       end
     end
 
+    [ "### SEG-014", "- [x] **SEG-014** — When triggered," ].each do |opening|
+      it "compares the continuation of #{opening} before treating the claim as adopted" do
+        base = [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim.", "" ]
+        build_repo("seg", base:,
+          feature: base + [ opening, "  Paid SHALL record the attempt." ],
+          target: base + [ opening, "  Paid SHALL record the result." ]) do |dir, base_sha|
+          stdout, _stderr, status = run_script(dir, { "LID_TARGET_BRANCH" => "main", "LID_BASE_SHA" => base_sha })
+
+          expect(status.success?).to be(true)
+          expect(stdout).to include("Collisions (1)", "SEG-014")
+        end
+      end
+    end
+
+    it "uses the integrated ancestor when the target advances beyond an amended claim" do
+      base = [ "# EARS Specs", "", "- [x] **SEG-001** — Base claim.", "" ]
+      build_repo("seg", base:, target: base + [ "- [x] **SEG-015** — Adopted claim." ]) do |dir, base_sha|
+        git(dir, "merge", "-q", "--no-edit", "main")
+        integrated = git(dir, "rev-parse", "HEAD").strip
+        write_spec_file(dir, "seg", base + [ "- [x] **SEG-015** — Amended claim." ])
+        commit_all(dir, "amend adopted claim")
+        git(dir, "checkout", "-q", "main")
+        write_spec_file(dir, "other", [ "- [x] **OTHER-001** — Unrelated claim." ])
+        commit_all(dir, "advance target")
+        git(dir, "checkout", "-q", "feature")
+
+        stdout, _stderr, status = run_script(dir, { "LID_TARGET_BRANCH" => "main", "LID_BASE_SHA" => base_sha })
+        expect(status.success?).to be(true)
+        expect(stdout).to include("Base: #{integrated}", "No collisions detected.",
+          "No duplicate declarations in the integration tree.")
+      end
+    end
+
     it "does not treat whitespace-normalized declarations as adopted" do
       target_claim = "- [x] **SEG-013** — Target claim."
       head_claim = "#{target_claim}  "
