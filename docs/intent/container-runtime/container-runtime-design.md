@@ -1293,8 +1293,8 @@ manifest to its existing provenance. It binds the project ID and repository,
 base image content identity, Ruby version/ABI, architecture,
 Gemfile and lockfile hashes, every repository-local dependency input, the build
 recipe hash and the retained terminal build receipt. Repository-local inputs
-include Paid's vendored Ferrum gem. Unsupported external path dependencies are
-an explicit preparation refusal rather than an incomplete identity.
+include every repository-local path gem. Unsupported external path dependencies
+are an explicit preparation refusal rather than an incomplete identity.
 
 The prepared bundle lives at `/opt/paid-review-dependencies/bundle`, outside the
 review container's `/tmp` tmpfs and mounted workspace. Selected reviews receive
