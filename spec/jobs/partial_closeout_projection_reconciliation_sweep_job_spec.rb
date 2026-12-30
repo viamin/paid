@@ -16,6 +16,48 @@ RSpec.describe PartialCloseoutProjectionReconciliationSweepJob do # @spec PARTIA
       }.merge(state.stringify_keys) })
     end
 
+    it "ignores another delivery's stale marker and preserves a live claim" do # @spec AGENT-RETRY-020
+      marker = 2.hours.ago.iso8601
+      stop_recovery(next_retry_at: marker, claimed_at: Time.current.iso8601)
+      job = SourceClosureRecoveryJob.new(run.id, expected_retry_at: 3.hours.ago.iso8601)
+      GoodJob::Job.insert!({ job_class: job.class.name, active_job_id: job.job_id, serialized_params: job.serialize })
+      described_class.perform_now
+      expect(run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")).to eq(marker)
+      stop_recovery(next_retry_at: marker, claimed_at: 1.hour.ago.iso8601)
+      described_class.perform_now
+      expect(run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")).to be_nil
+    end
+
+    it "reconciles an overdue orphan without spending an attempt or accepting a late delivery" do # @spec AGENT-RETRY-020
+      marker = 2.hours.ago.iso8601
+      stop_recovery(category: "branch_mismatch", next_retry_at: marker)
+      expect { 2.times { described_class.perform_now } }.not_to have_enqueued_job(SourceClosureRecoveryJob)
+      expect(run.reload.reconciliation.fetch("source_closure_recovery")).to include(
+        "next_retry_at" => nil, "recovery_attempt" => 3, "failure_category" => "branch_mismatch")
+      expect(Notification.active.where(subject: run, source: PartialCloseouts::SourceClosureRecoveryInbox::SOURCE).count).to eq(1)
+      SourceClosureRecoveryJob.perform_now(run.id, expected_retry_at: marker)
+      expect(run.reload.reconciliation.dig("source_closure_recovery", "recovery_attempt")).to eq(3)
+    end
+
+    it "replaces a missing delivery once when automatic recovery is still authorized" do # @spec AGENT-RETRY-020
+      marker = 2.hours.ago.iso8601
+      stop_recovery(reason: nil, recovery_attempt: 1, next_retry_at: marker)
+      expect { 2.times { described_class.perform_now } }.to have_enqueued_job(SourceClosureRecoveryJob).once
+      state = run.reload.reconciliation.fetch("source_closure_recovery")
+      expect(state.fetch("next_retry_at")).to be_present
+      expect(state.fetch("next_retry_at")).not_to eq(marker)
+      expect(state.fetch("recovery_attempt")).to eq(1)
+    end
+
+    it "preserves an overdue marker while a recovery job still owns it" do # @spec AGENT-RETRY-020
+      marker = 2.hours.ago.iso8601
+      stop_recovery(next_retry_at: marker)
+      job = SourceClosureRecoveryJob.new(run.id, expected_retry_at: marker)
+      GoodJob::Job.insert!({ job_class: job.class.name, active_job_id: job.job_id, serialized_params: job.serialize })
+      described_class.perform_now
+      expect(run.reload.reconciliation.dig("source_closure_recovery", "next_retry_at")).to eq(marker)
+    end
+
     it "does not probe a fresh claim with a negative UTC offset" do # @spec PARTIAL-CLOSEOUT-061
       stop_recovery(reason: nil, recovery_attempt: 1, claimed_at: Time.current.in_time_zone("America/Los_Angeles").iso8601)
       expect(SourceClosureRecoveryJob).not_to receive(:workflow_status)

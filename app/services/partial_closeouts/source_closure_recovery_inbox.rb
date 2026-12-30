@@ -17,6 +17,7 @@ module PartialCloseouts
 
       Notifications::Publish.call(account:, source: SOURCE, subject: agent_run, severity: :error, blocking: true,
         nav_section: "agent_runs", title: "Source-closure recovery needs attention for run ##{agent_run.id}",
+        action_url: Rails.application.routes.url_helpers.project_agent_run_path(agent_run.project, agent_run),
         description: status.guidance, metadata: metadata)
     end
 

@@ -37,7 +37,7 @@ module Automation
         # Returns the next eligible issue for +project+, already ordered by
         # the strategy's prioritization rules, or +nil+ if no candidate is
         # available.
-        def next_candidate(project)
+        def next_candidate(project, excluding_issue_ids: [], selection: nil)
           raise NotImplementedError, "#{self.class} must implement #next_candidate"
         end
       end

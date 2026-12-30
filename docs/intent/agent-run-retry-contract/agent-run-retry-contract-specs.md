@@ -244,3 +244,26 @@
   owner's status, recovery deadline, authority, and budget. Terminal owners
   SHALL release the identity for ordinary later admission. A different-goal
   owner SHALL NOT consume or supersede the refused source's retry lineage.
+
+- [x] **AGENT-RETRY-020** — When automatic source-issue admission finds
+  preserved implementation work, Paid SHALL prevent a replacement and
+  surface the original run and its recovery action in the Inbox. Repeated
+  observations SHALL reuse the same notification. A held issue SHALL NOT
+  prevent selection of other work. When a source-closure schedule is overdue
+  beyond its grace period with no live claim or pending job, Paid SHALL
+  reconcile the marker without spending an attempt and surface the blocked
+  recovery if it cannot resume. When repeated capacity or host denials
+  exhaust the deferral allowance, Paid SHALL park the original run for
+  explicit resumption. A paused PR or withdrawn phase SHALL expose the
+  action needed to resume. These run recovery actions SHALL remain visible
+  in the default Inbox even when Operations automation is disabled. An
+  unanswered Inbox item MAY remain paused.
+  An expired schedule SHALL be checked against the current delivery under
+  lock. A delayed operator request SHALL NOT adopt a newer observation
+  than the one it authorized. A run paused for admission SHALL remain
+  parked until explicitly resumed, even if a stale detector already
+  selected it. Superseded Inbox actions SHALL NOT start duplicate coding.
+  *Tests:* `spec/jobs/partial_closeout_projection_reconciliation_sweep_job_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`,
+  `spec/jobs/process_run_queue_job_spec.rb`.

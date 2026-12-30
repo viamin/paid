@@ -19,7 +19,7 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
       .and_return(base: "base-sha", head: "current-head")
     allow(github_client).to receive(:review_threads).with(project.full_name, 42)
       .and_return([ thread ])
-    allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "base-sha", "current-head")
+    allow(github_client).to receive(:detailed_compare_files).with(project.full_name, "base-sha", "current-head", max_files: 299)
       .and_return([ { filename: "app/services/input.rb", patch: "+validate(input)" } ])
     allow(Llm::Request).to receive(:call).and_return(response)
   end
@@ -544,8 +544,8 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     files = 101.times.map { |index| { filename: "file_#{index}.rb", status: "modified", patch: "+fixed" } }
     stub_request(:get, "https://api.github.com/repos/#{project.full_name}/compare/base-sha...current-head")
       .to_return(status: 200, body: { files: }.to_json, headers: { "Content-Type" => "application/json" })
-    allow(github_client).to receive(:detailed_compare_files) do |*args|
-      comparison_client.detailed_compare_files(*args)
+    allow(github_client).to receive(:detailed_compare_files) do |*args, **options|
+      comparison_client.detailed_compare_files(*args, **options)
     end
 
     result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
@@ -563,7 +563,7 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
     stub_request(:get, "https://api.github.com/repos/#{project.full_name}/compare/base-sha...current-head")
       .to_return(status: 200, body: { files: [ { patch: "+fixed" } ] }.to_json,
         headers: { "Content-Type" => "application/json" })
-    allow(github_client).to receive(:detailed_compare_files) { |*args| comparison_client.detailed_compare_files(*args) }
+    allow(github_client).to receive(:detailed_compare_files) { |*args, **options| comparison_client.detailed_compare_files(*args, **options) }
 
     result = described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
 
@@ -593,7 +593,7 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
   it "binds evidence to the assessed head's immutable commit range" do
     described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
 
-    expect(github_client).to have_received(:detailed_compare_files).with(project.full_name, "base-sha", "current-head")
+    expect(github_client).to have_received(:detailed_compare_files).with(project.full_name, "base-sha", "current-head", max_files: 299)
   end
 
   # @spec FOCUSED-RUN-011
@@ -628,6 +628,33 @@ RSpec.describe Activities::AssessFollowupReviewThreadsActivity do
   end
 
   describe "complete bounded comparison evidence" do
+    it "retains the full manifest and prioritizes the reviewed patch on a large PR" do # @spec FOCUSED-RUN-020
+      trusted_comment.merge!(path: "app/file_168.rb", line: 115)
+      allow(github_client).to receive(:file_content).with(project.full_name, path: trusted_comment[:path], ref: "current-head")
+        .and_return(("other line\n" * 114) + "reviewed line\n")
+      files = 169.times.map do |index|
+        { filename: "app/file_#{index}.rb", status: "modified", sha: "a" * 40, patch: "+changed line\n" * 500 }
+      end
+      allow(github_client).to receive(:detailed_compare_files).and_return(files)
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+
+      expect(Llm::Request).to have_received(:call) do |prompt:, **|
+        evidence = JSON.parse(prompt.split("Current-head PR diff evidence:\n", 2).last.lines.first)
+        expect(evidence.fetch("manifest").map(&:first)).to eq(files.pluck(:filename))
+        expect(evidence.fetch("items").first.fetch("filename")).to eq(trusted_comment[:path])
+        expect(evidence.fetch("items").first.fetch("patch")).to include("+changed line")
+        expect(prompt).to include("reviewed line")
+        expect(JSON.generate(evidence).bytesize).to be <= described_class::DIFF_EVIDENCE_BYTES
+      end
+    end
+
+    it "distinguishes incomplete comparisons from retryable GitHub failures" do # @spec FOCUSED-RUN-020
+      allow(github_client).to receive(:detailed_compare_files).and_raise(GithubClient::IncompleteComparisonError)
+      described_class.new.execute(agent_run_id: agent_run.id, thread_ids: [ "thread_1" ])
+      expect(agent_run.reload.external_metadata.dig("review_thread_assessment", "reason")).to eq("comparison_incomplete")
+      expect(Llm::Request).not_to have_received(:call)
+    end
+
     # @spec FOCUSED-RUN-011
     it "retains every changed file while sharing the bounded patch evidence" do
       files = 100.times.map { |index| { filename: "app/file_#{index}.rb", patch: "+changed line\n" * 500 } }

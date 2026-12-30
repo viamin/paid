@@ -43,6 +43,17 @@ RSpec.describe Inbox::PhaseRelevance do
   end
 
   describe "phase-enabled projects" do
+    it "keeps recovery actions in the default Inbox with operations disabled" do # @spec AGENT-RETRY-020
+      configure_phases({ "coding" => true, "operations" => false })
+      run = create(:agent_run, :failed, project:, issue:, goal: "create_pr", result_commit_sha: "a" * 40)
+      AgentRuns::AdmissionInbox.preserved_work(run)
+      recovery = create(:agent_run, project:, issue:, status: "waiting_recovery")
+      recovery.update!(reconciliation: { "source_closure_recovery" => { "failure_category" => "branch_mismatch" } })
+
+      entries = Inbox::Queue.call(user:, project:, kind: Inbox::Queue::ACTION_REQUIRED_KIND)
+      expect(entries.map { |item| item.record.subject }).to include(run, recovery)
+    end
+
     it "keeps a request whose phase is enabled in the default Inbox" do
       expect(relevance).to be_actionable
       expect(entry).to be_present

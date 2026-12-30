@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "set"
+require_relative "runner_provider_catalog"
 
 module RunnerSupport
   # App-level runner keys in priority/declaration order.
@@ -168,7 +169,28 @@ module RunnerSupport
   end
 
   def api_service_type_label(service_type)
-    API_SERVICE_TYPES.fetch(service_type.to_s, service_type.to_s.titleize)
+    label = API_SERVICE_TYPES[service_type.to_s]
+    return label if label
+
+    retired_api_service_type_label(service_type)
+  end
+
+  # Retired providers are kept apart from API_SERVICE_TYPES (the supported
+  # choices) so they can be recognised and explained without being offered.
+  def retired_api_service_type?(service_type)
+    RETIRED_API_SERVICE_TYPES.key?(service_type.to_s)
+  end
+
+  def retired_api_service_type_notice(service_type)
+    RETIRED_API_SERVICE_TYPES.dig(service_type.to_s, :notice)
+  end
+
+  def retired_api_service_type_rejection(service_type)
+    RETIRED_API_SERVICE_TYPES.dig(service_type.to_s, :rejection)
+  end
+
+  def retired_api_service_type_label(service_type)
+    RETIRED_API_SERVICE_TYPES.dig(service_type.to_s, :label) || service_type.to_s.titleize
   end
 
   def subscription_auth_unset_vars_for(runner_key)
@@ -246,12 +268,14 @@ module RunnerSupport
 
   # Valid API service types that ProviderApiKey records can declare.
   # Each entry maps a service identifier to its human-readable label.
+  # Providers Paid retired are not listed here: they are no longer a valid
+  # choice for a new key. Existing keys keep their service type and are
+  # recognised through RETIRED_API_SERVICE_TYPES.
   API_SERVICE_TYPES = {
     "anthropic" => "Anthropic",
     "openai" => "OpenAI",
     "openrouter" => "OpenRouter",
     "google" => "Google AI",
-    "inception" => "InceptionLabs",
     "deepseek" => "DeepSeek",
     "mistral" => "Mistral",
     "minimax" => "MiniMax",
@@ -259,6 +283,11 @@ module RunnerSupport
     "zai" => "z.ai",
     "zai_coding" => "z.ai (Coding Plan)"
   }.freeze
+
+  # API service types whose upstream provider retired its direct API. See
+  # RunnerProviderCatalog::RETIRED_API_SERVICE_TYPES for the registry and the
+  # shutdown dates behind each entry.
+  RETIRED_API_SERVICE_TYPES = RunnerProviderCatalog::RETIRED_API_SERVICE_TYPES
 
   # Maps each runner key to the upstream API service type its CLI tool
   # communicates with. Runners with a single, fixed API key type are listed

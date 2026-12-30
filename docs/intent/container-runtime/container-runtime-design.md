@@ -1814,3 +1814,11 @@ metadata fails closed. Preserve source hunks, index, history and existing
 count/path/lockfile controls. A staged large-file-storage pointer is measured as
 the Git blob it actually stores; no asset conversion or storage-policy change
 is authorized. Rejection grants no additional attempt or success.
+
+## Pre-start failure evidence
+
+Before main execution, runner fallback retains available terminal container
+state before cleanup under `RUNNER-FALLBACK-025`. Missing inspect/event receipts
+leave termination provenance unavailable. Exit status alone does not identify
+OOM or signal ownership. The review stop and release boundary are owned by
+`REVIEW-RESULT-005`; optional setup fixes do not establish a historical cause.

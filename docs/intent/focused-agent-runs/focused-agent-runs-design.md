@@ -389,6 +389,42 @@ threads remain visible until an explicitly authorized resolution flow closes
 them. A stale verdict, unavailable head identity, or a thread authored by
 another reviewer remains blocking.
 
+### Retrying unavailable review verification
+
+When a no-change follow-up is parked because GitHub evidence was unavailable
+or verification timed out, the scanner schedules verification of the original run. The
+background job rechecks the current PR, authorization, captured head and
+trusted thread versions. Recovery shares the scanner's activation and author-trust
+rules, including trusted feature labels and parent activation; it retains the
+phase authorization check. It records the attempt under the run lock before
+external reads. The scanner can request up to three attempts, due one, five
+and fifteen minutes after the previous failure. A duplicate scan cannot spend
+the same attempt twice. This path never starts coding or resets review rounds.
+Only the existing evidence-backed resolution can close a thread. A completed
+inconclusive assessment remains eligible for the ordinary focused recovery.
+
+An earlier diff budget failure gets one reassessment with the compact
+evidence format. If the evidence still does not fit, the scanner stops
+retrying that run. All reasons share the same attempt counter.
+
+A pending review assessment can lose its worker between recording evidence
+and completing verification. After a grace period longer than the assessment
+timeout, the scanner may request the existing bounded verification job.
+The job checks the original workflow before claiming a pending assessment.
+A still-running workflow retains responsibility. Expiry never authorizes
+coding or thread resolution. A blocked scope with no automatic retry left
+requires an explicit recovery action in the Inbox.
+An authorization is an intermediate result. A resolution receipt or
+fresh evidence of the changed scope ends that wait. The scanner keeps
+the feedback guard separate from the Inbox action so that retiring an
+obsolete action cannot reopen automatic coding for the old feedback.
+
+For large comparisons, Paid uses the complete file listing below GitHub's
+300-file cutoff. If the standard excerpts do not fit, the prompt uses a
+compact manifest with all file metadata and reserves patch space for the
+reviewed paths. It marks omitted patches explicitly. Incomplete comparisons
+and evidence that cannot fit remain unavailable with a specific reason.
+
 ### Bounded assessment recovery
 
 When the primary runner cannot verify feedback, the assessment can use the

@@ -10,6 +10,7 @@ module Activities
     PAID_REVIEW_MARKER = Github::ReviewMarker::PAID_REVIEW_MARKER
     RECONCILIATION_LOG_LIMIT = 100
 
+    # @spec REVIEW-RESULT-005
     def execute(input)
       agent_run_id = input[:agent_run_id]
       agent_run = AgentRun.find(agent_run_id)

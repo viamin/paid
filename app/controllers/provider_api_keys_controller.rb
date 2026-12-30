@@ -71,5 +71,18 @@ class ProviderApiKeysController < ApplicationController
 
   def load_provider_options
     @api_service_type_options = ProviderApiKey.api_service_type_options
+    # A stored key whose provider retired keeps its service type in the list
+    # so its owner can still rename it or remove it. The retired provider is
+    # never offered for a new key.
+    retired_option = retired_service_type_option
+    @api_service_type_options = [ retired_option, *@api_service_type_options ] if retired_option
+  end
+
+  def retired_service_type_option
+    return unless @provider_api_key.persisted?
+    return unless @provider_api_key.retired_provider?
+
+    [ RunnerSupport.retired_api_service_type_label(@provider_api_key.api_service_type),
+      @provider_api_key.api_service_type ]
   end
 end

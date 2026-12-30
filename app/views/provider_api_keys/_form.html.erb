@@ -23,6 +23,18 @@
 <% end %>
 
 <div class="space-y-6">
+  <% if provider_api_key.persisted? && provider_api_key.retired_provider? %>
+    <div class="rounded-md bg-amber-50 p-4">
+      <h3 class="text-sm font-medium text-amber-800">This API key's provider retired</h3>
+      <p class="mt-2 text-sm text-amber-700">
+        <%= RunnerSupport.retired_api_service_type_notice(provider_api_key.api_service_type) %>
+      </p>
+      <p class="mt-2 text-sm text-amber-700">
+        To keep this key, choose another provider and enter that provider's API key. Otherwise delete it once no runner uses it.
+      </p>
+    </div>
+  <% end %>
+
   <div>
     <%= form.label :name, class: "block text-sm font-medium leading-6 text-gray-900" %>
     <div class="mt-2">

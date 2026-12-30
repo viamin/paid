@@ -52,7 +52,7 @@ module Runners
         owner = agent_run.project&.effective_owner
         return [] unless owner
 
-        owner.runners.kept_only.for_agent_runs
+        owner.runners.kept_only.without_retired_providers.for_agent_runs
           .where(runner_key: RunnerSupport.container_executable_runner_keys)
           .where.not(id: exclude_runner_ids)
           .to_a

@@ -37,6 +37,11 @@ gap: ambiguity must never silently hide work or imply execution authority.
 Project-independent platform, credential, and safety requests are recorded as
 platform requests (no phase) and follow the same visibility rule.
 
+Agent-run admission and source-closure recovery notifications are manual
+recovery requests for existing work. Their visibility does not depend on
+Operations automation. Execution still requires the applicable permission,
+phase and budget checks at the action boundary.
+
 ## Request identity and occurrences
 
 `Inbox::RequestIdentity` derives:

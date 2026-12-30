@@ -299,6 +299,15 @@ module Activities
             next
           end
 
+          if claude_renewal_failed?(agent_run, runner, runner_entry)
+            agent_run.record_runner_attempt(attempt_label, success: false, error_type: "unavailable",
+              error_message: "Managed Claude renewal failed during provisioning")
+            last_attempted_label = attempt_label
+            last_error = "auth_expired"
+            index += 1
+            next
+          end
+
           runner_state_name = state_key_for(runner_candidate, runner, user_settings.user)
           resolved_model = resolve_tier_model_for(runner_candidate, agent_run, user_settings.user)
           if resolved_model&.failure?
@@ -695,15 +704,25 @@ module Activities
               record_cleanup_cancelled_attempt(agent_run, attempt_label, runner, e, resolved_run_info: resolved_run_info)
               break
             end
+            return paused_result(agent_run_id) if agent_run.paused?
+
+            pre_start = e.is_a?(PreStartInfrastructureError)
+            diagnostics = e.diagnostics
+            if pre_start
+              diagnostics = diagnostics.merge(stage: "pre_start", container_id: agent_run.container_id,
+                inspection_status: diagnostics.fetch(:inspection_status, "unavailable"),
+                release_condition: "Verify container repair before normal admission").compact
+            end
             agent_run.record_runner_attempt(
               attempt_label,
               success: false,
-              error_type: "error",
+              error_type: pre_start ? "infrastructure" : "error",
               error_message: e.message,
               duration_seconds: attempt_duration,
-              diagnostics: e.diagnostics,
+              diagnostics: diagnostics,
               **attempt_run_info(resolved_run_info, e)
             )
+            fail_pre_start!(agent_run, attempt_label) if pre_start
             logger.warn(
               message: "agent_execution.runner_infra_failure",
               runner: runner,
@@ -958,6 +977,7 @@ module Activities
     end
     class PreflightTimeoutError < RunnerExecutionError; end
     class RunnerInfraExecutionError < RunnerExecutionError; end
+    class PreStartInfrastructureError < RunnerInfraExecutionError; end
     ProviderExecutionError = RunnerExecutionError
     class RunnerTimeoutError < StandardError
       attr_reader :timeout_type, :diagnostics, :output_chars
@@ -973,6 +993,7 @@ module Activities
     ProviderRateLimitError = RunnerRateLimitError
     class InfiniteLoopError < StandardError; end
     CommandContext = Struct.new(:runner_candidate, :runner, :user, keyword_init: true)
+    CLAUDE_MISSING_AUTH = "Managed subscription authentication unavailable. Reconnect through Runner Logins."
     CLAUDE_SILENT_STARTUP_HEARTBEAT_KEYS = %w[
       output_received
       stdout_bytes
@@ -1806,6 +1827,14 @@ module Activities
       agent_run.record_review_execution_diagnostic!(selected_execution_route: route, agent_result_category: category)
     end
 
+    # @spec RUNNER-FALLBACK-026
+    def claude_renewal_failed?(agent_run, runner, runner_entry)
+      return false unless canonical_runner(runner) == "claude" && !runner_entry&.api_key?
+
+      RunnerAuthMaterialization.exists?(agent_run: agent_run, runner_key: "claude",
+        container_id: agent_run.container_id, auth_source: "none")
+    end
+
     # Returns the canonical settings-level runner name for a given agent type.
     def canonical_runner(runner)
       AGENT_TYPE_TO_RUNNER.fetch(runner, runner)
@@ -1852,35 +1881,48 @@ module Activities
       user.runner_states.where(runner_name: runner_state_names).index_by(&:runner_name)
     end
 
+    # @spec RUNNER-FALLBACK-025, REVIEW-RESULT-005
+    def fail_pre_start!(agent_run, route)
+      message = agent_run.runners_attempted.last.fetch("error_message")
+      agent_run.with_lock do
+        if agent_run.fail!(error: message)
+          agent_run.record_review_execution_diagnostic!(selected_execution_route: route,
+            agent_result_category: Reviews::EnvironmentBlockedRuns::PRE_START_CATEGORY)
+        end
+      end
+      raise Temporalio::Error::ApplicationError.new(message, type: "PreStartInfrastructureFailed", non_retryable: true)
+    end
+
+    # @spec RUNNER-FALLBACK-025
+    def pre_start_environment(agent_run)
+      environment = reconnect_container(agent_run)
+      return environment if environment.container_running?
+
+      diagnostics = environment.oom_exit_diagnostics
+      reasons = []
+      reasons << "OOM killed" if diagnostics[:oom_killed]
+      reasons << "exit code #{diagnostics[:container_exit_code]}" if diagnostics[:container_exit_code]
+      reasons << "finished at #{diagnostics[:container_finished_at]}" if diagnostics[:container_finished_at].present?
+      raise PreStartInfrastructureError.new(
+        "Container #{agent_run.container_id} is not running. Container state: #{reasons.join(', ').presence || 'unknown'}",
+        diagnostics: diagnostics
+      )
+    rescue Temporalio::Error::ApplicationError => e
+      raise unless e.type == "ContainerNotProvisioned"
+
+      raise PreStartInfrastructureError, e.message
+    rescue Containers::Provision::ProvisionError => e
+      raise unless e.cause.is_a?(Docker::Error::NotFoundError)
+
+      raise PreStartInfrastructureError, e.message
+    end
+
     # Runs the agent with a specific runner.
     # Raises RunnerRateLimitError, RunnerTimeoutError, or RunnerExecutionError on failure.
     #
     # @return [Hash] The pre-agent SHA, active execution environment, and whether output was present
     def run_agent_with_runner(agent_run, runner_candidate, prompt, user_settings)
-      execution_environment = begin
-        reconnect_container(agent_run)
-      rescue Temporalio::Error::ApplicationError => e
-        # When a prior runner attempt has already recorded a failure on this
-        # run, a secondary ContainerNotProvisioned (e.g. because the earlier
-        # failure cleared container_id) would otherwise overwrite the real
-        # root cause at the top level. Wrap it as RunnerExecutionError so the
-        # per-runner rescue records the attempt and the loop surfaces
-        # AllRunnersExhausted, leaving the original failure visible in
-        # runners_attempted. On a first attempt with no prior history, let
-        # the precise ContainerNotProvisioned propagate so the user-visible
-        # error names the actual problem.
-        if e.type == "ContainerNotProvisioned" && agent_run.runners_attempted.present?
-          raise RunnerExecutionError, e.message
-        end
-        raise
-      end
-
-      unless execution_environment.container_running?
-        container_exit_info = container_exit_diagnostics(execution_environment)
-        raise RunnerInfraExecutionError,
-          "Container #{agent_run.container_id} is not running. #{container_exit_info}"
-      end
-
+      execution_environment = pre_start_environment(agent_run)
       runner = runner_command_key(runner_candidate, agent_run, user_settings.user)
 
       unless self.class.container_executable?(runner)
@@ -2327,13 +2369,15 @@ module Activities
         raise RunnerRateLimitError.new("Rate limited by #{runner}", reset_at: reset_at)
       end
 
-      reason = preflight_exit_reason(result, sanitized_output)
       if preflight_sigkill_infra_failure?(result)
+        reason = "Container unavailable during preflight (exit code #{result[:exit_code]})"
+        reason += exit_annotation(result) if result[:oom_killed]
+        evidence = result.data.slice(:exit_code, :container_running, :container_exit_code, :oom_killed, :memory_limit_bytes)
         raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason,
-          diagnostics: result[:diagnostics] || {})
+          diagnostics: evidence.merge(result[:diagnostics] || {}))
       end
 
-      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason,
+      raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: preflight_exit_reason(result, sanitized_output),
         diagnostics: result[:diagnostics] || {})
     rescue RunnerAuthExpiredError => e
       raise unless RunnerSupport.runner_key_for_agent_type(runner) == "claude"
@@ -2365,9 +2409,9 @@ module Activities
     rescue Containers::Provision::ExecutionError => e
       reason = "Docker exec error: #{e.message}"
       # A container that died during preflight is infrastructure failure — keep
-      # it off the per-runner circuit breaker and let the loop re-provision.
+      # it off the per-runner circuit breaker.
       if container_not_running_error?(e.message)
-        raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason)
+        raise_preflight_infra_failure!(agent_run: agent_run, runner: runner, reason: reason, diagnostics: e.diagnostics)
       end
 
       raise_preflight_failure!(agent_run: agent_run, runner: runner, reason: reason)
@@ -2628,6 +2672,8 @@ module Activities
           event_path: "result",
           terminal_diagnostic: AgentRun::ErrorMessageSanitizer.call(text: envelope[:output])
         }
+      elsif canonical_runner(runner) == "claude" && stderr.to_s.strip == CLAUDE_MISSING_AUTH
+        { origin: "stderr", category: "auth_expired", event_path: "subscription_guard", terminal_diagnostic: CLAUDE_MISSING_AUTH }
       elsif auth_expired_error?(runner, fallback_output)
         {
           origin: "combined_output",
@@ -3338,7 +3384,7 @@ module Activities
 
     def raise_preflight_infra_failure!(agent_run:, runner:, reason:, diagnostics: {})
       log_preflight_failure(agent_run: agent_run, runner: runner, reason: reason)
-      raise RunnerInfraExecutionError.new("Preflight check failed: #{reason}", diagnostics: diagnostics)
+      raise PreStartInfrastructureError.new("Preflight check failed: #{reason}", diagnostics: diagnostics)
     end
 
     # True when an error message indicates the container is gone (died, stopped,
@@ -3609,6 +3655,7 @@ module Activities
     # @spec RUNNER-FALLBACK-002
     def build_command(command_context, prompt, agent_run: nil)
       runner_entry = runner_entry_for(command_context.runner_candidate, command_context.user)
+      runner_key = canonical_runner(command_context.runner)
 
       if runner_entry&.agent_harness_runtime?
         harness_runtime_command(runner_entry, prompt, agent_run: agent_run)
@@ -3618,9 +3665,9 @@ module Activities
       elsif runner_entry&.api_key?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
         api_key_auth_command(runner_entry, plan.command[0..-2], plan.command.last)
-      elsif RunnerSupport.subscription_auth_unset_vars_for(command_context.runner).any?
+      elsif RunnerSupport.subscription_auth_unset_vars_for(runner_key).any?
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
-        subscription_auth_command(command_context.runner, plan.command[0..-2], plan.command.last)
+        subscription_auth_command(runner_key, plan.command[0..-2], plan.command.last)
       else
         plan = harness_execution_plan_for(command_context.runner, prompt, runner_entry: runner_entry, user: command_context.user, agent_run: agent_run)
         plan.command[0..-2] + [ plan.command.last ]
@@ -3890,7 +3937,8 @@ module Activities
 
       # @spec RUNNER-USAGE-003 — rate-limit fallback roles cannot bypass the
       # agent-run usage permission.
-      user.runners.api_key.rate_limit_fallback.for_agent_runs.for_fallback
+      # @spec DIRECT-OUTBOUND-CATALOG-014 — retired-provider runners are excluded.
+      user.runners.without_retired_providers.api_key.rate_limit_fallback.for_agent_runs.for_fallback
         .where(runner_key: executable_keys)
         .ordered
         .group_by(&:runner_key)
@@ -4006,7 +4054,7 @@ module Activities
       unset_str = unset_flags.map { |var| "-u #{var}" }.join(" ")
 
       script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; " \
-        "else printf '%s\\n' 'Managed subscription authentication unavailable. Reconnect through Runner Logins.' >&2; exit 78; fi"
+        "else printf '%s\\n' '#{CLAUDE_MISSING_AUTH}' >&2; exit 78; fi"
       [ "sh", "-c", script, "--", prompt ]
     end
 
@@ -4017,9 +4065,20 @@ module Activities
         .join(" ")
       header_assignments = api_key_proxy_header_assignments_for(runner_entry)
         .join(" ")
+      unset_str = api_key_attempt_unset_vars_for(runner_entry).map { |var| "-u #{var}" }.join(" ")
 
-      script = "env #{header_assignments} #{env_assignments} #{base} \"$1\""
+      script = "env #{unset_str} #{header_assignments} #{env_assignments} #{base} \"$1\""
       [ "sh", "-c", script, "--", prompt ]
+    end
+
+    # An API-key attempt must not inherit the subscription login the container
+    # may also carry for a fallback runner. Claude prefers
+    # CLAUDE_CODE_OAUTH_TOKEN over ANTHROPIC_API_KEY, so the subscription
+    # token is removed for the API-key attempt.
+    def api_key_attempt_unset_vars_for(runner_entry)
+      return [] unless runner_entry.runner_key == "claude"
+
+      [ "CLAUDE_CODE_OAUTH_TOKEN" ]
     end
 
     def api_key_command_env(runner_entry)
@@ -4384,28 +4443,6 @@ module Activities
     def install_quality_hooks_for_fallback(git_ops, agent_run)
       # Delegate to the shared concern method to avoid duplication
       install_quality_hooks(git_ops, agent_run)
-    end
-
-    def container_exit_diagnostics(execution_environment)
-      container = execution_environment.container
-      return "Container object unavailable." unless container
-
-      container.refresh!
-      state = container.info["State"] || {}
-      exit_code = state["ExitCode"]
-      oom_killed = state["OOMKilled"]
-      error_msg = state["Error"]
-      finished_at = state["FinishedAt"]
-
-      reasons = []
-      reasons << "OOM killed" if oom_killed
-      reasons << "exit code #{exit_code}" if exit_code && exit_code != 0
-      reasons << "error: #{error_msg}" if error_msg.present?
-      reasons << "finished at #{finished_at}" if finished_at.present?
-
-      "Container state: #{reasons.join(', ').presence || 'unknown'}"
-    rescue Docker::Error::DockerError => e
-      "Could not inspect container: #{e.message}"
     end
 
     def timeout_attempt_diagnostics(timeout_error:, timeout_type:, heartbeat:, effective_timeout:, startup_timeout:, effective_idle_timeout:)

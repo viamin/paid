@@ -367,6 +367,8 @@ class AgentRun < ApplicationRecord
   after_commit :close_finished_continuation_request, on: :update, if: :continuation_run_just_finished?
   after_commit :enqueue_project_readiness_evaluation, on: :update, if: :project_readiness_refresh_needed?
   after_commit :reconcile_source_closure_recovery_inbox, on: :update, if: :source_closure_recovery_visibility_changed?
+  after_commit :resolve_admission_inbox, on: :update, if: :admission_resumed?
+  after_create_commit :resolve_superseded_review_alerts, if: :create_pr_goal?
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ],
     if: :partial_closeout_projection_input_changed?
 
@@ -2703,6 +2705,7 @@ class AgentRun < ApplicationRecord
 
       update!(
         status: "queued",
+        external_metadata: external_metadata.except(AgentRuns::AdmissionInbox::PAUSE_KEY, AgentRuns::AdmissionInbox::DEFERRALS_KEY),
         started_at: nil,
         completed_at: nil,
         duration_seconds: nil,
@@ -4800,6 +4803,18 @@ class AgentRun < ApplicationRecord
 
   def enqueue_resource_profile_refresh
     AgentRunResourceProfileRefreshJob.perform_later(id) if resource_profile_runner_key.present?
+  end
+
+  def resolve_superseded_review_alerts
+    AgentRuns::AdmissionInbox.resolve_superseded_reviews(self)
+  end
+
+  def admission_resumed?
+    saved_change_to_status? && (retried? || status_before_last_save == "paused" && !paused?)
+  end
+
+  def resolve_admission_inbox
+    AgentRuns::AdmissionInbox.resolve(self)
   end
 
   def source_closure_recovery_visibility_changed?

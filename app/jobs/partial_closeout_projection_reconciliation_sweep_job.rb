@@ -22,6 +22,7 @@ queue_as :within_5_minutes
     @recovery_runs_reconciled = 0
     @recovery_inbox_remaining = RECOVERY_INBOX_BATCH_LIMIT
     TenantContext.with_system_access do
+      reconcile_overdue_schedules
       reconcile_timed_out_claims
       @recovery_runs_resumed = resume_source_closure_recovery
       Project.includes(account: :tenant_setting).find_in_batches do |projects|
@@ -33,6 +34,22 @@ queue_as :within_5_minutes
   end
 
   private
+
+  # @spec AGENT-RETRY-020
+  def reconcile_overdue_schedules
+    recovery = PartialCloseouts::SourceClosureRecovery
+    candidates = AgentRun.where(status: "waiting_recovery")
+      .where("reconciliation -> ? ->> 'next_retry_at' IS NOT NULL", recovery::KEY)
+      .includes(project: :account)
+    candidates.find_each(batch_size: 100) do |run|
+      marker = run.reconciliation.dig(recovery::KEY, "next_retry_at")
+      next if marker.blank?
+
+      TenantContext.with(run.project.account) do
+        recovery.reconcile_overdue_schedule!(agent_run: run, expected_retry_at: marker)
+      end
+    end
+  end
 
   # @spec PARTIAL-CLOSEOUT-061
   def reconcile_timed_out_claims

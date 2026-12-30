@@ -11,8 +11,6 @@ module RunnerProviderCatalog
                      opencode_model_provider: "anthropic" },
     "openai" => { label: "OpenAI", base_url: "https://api.openai.com/v1", service_type: "openai",
                   kilocode_provider_id: "openai", opencode_model_provider: "openai" },
-    "inception" => { label: "InceptionLabs", base_url: "https://api.inceptionlabs.ai/v1", service_type: "inception",
-                     kilocode_provider_id: "inception", opencode_model_provider: "inception" },
     "deepseek" => { label: "DeepSeek", base_url: "https://api.deepseek.com/v1", service_type: "deepseek",
                     opencode_model_provider: "deepseek" },
     "mistral" => { label: "Mistral", base_url: "https://api.mistral.ai/v1", service_type: "mistral",
@@ -54,13 +52,30 @@ module RunnerProviderCatalog
     "openai" => "OPENAI_API_KEY",
     "openrouter" => "OPENROUTER_API_KEY",
     "google" => "GOOGLE_API_KEY",
-    "inception" => "INCEPTION_API_KEY",
     "deepseek" => "DEEPSEEK_API_KEY",
     "mistral" => "MISTRAL_API_KEY",
     "minimax" => "ANTHROPIC_API_KEY",
     "xai" => "XAI_API_KEY",
     "zai" => "ZAI_API_KEY",
     "zai_coding" => "ZHIPU_API_KEY"
+  }.freeze
+
+  # Upstream providers whose direct API shut down. They are absent from the
+  # catalogs above so they are never offered, and their credentials are never
+  # pointed at another provider. Listing them here lets existing keys and
+  # runners be recognised, blocked and explained to their owners.
+  #
+  # "inception" — InceptionLabs served the Mercury API through December 28,
+  # 2026 (https://docs.inceptionlabs.ai/support/wind-down).
+  RETIRED_API_SERVICE_TYPES = {
+    "inception" => {
+      label: "InceptionLabs",
+      rejection: "is no longer supported — InceptionLabs retired its direct API on December 28, 2026; " \
+                  "remove it and configure another provider instead",
+      notice: "InceptionLabs shut down the Mercury API and dashboard on December 28, 2026, so direct " \
+              "InceptionLabs requests no longer work. Remove this key or runner and configure another " \
+              "provider instead. Existing runs and usage records are kept."
+    }
   }.freeze
 
   OMP_API_PROVIDERS = PI_API_PROVIDERS

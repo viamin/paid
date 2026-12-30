@@ -17,6 +17,24 @@ run to a tier and resolves the concrete model per runner attempt.
 
 ## Run-Level Contract
 
+When managed Claude renewal fails during initial provisioning, an eligible
+configured fallback can still use the container. Paid records the absence
+of a Claude login for that run and container. Dispatch checks this record
+before starting a Claude subscription attempt, including the `claude_code`
+alias. This decision survives reconnects and is independent of files the
+agent can write. Dispatch applies the normal runner order and tier checks.
+Eligibility excludes the failed Claude subscription login rather than the
+selected runner, so a healthy non-Claude selection keeps the container
+available. A pinned run or a run without an eligible fallback fails
+provisioning. An existing credential binding still requires its original
+generation.
+
+The container requests the Claude subscription login when the admitted
+candidate chain can attempt a Claude subscription runner. A Claude API-key
+selection therefore keeps a configured subscription fallback eligible, and
+that API-key attempt keeps its own credential isolation by dropping the
+subscription token the container may also carry.
+
 An explicitly selected runner can be pinned for a controlled run using
 `external_metadata.runner_selection_mode = "selected_only"`. This requires a
 saved runner and disables queue rerouting, execution fallback, and rate-limit
@@ -345,6 +363,17 @@ stop intent, selected-only routing, retry limits, cancellation and the overall
 execution guardrail remain unchanged; a longer smoke allowance does not renew
 an execution budget. Provider-specific command/output behavior stays in
 `agent_harness`.
+
+## Pre-start infrastructure failure
+
+Before main-agent execution starts, a stopped, missing or never-provisioned
+container is a technical prerequisite failure. Retain the sanitized attempt and
+container diagnostics before cleanup, with a non-retryable
+`PreStartInfrastructureFailed` activity outcome. Do not send another provider
+into that environment or change provider circuit state. Recovery requires
+verified environment repair and normal admission, preserving finite budgets and
+history. A review still requires a real qualified verdict. Exit 137 alone does
+not identify OOM or a signal sender; unavailable terminal provenance stays unknown.
 
 ## Queue assignment lifecycle
 

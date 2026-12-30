@@ -337,6 +337,7 @@ queue_as :within_30_seconds
   def stale_paused_runs(threshold)
     AgentRun.paused
       .where("paused_at < ?", threshold)
+      .where("external_metadata ->> ? IS NULL", AgentRuns::AdmissionInbox::PAUSE_KEY)
       .where.not(id: AgentRun.awaiting_human_clarification.select(:id))
   end
 
@@ -523,6 +524,9 @@ queue_as :within_30_seconds
       agent_run.reload
       return skip_requeue(agent_run, "finished") if agent_run.finished?
       return skip_requeue(agent_run, "status_changed") unless policy.fetch(:statuses).include?(agent_run.status)
+      if agent_run.paused? && agent_run.external_metadata[AgentRuns::AdmissionInbox::PAUSE_KEY].present?
+        return skip_requeue(agent_run, "awaiting_admission_resume")
+      end
       if policy[:claimed]
         return skip_requeue(agent_run, "no_longer_claimed") unless agent_run.temporal_workflow_id.present?
       end

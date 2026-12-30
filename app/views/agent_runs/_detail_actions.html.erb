@@ -50,16 +50,30 @@
   <% recovery_status = if agent_run.waiting_recovery? && agent_run.respond_to?(:reconciliation) && agent_run.reconciliation.to_h["source_closure_recovery"].present?
                          PartialCloseouts::SourceClosureRecoveryStatus.for(agent_run:, actor: current_user)
                        end %>
-  <% if recovery_status&.request_operator_recovery? %>
+  <% if recovery_status&.blocked? && recovery_status.operator_remaining.zero? && policy(agent_run.project).update? %>
+    <%= link_to "Review operator recovery limit", edit_project_path(agent_run.project, anchor: "project_source_closure_operator_max_attempts"),
+          class: "text-sm font-semibold text-indigo-600" %>
+  <% elsif recovery_status&.admission_reason == "operator_recovery_paused" && agent_run.issue&.paused? && policy(agent_run.issue).toggle_pause? %>
+    <%= button_to "Unpause issue for recovery", toggle_pause_project_issue_path(agent_run.project, agent_run.issue),
+          method: :post, params: { resume_only: "1" }, form: { data: { turbo_frame: "_top" } },
+          class: "text-sm font-semibold text-indigo-600" %>
+  <% elsif recovery_status&.request_operator_recovery? %>
+    <% revision = PartialCloseouts::SourceClosureRecovery.observed_revision(agent_run) %>
     <div class="mt-3 flex justify-end">
-      <%= button_to "Request source-closure assessment retry",
+      <%= button_to (revision ? "Assess observed revision #{revision}" : "Request source-closure assessment retry"),
             retry_source_closure_project_agent_run_path(agent_run.project, agent_run), method: :post,
+            params: { observed_revision: revision },
+            form: { data: { turbo_confirm: (revision ? "Continue recovery from observed revision #{revision}?" : nil) } },
             class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-500" %>
     </div>
   <% end %>
 <% end %>
 
-<% if show_retry %>
+<%# @spec AGENT-RETRY-020 — A parked rate-limited run owns its own recovery
+    deadline, so the retry form stays hidden until that deadline passes. %>
+<% if show_retry && agent_run.recoverable_rate_limited? %>
+  <p class="text-sm text-gray-600">This run is scheduled to resume after <%= agent_run.rate_limited_until %>.</p>
+<% elsif show_retry && !agent_run.retried? %>
   <% selected_retry_host = params.key?(:container_host) ? params[:container_host] : agent_run.container_host_selection["explicit_host"] %>
   <% if selected_retry_host.present? && retry_docker_host_options.none? { |_, identifier| identifier == selected_retry_host } %>
     <% retry_docker_host_options = retry_docker_host_options + [["#{selected_retry_host} (unavailable)", selected_retry_host]] %>
@@ -92,7 +106,9 @@
         <%= check_box_tag :selected_runner_only, "1", agent_run.selected_runner_only?, id: "retry-selected-runner-only-#{agent_run.id}", class: "rounded border-gray-300" %>
         Use only this runner
       </label>
-      <%= submit_tag "Retry", class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600" %>
+      <% confirm_retry = agent_run.create_pr_goal? && agent_run.finished? && agent_run.implementation_work_produced? %>
+      <%= submit_tag "Retry", data: { turbo_confirm: (confirm_retry ? "Start a fresh attempt? Review any existing revision, pull request or retained workspace first." : nil) },
+            class: "inline-flex items-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600" %>
     <% end %>
   </div>
 <% end %>

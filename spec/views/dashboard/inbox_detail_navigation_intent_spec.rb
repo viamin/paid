@@ -18,6 +18,13 @@ InboxNavigationIntentViolation = Class.new(StandardError)
 # the same name-pinning guarantee).
 INBOX_DETAIL_WHITELISTED_EMBEDDED_FLOWS = %w[answer-in-chat].freeze
 
+# Stand-in for the notification the action-required partial reads. It carries
+# the recovery flag the partial consults to label the run-recovery link and to
+# offer the unpause action.
+INBOX_DETAIL_NOTIFICATION_STUB = Struct.new(:description, :subject, :agent_run_recovery, keyword_init: true) do
+  def agent_run_recovery? = agent_run_recovery
+end
+
 # Inbox kinds this spec walks. Each per-kind context below registers the kind
 # it covers, and the "coverage canary" holds the registry to
 # `Inbox::Queue::KINDS` — so adding a kind without adding a context fails CI
@@ -104,7 +111,7 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
     allow(view).to receive_messages(inbox_query_params: { project_id: project.id, kind: nil, sort: nil }, inbox_path: "/inbox", inbox_interactive_chat_path: "/inbox/chat", project_agent_run_path: "/projects/1/agent_runs/1", project_agent_runs_path: "/projects/1/agent_runs", project_intent_conformance_decisions_path: "/projects/1/intent_conformance_decisions", project_issue_clarifying_questions_chat_path: "/projects/1/issues/1/clarifying_questions/chat", project_issue_clarifying_questions_path: "/projects/1/issues/1/clarifying_questions", request_changes_project_change_intent_path: "/projects/1/change_intents/1/request_changes", approve_project_change_intent_path: "/projects/1/change_intents/1/approve", discard_project_change_intent_path: "/projects/1/change_intents/1/discard", cancel_feature_intent_path: "/feature_intents/1/cancel", approve_feature_intent_path: "/feature_intents/1/approve", approve_plan_review_path: "/plan_reviews/1/approve", reject_plan_review_path: "/plan_reviews/1/reject", revise_plan_review_path: "/plan_reviews/1/revise", link_prerequisite_project_agent_runs_path: "/projects/1/agent_runs/link_prerequisite", resolve_closeout_project_agent_runs_path: "/projects/1/agent_runs/resolve_closeout", request_continuation_project_agent_runs_path: "/projects/1/agent_runs/request_continuation", resume_manual_review_project_agent_runs_path: "/projects/1/agent_runs/resume_manual_review", unblock_escalation_project_agent_runs_path: "/projects/1/agent_runs/unblock_escalation", clear_retry_abandonment_project_agent_runs_path: "/projects/1/agent_runs/clear_retry_abandonment", bootstrap_readiness_project_agent_runs_path: "/projects/1/agent_runs/bootstrap_readiness", partial_closeout_guide_path: "/inbox/partial-closeout-guide", edit_project_path: "/projects/1/edit", inbox_safe_return_target: "/inbox", inbox_entry_path: "/inbox/entry", inbox_layered_verification_finding_decision_path: "/inbox/layered-verification-findings/1/decision")
     # Pundit policy double — `policy(record).<predicate>?` returns true for
     # every predicate the navigation-relevant partials consult.
-    policy_double = Struct.new(:run_agent?, :update?, :approve?).new(true, true, true)
+    policy_double = Struct.new(:run_agent?, :update?, :approve?, :toggle_pause?).new(true, true, true, true)
     view.define_singleton_method(:policy) { |_| policy_double }
 
     # Stash the github context-markdown accessor so a partial calling
@@ -112,8 +119,12 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
     stub_github_client!
   end
 
+  def notification_stub(description:, subject: nil, agent_run_recovery: false)
+    INBOX_DETAIL_NOTIFICATION_STUB.new(description: description, subject: subject, agent_run_recovery: agent_run_recovery)
+  end
+
   def stub_github_client!
-    github_client = instance_double(GithubClient, issue_comments: [])
+    github_client = instance_double(GithubClient, issue_comments: [], add_labels_to_issue: true)
     allow(GithubClient).to receive(:new).and_return(github_client)
   end
 
@@ -304,8 +315,7 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
       # nil so the most common (issue) branches render and the AgentRun branches
       # fall through (those get dedicated coverage below).
       build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
-        record: Struct.new(:description, :subject, keyword_init: true)
-          .new(description: "Resume the project.", subject: nil),
+        record: notification_stub(description: "Resume the project.", subject: nil),
         summary_text: "Resume the project.",
         tasks: [ "Open the dashboard" ])
     end
@@ -318,8 +328,7 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
     # @spec OPERATOR-INBOX-027
     it "designates the linked remediation action as the single primary item action" do
       entry_with_action_url = build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
-        record: Struct.new(:description, :subject, keyword_init: true)
-          .new(description: "Configure the project.", subject: nil),
+        record: notification_stub(description: "Configure the project.", subject: nil),
         action_url: "/projects/1/edit",
         summary_text: "Configure the project.")
       allow(view).to receive(:inbox_entry_path).and_return("/inbox/entry-elsewhere")
@@ -337,8 +346,7 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
 
     it "every <a> and <form> in the detail pane declares explicit Turbo navigation intent (action_url present, internal)" do
       entry_with_action_url = build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
-        record: Struct.new(:description, :subject, keyword_init: true)
-          .new(description: "Configure the project.", subject: nil),
+        record: notification_stub(description: "Configure the project.", subject: nil),
         action_url: "/projects/1/edit",
         summary_text: "Configure the project.")
       allow(view).to receive(:inbox_entry_path).and_return("/inbox/entry-elsewhere")
@@ -348,8 +356,7 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
 
     it "every <a> and <form> in the detail pane declares explicit Turbo navigation intent (action_url present, external)" do
       entry_with_action_url = build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
-        record: Struct.new(:description, :subject, keyword_init: true)
-          .new(description: "Re-grant the GitHub permission.", subject: nil),
+        record: notification_stub(description: "Re-grant the GitHub permission.", subject: nil),
         action_url: "https://example.com/runners/1/edit",
         summary_text: "Re-grant the GitHub permission.")
       allow(view).to receive(:inbox_entry_path).and_return("/inbox/entry-elsewhere")
@@ -360,8 +367,7 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
     it "every <a> and <form> in the detail pane declares explicit Turbo navigation intent (agent-run subject)" do
       entry_with_agent_run_subject = build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
         issue: nil,
-        record: Struct.new(:description, :subject, keyword_init: true)
-          .new(description: "Resume the project.", subject: agent_run_subject),
+        record: notification_stub(description: "Resume the project.", subject: agent_run_subject),
         title_text: "Resume the project.")
       fragment = render_detail_partial(entry_with_agent_run_subject)
       assert_navigation_intent!(fragment, kind: "action_required")
@@ -370,12 +376,28 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
     it "every <a> and <form> in the detail pane declares explicit Turbo navigation intent (action_url present, agent-run subject)" do
       entry_with_action_url_and_agent_run = build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
         issue: nil,
-        record: Struct.new(:description, :subject, keyword_init: true)
-          .new(description: "Resume the project.", subject: agent_run_subject),
+        record: notification_stub(description: "Resume the project.", subject: agent_run_subject),
         action_url: "/projects/#{project.id}/agent_runs",
         title_text: "Resume the project.")
       allow(view).to receive(:inbox_entry_path).and_return("/inbox/entry-elsewhere")
       fragment = render_detail_partial(entry_with_action_url_and_agent_run)
+      assert_navigation_intent!(fragment, kind: "action_required")
+    end
+
+    # @spec AGENT-RETRY-020
+    it "labels the run recovery link and offers an unpause action for a paused issue" do
+      entry_issue.update!(paused: true)
+      recovery_entry = build_entry.call(Inbox::Queue::ACTION_REQUIRED_KIND,
+        record: notification_stub(description: "Resume the run.", subject: agent_run_subject, agent_run_recovery: true),
+        action_url: "/projects/#{project.id}/agent_runs/#{agent_run_subject.id}",
+        summary_text: "Resume the run.")
+      allow(view).to receive(:inbox_entry_path).and_return("/inbox/entry-elsewhere")
+
+      fragment = render_detail_partial(recovery_entry)
+
+      assert_single_primary_action!(fragment, "Review run and recovery options")
+      expect(fragment.css("form").map { |form| form["action"] })
+        .to include(a_string_matching(%r{/issues/#{entry_issue.id}/toggle_pause}))
       assert_navigation_intent!(fragment, kind: "action_required")
     end
   end

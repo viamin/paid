@@ -48,6 +48,6 @@ RSpec.describe Activities::ParkSourceClosureRecoveryActivity do
   it "automatically retries recoverable assessment failures" do
     expect {
       described_class.new.execute(agent_run_id: agent_run.id, category: "transport_error", attempts: 3)
-    }.to have_enqueued_job(SourceClosureRecoveryJob).with(agent_run.id)
+    }.to have_enqueued_job(SourceClosureRecoveryJob).with(agent_run.id, expected_retry_at: kind_of(String))
   end
 end

@@ -40,7 +40,6 @@ module RunnerSmokeHelpers
     copilot-subscription
     kilocode-zai
     opencode-openrouter
-    kilocode-inception
   ].freeze
   SCENARIOS = {
     "claude-subscription" => Scenario.new(
@@ -94,15 +93,6 @@ module RunnerSmokeHelpers
       model_env: "PAID_SMOKE_KILOCODE_ZAI_MODEL",
       default_model: "glm-5.2",
       label: "KiloCode with z.ai API key"
-    ),
-    "kilocode-inception" => Scenario.new(
-      name: "kilocode-inception",
-      runner_key: "kilocode",
-      auth_type: "api_key",
-      api_provider: "inception",
-      model_env: "PAID_SMOKE_KILOCODE_INCEPTION_MODEL",
-      default_model: "mercury-2",
-      label: "KiloCode with Inception API key"
     ),
     "pi-deepseek" => Scenario.new(
       name: "pi-deepseek",

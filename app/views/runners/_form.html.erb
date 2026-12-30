@@ -74,6 +74,18 @@
     </div>
   <% end %>
 
+  <% if runner.persisted? && runner.retired_api_provider? %>
+    <div class="rounded-md bg-amber-50 p-4">
+      <h3 class="text-sm font-medium text-amber-800">This runner's provider retired</h3>
+      <p class="mt-2 text-sm text-amber-700">
+        <%= runner.retired_api_provider_notice %>
+      </p>
+      <p class="mt-2 text-sm text-amber-700">
+        Delete this runner and add a new one that uses a supported provider's API key. Past runs and usage records are kept.
+      </p>
+    </div>
+  <% end %>
+
   <% if is_new %>
     <div>
       <span class="block text-sm font-medium text-gray-900">Authentication Type</span>
