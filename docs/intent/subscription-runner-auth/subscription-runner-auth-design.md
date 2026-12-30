@@ -9,31 +9,61 @@ prefix: SUBSCRIPTION-RUNNER-AUTH
 > segment backfills the implemented managed subscription-runner auth lifecycle
 > described in `docs/rdrs/RDR-041-subscription-runner-auth-lifecycle.md`.
 
+## Managed-only subscription authentication (#6443)
+
+Subscription execution for registered managed providers uses account-scoped
+`RunnerCredential` records captured
+through Runner Logins. Host directories, environment tokens, and control-plane
+CLI sessions are not credential sources. Provisioning never copies, mounts,
+refreshes, or writes back host authentication. Missing or unusable managed
+credentials require reconnection; subscription selection must not substitute API
+billing. Explicit API-key runners retain proxy authentication.
+
+Managed credential leases, refresh, provenance, and generation-checked harvest
+remain unchanged. Scheduled maintenance and health checks inspect only managed
+credentials. Historical `host_forwarded` telemetry remains readable but never
+authorizes new execution. Gemini and Copilot use managed native configuration;
+the picker exposes only registered flows, so adding either provider's interactive
+login later requires its own supported runner-login implementation.
+
+Host selection and provisioning resolve managed auth through the same eligibility
+service, using the shared lifecycle's fresh-before-refreshable selection. Runners
+outside the managed provider registry retain their independent supported auth
+contracts. Auth notifications use the same selection order and disregard failed
+refresh attempts from before the selected credential's current generation.
+Claude execution checks its recorded generation before refresh or materialization;
+a replaced login requires reprovisioning. Shared-lease cleanup and diagnostic
+failures preserve an earlier execution failure.
+
 ## Purpose
 
 Paid supports subscription-auth CLI runners whose credentials are native OAuth
 or session artifacts rather than normal provider API keys. The system must keep
 the canonical credential state in Paid, materialize only the runtime form each
-CLI expects, and preserve the shipped exceptions around remote safety and
-host-forwarded fallback.
+CLI expects, and enforce managed authentication on every backend.
 
 ## Shipped Behavior
 
 The provider-neutral contract lives in `Runners::SubscriptionAuthProviders` and
 `Runners::SubscriptionAuthMaterializers`. Together they classify managed
 credentials, describe how each provider materializes runtime auth, and expose
-whether that managed materialization is remote-safe.
+whether that managed materialization is remote-safe. Local backends may use
+registered managed materializers that are not remote-safe. Codex materialization
+requires a nonempty string account identity and subscription billing before and
+after renewal. Deferred Claude renewal supplies the execution auth marker only
+after verified materialization. Claude and OMP refresh persistence checks the
+pre-exchange generation under a short row lock, preserving concurrent reconnects
+and revocations.
 
 Claude native expiry values use Unix milliseconds. A shared credential parser
 normalizes those values, Unix seconds, and ISO dates for managed classification,
-host refresh scheduling, and auth health. Malformed expiry remains unknown.
+managed refresh scheduling, and auth health. Malformed expiry remains unknown.
 
 Claude remains remote-safe through managed env/native-file materialization with
 server-side refresh semantics. Codex materializes a managed `auth.json`, uses a
 login-scoped refresh/materialization lease with concurrent command execution,
 and supports remote placement through its managed native-file materializer.
-Host-forwarded Codex auth remains local to host-path-capable backends. Remote
-acceptance requires an actual selected-credential run and successful cleanup;
+Remote acceptance requires an actual selected-credential run and successful cleanup;
 registry eligibility alone does not establish operating acceptance. Gemini and
 Copilot regenerate minimal native config files from managed credentials and are
 remote-safe for the shipped acceptance scope. Gemini's refresh/harvest is
@@ -52,8 +82,7 @@ the receipt after writing the credential files. Harvest verifies that receipt
 for the captured record and execution, then retains the generation guard against
 later canonical updates. The receipt cannot authenticate a credential request.
 Post-command harvest runs even when execution raises and preserves that failure.
-Host-forwarded Codex likewise limits its file lease to credential setup and
-writeback. A source digest bound to the container lifecycle survives activity
+A source digest bound to the container lifecycle survives activity
 reconnection and prevents an older host-backed session overwriting a newer login.
 Other rotating runners retain their execution lease.
 
@@ -62,9 +91,8 @@ Native credential writes use private file permissions and must succeed before
 materialization success is recorded; a failed or indeterminate write stops
 provisioning without exposing credential content.
 
-Provisioning records managed-versus-host-forwarded auth telemetry and preserves
-the legacy host-path fallback when managed rollout is disabled or when no
-managed credential exists.
+Provisioning records managed auth telemetry and rejects missing or unusable
+managed credentials independently of the retired rollout flag.
 
 Claude browser login runs in a fresh isolated container, using an upgraded
 Docker exec connection with a pseudo-terminal for browser-code input. A finite
@@ -104,9 +132,8 @@ which prefers a fresh credential over a newer refreshable credential, and shows
 the selected Runner Login when available rather than misclassifying an older
 login as a setup token. A selected expired connection explains its required
 refresh without performing an exchange during rendering. The page links reconnect recovery to Runner
-Logins. It also explains that host-forwarded credentials are a separate fallback
-source used only when no eligible managed credential exists: neither a host
-refresh nor a managed login updates the other.
+Logins. It explains that subscription credentials come from Runner Logins; host sessions
+are not used by Paid.
 
 Legacy refreshed or rotation-harvested OAuth records may lack the stable login
 origin. A completed login session belonging to the credential's account supplies
@@ -172,20 +199,13 @@ logging token contents. An expired Codex or OpenCode credential is selected
 only while its canonical unrevoked auth state can reach the configured
 provider-owned OpenAI OAuth client; OMP uses the agent-harness Claude exchange.
 The same row and lease serialize refresh and later rotation harvest. If that
-exchange cannot make the record fresh, no expired native file is materialized,
-and a run that already selected the managed credential is rejected with
-`credential_refresh_failed` materialization telemetry rather than falling
-through to host-forwarded or API-key/proxy auth — silently switching a
-selected managed subscription run's billing or account identity after host
-admission is not an acceptable fallback.
+exchange cannot make the record fresh, no expired native file is materialized.
 When concurrent records exist, a usable fresh credential takes precedence over
 a newer expired credential that cannot reach refresh; the latter cannot shadow
 the former at routing, readiness, materialization, or harvest boundaries.
 All isolated-text routing and dashboard readiness surfaces use this shared
 classification, so a recoverable expiry is not reported as missing.
-Host-forwarded rotation remains intentionally separate: it is not imported
-into a managed record unless an existing authorized identity/writeback boundary
-already establishes equivalence.
+Host-forwarded rotation is retired. No host auth is imported into managed records.
 
 Each rotating managed materialization persists non-secret, trusted provenance
 for the specific agent run and container lifecycle: runner key, source,
@@ -193,7 +213,7 @@ canonical credential identity, and its generation timestamp. Harvest resolves
 that provenance first rather than re-selecting the account's current credential.
 Login preparation and writeback resolve their source from the same provenance,
 so a later account selection cannot move an older container onto another
-managed credential or the host-forwarded synchronization path.
+managed credential.
 It writes only when the recorded managed credential remains unrevoked and at
 the same generation. Missing provenance, host-forwarded provenance, a
 replacement container, and changed generation are explicit skipped harvests;
@@ -238,25 +258,18 @@ retains its separate existing exchange contract. Release adoption and actual
 selected-credential operating acceptance remain separate gates from this
 adapter (#5280, #5262 and #5208).
 
-## Host-forwarded Claude maintenance
+## Managed Claude maintenance
 
-Legacy keep-warm maintenance runs without a project or agent run. Diagnostic
-logging permits absent correlation IDs and skips account-scoped telemetry when
-there is no owning project or run. Project-bound execution retains its normal
-correlation IDs and per-run logs.
-
-Host-forwarded exchanges require the exclusive source-file lease; contention
-defers the exchange. Refresh success reflects the provider exchange outcome,
-independently of telemetry. Failure logs retain the exception class without its
-potentially sensitive message. The existing six-hour renewal window is unchanged.
+Scheduled keep-warm refreshes only account-scoped managed credentials under the
+shared lifecycle lease. It does not construct a projectless provisioner or
+inspect host files. Logs retain bounded outcomes and exception classes without
+credential contents.
 
 ## Exceptions Preserved
 
-- **Codex host-forwarded credentials remain host-path-bound.** Remote Codex
-  uses explicitly selected managed credentials, never a copy of the host auth
-  directory. Canonical materialization and rotation writeback must retain the
-  selected subscription account and reject missing or changed identity,
-  API-key billing, and stale canonical generations.
+- **Codex uses managed credentials on all backends.** It never copies the host auth
+  directory. Rotation writeback must retain the selected subscription account
+  and reject missing or changed identity as well as stale canonical generations.
 - **Gemini refresh/harvest is blocked on an upstream `agent-harness` release,
   verified against the pinned release rather than assumed.** Gemini's credential
   shape carries a real Google OAuth2 refresh token, but the pinned harness
@@ -300,9 +313,9 @@ Successful renewal preserves Runner Login origin through the shared lifecycle
 metadata projection before recording the new server-refresh source. This keeps
 credential-management visibility independent of login-session retention.
 
-Keep-warm runs every five minutes against a ten-minute renewal window for
-managed records; host-forwarded credentials keep their existing six-hour window.
-Unreadable records retain their
+Keep-warm runs every five minutes against a ten-minute managed renewal window.
+It does not inspect host credentials. Provider failure logs retain the exception
+class without its potentially sensitive message. Unreadable records retain their
 stored state and do not prevent renewal of healthy records. Deleted accounts are
 skipped. Native credentials are seeded into warm containers only after run claim.
 Execution and native-file harvest share a per-credential lease;
@@ -333,5 +346,5 @@ text.
 Unselected Claude material is optional for another runner's provisioning. It
 must not trigger renewal or wait on a busy Claude execution lease. A later
 explicit Claude execution resolves and leases managed native auth at that point.
-Recorded host-forwarded sources and explicit environment-token sources keep their
-original binding; they are never harvested into a newly discovered managed row.
+Historical host-forwarded records never authorize new execution or harvest into
+a newly discovered managed row.

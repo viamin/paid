@@ -50,24 +50,85 @@ dev_supervisor_prepare_logging() {
   touch "$(dev_supervisor_tmux_log)" "$(dev_supervisor_overmind_log)"
 }
 
+# The cleaned-environment contract for supervisor invocations: variables the
+# Bundler session may set that must not leak into the supervisor tooling.
+# Shared by dev_supervisor_run_clean and the setsid-based quit path in
+# bin/dev-update, which builds its own env invocation but must not restate
+# the list. Keep any new variable in both consumers by editing only here.
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
+DEV_SUPERVISOR_CLEAN_ENV_ARGS=(
+  -u BUNDLE_BIN_PATH
+  -u BUNDLE_GEMFILE
+  -u BUNDLER_SETUP
+  -u BUNDLER_VERSION
+  -u RUBYLIB
+  -u RUBYOPT
+  -u RUBYGEMS_GEMDEPS
+)
+
 dev_supervisor_run_clean() {
-  env \
-    -u BUNDLE_BIN_PATH \
-    -u BUNDLE_GEMFILE \
-    -u BUNDLER_SETUP \
-    -u BUNDLER_VERSION \
-    -u RUBYLIB \
-    -u RUBYOPT \
-    -u RUBYGEMS_GEMDEPS \
-    "$@"
+  env "${DEV_SUPERVISOR_CLEAN_ENV_ARGS[@]}" "$@"
+}
+
+# The supported Overmind installation is the RubyGems distribution bin/dev
+# installs. RubyGems puts a generated Ruby launcher on PATH; before exec'ing
+# the native CLI that launcher validates tmux with `system("which tmux")`,
+# which prints the resolved tmux path on stdout ahead of the CLI's real
+# output. The supervisor status contract requires the first status line to be
+# the PROCESS/PID/STATUS header, so the normal supervisor invocation resolves
+# the native payload the launcher wraps and runs it directly, preserving the
+# launcher's argument passing, PATH (its prebuilt tmux directory first), Unix
+# socket binding, exit status and errors without its stdout preamble. A
+# command that is not the generated overmind launcher, or a gem whose payload
+# cannot be resolved, keeps the existing PATH invocation.
+# @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
+# Set by dev_supervisor_resolve_overmind; every supervisor call site passes
+# ${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind} as the executable word.
+DEV_SUPERVISOR_OVERMIND_COMMAND=""
+DEV_SUPERVISOR_OVERMIND_PATH_PREFIX=""
+
+dev_supervisor_overmind_gem_launcher() {
+  local launcher="${1:-}"
+  [ -f "$launcher" ] || return 1
+  grep -aq -e "Gem.activate_bin_path('overmind', 'overmind'" -e 'Gem.bin_path("overmind", "overmind"' "$launcher"
+}
+
+dev_supervisor_overmind_payload() {
+  dev_supervisor_run_clean ruby -e '
+    Gem.activate_bin_path("overmind", "overmind", ">= 0.a")
+    spec = Gem.loaded_specs.fetch("overmind")
+    payload = File.join(spec.full_gem_path, "libexec", "overmind")
+    abort "overmind native payload is unavailable" unless File.file?(payload)
+    print payload
+    tmux = File.join(spec.full_gem_path, "libexec", "prebuilt-tmux", "bin", "tmux")
+    print "\t", File.dirname(tmux) if File.file?(tmux)
+  ' 2>/dev/null
+}
+
+dev_supervisor_resolve_overmind() {
+  local launcher payload
+  launcher="$(command -v overmind 2>/dev/null)" || return 0
+  dev_supervisor_overmind_gem_launcher "$launcher" || return 0
+  payload="$(dev_supervisor_overmind_payload)" || return 0
+  [ -n "$payload" ] || return 0
+  DEV_SUPERVISOR_OVERMIND_COMMAND="${payload%%$'\t'*}"
+  if [ "$payload" = "${payload#*$'\t'}" ]; then
+    DEV_SUPERVISOR_OVERMIND_PATH_PREFIX=""
+  else
+    DEV_SUPERVISOR_OVERMIND_PATH_PREFIX="${payload#*$'\t'}"
+  fi
 }
 
 dev_supervisor_run_overmind() {
-  dev_supervisor_run_clean "$@"
+  if [ -n "${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX:-}" ]; then
+    dev_supervisor_run_clean env "PATH=${DEV_SUPERVISOR_OVERMIND_PATH_PREFIX}:${PATH}" "$@"
+  else
+    dev_supervisor_run_clean "$@"
+  fi
 }
 
 dev_supervisor_overmind_status_output() {
-  dev_supervisor_run_overmind overmind status 2>&1
+  dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" status 2>&1
 }
 
 # A failed `overmind status` is an unavailable control channel, not proof that
@@ -261,7 +322,7 @@ dev_supervisor_snapshot_state() {
   } >> "$file"
 
   dev_supervisor_append_shell_context "$file"
-  dev_supervisor_append_command "$file" "overmind status" dev_supervisor_run_overmind overmind status
+  dev_supervisor_append_command "$file" "overmind status" dev_supervisor_run_overmind "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" status
   dev_supervisor_append_command "$file" "tmux sockets" sh -c "ls -la '$(dev_supervisor_tmux_socket_dir)' 2>/dev/null"
   dev_supervisor_append_command "$file" "overmind socket" sh -c "ls -la '${OVERMIND_SOCKET:-.overmind.sock}' 2>/dev/null"
   dev_supervisor_append_command "$file" "tmux sessions" sh -c "for socket in '$(dev_supervisor_tmux_socket_dir)'/overmind-$(dev_supervisor_app_name)-*; do [ -S \"\$socket\" ] || continue; echo \"-- \$socket --\"; tmux -S \"\$socket\" ls 2>&1 || true; done"

@@ -56,8 +56,8 @@ them.
   (`per_run_db_name`), so even a project-level shared service does not
   leak data between runs.
 - **Capability validation, not generic failure.** Backends that cannot
-  satisfy a run's mount requirements (e.g. a host-forwarded worktree or
-  subscription-auth bind mount on a backend without host-path support)
+  satisfy a run's mount requirements (e.g. a host worktree
+  on a backend without host-path support)
   are rejected through `Containers::Provision.compatibility_for`, which
   returns a typed `CompatibilityResult` (or raises the more specific
   `ProvisionError` during actual provisioning) instead of surfacing as an

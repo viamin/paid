@@ -57,7 +57,10 @@ worker_admission_discover() {
   if [ -n "$target" ]; then
     arguments+=(--ready-target "$target" --readiness-directory "$WORKER_ADMISSION_READINESS_DIRECTORY")
   fi
-  status="$(dev_supervisor_run_overmind timeout "$budget" overmind status 2>/dev/null)" || return 1
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-027
+  # The command word comes from the supervisor resolver's variable contract so
+  # a shell that stubs the supervisor runner still resolves the PATH command.
+  status="$(dev_supervisor_run_overmind timeout "$budget" "${DEV_SUPERVISOR_OVERMIND_COMMAND:-overmind}" status 2>/dev/null)" || return 1
   printf '%s\n' "$status" | timeout "$budget" ruby "$APP_ROOT/bin/lib/worker_admission_cohort.rb" "${arguments[@]}"
 }
 

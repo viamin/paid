@@ -11,7 +11,12 @@ RSpec.describe Activities::CreateAgentRunActivity do
   let(:activity) { described_class.new }
   let(:issue) { create(:issue, project: project) }
   let(:claude_runner) { project.created_by.runners.find_by!(runner_key: "claude") }
-  let(:codex_runner) { create(:runner, user: project.created_by, runner_key: "codex") }
+  let(:codex_runner) do
+    create(:runner, user: project.created_by, runner_key: "codex").tap do
+      create(:runner_credential, account: project.account, created_by: project.created_by,
+        runner_key: "codex", token: file_fixture("codex_auth_valid.json").read)
+    end
+  end
 
   # Persists the provisioning evidence (run container list plus a successful
   # database service declaration) that the capability contract requires before

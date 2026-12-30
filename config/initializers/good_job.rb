@@ -346,7 +346,7 @@ Rails.application.configure do
     claude_credential_keep_warm: {
       cron: "*/5 * * * *",
       class: "ClaudeCredentialKeepWarmJob",
-      description: "Renew managed and host-forwarded Claude credentials before expiry"
+      description: "Renew managed Claude credentials before expiry"
     },
     chat_idle_reaper: {
       cron: "4-59/5 * * * *",

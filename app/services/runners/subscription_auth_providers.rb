@@ -55,7 +55,7 @@ module Runners
       # classification (Containers::Provision#record_eligibility_attempts!)
       # needs any non-blank managed credential to surface as `:managed` so an
       # expired/non-refreshable credential still reports `credential_state:
-      # :expired` instead of silently falling back to `host_forwarded`. A
+      # :expired` rather than claiming that no managed credential exists. A
       # malformed credential is present-but-unusable, so it is included here;
       # the materialization path still rejects it via `materializable?`.
       def present?
