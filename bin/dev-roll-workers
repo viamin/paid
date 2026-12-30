@@ -1,9 +1,40 @@
-#!/usr/bin/env python3
-"""Hand off between separately supervised local Temporal worker generations."""
-import sys
-from pathlib import Path
+#!/usr/bin/env ruby
+# frozen_string_literal: true
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / 'lib'))
-from rolling_worker_handoff import main
+require "optparse"
+require_relative "lib/rolling_worker_handoff"
 
-sys.exit(main())
+handoff = Paid::WorkerAdmission::RollingWorkerHandoff
+options = { timeout: 120, rollback: false }
+parser = OptionParser.new do |cli|
+  cli.banner = "Usage: bin/dev-roll-workers --old-readiness-directory DIR --new-readiness-directory DIR --state-directory DIR --compatible-workflows"
+  cli.on("--old-readiness-directory DIR") { |path| options[:old] = path }
+  cli.on("--new-readiness-directory DIR") { |path| options[:new] = path }
+  cli.on("--state-directory DIR") { |path| options[:state] = path }
+  cli.on("--timeout SECONDS", Float) { |seconds| options[:timeout] = seconds }
+  cli.on("--compatible-workflows", "Confirm workflow replay compatibility") { options[:compatible] = true }
+  cli.on("--rollback") { options[:rollback] = true }
+end
+
+begin
+  parser.parse!
+  unless ARGV.empty? && %i[old new state compatible].all? { |key| options[key] }
+    raise OptionParser::MissingArgument, "required handoff options"
+  end
+rescue OptionParser::ParseError
+  warn parser
+  exit 2
+end
+
+begin
+  controller = handoff.new(options.fetch(:state), handoff.readiness_paths(options.fetch(:old)),
+    handoff.readiness_paths(options.fetch(:new)), compatible_workflows: options.fetch(:compatible))
+  result = controller.run(options.fetch(:timeout), rollback: options.fetch(:rollback))
+  puts JSON.generate(status: result, journal: File.join(options.fetch(:state), "handoff.json"))
+  exit(handoff::TERMINAL.include?(result) ? 0 : 2)
+rescue StandardError => error
+  # External exception messages can include credentials or command output.
+  reason = error.is_a?(Paid::WorkerAdmission::AdmissionError) ? error.message : error.class.name
+  warn JSON.generate(status: "deferred", reason:)
+  exit 1
+end

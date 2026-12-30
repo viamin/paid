@@ -181,3 +181,16 @@ gets pushed next.
   `expected_remote_head_for_publish`.
 - `app/services/conflicts/resolve.rb` — the conflict-rebase publish route.
 - `spec/services/containers/git_operations_spec.rb`.
+
+## Provider blob limit (#6298)
+
+Every network push checks newly reachable objects against the recorded published
+or admission head (or the recorded base for a new branch). With no baseline,
+inspect all reachable history; a missing recorded baseline fails closed. Check
+intermediate commits as well as HEAD, so deleting an oversized file later cannot
+hide an unpublishable object. Preserve the exact unpublished HEAD before a
+rejection; never mark it published, rewrite it or expand retry authority.
+The shared metadata guard uses the auto-commit size and inspection bounds in
+[container runtime](../container-runtime/container-runtime-design.md#blob-size-validation-before-auto-commit-6298).
+The lease remains independent and unchanged. This prevention does not resolve
+issues #5343/#6271, clear escalation, authorize coding retries or establish acceptance.

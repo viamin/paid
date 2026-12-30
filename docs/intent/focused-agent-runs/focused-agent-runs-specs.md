@@ -321,6 +321,23 @@
   `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
+- [x] **FOCUSED-RUN-022** — When a ready PR has parked unchanged thread
+  feedback, the scanner SHALL consider independent technical acceptance work
+  under the existing head, checks, authorization and duplicate guards.
+  The acceptance run SHALL exclude parked review instructions and thread
+  identities from its prompt and resolution scope.
+  Focused review instructions SHALL require regression evidence before
+  changes. The verifier SHALL treat any bounded agent report as untrusted
+  evidence and require current-head support for resolution. Only stdout
+  reports naming a captured thread SHALL enter the verification prompt.
+  An inconclusive focused recovery MAY use one different eligible verifier within the existing
+  request and time limits. It SHALL leave unsupported findings unresolved.
+  *Tests:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`,
+  `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`.
+  *Code:* `Activities::ScanPaidPrsActivity`, `Prompts::BuildForPr`,
+  `Activities::AssessFollowupReviewThreadsActivity`.
+
 - [x] **FOCUSED-RUN-015** — When a follow-up assessment encounters an
   unsuccessful response without a permanent failure signal or a transient
   harness failure, Paid SHALL allow at most two text requests sharing the
@@ -334,8 +351,9 @@
   persist bounded request categories, exit codes and allowlisted attempt traces,
   including failures preceding success, without raw error or provider content.
   Typed authentication, configuration, rate-limit, billing and quota failures,
-  explicit nonretryability, cancellation, invalid and inconclusive outcomes
-  SHALL NOT retry. Unknown unsuccessful responses SHALL retain their unknown
+  explicit nonretryability, cancellation and invalid outcomes SHALL NOT
+  retry. Inconclusive outcomes SHALL NOT retry except for the independent
+  verifier in FOCUSED-RUN-022. Unknown unsuccessful responses SHALL retain their unknown
   classification. Cancellation SHALL propagate.
   Exhausted recovery SHALL retain the head/thread-bound technical stop;
   recovery SHALL NOT repeat coding, renew historical allowances or change

@@ -176,6 +176,10 @@ module Containers
     end
 
     def managed_credential_state_for(runner_key, credential)
+      if runner_key.to_s == "claude"
+        state = Runners::ManagedCredentialLifecycle.readiness(credential, runner_key:)
+        return %i[fresh refreshable].include?(state) ? :active : :expired
+      end
       return :expired if credential.revoked?
       return :expired unless credential.active?
 

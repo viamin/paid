@@ -68,13 +68,15 @@ queue_as :within_5_minutes
 
   # Phase 1: Remove agent containers whose runs are no longer active.
   # Skips containers for runs with an unexpired retention TTL.
+  # @spec CONTAINER-RUNTIME-003
   def cleanup_agent_containers(backend:)
     containers = list_containers_by_label("paid.agent_run_id", backend: backend)
     return 0 if containers.empty?
 
     agent_run_ids = containers.filter_map { |c| c.info.dig("Labels", "paid.agent_run_id") }
     numeric_ids = agent_run_ids.select { |id| id.match?(/\A\d+\z/) }
-    active_ids = agent_runs_for_backend(backend, AgentRun.capacity_inflight)
+    # Docker exposes the run label before provisioning persists container_host.
+    active_ids = AgentRun.capacity_inflight_for_host(backend.identifier)
       .where(id: numeric_ids)
       .pluck(:id)
       .map(&:to_s)
@@ -93,6 +95,13 @@ queue_as :within_5_minutes
       next if active_ids.include?(run_id)
       next if retained_ids.include?(run_id)
 
+      Rails.logger.info(
+        message: "container_manager.orphaned_agent_container_removal",
+        agent_run_id: run_id,
+        backend: backend.identifier,
+        container_id: container.id,
+        reason: "no_active_or_retained_owner_on_backend"
+      )
       removed += 1 if stop_and_remove_container(container, "agent", run_id, backend: backend)
     end
     removed
