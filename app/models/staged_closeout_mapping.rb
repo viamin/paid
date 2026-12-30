@@ -6,7 +6,7 @@
 class StagedCloseoutMapping < ApplicationRecord
   STAGES = %w[pre_merge merged_revision live_environment].freeze
   STATUSES = %w[approved revoked superseded].freeze
-  EXECUTION_PATHS = %w[technical_prerequisite trusted_measurement].freeze
+  EXECUTION_PATHS = %w[technical_prerequisite trusted_measurement hosted_ci].freeze
 
   belongs_to :account
   belongs_to :project

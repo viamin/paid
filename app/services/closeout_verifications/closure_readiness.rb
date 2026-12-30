@@ -62,7 +62,11 @@ module CloseoutVerifications
     end
 
     def successful?(mapping, record)
-      if mapping.stage == "live_environment"
+      if mapping.execution_path == "hosted_ci"
+        record["kind"] == "hosted_ci" && record["outcome"] == "passed" &&
+          record.dig("hosted_ci", "coverage_outcome") == "complete" &&
+          record.dig("hosted_ci", "summary", "full_rspec_execution_complete") == true
+      elsif mapping.stage == "live_environment"
         record["outcome"] == "observed" && record["measurement_status"] == "succeeded"
       else
         record["outcome"] == "passed" && record.dig("native", "exit_code") == 0 && record["cleanup_completed"] == true
