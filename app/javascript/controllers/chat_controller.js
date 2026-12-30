@@ -2,16 +2,18 @@ import { Controller } from "@hotwired/stimulus"
 import consumer from "../channels/consumer"
 
 export default class extends Controller {
-  static targets = ["backToTop", "stickyJumpToLatest", "container", "messages", "input", "status", "progress", "progressText", "typingIndicator", "tokenUsage", "capabilityBadge", "capabilityPanel", "capabilityLabel", "capabilityIcon", "capabilityRepos"]
+  static targets = ["backToTop", "stickyJumpToLatest", "container", "messages", "input", "status", "progress", "progressText", "typingIndicator", "tokenUsage", "capabilityBadge", "capabilityPanel", "capabilityLabel", "capabilityIcon", "capabilityRepos", "starterQuestions"]
   static values = { accountId: Number, sessionId: Number }
 
   connect() {
     this.autoScroll = true
     this.streaming = false
+    this.subscriptionRejected = false
     this.disconnectedMidTurn = false
     this.currentStreamId = null
     this.expectedStreamSequence = 1
     this.ignoredStreamIds = new Set()
+    this.userTurnRendered = false
     this.pendingContent = null
     this.currentAttemptToolCards = []
     this.scrollAnimationId = null
@@ -70,6 +72,7 @@ export default class extends Controller {
     // earlier reset. disconnectedMidTurn carries it across the gap.
     const resuming = this.disconnectedMidTurn
     this.disconnectedMidTurn = false
+    this.subscriptionRejected = false
     this.resetStreamingState()
     this.setStatus("Connected")
     // resetStreamingState tears down any orphaned streaming bubble, but a gap
@@ -88,6 +91,7 @@ export default class extends Controller {
   }
 
   handleRejected() {
+    this.subscriptionRejected = true
     this.resetStreamingState()
     this.setStatus("Subscription rejected")
     this.showProgress("Connection unavailable. Reload to check the response.")
@@ -161,12 +165,41 @@ export default class extends Controller {
     const content = event.detail.content?.trim()
     if (!content || this.streaming) return
 
-    // Retained so a rejected send (e.g. a token-limit error) can restore the
-    // text into the input instead of silently discarding it — the textarea
-    // is already cleared optimistically by chat-input#send at this point.
-    this.pendingContent = content
+    // Only typed sends clear the composer. Starter retries use the buttons.
+    this.pendingContent = event.detail.starterQuestion ? null : content
     this.setBusy(true)
-    this.subscription.perform("send_message", { content })
+    // A rejected subscription can keep an open socket, making perform() return
+    // true even though no channel can receive the command. Treat that state
+    // like a closed transport so no terminal event is required for recovery.
+    const delivered = !this.subscriptionRejected &&
+      this.subscription.perform("send_message", { content }) !== false
+    event.detail.delivered = delivered
+    if (delivered) {
+      this.hideStarterQuestions()
+    } else {
+      this.recoverUndeliveredSend()
+    }
+  }
+
+  // Nothing reached the server, so the user message was never persisted or
+  // rendered: release the streaming lock and re-expose any onboarding starter
+  // questions (no-op outside onboarding). The typed draft stays in the composer
+  // because chat-input#send skips its clear on an undelivered send, and the
+  // re-shown starter buttons are the retry affordance for the onboarding path,
+  // so there is no composer text to restore here.
+  recoverUndeliveredSend() {
+    this.setBusy(false)
+    this.restoreStarterQuestions()
+    this.setStatus("Connection unavailable. Please try again.")
+    this.showFailure("Connection unavailable. Please try again.")
+  }
+
+  // @spec ONBOARD-CHAT-017
+  submitStarterQuestion(event) {
+    // The button's visible label is the single source of truth for the
+    // question; sendMessage trims it and guards empty content and in-flight
+    // sends, so no separate data attribute or guard is needed here.
+    this.sendMessage({ detail: { content: event.currentTarget.textContent, starterQuestion: true } })
   }
 
   // @spec CHAT-API-025
@@ -480,12 +513,20 @@ export default class extends Controller {
     this.currentStreamId = null
     this.setBusy(false)
     this.toggleTyping(false)
-    // Only a token-limit rejection (carrying limit_type) happens before
-    // persist_user_message — every other error path (provider fallback
-    // exhaustion, rate limits, unexpected errors) fires after the user
-    // message was already persisted and rendered via its own
-    // message_created broadcast, so restoring here would duplicate it.
-    if (data.limit_type) this.restorePendingContent()
+    // Restore the retry affordance (onboarding starter questions and the typed
+    // draft) only for rejections the server marks `retryable` — those that fire
+    // before the user message is persisted, so nothing was rendered for this
+    // send yet. That covers every ChatChannel#send_message guard (authorization,
+    // rate limit, oversized content, and the unexpected-error rescue), none of
+    // which persist, plus the pre-persist token-limit check. Error paths after
+    // persist_user_message (provider fallback exhaustion, mid-loop rate limits,
+    // unexpected loop failures) already rendered the user message via a
+    // message_created broadcast, so they omit the flag and restoring here would
+    // duplicate it.
+    if (data.retryable) {
+      this.restoreStarterQuestions()
+      this.restorePendingContent()
+    }
     this.setStatus(data.message || "An unexpected error occurred")
     this.showFailure(data.message || "Response stopped. Please send a new message.")
   }
@@ -500,7 +541,8 @@ export default class extends Controller {
   // once the limit changes, instead of being silently lost. Dispatching
   // "input" re-triggers chat-input's own resize/char-count handling.
   restorePendingContent() {
-    if (!this.pendingContent || !this.hasInputTarget) return
+    // Never clobber a draft the user has since typed into the composer.
+    if (!this.pendingContent || !this.hasInputTarget || this.inputTarget.value?.trim()) return
 
     this.inputTarget.value = this.pendingContent
     this.inputTarget.dispatchEvent(new window.Event("input", { bubbles: true }))
@@ -516,6 +558,24 @@ export default class extends Controller {
     } else {
       this.hideProgress()
     }
+  }
+
+  hideStarterQuestions() {
+    if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.add("hidden")
+  }
+
+  showStarterQuestions() {
+    if (this.hasStarterQuestionsTarget) this.starterQuestionsTarget.classList.remove("hidden")
+  }
+
+  // @spec ONBOARD-CHAT-017
+  // Re-expose the onboarding starter questions only while this session still
+  // has no rendered user turn. A failed first send is retryable through the
+  // prompts, but a rejection of a later send (e.g. a pre-persist token-limit
+  // check) must not resurrect them once a user message exists.
+  restoreStarterQuestions() {
+    if (this.userTurnRendered) return
+    this.showStarterQuestions()
   }
 
   // @spec CHAT-TURN-RECOVERY-009
@@ -806,6 +866,12 @@ export default class extends Controller {
 
   handleMessageCreated(data) {
     if (!data.html) return
+
+    // @spec ONBOARD-CHAT-017 — another tab can send the first turn.
+    if (data.role === "user") {
+      this.userTurnRendered = true
+      this.hideStarterQuestions()
+    }
 
     if (data.fallback_notice) {
       this.removeCurrentAttemptArtifacts()

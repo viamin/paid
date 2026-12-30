@@ -42,11 +42,13 @@
   SHALL terminate the Git process group rather than leave a live `git` process
   running inside the removed checkout, and SHALL raise a distinct
   `CloneTimeoutError` identifying the Git invocation and the elapsed budget.
-  That timeout SHALL be classified as a transient infrastructure failure and
-  retried through the bounded collector-job retry policy, retaining the
-  project's `collecting` status while a retry remains; after that policy is
-  exhausted, it SHALL mark the collection failed and report the terminal
-  failure through the exception-notification path.
+  It SHALL retry host-side clone staging failures, including `CloneTimeoutError`,
+  through the collector job's bounded retry policy, retaining the project's
+  `collecting` status while a retry remains; after exhaustion, it SHALL mark the
+  collection failed and report the terminal failure through the
+  exception-notification path. Rejected clone inputs SHALL raise an
+  `InvalidCloneError` that skips the retry policy and fails the collection on
+  the first attempt.
   *Code:* `app/services/knowledge/containerized_runner.rb`,
   `app/jobs/run_collectors_job.rb`, `app/jobs/run_collector_batch_job.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`,
@@ -57,6 +59,7 @@
   knowledge collection exits unsuccessfully, the collector SHALL raise a
   `CloneError` that identifies the complete Git invocation, exit status, and
   available command output, or explicitly states that no output was produced.
+  That failure SHALL use the collector job's bounded retry policy.
   *Code:* `app/services/knowledge/containerized_runner.rb`.
   *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
 
