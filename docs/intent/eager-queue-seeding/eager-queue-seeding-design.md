@@ -154,24 +154,31 @@ outside `Issues::EnqueueEligible` and are unaffected, `no_output` sources
 and `analyze_issue` goals keep their existing paths, and manual runs never
 pass through this admission.
 
-### Recovery after an idle timeout
+### Reconcile produced-work holds
 
-Runner output establishes that an agent executed. An idle timeout can leave
-that output as the only evidence of work after workspace cleanup. The periodic
-eligibility sweep checks the latest held source-issue implementation in that
-case. It verifies repository identity, checks the recorded branch and PR
-history, and probes the named workspace on its owning Docker host. A retained
-workspace, a recorded result, an older unresolved producer, an unavailable
-inspection, or an exhausted budget keeps the hold in place.
+Recorded execution is historical evidence, not proof that a recoverable artifact
+still exists. The periodic sweep reconciles held failed source implementations
+through the existing recovery admission path. It records the source, artifact
+observations, recovery owner and exact next action using orchestration decisions
+and a blocking notification. Dashboard diagnostics distinguish these holds from
+runnable, unseeded work without making remote reads during rendering.
 
-Paid performs external reads outside the issue lock. Under the lock it
-rechecks the source, eligibility, ownership, pauses and budget, then records
-one recovery run per issue failure window. The successor identifies its
-source and branch, preserving the failed attempt and its retry history.
-The scheduler checks the source locally before capacity selection and repeats
-the inventory once after claiming the run. A transient provider or Docker
-failure releases the claim for a later pass. Ordinary seeding still honors
-the hold. Guardrail stops require their own authorization.
+A fresh implementation requires authoritative absence of recorded results, PRs,
+created issues, the exact remote branch and its PR history, and every canonical
+or retained workspace on the recorded owning backend. Expired retention is not
+absence. Missing host capability, malformed inventory and provider errors remain
+unavailable. Retained work stays with its producer: publication or workspace
+continuation requires a supported recovery capability; where unavailable, the
+notification names that missing capability instead of requesting replacement coding.
+
+External reads occur outside the issue lock. Under the lock Paid rechecks the
+source revision, current eligibility, ownership, pauses, guardrails and finite
+budget. One linked recovery per failure window retains the original statuses,
+execution evidence and counters. Earlier unresolved producers remain explicit
+recovery owners. A newer active or successful implementation prevents an older
+failure from authorizing replacement. Backoff and provider policy still apply.
+The scheduler repeats inventory after claiming; unavailable evidence releases
+the claim for another pass. This does not grant time-limit recovery authority.
 
 ### Dequeue checks
 
