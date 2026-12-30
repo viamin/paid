@@ -101,7 +101,7 @@ module Runners
 
     attr_reader :backend, :auth_source, :proxy_reachable
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-022
+    # @spec SUBSCRIPTION-RUNNER-AUTH-001 SUBSCRIPTION-RUNNER-AUTH-023
     def evaluate_managed
       return credential_failure if managed_credential_failed?
 

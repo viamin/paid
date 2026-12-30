@@ -259,10 +259,13 @@ stored in `external_metadata["planned_container_host"]`, and the real
 `container_host` is persisted only once a backend creates or claims a concrete
 resource.
 
-`AgentRun.active_count_for_host` and `AgentRun#workspace_volume_host` mirror
-that rule: before a real container records ownership, per-host admission and
-workspace-volume cleanup both route by the planned host metadata instead of
-charging blank rows to the local backend.
+`AgentRun.capacity_inflight_for_host` and `AgentRun#workspace_volume_host` mirror
+that rule. A labeled container can appear in Docker while setup is still
+running. The orphan sweep uses the same host-scoped active-run query as
+admission to protect it on the planned backend until Paid records ownership.
+Once recorded, the actual host takes precedence so stale containers on other
+hosts remain eligible for cleanup. The sweep logs the host and run ID when
+removing an orphan.
 
 Remote volume deletion explicitly uses the owning backend connection; a Docker
 volume handle alone does not select the deletion daemon. A missing volume on
@@ -1764,3 +1767,18 @@ After provider verification, refresh the staged path list before counting and
 validation so changes staged during that I/O receive the same guards.
 Recheck the incoming parent after provider I/O; a changed or unavailable parent
 retains the ordinary count.
+
+### Blob size validation before auto-commit (#6298)
+
+Before the safety-net commit, inspect changed, nondeleted index object metadata
+and reject blobs larger than GitHub's 100 MiB limit (104857600 bytes). The
+publication guard also checks newly reachable history, including intermediate
+blobs absent from the final tree; its contract belongs to
+[PR branch publication](../pr-branch-publish-integrity/pr-branch-publish-integrity-design.md).
+Use NUL-delimited raw index metadata and object IDs, never path interpolation,
+contents, text conversion, filters or hooks. Bound each scan to 100000 objects,
+30 seconds and three diagnostic object IDs/sizes; unavailable or incomplete
+metadata fails closed. Preserve source hunks, index, history and existing
+count/path/lockfile controls. A staged large-file-storage pointer is measured as
+the Git blob it actually stores; no asset conversion or storage-policy change
+is authorized. Rejection grants no additional attempt or success.

@@ -14,6 +14,7 @@ module PartialCloseouts
       automatic_recovery_budget_exhausted automatic_recovery_authorization_withdrawn
       automatic_recovery_paused automatic_recovery_source_untrusted
       automatic_recovery_policy_withdrawn automatic_recovery_cost_budget_exhausted
+      automatic_recovery_delivery_missing
     ].freeze
 
     # Read persisted limits rather than an association cached before a settings change.
@@ -22,6 +23,25 @@ module PartialCloseouts
       Project.uncached do
         Project.select(:id, :source_closure_automatic_max_attempts, :source_closure_operator_max_attempts)
           .find(agent_run.project_id)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-061
+    def self.release_timed_out_claim!(agent_run:, attempt:, claimed_at:)
+      agent_run.with_lock do
+        state = agent_run.reconciliation[KEY]
+        next unless agent_run.waiting_recovery? && state.is_a?(Hash)
+        next unless state["recovery_attempt"] == attempt && state["claimed_at"] == claimed_at && claimed_at.present?
+        next unless state["next_retry_at"].blank? && state["stop_reason"].blank?
+
+        count = state.fetch("automatic_recovery_attempt", attempt)
+        reason = if count >= project_limits(agent_run).effective_source_closure_automatic_max_attempts
+          "automatic_recovery_budget_exhausted"
+        else
+          "automatic_recovery_delivery_missing"
+        end
+        recovery = state.merge("claimed_at" => nil, "stop_reason" => reason)
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge(KEY => recovery))
       end
     end
 

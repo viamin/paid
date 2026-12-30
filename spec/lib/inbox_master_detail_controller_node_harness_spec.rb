@@ -73,6 +73,54 @@ RSpec.describe InboxMasterDetailControllerNodeHarness do
     JSON.parse(stdout)
   end
 
+  def run_visibility_harness
+    script = <<~JAVASCRIPT
+      const fs = require("node:fs")
+      const source = fs.readFileSync("app/javascript/controllers/inbox_master_detail_controller.js", "utf8")
+      const transformed = source
+        .replace('import { Controller } from "@hotwired/stimulus"', "class Controller {}")
+        .replace("export default class extends Controller {", "return class InboxController extends Controller {")
+      const InboxController = new Function(transformed)()
+
+      const listeners = {}
+      const removedListeners = []
+      const mediaQuery = { matches: false, addEventListener() {}, removeEventListener() {} }
+      global.window = {
+        matchMedia() { return mediaQuery },
+        addEventListener(name, callback) { listeners[name] = callback },
+        removeEventListener(name) { removedListeners.push(name) }
+      }
+
+      const classesFor = (initial) => ({
+        values: new Set(initial),
+        add(value) { this.values.add(value) },
+        remove(value) { this.values.delete(value) },
+        includes(value) { return this.values.has(value) }
+      })
+      const controller = Object.create(InboxController.prototype)
+      controller.hasListTarget = true
+      controller.hasDetailSectionTarget = true
+      controller.listTarget = { classList: classesFor([]) }
+      controller.detailSectionTarget = { classList: classesFor([]) }
+      controller.detailOpenValue = true
+      controller.initialize()
+      controller.connect()
+      controller.detailOpenValue = false
+      listeners.resize()
+      controller.disconnect()
+
+      process.stdout.write(JSON.stringify({
+        listVisible: controller.listTarget.classList.includes("block"),
+        detailHidden: controller.detailSectionTarget.classList.includes("hidden"),
+        resizeListenerRemoved: removedListeners.includes("resize")
+      }))
+    JAVASCRIPT
+
+    stdout, stderr, status = Open3.capture3("node", stdin_data: script)
+    expect(status).to be_success, stderr
+    JSON.parse(stdout)
+  end
+
   it "copies the canonical URL from the rendered button dataset" do
     result = run_harness(:native_success)
 
@@ -94,6 +142,13 @@ RSpec.describe InboxMasterDetailControllerNodeHarness do
     expect(result.fetch("warnings")).to eq(1)
     expect(result.fetch("focused")).to be(true)
     expect(result.fetch("status")).to eq("Copy failed.")
+  end
+
+  it "synchronizes the mobile panes when the viewport resizes" do
+    # @spec OPERATOR-INBOX-003
+    result = run_visibility_harness
+
+    expect(result).to include("listVisible" => true, "detailHidden" => true, "resizeListenerRemoved" => true)
   end
 
   # @spec OPERATOR-INBOX-025

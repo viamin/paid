@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_103000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
   enable_extension "pg_catalog.plpgsql"
@@ -2804,6 +2804,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
     t.string "pr_ready_cycle_head_sha", limit: 40, comment: "PR head observed ready; ordinary scans do not renew owner authority"
     t.datetime "pr_ready_cycle_started_at", comment: "First provider-ready observation for the current PR head"
     t.string "pr_review_phase", default: "draft", null: false
+    t.datetime "prerequisite_merge_checked_at", comment: "Last historical prerequisite PR merge observation attempt; bounds retries and orders reconciliation batches."
     t.bigint "project_id", null: false
     t.datetime "reconciled_at", comment: "When this issue was last verified via reconciliation; null = never reconciled"
     t.datetime "relationships_parsed_at"
@@ -3085,6 +3086,44 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
     t.index ["revoked_at"], name: "index_linear_tokens_on_revoked_at"
   end
 
+  create_table "llm_model_aliases", comment: "Dated alias-to-target mappings. An alias resolves to the target effective at a given as-of time, so historical resolutions stay reproducible.", force: :cascade do |t|
+    t.string "alias_name", limit: 200, null: false
+    t.datetime "created_at", null: false
+    t.datetime "effective_from", null: false, comment: "When this alias started pointing at this target."
+    t.datetime "effective_to", comment: "When this mapping stopped applying. NULL means open-ended."
+    t.bigint "llm_model_id", null: false
+    t.string "source", limit: 40, null: false
+    t.datetime "updated_at", null: false
+    t.index ["alias_name", "effective_from"], name: "index_llm_model_aliases_on_alias_and_effective_from", unique: true
+    t.index ["llm_model_id"], name: "index_llm_model_aliases_on_llm_model_id"
+    t.check_constraint "effective_to IS NULL OR effective_to > effective_from", name: "llm_model_aliases_effective_window"
+  end
+
+  create_table "llm_model_prices", comment: "Versioned model price observations. One row per model, route, source, and observation time; historical rows are never rewritten.", force: :cascade do |t|
+    t.string "billing_kind", limit: 30, null: false, comment: "api, free, subscription_quota, or overage."
+    t.decimal "cached_input_price", precision: 12, scale: 6, comment: "Price for cached input tokens under the same conditions."
+    t.datetime "created_at", null: false
+    t.string "currency", limit: 10, default: "USD", null: false
+    t.datetime "expires_at", comment: "Optional expiry carried from the upstream publication."
+    t.decimal "input_price", precision: 12, scale: 6, comment: "NIL means the component price is missing (unknown); 0 is an observed zero."
+    t.bigint "llm_model_id", null: false
+    t.datetime "observed_at", null: false, comment: "When the price was observed/synced."
+    t.boolean "operator_override", default: false, null: false, comment: "When true, scheduled sync must not update this row."
+    t.decimal "output_price", precision: 12, scale: 6
+    t.jsonb "pricing_conditions", default: {}, null: false, comment: "Published conditions the prices apply under (e.g. the raw upstream pricing fragment)."
+    t.string "retention_restriction", limit: 60, comment: "Data-retention constraint the price's route is subject to, e.g. zero_data_retention."
+    t.string "route", limit: 20, null: false, comment: "Where the price applies: openrouter, direct, or subscription."
+    t.string "source", limit: 40, null: false, comment: "Where the observation came from: openrouter_sync, sample_import, operator, ..."
+    t.string "units", limit: 40, default: "per_million_tokens", null: false, comment: "What the price columns are denominated in."
+    t.datetime "updated_at", null: false
+    t.index ["llm_model_id", "route", "observed_at"], name: "index_llm_model_prices_on_model_route_observed_at"
+    t.index ["llm_model_id", "route", "source", "observed_at"], name: "index_llm_model_prices_evidence_identity", unique: true
+    t.index ["llm_model_id"], name: "index_llm_model_prices_on_llm_model_id"
+    t.check_constraint "(input_price IS NULL OR input_price >= 0::numeric) AND (cached_input_price IS NULL OR cached_input_price >= 0::numeric) AND (output_price IS NULL OR output_price >= 0::numeric)", name: "llm_model_prices_nonnegative"
+    t.check_constraint "billing_kind::text = ANY (ARRAY['api'::character varying::text, 'free'::character varying::text, 'subscription_quota'::character varying::text, 'overage'::character varying::text])", name: "llm_model_prices_billing_kind"
+    t.check_constraint "route::text = ANY (ARRAY['openrouter'::character varying::text, 'direct'::character varying::text, 'subscription'::character varying::text])", name: "llm_model_prices_route"
+  end
+
   create_table "llm_models", force: :cascade do |t|
     t.boolean "active", default: true, null: false
     t.decimal "capability_score", precision: 4, scale: 2
@@ -3352,6 +3391,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
     t.index ["llm_model_id", "runner_key", "auth_type"], name: "idx_availability_checks_unique_global", unique: true, where: "(account_id IS NULL)"
     t.index ["llm_model_id"], name: "index_model_availability_checks_on_llm_model_id"
     t.index ["status"], name: "index_model_availability_checks_on_status"
+  end
+
+  create_table "model_benchmark_results", comment: "Comparable coding-benchmark evidence. A percentage on one named benchmark at one version and effort; never interchangeable with LlmModel.capability_score.", force: :cascade do |t|
+    t.string "benchmark_name", limit: 100, null: false, comment: "e.g. Terminal-Bench."
+    t.string "benchmark_version", limit: 40, null: false, comment: "e.g. 4.1."
+    t.datetime "created_at", null: false
+    t.string "effort", comment: "Reasoning effort the score was measured at, e.g. high or medium. NULL when the benchmark has no effort dimension."
+    t.datetime "evaluated_at", null: false, comment: "When the benchmark evaluation is dated."
+    t.string "evaluated_model", limit: 200, null: false, comment: "The exact model identifier the benchmark evaluated, as reported by the source."
+    t.bigint "llm_model_id", null: false
+    t.datetime "reviewed_at", comment: "When the import was reviewed."
+    t.bigint "reviewed_by_id", comment: "User who reviewed the imported row."
+    t.decimal "score", precision: 6, scale: 3, null: false, comment: "Percentage on this benchmark."
+    t.string "source", limit: 60, null: false, comment: "e.g. artificial_analysis."
+    t.string "test_conditions", comment: "Test conditions the score applies under (harness, scaffolding, attempts)."
+    t.datetime "updated_at", null: false
+    t.index "llm_model_id, benchmark_name, evaluated_model, COALESCE(effort, ''::character varying), source, benchmark_version, evaluated_at", name: "index_model_benchmark_results_evidence_identity", unique: true
+    t.index ["llm_model_id", "evaluated_at"], name: "index_model_benchmark_results_on_model_evaluated_at"
+    t.index ["reviewed_by_id"], name: "index_model_benchmark_results_on_reviewed_by_id"
+    t.check_constraint "score >= 0::numeric AND score <= 100::numeric", name: "model_benchmark_results_score_range"
   end
 
   create_table "model_selections", force: :cascade do |t|
@@ -5787,6 +5846,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
   add_foreign_key "layered_verification_review_packages", "projects", on_delete: :cascade
   add_foreign_key "linear_tokens", "accounts"
   add_foreign_key "linear_tokens", "users", column: "created_by_id"
+  add_foreign_key "llm_model_aliases", "llm_models", on_delete: :cascade
+  add_foreign_key "llm_model_prices", "llm_models", on_delete: :cascade
   add_foreign_key "llm_models", "llm_models", column: "free_variant_of_id"
   add_foreign_key "llm_output_metrics", "accounts", on_delete: :cascade
   add_foreign_key "llm_output_metrics", "projects", on_delete: :cascade
@@ -5813,6 +5874,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_182029) do
   add_foreign_key "mcp_server_definitions", "accounts"
   add_foreign_key "model_availability_checks", "accounts"
   add_foreign_key "model_availability_checks", "llm_models"
+  add_foreign_key "model_benchmark_results", "llm_models", on_delete: :cascade
+  add_foreign_key "model_benchmark_results", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "model_selections", "agent_runs", on_delete: :cascade
   add_foreign_key "model_selections", "llm_models"
   add_foreign_key "notification_rule_states", "accounts"

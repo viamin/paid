@@ -9,8 +9,8 @@ RSpec.describe Runners::SubscriptionAuthMaterializers, :no_db do
 
       expect(materializer).not_to be_nil
       expect(materializer.remote_safe?).to be(true)
-      expect(materializer.materialization_mode).to eq("env")
-      expect(materializer.rotation_risk).to eq("server_refresh_only")
+      expect(materializer.materialization_mode).to eq("native_file")
+      expect(materializer.rotation_risk).to eq("container_may_rotate")
       expect(materializer.requires_host_paths?).to be(false)
     end
 

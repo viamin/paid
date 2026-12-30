@@ -1995,7 +1995,7 @@ module Containers
         if provenance&.auth_source == RunnerAuthAttempt::AUTH_SOURCE_MANAGED && !credential
           raise ProvisionError, "Managed Claude credential is unavailable"
         end
-        if !provenance && agent_run&.persisted? && (!agent_run.selected_runner_only? || subscription_auth_allowed_for?("claude"))
+        if !provenance && agent_run&.persisted? && subscription_auth_allowed_for?("claude")
           env = Array(container.info.dig("Config", "Env"))
           unless env.any? { |entry| entry.to_s.start_with?("CLAUDE_CODE_OAUTH_TOKEN=") }
             candidate = managed_rotating_runner_credential_for("claude") ||
@@ -3400,6 +3400,11 @@ module Containers
         end
     end
 
+    def optional_claude_auth?
+      selected = agent_run&.runner
+      selected && (!selected.subscription? || selected.runner_key != "claude")
+    end
+
     def materialize_managed_claude_credentials!
       credential = claude_managed_runner_credential
       return false unless credential
@@ -3413,6 +3418,8 @@ module Containers
       Runners::ManagedCredentialLifecycle.with_managed_auth_lease(runner_key: "claude", credential:, timeout:) do
         materialize_claude_under_lease!(credential, refresh: !optional)
       end
+    rescue Runners::ManagedCredentialLifecycle::CredentialLeaseLostError
+      raise
     rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
       return true if optional
 
@@ -4457,6 +4464,10 @@ module Containers
           end
         end
       end
+    rescue Runners::ManagedCredentialLifecycle::CredentialLeaseLostError
+      raise primary_error, cause: primary_error.cause if primary_error
+
+      raise
     rescue Runners::ManagedCredentialLifecycle::CredentialBusyError
       raise primary_error, cause: primary_error.cause if primary_error
 
@@ -4471,11 +4482,6 @@ module Containers
     rescue Exception => error
       failure = primary_error || error
       raise failure, cause: failure.cause
-    end
-
-    def optional_claude_auth?
-      selected = agent_run&.runner
-      selected && (!selected.subscription? || selected.runner_key != "claude")
     end
 
     def materialize_claude_under_lease!(credential, refresh: true)
@@ -4513,6 +4519,8 @@ module Containers
       reset_claude_managed_caches
       @claude_managed_runner_credential = credential
       generation = credential.updated_at
+      return true if provenance && provenance.credential_updated_at == generation
+
       materialization = claude_managed_materialization
       raise ProvisionError, "Managed Claude credential cannot be materialized" unless materialization&.supported?
 

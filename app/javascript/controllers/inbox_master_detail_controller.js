@@ -20,18 +20,21 @@ export default class extends Controller {
     // the controller is instantiated, not just once connected.
     this.mediaQuery = window.matchMedia("(min-width: 1024px)")
     this.boundResetOnDesktop = this.resetOnDesktop.bind(this)
+    this.boundSyncPaneVisibility = this.syncPaneVisibility.bind(this)
   }
 
   connect() {
     this.mediaQuery.addEventListener("change", this.boundResetOnDesktop)
     this.boundReloadCollection = this.reloadCollection.bind(this)
     window.addEventListener("popstate", this.boundReloadCollection)
+    window.addEventListener("resize", this.boundSyncPaneVisibility)
     this.syncPaneVisibility()
   }
 
   disconnect() {
     this.mediaQuery?.removeEventListener("change", this.boundResetOnDesktop)
     window.removeEventListener("popstate", this.boundReloadCollection)
+    window.removeEventListener("resize", this.boundSyncPaneVisibility)
   }
 
   detailOpenValueChanged() {

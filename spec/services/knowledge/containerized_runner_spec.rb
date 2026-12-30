@@ -261,6 +261,38 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    # @spec KNOWLEDGE-017
+    it "classifies Docker transport faults during provisioning as provisioning failures" do
+      allow(Docker::Container).to receive(:create)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to provision collector container: connection reset/
+      )
+    end
+
+    # @spec KNOWLEDGE-017
+    it "preserves a partial-provision transport fault when Docker cleanup also fails" do
+      socket_error = Excon::Error::Socket.new(StandardError.new("connection reset"))
+      allow(mock_container).to receive(:start).and_raise(socket_error)
+      allow(mock_container).to receive(:stop).and_raise(socket_error)
+      allow(mock_container).to receive(:delete).and_raise(socket_error)
+      allow(Docker::Volume).to receive(:get).and_raise(socket_error)
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to provision collector container: connection reset/
+      )
+
+      expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+      expect(collector_run).not_to have_received(:release_container_lease!)
+    end
+
     # @spec KNOWLEDGE-019
     # Regression: a bounded KNOWLEDGE-017 retry (previous lease retained after a
     # failed cleanup) or a GoodJob re-perform after worker loss both re-enter
@@ -322,7 +354,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     it "renews the lease before each workspace setup command" do
       described_class.new(project: project, commit_sha: commit_sha).run
 
-      # chown(workspace), mkdir, database.yml stub, chmod(workspace), chown(writable), chmod(writable)
+      # chown(workspace), mkdir, database.yml stub, chmod(workspace), chmod(writable), chown(writable)
       expect(collector_run).to have_received(:renew_container_lease!).with(token: "lease-token-abc").exactly(6).times
     end
 
@@ -363,8 +395,16 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       expect(mock_container).to have_received(:archive_in_stream).with("/workspace")
     end
 
+    # @spec KNOWLEDGE-018
     it "enforces root ownership and read-only permissions after seeding" do
       described_class.new(project: project, commit_sha: commit_sha).run
+
+      expect(Docker::Container).to have_received(:create).with(hash_including(
+        "User" => "agent",
+        "HostConfig" => hash_including(
+          "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ], "SecurityOpt" => [ "no-new-privileges:true" ]
+        )
+      ))
 
       # chown to root so the agent user cannot restore write permissions
       expect(mock_container).to have_received(:exec).with(
@@ -424,6 +464,60 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       )
     end
 
+    context "when inspection exhausts the Rails directory setup deadline" do
+      before do
+        monotonic_time = 100.0
+        inspections = 0
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { monotonic_time }
+        allow(Docker::Container).to receive(:get).with("collector123", {}, anything) do
+          inspections += 1
+          monotonic_time += 30 if inspections == 2
+          mock_container
+        end
+      end
+
+      # @spec KNOWLEDGE-017
+      it "raises a retryable error without executing mkdir and cleans up" do
+        expect {
+          described_class.new(project: project, commit_sha: commit_sha).run
+        }.to raise_error(
+          Knowledge::ContainerizedRunner::ProvisionError,
+          "Failed to create Rails writable directories: Trusted setup deadline exhausted"
+        ) do |error|
+          expect(error.cause).to be_a(Docker::Error::TimeoutError)
+        end
+
+        expect(mock_container).to have_received(:exec).once.with(
+          [ "/usr/bin/chown", "-R", "root:root", "/workspace" ], anything
+        )
+        expect(Knowledge::CollectorRunner).not_to have_received(:call)
+        expect(mock_container).to have_received(:stop)
+        expect(mock_container).to have_received(:delete)
+        expect(mock_volume).to have_received(:remove)
+        expect(FileUtils).to have_received(:rm_rf).with("/tmp/paid-collector-test")
+        expect(collector_run).to have_received(:release_container_lease!).with(token: "lease-token-abc")
+      end
+    end
+
+    # @spec KNOWLEDGE-018
+    it "sets Rails write permissions before handing ownership to the agent" do
+      expect(mock_container).to receive(:exec).with(
+        [ "/usr/bin/chmod", "-R", "a=rX", "/workspace" ],
+        hash_including(user: "root", Privileged: true)
+      ).ordered.and_return([ [], [], 0 ])
+      expect(mock_container).to receive(:exec).with(
+        [ "/usr/bin/chmod", "-R", "u+rwX", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
+      ).ordered.and_return([ [], [], 0 ])
+      expect(mock_container).to receive(:exec).with(
+        [ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ],
+        hash_including(user: "root", Privileged: true)
+      ).ordered.and_return([ [], [], 0 ])
+
+      expect(described_class.new(project: project, commit_sha: commit_sha).run).to eq(runner_result)
+    end
+
     # @spec KNOWLEDGE-017 KNOWLEDGE-018
     it "raises ProvisionError when mkdir of Rails writable dirs fails" do
       allow(mock_container).to receive(:exec)
@@ -462,8 +556,15 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
         described_class.new(project: project, commit_sha: commit_sha).run
       }.to raise_error(
         Knowledge::ContainerizedRunner::ProvisionError,
-        /Failed to grant Rails writable directory permissions/
+        "Failed to grant Rails writable directory permissions: " \
+        "Trusted setup exited with 1 stderr: Operation not permitted"
       )
+      expect(Knowledge::CollectorRunner).not_to have_received(:call)
+      expect(mock_container).not_to have_received(:exec).with(
+        [ "/usr/bin/chown", "-R", "agent:agent", "/workspace/log", "/workspace/tmp" ], anything
+      )
+      expect(mock_container).to have_received(:delete).with(force: true)
+      expect(mock_volume).to have_received(:remove)
     end
 
     # @spec KNOWLEDGE-017 KNOWLEDGE-018
@@ -481,6 +582,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       }.to raise_error(
         Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace ownership/
+      )
+    end
+
+    # @spec KNOWLEDGE-018
+    # Regression: a dropped Docker API socket during a setup exec raises a
+    # raw Excon::Error, not a Docker::Error::DockerError. It must classify
+    # the same as a Docker fault so the collector job retries.
+    it "raises ProvisionError when an Excon fault interrupts a setup exec" do
+      allow(mock_container).to receive(:exec)
+        .with([ "/usr/bin/chown", "-R", "root:root", "/workspace" ], hash_including(user: "root", Privileged: true))
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to set workspace ownership.*connection reset/
       )
     end
 
@@ -545,7 +663,7 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
     end
 
     # @spec KNOWLEDGE-017
-    it "reports Docker errors while streaming the workspace as retryable ProvisionError" do
+    it "classifies Docker faults from seed_workspace! as retryable provisioning failures" do
       allow(mock_container).to receive(:archive_in_stream)
         .and_raise(Docker::Error::ServerError.new("daemon error"))
 
@@ -572,6 +690,23 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       }.to raise_error(
         Knowledge::ContainerizedRunner::ProvisionError,
         /Failed to set workspace ownership.*is not running/
+      )
+    end
+
+    # @spec KNOWLEDGE-017
+    # Regression: a dropped Docker API socket during archive streaming raises
+    # a raw Excon::Error, not a Docker::Error::DockerError (docker-api only
+    # wraps HTTP status failures). It must classify the same as a Docker
+    # fault so the collector job retries instead of failing terminally.
+    it "classifies Excon faults from seed_workspace! as retryable provisioning failures" do
+      allow(mock_container).to receive(:archive_in_stream)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to seed workspace.*connection reset/
       )
     end
 
@@ -733,6 +868,19 @@ RSpec.describe Knowledge::ContainerizedRunner, :no_db do
       described_class.new(project: project, commit_sha: commit_sha).run
 
       expect(mock_bridge_network).to have_received(:disconnect).with("collector123")
+    end
+
+    # @spec KNOWLEDGE-017
+    it "classifies a transport fault while disconnecting after seeding as provisioning failure" do
+      allow(mock_bridge_network).to receive(:disconnect)
+        .and_raise(Excon::Error::Socket.new(StandardError.new("connection reset")))
+
+      expect {
+        described_class.new(project: project, commit_sha: commit_sha).run
+      }.to raise_error(
+        Knowledge::ContainerizedRunner::ProvisionError,
+        /Failed to disconnect network: connection reset/
+      )
     end
 
     # Regression: the container can stop running (host memory pressure, daemon

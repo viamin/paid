@@ -953,6 +953,18 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include("Claude Code")
       end
 
+      # @spec RUNNER-FALLBACK-023
+      it "shows the model an attempt requested when agent-harness reported none" do
+        agent_run = create(:agent_run, :completed, project: project, final_runner: "codex",
+          runners_attempted: [ { "runner" => "codex", "success" => true,
+            "request_model_id" => "gpt-6-astra", "resolved_model_id" => "gpt-5-mini" } ])
+
+        get project_agent_run_path(project, agent_run)
+
+        expect(response.body).to include("(requested gpt-6-astra)")
+        expect(response.body).not_to include("(planned")
+      end
+
       # @spec NO-OUTPUT-ISSUE-008
       it "shows persisted main-agent executions instead of the legacy iteration counter" do
         agent_run = create(:agent_run, :completed, project: project, iterations: 0,
@@ -1627,7 +1639,7 @@ RSpec.describe "AgentRuns" do
     context "when authenticated" do
       before { sign_in user }
 
-      it "keeps a refreshable managed Codex connection eligible in the host picker" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
+      it "keeps a refreshable managed Codex connection eligible in the host picker" do # @spec SUBSCRIPTION-RUNNER-AUTH-023
         create_placement_ready_remote_host(project: project, identifier: "remote-host")
         codex = configure_codex_create_pr_default!(project)
         project.account.runner_credentials.for_runner("codex").update_all(expires_at: 1.minute.ago)

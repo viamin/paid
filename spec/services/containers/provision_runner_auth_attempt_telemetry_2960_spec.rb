@@ -33,6 +33,11 @@ RSpec.describe Containers::Provision do
   let(:runner) { project.created_by.runners.find_by!(runner_key: "claude", auth_type: "subscription") }
   let(:agent_run) { create(:agent_run, project: project, runner: runner) }
 
+  before do
+    allow(Runners::ManagedCredentialLifecycle).to receive(:managed_auth_redis).and_return(instance_double(Redis, set: true, eval: 1))
+  end
+
+
   def create_remote_safe_claude_credential
     create_claude_credential(token: JSON.generate(
       "claudeAiOauth" => {
@@ -65,14 +70,14 @@ RSpec.describe Containers::Provision do
       expect(attempt).not_to be_nil
       expect(attempt.attempt_stage).to eq("eligibility")
       expect(attempt.auth_source).to eq("managed")
-      expect(attempt.materialization_mode).to eq("env")
+      expect(attempt.materialization_mode).to eq("native_file")
       expect(attempt.container_host).to eq("elguapo")
       expect(attempt.result).to eq("materialized")
       expect(attempt.account).to eq(account)
       expect(attempt.project).to eq(project)
     end
 
-    # @spec SUBSCRIPTION-RUNNER-AUTH-019
+    # @spec SUBSCRIPTION-RUNNER-AUTH-022
     it "records a managed eligibility attempt for an expired refreshable RunnerCredential" do
       create_remote_safe_claude_credential
       RunnerCredential.update_all(expires_at: 1.hour.ago)
@@ -83,7 +88,7 @@ RSpec.describe Containers::Provision do
       attempt = RunnerAuthAttempt.where(runner_key: "claude").last
       expect(attempt).not_to be_nil
       expect(attempt.auth_source).to eq("managed")
-      expect(attempt.materialization_mode).to eq("env")
+      expect(attempt.materialization_mode).to eq("native_file")
       expect(attempt.result).to eq("materialized")
       expect(attempt.failure_reason).to be_nil
     end
@@ -100,7 +105,7 @@ RSpec.describe Containers::Provision do
       attempt = RunnerAuthAttempt.where(runner_key: "claude").last
       expect(attempt).not_to be_nil
       expect(attempt.auth_source).to eq("managed")
-      expect(attempt.materialization_mode).to eq("env")
+      expect(attempt.materialization_mode).to eq("native_file")
       expect(attempt.result).to eq("failed")
       expect(attempt.failure_reason).to eq("credential_expired")
     end
@@ -126,7 +131,7 @@ RSpec.describe Containers::Provision do
       expect(attempt.failure_reason).to eq("credential_expired")
     end
 
-    it "records a missing managed login on local and remote backends" do # @spec SUBSCRIPTION-RUNNER-AUTH-022
+    it "records a missing managed login on local and remote backends" do # @spec SUBSCRIPTION-RUNNER-AUTH-023
       [ local_backend, remote_backend ].each do |backend|
         svc = described_class.new(agent_run: agent_run, project: project, backend: backend)
         expect { svc.send(:validate_backend_mount_support!) }
