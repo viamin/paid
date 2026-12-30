@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "ostruct"
 
 RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
   include ActiveSupport::Testing::TimeHelpers
@@ -22,8 +23,10 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       external_metadata: { "review_thread_assessment" => state, "pre_run_head_sha" => "head" })
   end
   let(:client) { instance_double(GithubClient) }
+  let(:temporal_client) { instance_double(Temporalio::Client) }
 
   before do
+    allow(Paid).to receive(:temporal_client).and_return(temporal_client)
     allow(GithubClient).to receive(:new).and_return(client)
     allow(client).to receive_messages(pull_request_ref_oids: { head: "head", base: "base" }, review_threads: [ thread ],
       detailed_compare_files: [ { filename: "app/input.rb", patch: "+validate(input)" } ])
@@ -151,7 +154,7 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
     pending = state.merge("status" => "pending", "reason" => "model_request", "recorded_at" => 1.hour.ago.iso8601)
     run.update!(temporal_workflow_id: "owner", external_metadata: run.external_metadata.merge("review_thread_assessment" => pending))
     handle = instance_double(Temporalio::Client::WorkflowHandle)
-    allow(Paid.temporal_client).to receive(:workflow_handle).and_return(handle)
+    allow(temporal_client).to receive(:workflow_handle).and_return(handle)
     allow(handle).to receive(:describe) do
       run.update!(external_metadata: run.external_metadata.merge("review_thread_assessment" => pending.merge("head_sha" => "other")))
       instance_double(Temporalio::Client::WorkflowExecution::Description, status: Temporalio::Client::WorkflowExecutionStatus::FAILED)
@@ -175,7 +178,7 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
     pending = state.merge("status" => "pending", "reason" => "model_request", "recorded_at" => 1.hour.ago.iso8601)
     run.update!(temporal_workflow_id: "owner", external_metadata: run.external_metadata.merge("review_thread_assessment" => pending))
     handle = instance_double(Temporalio::Client::WorkflowHandle)
-    allow(Paid.temporal_client).to receive(:workflow_handle).with("owner").and_return(handle)
+    allow(temporal_client).to receive(:workflow_handle).with("owner").and_return(handle)
     allow(handle).to receive(:describe).and_return(Struct.new(:status).new(Temporalio::Client::WorkflowExecutionStatus::RUNNING))
     described_class.perform_now(run.id)
     expect(handle).to have_received(:describe)
