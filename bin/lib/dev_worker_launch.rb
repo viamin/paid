@@ -204,7 +204,3 @@ module Paid
     end
   end
 end
-
-if $PROGRAM_NAME == __FILE__ && ARGV == [ "--supervisor-arguments" ]
-  puts JSON.generate(Paid::DevWorkerLaunch::SUPERVISOR_ARGUMENTS)
-end

@@ -17,7 +17,7 @@
 #
 # Run manually with:
 #
-#     bundle exec ruby script/temporal/replay_cold_worker.rb
+#     bundle exec ruby scripts/temporal/replay_cold_worker.rb
 #
 # The JSON report on stdout doubles as the input for
 # `spec/temporal/workflow_replay_fixtures_cold_worker_spec.rb`.

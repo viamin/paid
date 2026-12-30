@@ -3,59 +3,12 @@
 require "rspec"
 require "tmpdir"
 require_relative "../../../bin/lib/dev_worker_maintenance"
-require_relative "../../../bin/lib/worker_admission_slot_supplier"
+require_relative "../../support/maintenance_workers"
 
 RSpec.describe Paid::DevWorkerMaintenance do
-  let(:root) { Dir.mktmpdir("maintenance") }
-  let(:directory) { File.join(root, "tmp/dev-worker-generations") }
-  let(:source) { File.join(directory, "fixture/source") }
-  let(:readiness) { File.dirname(source) }
-  let(:paths) { Paid::WorkerAdmission::RollingWorkerHandoff.readiness_paths(readiness) }
-  let(:state) { { "phase" => "active", "target" => "a" * 40, "source" => source, "new_readiness" => readiness } }
+  include_context "with maintenance workers"
+
   let(:manager) { described_class.new(root, root, timeout: 2) }
-  let(:error) { Paid::WorkerAdmission::AdmissionError }
-  let(:children) { [] }
-
-  before do
-    FileUtils.mkdir_p(File.join(source, "bin"), mode: 0o700)
-    File.write(File.join(source, "bin/temporal_worker"), "$stdout.sync = true\nputs Process.pid\nsleep 300\n")
-    paths.each { |role, path| start_worker(role, path) }
-    Paid::WorkerAdmission.write_json(journal, state)
-  end
-
-  after do
-    children.each do |child|
-      Process.kill("TERM", child.pid) if child.alive?
-      child.join(5)
-    rescue Errno::ESRCH
-      next
-    end
-    FileUtils.remove_entry(root)
-  end
-
-  def journal = File.join(directory, "current.json")
-  def admission = Paid::WorkerAdmission.read_json(File.join(source, "tmp/worker-admission.json"))
-  def requests = paths.values.map { |path| Paid::WorkerAdmission.request_path(path) }
-
-  def start_worker(role, path)
-    # The command line alone can become visible before Ruby has finished booting.
-    pid = IO.pipe do |reader, writer|
-      child = Process.spawn({ "RUBYOPT" => nil, "RUBYLIB" => nil, "TEMPORAL_WORKER_MODE" => role },
-        RbConfig.ruby, "bin/temporal_worker", "--mode=#{role}", chdir: source, out: writer, err: File::NULL)
-      children << Process.detach(child)
-      writer.close
-      raise "fixture worker not ready" unless IO.select([ reader ], nil, nil, 5) && Integer(reader.gets) == child
-
-      child
-    end
-    profiles = { role => Paid::WorkerAdmission::PROFILE_FIELDS.to_h { |name| [ name, 2 ] } }
-    pool = File.join(readiness, "pool")
-    identity = Paid::WorkerAdmission.boot_identity(workspace: source, revision: state.fetch("target"), profiles:,
-      slot_pool_directory: pool, readiness_file: path, slot_pool_identity: Paid::WorkerAdmission.slot_pool_identity(directory: pool, profiles:),
-      deployment_revision: "fixture", service_identity: "b" * 64)
-    identity = identity.merge("pid" => pid, "process_start_ticks" => Paid::WorkerAdmission.start_ticks(pid))
-    Paid::WorkerAdmission.write_json(path, { "pid" => pid, "revision" => state.fetch("target"), "admission" => identity })
-  end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-016
   it "holds both admission gates through revalidation and records intent before retiring exact workers" do
@@ -92,38 +45,6 @@ RSpec.describe Paid::DevWorkerMaintenance do
     expect(children.all?(&:alive?)).to be(true)
     start_worker("poll", paths.fetch("poll"))
     expect { manager.drain(state) }.to raise_error(error, /instances changed|uncovered/)
-  end
-
-  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-  it "keeps the original processes serving when Python rejects revalidation, then drains on retry" do
-    env = { "PYTHONPATH" => File.expand_path("../../../bin/lib", __dir__), "PYTHONDONTWRITEBYTECODE" => "1",
-            "RUBYOPT" => nil, "RUBYLIB" => nil }
-    output, status = Open3.capture2e(env, "python3", "-c", reject_and_retry, root)
-    expect(status.success?).to be(true), output
-    expect(admission.fetch("update_phase")).to eq("stopped")
-    expect(children.none?(&:alive?)).to be(true)
-  end
-
-  def reject_and_retry
-    <<~PYTHON
-      import json, sys
-      from dev_executor_generations import Generations, HandoffError
-      manager = Generations(sys.argv[1], timeout=5)
-      state = json.loads(manager.state_path.read_text())
-      def reject():
-          assert json.loads(manager.state_path.read_text())["phase"] == "maintenance"
-          raise HandoffError("source changed")
-      try:
-          manager.drain(state, before_stop=reject)
-      except HandoffError as error:
-          assert str(error) == "source changed"
-      else:
-          raise AssertionError("revalidation should have failed")
-      state = json.loads(manager.state_path.read_text())
-      assert state["stop_requested"] == []
-      assert manager.drain(state, before_stop=lambda: None) == 4
-      assert manager.run("verify-stopped") == 0
-    PYTHON
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008

@@ -718,6 +718,9 @@ module Containers
       end
       cancellation_path = cancellable ? register_execution_cancellation : nil
       cmd_array = cancellable_command(cmd_array, cancellation_path) if cancellation_path
+      if cancellable && stdin_data && backend.is_a?(Backends::RemoteDocker)
+        exec_options[:recoverable] = true
+      end
       input_sizes = execution_input_sizes(cmd_array, env)
       input_sizes[:stdin_bytes] = stdin_data.bytesize unless stdin_data.nil?
       log_system("container.execute.input_sizes", **input_sizes)
@@ -966,7 +969,7 @@ module Containers
         e.diagnostics.merge!(oom_exit_diagnostics)
         log_partial_output(stdout_buffer, stderr_buffer)
         raise
-      rescue Docker::Error::DockerError => e
+      rescue Docker::Error::DockerError, DockerExecWithStdin::InterruptedExec => e
         # Log partial output first — raise_if_watchdog_timeout! may re-raise.
         log_partial_output(stdout_buffer, stderr_buffer)
 
@@ -1005,6 +1008,10 @@ module Containers
           )
           raise
         end
+
+        # An unconfirmed detached command can still be running. Keep the
+        # replay guard unless a deliberate stop explained the lost reader.
+        raise if e.is_a?(DockerExecWithStdin::InterruptedExec)
 
         # If exec raised after the overall wall-clock deadline and the watchdog
         # has not already classified this as a startup/idle timeout, treat it

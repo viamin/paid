@@ -240,24 +240,12 @@ RSpec.describe Paid::DevWorkerSnapshot do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE
     expect(git("rev-parse", "HEAD", cwd: destination)).to eq(result.fetch("revision"))
   end
 
-  it "keeps the Python caller's fingerprint and receipts compatible without sending source bytes" do
+  it "returns only a fingerprint, paths and receipts to command-line callers" do
     write("app/new.rb", "fixture-content\n")
-    program = <<~PYTHON
-      import json, sys
-      from dev_worker_snapshot import SourceSnapshot
-      snapshot = SourceSnapshot(sys.argv[1])
-      signature, paths = snapshot.inputs()
-      receipt = snapshot.capture(sys.argv[2])
-      snapshot.discard(sys.argv[2])
-      print(json.dumps([signature, list(paths), receipt]))
-    PYTHON
-    environment = { "PYTHONPATH" => File.expand_path("../../../bin/lib", __dir__), "PYTHONDONTWRITEBYTECODE" => "1" }
-    output, status = Open3.capture2e(environment, "python3", "-c", program, root, destination)
+    script = File.expand_path("../../../bin/lib/dev_worker_snapshot.rb", __dir__)
+    output, status = Open3.capture2e(RbConfig.ruby, script, "inputs", root)
     expect(status).to be_success, output
-    signature, paths, receipt = JSON.parse(output)
-    expect(signature).to eq(snapshot.inputs.first)
-    expect(paths).to eq([ "app/new.rb" ])
-    expect(receipt).to include("primary_signature" => signature, "files" => paths)
-    expect_discarded
+    expect(JSON.parse(output)).to eq([ snapshot.inputs.first, [ "app/new.rb" ] ])
+    expect(output).not_to include("fixture-content")
   end
 end

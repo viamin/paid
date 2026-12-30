@@ -8,25 +8,58 @@ module Containers
   # Input must be framed or interactive; EOF-driven commands cannot use this transport.
   # @spec LLM-ROUTING-006 LLM-ROUTING-013
   class DockerExecWithStdin
+    class InterruptedExec < Excon::Error::Socket
+      attr_reader :diagnostics
+
+      def initialize(**diagnostics)
+        @diagnostics = diagnostics
+        super("Docker exec result could not be confirmed")
+      end
+    end
+
     def self.call(container:, command:, stdin:, wait:, deadline: nil, tty: false, **options, &block)
       absolute_deadline = deadline && monotonic_now + deadline
       execution = with_deadline(container, absolute_deadline) do
         Docker::Exec.create(exec_config(container, command, options.merge("Tty" => tty)), container.connection)
       end
       messages = Docker::Messages.new
+      last_output = nil
       with_deadline(container, absolute_deadline) do |remaining|
+        stream = stream_input(stdin, messages, deadline: absolute_deadline, tty: tty, &block)
         container.connection.post("/exec/#{execution.id}/start", nil,
           body: { Tty: tty, Detach: false }.to_json,
           headers: { "Connection" => "Upgrade", "Upgrade" => "tcp" },
           expects: [ 101 ], read_timeout: [ wait, remaining ].compact.min,
-          hijack_block: stream_input(stdin, messages, deadline: absolute_deadline, tty: tty, &block))
+          hijack_block: ->(socket) { stream.call(socket, -> { last_output = monotonic_now }) })
       end
       exit_code = with_deadline(container, absolute_deadline) { execution.json["ExitCode"] }
       [ messages.stdout_messages, messages.stderr_messages, exit_code ]
     rescue Excon::Error::Socket => e
       raise e.cause if e.cause.is_a?(Docker::Error::TimeoutError)
+      raise unless execution && (e.socket_error.is_a?(Errno::ECONNRESET) || e.cause.is_a?(Errno::ECONNRESET))
 
-      raise
+      silence = (monotonic_now - last_output).round(3) if last_output
+      state = inspect_exec(container.connection, execution.id, absolute_deadline)
+      raise InterruptedExec.new(exec_id: execution.id, seconds_since_output: silence, **state)
+    end
+
+    # @spec CONTAINER-RUNTIME-096
+    def self.inspect_exec(connection, id, deadline, strict: false)
+      unknown = { running: nil, exit_code: nil }
+      budget = deadline ? [ 3, deadline - monotonic_now ].min : 3
+      return unknown unless budget.positive? && id.to_s.match?(/\A[a-zA-Z0-9_-]+\z/)
+
+      fresh = Docker::Connection.new(connection.url, connection.options.merge(
+        timeout: budget, connect_timeout: budget, read_timeout: budget, write_timeout: budget, retry_limit: 0
+      ))
+      state = JSON.parse(fresh.get("/exec/#{id}/json"))
+      return unknown unless state.is_a?(Hash) && [ true, false ].include?(state["Running"])
+
+      { running: state["Running"], exit_code: state["ExitCode"].is_a?(Integer) ? state["ExitCode"] : nil }
+    rescue Docker::Error::DockerError, Excon::Error, SystemCallError, IOError, JSON::ParserError
+      raise if strict
+
+      unknown
     end
 
     def self.exec_config(container, command, options)
@@ -81,13 +114,17 @@ module Containers
 
     def self.stream_input(stdin, messages, deadline: nil, tty: false, &block)
       attach = Docker::Util.attach_for(block, messages, tty)
-      lambda do |socket|
+      lambda do |socket, on_output|
         # The materializer reads a declared byte count. Half-closing this
         # socket makes Docker end the attached stream before a quiet command
         # finishes, so leave the write side open until Docker closes it.
         writer = Thread.new { copy_input(stdin, socket) }
         begin
-          loop { attach.call(read_stream(socket, deadline), nil, nil) }
+          loop do
+            chunk = read_stream(socket, deadline)
+            on_output.call
+            attach.call(chunk, nil, nil)
+          end
         rescue EOFError
           nil
         ensure
