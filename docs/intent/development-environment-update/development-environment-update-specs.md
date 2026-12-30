@@ -15,6 +15,8 @@
   it SHALL skip deletion.
   It SHALL preserve unknown entries, symlinks and user data, refuse redirected
   cleanup roots, serialize execution and default to preview without `--apply`.
+  It SHALL skip a candidate if its device, inode or modification time changes
+  between inspection and the final removal check.
   Startup SHALL bound cleanup to 15 seconds plus two seconds termination grace
   and continue after a visible failure. Operator age overrides SHALL preserve
   the same version and active-use protections.

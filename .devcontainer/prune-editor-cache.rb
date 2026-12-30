@@ -175,7 +175,7 @@ module EditorCache
     with_parent(path.expand_path.dirname) do |parent|
       entry = parent / path.basename
       current = entry.lstat
-      return if expected && (current != expected || current.mtime != expected.mtime)
+      return if expected && [ current.dev, current.ino, current.mtime ] != [ expected.dev, expected.ino, expected.mtime ]
 
       if current.directory?
         remove_tree(entry)
