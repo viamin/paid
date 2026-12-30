@@ -4024,17 +4024,10 @@ module Activities
       base = command_prefix.shelljoin
       env_flag = "PAID_#{runner.upcase}_SUBSCRIPTION_AUTH"
       unset_flags = subscription_auth_unset_vars_for(runner)
-      if runner == "copilot"
-        unset_flags = unset_flags.reject { |var| var == "COPILOT_GITHUB_TOKEN" }
-      end
       unset_str = unset_flags.map { |var| "-u #{var}" }.join(" ")
 
-      missing_auth = if runner == "claude"
-        "printf '%s\\n' '#{CLAUDE_MISSING_AUTH}' >&2; exit 78"
-      else
-        "#{base} \"$1\""
-      end
-      script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; else #{missing_auth}; fi"
+      script = "if [ \"$#{env_flag}\" = \"1\" ]; then env #{unset_str} #{base} \"$1\"; " \
+        "else printf '%s\\n' '#{CLAUDE_MISSING_AUTH}' >&2; exit 78; fi"
       [ "sh", "-c", script, "--", prompt ]
     end
 

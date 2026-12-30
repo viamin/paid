@@ -30,7 +30,7 @@
 
 - [x] **EXECUTION-ISOLATION-004** — When a backend cannot satisfy a run's
   mount requirements (e.g. it does not support host-path bind mounts for
-  a host-forwarded worktree or subscription auth source), capability
+  a host worktree), capability
   validation SHALL reject the run with a named, typed result
   (`CompatibilityResult#compatible == false` with an `error_message`,
   or a `ProvisionError` during provisioning) rather than letting the run

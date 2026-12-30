@@ -90,13 +90,11 @@ docker ps -a --filter "label=paid.agent_run_id=123"
 After cleanup, the command should return no matching containers. For persistent
 containers, follow [Agent Containers Not Cleaned Up](../runbooks/scaling.md#symptom-agent-containers-not-cleaned-up).
 
-### Legacy host-forwarded credentials
+### Missing managed credentials
 
-Host-forwarded credentials are a separate path for host-path-capable local
-backends. They do **not** use the managed renewal process. A remote Docker host
-cannot mount the local host credential path, so a missing managed credential
-makes that host ineligible. When Claude selects host-forwarded authentication,
-the remote backend rejects it with `requires_host_bind_mount`.
+Claude subscription runs require a managed login on local and remote backends.
+A host credential file cannot satisfy this requirement. If Paid reports
+`managed_auth_missing`, connect Claude through Runner Logins.
 
 If the credential requires reconnection, start a new managed login through
 **Operations → Runner Logins → Claude Code** before selecting a remote host.

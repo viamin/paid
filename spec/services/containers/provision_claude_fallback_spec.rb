@@ -101,8 +101,6 @@ RSpec.describe Containers::Provision do
       user.settings.update!(fallback_enabled: true, fallback_runners: [ runner.routing_key ])
       create(:runner_credential, account: user.account, created_by: user, runner_key: "claude",
         token: file_fixture("claude_credentials_valid.json").read)
-      allow(ENV).to receive(:[]).with("CLAUDE_CONFIG_DIR").and_return(nil)
-      allow(service).to receive(:claude_local_config_path).and_return(nil)
       allow(service).to receive(:write_container_file)
     end
 

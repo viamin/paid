@@ -83,7 +83,7 @@ RSpec.describe Runners::AuthAttemptRecorder do
       expect(attempt.failure_reason).to eq("requires_host_bind_mount")
     end
 
-    it "captures the resolved feature flag state" do
+    it "records the retired rollout flag as unregistered" do
       described_class.call(
         agent_run: agent_run, project: project, backend: backend,
         runner_key: "claude", attempt_stage: "materialization",
@@ -91,7 +91,7 @@ RSpec.describe Runners::AuthAttemptRecorder do
         result: "materialized"
       )
 
-      expect(RunnerAuthAttempt.last.feature_flag_state).to eq("disabled")
+      expect(RunnerAuthAttempt.last.feature_flag_state).to eq("unregistered")
     end
 
     it "captures refresh state and duration_ms" do
