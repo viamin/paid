@@ -85,7 +85,7 @@ module Containers
       explicit_host = selection["explicit_host"].presence
       return [ explicit_host, "explicit" ] if explicit_host
 
-      preferred_host = selection["preferred_host"].presence
+      preferred_host = selection["preferred_host"].presence || agent_run.project.effective_preferred_docker_host_identifier.presence
       return [ preferred_host, "preferred" ] if preferred_host
 
       # @spec CONTAINER-RUNTIME-089
@@ -105,7 +105,7 @@ module Containers
       return HostRegistry::FALLBACK_DISABLED if %w[explicit existing api_default].include?(selection_source)
 
       selection = agent_run.container_host_selection
-      selection["fallback"].presence || registry.fallback_policy
+      selection["fallback"].presence || agent_run.project.account.tenant_setting&.docker_host_fallback_behavior.presence || registry.fallback_policy
     end
 
     def compatible_candidates_for(requested_host, compatibility_requirements:, fallback_policy:, selection_source:, compatibility_failures:, health_failures:)

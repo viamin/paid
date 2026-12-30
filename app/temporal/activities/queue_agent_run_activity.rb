@@ -406,6 +406,8 @@ module Activities
     end
 
     def resolve_runner_selection(project:, requested_agent_type:, requested_runner_id:, goal:, agent_type_provided:, runner_id_provided:)
+      return [ nil, "claude_code" ] unless runner_id_provided || agent_type_provided
+
       AgentRuns::RunnerResolver.call(
         project: project,
         goal: goal,

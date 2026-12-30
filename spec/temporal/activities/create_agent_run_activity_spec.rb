@@ -1604,7 +1604,8 @@ RSpec.describe Activities::CreateAgentRunActivity do
         expect(claimed_run.reload.status).to eq("queued")
       end
 
-      it "refreshes automatic claimed queued runs to the current primary runner before starting" do
+      # @spec RUNNER-FALLBACK-022
+      it "preserves the admitted runner when the default changes before startup" do
         claude_runner = project.created_by.runners.find_by!(runner_key: "claude")
         codex_runner = create(:runner, user: project.created_by, runner_key: "codex")
         claimed_run = create(
@@ -1623,8 +1624,8 @@ RSpec.describe Activities::CreateAgentRunActivity do
 
         claimed_run.reload
         expect(claimed_run.status).to eq("queued")
-        expect(claimed_run.runner).to eq(codex_runner)
-        expect(claimed_run.agent_type).to eq("codex")
+        expect(claimed_run.runner).to eq(claude_runner)
+        expect(claimed_run.agent_type).to eq("claude_code")
       end
 
       it "refreshes automatic queued runs to the current primary runner before starting" do

@@ -16,14 +16,16 @@ RSpec.describe AgentRuns::BindRunner do
       let(:runner) { create(:runner, runner_key: "codex", user: owner) }
       let(:resolved_agent_type) { "codex" }
 
-      it "persists the resolved runner and agent_type through validation" do
+      # @spec RUNNER-FALLBACK-021
+      it "resolves a candidate without persisting an assignment before admission" do
         result = described_class.call(agent_run: run)
 
         expect(result).to eq(runner)
-        run.reload
         expect(run.runner_id).to eq(runner.id)
         expect(run.agent_type).to eq("codex")
         expect(run).to be_valid
+        expect(run.reload.runner_id).to be_nil
+        expect(run.agent_type).to eq("claude_code")
       end
 
       # @spec EXECUTION-AUDIT-004

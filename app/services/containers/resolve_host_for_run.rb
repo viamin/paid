@@ -17,6 +17,13 @@ module Containers
       new(...).call
     end
 
+    # @spec RUNNER-FALLBACK-021
+    def self.for_queue(**options)
+      attributes = call(**options)
+      selection = attributes.dig(:external_metadata, "container_host_selection")
+      { container_host: nil, external_metadata: selection&.key?("explicit_host") ? attributes[:external_metadata] : {} }
+    end
+
     def initialize(project:, runner:, account:, requested_container_host: nil)
       @project = project
       @runner = runner

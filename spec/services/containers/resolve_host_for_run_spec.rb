@@ -28,4 +28,15 @@ RSpec.describe Containers::ResolveHostForRun do
     expect(result).to include(container_host: "remote-codex")
     expect(Runners::ManagedCredentialLifecycle.credential_for(account: account, runner_key: "codex")).to eq(fresh)
   end
+
+  # @spec RUNNER-FALLBACK-021 CONTAINER-RUNTIME-089
+  it "leaves inherited placement unresolved until dispatch" do
+    create(:docker_host, :local, account:, identifier: "preferred-host",
+      readiness_status: "ready", image_status: "ready", required_network_status: "ready")
+    account.tenant_setting!.update!(preferred_docker_host_identifier: "preferred-host")
+
+    result = described_class.call(project:, runner:, account:)
+
+    expect(result).to eq(container_host: nil)
+  end
 end

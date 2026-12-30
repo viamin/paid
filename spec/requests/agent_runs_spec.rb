@@ -2174,10 +2174,12 @@ RSpec.describe "AgentRuns" do
         expect(response.body).to include("queued")
       end
 
-      it "defaults to the configured runner" do
+      # @spec RUNNER-FALLBACK-021
+      it "defers an inherited runner assignment until dispatch" do
         post project_agent_runs_path(project), params: { issue_id: issue.id }
 
         expect(AgentRun.last.agent_type).to eq("claude_code")
+        expect(AgentRun.last.runner).to be_nil
       end
 
       it "ignores invalid agent types and defaults to configured runner" do

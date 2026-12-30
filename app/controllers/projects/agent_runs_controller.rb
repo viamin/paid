@@ -970,7 +970,7 @@ module Projects
         project: @project,
         issue: @agent_run.issue,
         initiating_user: current_user,
-        runner: retry_runner,
+        runner: params[:runner].present? ? retry_runner : @agent_run.fresh_queue_selection_attributes[:runner],
         agent_type: agent_type,
         custom_prompt: prompt_for_retry(@agent_run),
         source_pull_request_number: @agent_run.source_pull_request_number,
@@ -1105,7 +1105,7 @@ module Projects
         project: @project,
         issue: @agent_run.issue,
         initiating_user: current_user,
-        runner: @agent_run.runner,
+        runner: @agent_run.fresh_queue_selection_attributes[:runner],
         agent_type: @agent_run.agent_type,
         custom_prompt: prompt_for_retry(@agent_run),
         source_pull_request_number: @agent_run.source_pull_request_number,
@@ -1455,6 +1455,8 @@ module Projects
       if ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
         external_metadata = external_metadata.merge("runner_selection_mode" => "selected_only")
       end
+      explicit_runner = requested_runner_identifier.present? || requested_agent_type.present? || external_metadata["runner_selection_mode"] == "selected_only"
+      external_metadata["requested_runner_id"] = resolved_runner.id if explicit_runner
       external_metadata = external_metadata.merge("plan_docs" => plan_docs) if plan_docs.any?
 
       ActiveRecord::Base.transaction do
@@ -1478,7 +1480,7 @@ module Projects
           # @spec UNIFIED-WORK-ITEMS-005
           work_item: work_item,
           initiating_user: current_user,
-          runner: resolved_runner,
+          runner: explicit_runner ? resolved_runner : nil,
           agent_type: resolved_agent_type,
           custom_prompt: custom_prompt,
           source_pull_request_number: source_pull_request_number,
@@ -2197,7 +2199,7 @@ module Projects
 
 
     def resolved_container_host_attributes(runner: nil)
-      Containers::ResolveHostForRun.call(
+      Containers::ResolveHostForRun.for_queue(
         project: @project,
         runner: runner,
         account: current_account,
@@ -2211,12 +2213,12 @@ module Projects
       else
         @agent_run.container_host_selection["explicit_host"].presence
       end
-      attributes = Containers::ResolveHostForRun.call(
+      attributes = Containers::ResolveHostForRun.for_queue(
         project: @project, runner: runner, account: current_account, requested_container_host: requested_host)
       selected_only = if params.key?(:selected_runner_only)
         ActiveModel::Type::Boolean.new.cast(params[:selected_runner_only])
       else
-        @agent_run.selected_runner_only?
+        @agent_run.fresh_queue_selection_attributes[:external_metadata]["runner_selection_mode"] == "selected_only"
       end
       if selected_only
         attributes[:external_metadata] = attributes.fetch(:external_metadata, {}).merge("runner_selection_mode" => "selected_only")

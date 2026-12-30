@@ -345,3 +345,19 @@ stop intent, selected-only routing, retry limits, cancellation and the overall
 execution guardrail remain unchanged; a longer smoke allowance does not renew
 an execution budget. Provider-specific command/output behavior stays in
 `agent_harness`.
+
+## Queue assignment lifecycle
+
+New unowned queue entries retain requested runner/host constraints and privacy
+requirements. Automatic choices are tentative until dispatch owns a claim and
+admits the runner/host pair. `BindRunner` and the existing queue scheduler resolve
+against current eligibility; deferral or a lost claim must not persist a tentative
+assignment. Explicit selected-only constraints remain authoritative. Fresh retries
+carry request intent and attempt provenance, not the previous admitted placement.
+
+Startup and bounded resume preserve a recorded assignment when a workflow claim,
+container, runner handle, worktree or planned admission host owns execution. They
+still validate runner eligibility before launch. This does not authorize rerouting
+owned resources or relaxing privacy policy. Container placement follows
+CONTAINER-RUNTIME-089; queue admission retains its existing concurrency and budget
+authority. Unknown provider credits remain unknown.

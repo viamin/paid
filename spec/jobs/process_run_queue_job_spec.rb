@@ -601,6 +601,33 @@ RSpec.describe ProcessRunQueueJob do
         stub_multi_host_registry(build_host_registry(fallback_policy: "disabled", api_key_default_host: "elguapo"))
       end
 
+      # @spec RUNNER-FALLBACK-021 CONTAINER-RUNTIME-089
+      it "leaves an automatic candidate unassigned when host capacity defers admission" do
+        project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
+        create_host_saturation_runs("elguapo" => 2)
+        run = create(:agent_run, :queued, project:, runner: nil)
+
+        described_class.new.perform
+
+        expect(run.reload.runner_id).to be_nil
+        expect(run.temporal_workflow_id).to be_nil
+        expect(run.external_metadata).not_to have_key("planned_container_host")
+        expect(run).not_to be_selected_runner_only
+      end
+
+      # @spec RUNNER-FALLBACK-021
+      it "leaves an automatic candidate unassigned when another dispatcher wins the claim" do
+        project.created_by.runners.where.not(id: api_runner.id).update_all(enabled_for_agent_runs: false)
+        run = create(:agent_run, :queued, project:, runner: nil)
+        allow(AgentRun).to receive(:claim_next_queued_run).with(hash_including(target_id: run.id)).and_return(nil)
+
+        described_class.new.perform
+
+        expect(run.reload.runner_id).to be_nil
+        expect(run.external_metadata).not_to have_key("planned_container_host")
+        expect(temporal_client).not_to have_received(:start_workflow)
+      end
+
       it "retains automatic analysis fallback and the text executor's default host" do
         run = create(:agent_run, :queued, project:, runner: api_runner, goal: "analyze_issue")
 

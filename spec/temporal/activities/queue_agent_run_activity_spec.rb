@@ -406,15 +406,16 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(agent_run.agent_type).to eq("claude_code")
     end
 
-    it "uses the configured primary runner when agent type is omitted" do
+    # @spec RUNNER-FALLBACK-021
+    it "queues automatic work without a tentative primary runner" do
       codex_runner = user.runners.find_or_create_by!(runner_key: "codex", auth_type: "subscription")
       user.settings.update!(default_agent_runner: codex_runner.routing_key)
 
       result = activity.execute(project_id: project.id, issue_id: issue.id)
 
       agent_run = AgentRun.find(result[:agent_run_id])
-      expect(agent_run.runner).to eq(codex_runner)
-      expect(agent_run.agent_type).to eq("codex")
+      expect(agent_run.runner).to be_nil
+      expect(agent_run.agent_type).to eq("claude_code")
     end
 
     it "records a runner selection decision for queued runs" do
