@@ -60,15 +60,15 @@ The repo also checks in the observability overlay and provisioning assets:
 - `docker-compose.observability.yml` starts Prometheus, Grafana, Alertmanager,
   postgres-exporter, node-exporter, and cAdvisor behind the `observability`
   profile.
-- `prometheus/prometheus.yml` scrapes the Rails `/api/metrics` endpoint, the
+- `docker/observability/prometheus/prometheus.yml` scrapes the Rails `/api/metrics` endpoint, the
   Temporal worker exporter, postgres-exporter, node-exporter, and cAdvisor.
-- `prometheus/rules/paid.yml` defines availability and capacity alerts against
+- `docker/observability/prometheus/rules/paid.yml` defines availability and capacity alerts against
   the shipped metric names, including application-level run failure-rate and
   long-duration alerts backed by collector-exported metrics.
-- `grafana/provisioning/` and `grafana/dashboards/paid-overview.json`
+- `docker/observability/grafana/provisioning/` and `docker/observability/grafana/dashboards/paid-overview.json`
   provision a Prometheus datasource and a default dashboard covering both stack
   health and application-level run outcomes, duration, token usage, and spend.
-- `alertmanager/alertmanager.yml` provides the initial routing/inhibition
+- `docker/observability/alertmanager/alertmanager.yml` provides the initial routing/inhibition
   configuration for those Prometheus alerts.
 
 ## Development memory investigations
@@ -139,12 +139,12 @@ deployment shape.
 
 - `docker-compose.observability.yml` starts `loki` and `promtail` behind the
   `observability` profile alongside Prometheus, Grafana, and Alertmanager.
-- `loki/config.yml` provides the single-node filesystem-backed Loki
+- `docker/observability/loki/config.yml` provides the single-node filesystem-backed Loki
   configuration used by the overlay.
-- `promtail/config.yml` discovers Docker containers through the Docker socket,
+- `docker/observability/promtail/config.yml` discovers Docker containers through the Docker socket,
   unwraps Docker's outer log envelope, and labels entries with Compose metadata
   such as service and project.
-- `grafana/provisioning/datasources/loki.yml` provisions the Loki datasource so
+- `docker/observability/grafana/provisioning/datasources/loki.yml` provisions the Loki datasource so
   operators can query logs in Grafana Explore next to the existing metrics
   datasource.
 

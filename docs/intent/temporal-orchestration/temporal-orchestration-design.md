@@ -91,7 +91,7 @@ loading, follows `bin/temporal_worker`'s route/activity/workflow boot order,
 confirms the coordination-policy and prompt-evolution namespaces are still
 pending autoloads after activities and before workflows load, and replays the
   coordination-policy, knowledge, prompt, strategy, and style-guide evolution
-  histories with the Paid converter (`script/temporal/replay_cold_worker.rb`).
+  histories with the Paid converter (`scripts/temporal/replay_cold_worker.rb`).
   Recovery coverage claims for evolution workflows require that cold check, not
   only the eager-loaded replay.
 
@@ -421,6 +421,12 @@ existing automation decisions and records poll progress after each PR handoff
 and before requesting the next page. Notification inputs accumulate across
 completed pages. Closing or deactivating an earlier PR cannot shift an offset
 and skip later work. Newly synced PRs above the bound wait for the next cycle.
+
+Signal collectors and their provider contexts belong to one activity execution.
+Each execution uses the project settings and credential-aware client resolved
+for that pass. Temporal tasks use separate scanner copies; each copy initializes
+its collector map before scanning, preserving reuse within the pass without
+sharing collectors with overlapping tasks or later invocations.
 
 Ready-PR detection reuses signal observations already collected by the same
 activity invocation. Its optional detector inputs distinguish omission (which

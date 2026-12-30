@@ -253,6 +253,17 @@ verifies an existing valid exact definition. Tests own their schema, preserve
 the public catalog and check the retained lookup plan over representative
 selective data.
 
+Model-benchmark evidence cleanup removes the redundant single-column
+`llm_model_id` index only while the valid full nonunique composite coverer on
+`(llm_model_id, evaluated_at)` and the valid unique evidence-identity index are
+present in the catalog, so benchmark-evidence lookups keep their access path
+and the evidence identity stays unique. A missing, partial, unique, differently
+keyed or invalid coverer fails before mutation, as does a missing, non-unique,
+or invalid evidence-identity index and a changed redundant-index definition.
+Rollback restores the original prefix or verifies an existing valid exact
+definition. Tests own their schema, preserve the public catalog and check the
+retained lookup plan over representative selective data.
+
 ## Deferred Work
 
 Scale-triggered follow-ups identified in the RDR remain deferred: partitioning

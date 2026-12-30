@@ -27,6 +27,11 @@ delivers visibility + authorized recovery on its own.
 
 ## Design
 
+Historical prerequisite merge reconciliation (`GITHUB-SYNC-022`) refreshes the
+dependent project projection. The normal automatic audit sweep re-evaluates
+prerequisites with its existing owner, deduplication and attempt limits. Merge
+metadata alone neither satisfies source criteria nor records deployment.
+
 ### Mixed human and technical prerequisites
 
 An authorization to use a representative environment, credentials, or scope is
@@ -252,8 +257,14 @@ Project settings and the authorized settings tool expose independent nullable
 positive-integer limits. Blank uses five; explicit lower limits support expensive
 operations. Claim admission, retry scheduling and status projections read current
 persisted limits, preserving all prior claim counts, including legacy consumption.
-The periodic reconciliation sweep schedules unscheduled, unclaimed recoveries
-when a higher limit or a cleared admission denial makes them eligible again.
+The periodic reconciliation sweep walks claims in bounded batches, advancing
+past live and unavailable workflows. It compares claim instants with their
+UTC offsets before checking Temporal. A confirmed workflow timeout releases
+only the matching attempt and timestamp under lock.
+The sweep retains the original evidence and consumed claims and uses ordinary
+automatic admission. A live workflow or unavailable status preserves ownership.
+It schedules unclaimed recoveries when a higher limit or a cleared admission
+denial makes them eligible again.
 It uses the existing recovery job and leaves consumed claims intact. Lowering
 a limit does not revoke an active claim. These
 limits are separate from acceptance-audit attempts and hard cost budgets.
@@ -774,7 +785,7 @@ decided.
 `Issues::StalledCloseouts` independently, so the lane evaluates live admission
 on the request path. Measured against a migrated database with tenant
 row-level-security policies enabled and a runtime role that does not bypass
-RLS (`script/inbox/measure_partial_closeout_lane.rb`; the recorded run is
+RLS (`scripts/inbox/measure_partial_closeout_lane.rb`; the recorded run is
 `docs/performance/partial-closeout-lane-2026-10-28.json`):
 
 | Projects with a stall | `eligible_scope` evaluations per measured path | SQL statements per measured path | SQL time per measured path |
@@ -783,6 +794,10 @@ RLS (`script/inbox/measure_partial_closeout_lane.rb`; the recorded run is
 | 5 | 10 | 140–161 | 755.66–977.57 ms |
 | 10 | 20 | 275–296 | 1,766.98–1,969.26 ms |
 | 20 | 40 | 545–566 | 3,491.42–5,222.79 ms |
+
+The benchmark seeds the account and all four scenarios in one transaction.
+It retains the report in memory and rolls back the fixtures before printing.
+An exception also rolls back the fixtures.
 
 The cost is per project, not per stall: batching inside one invocation
 (`PARTIAL-CLOSEOUT-026`) keeps the query count flat in the number of
