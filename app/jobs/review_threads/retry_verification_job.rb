@@ -6,6 +6,7 @@ module ReviewThreads
   # duplicate deliveries and worker restarts cannot reset the allowance.
   class RetryVerificationJob < ApplicationJob
     include GoodJob::ActiveJobExtensions::Concurrency
+    include Automation::PullRequestScanPolicy
 
     DELAYS = [ 1.minute, 5.minutes, 15.minutes ].freeze
     PENDING_GRACE = 15.minutes
@@ -150,11 +151,11 @@ module ReviewThreads
       return false unless run.status == "no_output" && run.error_message == "no_changes" && run.create_pr_goal?
       return false unless pr&.is_pull_request? && pr.github_number == run.source_pull_request_number && pr.github_state == "open"
       return false if pr.paused? || pr.auto_continue_paused? || pr.held_for_review?
-      return false unless pr.has_label?(project.automation_label_name) || project.paid_local_activation? && pr.paid_activated?
       return false unless project.active? && !project.paused? && !project.scheduler_paused? && !project.account.scheduler_paused?
       return false if project.quality_paused? || pr.escalated_phase?
       return false unless Automation::FeatureActivation.pull_request_feature_enabled?(project:, pull_request: pr, feature: "auto_scan_prs")
-      return false unless project.trusted_github_author?(pr.github_creator_login)
+      return false unless activation_scannable_prs(project, project.issues.where(id: pr.id)).exists?
+      return false unless authorized_for_automation_scan?(project, pr)
 
       history = AgentRun.pr_history_scope(project:, issue: pr, pr_number: pr.github_number)
       !FollowupAssessment.superseded?(run, history:) && !history.where(status: AgentRun::DEDUP_BLOCKING_STATUSES).exists?

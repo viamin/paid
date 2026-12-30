@@ -384,7 +384,9 @@ another reviewer remains blocking.
 When a no-change follow-up is parked because GitHub evidence was unavailable
 or verification timed out, the scanner schedules verification of the original run. The
 background job rechecks the current PR, authorization, captured head and
-trusted thread versions. It records the attempt under the run lock before
+trusted thread versions. Recovery shares the scanner's activation and author-trust
+rules, including trusted feature labels and parent activation; it retains the
+phase authorization check. It records the attempt under the run lock before
 external reads. The scanner can request up to three attempts, due one, five
 and fifteen minutes after the previous failure. A duplicate scan cannot spend
 the same attempt twice. This path never starts coding or resets review rounds.

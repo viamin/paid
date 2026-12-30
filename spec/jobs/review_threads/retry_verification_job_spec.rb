@@ -31,6 +31,115 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       output: { authorized: true, head_sha: "head", resolutions: [] }.to_json, exit_code: 0, metadata: {}))
   end
 
+  # @spec FOCUSED-RUN-020 FOCUSED-RUN-021
+  shared_examples "an admitted verification retry" do
+    [ "unavailable", "pending" ].each do |status|
+      it "recovers an overdue #{status} assessment on the original run" do
+        assessment = state.merge("status" => status, "recorded_at" => 1.hour.ago.iso8601)
+        assessment["reason"] = "awaiting_assessment" if status == "pending"
+        run.update!(external_metadata: run.external_metadata.merge("review_thread_assessment" => assessment))
+
+        expect { 2.times { described_class.perform_now(run.id) } }.not_to change(AgentRun, :count)
+
+        expect(Llm::Request).to have_received(:call).once
+        expect(run.reload.external_metadata.dig(described_class::RETRY_KEY, "attempts")).to eq(1)
+      end
+    end
+  end
+
+  context "with only a trusted feature activation label" do
+    before do
+      project.update!(auto_scan_prs: false)
+      label = project.feature_activation_label_for("auto_scan_prs")
+      pr.update!(labels: [ label ])
+      stub_label_event(pr, label)
+    end
+
+    it_behaves_like "an admitted verification retry"
+  end
+
+  context "with an external author and a trusted automation label" do
+    before do
+      pr.update!(github_creator_login: "contributor")
+      stub_label_event(pr, project.automation_label_name)
+    end
+
+    it_behaves_like "an admitted verification retry"
+  end
+
+  context "with an external author and a trusted feature label" do
+    before do
+      project.update!(auto_scan_prs: false)
+      label = project.feature_activation_label_for("auto_scan_prs")
+      pr.update!(github_creator_login: "contributor", labels: [ label ])
+      stub_label_event(pr, label)
+    end
+
+    it_behaves_like "an admitted verification retry"
+  end
+
+  context "with a trusted catchall parent" do
+    before do
+      project.update!(auto_scan_prs: false)
+      label = project.feature_activation_label_for("paid_in_full")
+      parent = create(:issue, project:, labels: [ label ])
+      pr.update!(parent_issue: parent, github_creator_login: "contributor", labels: [])
+      stub_label_event(parent, label)
+    end
+
+    it_behaves_like "an admitted verification retry"
+  end
+
+  context "with a locally activated parent in ignored label mode" do
+    before do
+      project.update!(label_integration_mode: "ignored")
+      parent = create(:issue, project:, paid_activation_state: "activated")
+      pr.update!(parent_issue: parent, github_creator_login: "contributor", labels: [])
+    end
+
+    it_behaves_like "an admitted verification retry"
+  end
+
+  it "rejects an external author's label without trusted application" do # @spec FOCUSED-RUN-020
+    pr.update!(github_creator_login: "contributor")
+    stub_label_event(pr, project.automation_label_name, actor: "contributor")
+    described_class.perform_now(run.id)
+    expect(Llm::Request).not_to have_received(:call)
+    expect(run.reload.external_metadata).not_to have_key(described_class::RETRY_KEY)
+  end
+
+  it "rejects an untrusted feature label even on a trusted author's PR" do # @spec FOCUSED-RUN-020
+    project.update!(auto_scan_prs: false)
+    label = project.feature_activation_label_for("auto_scan_prs")
+    pr.update!(labels: [ label ])
+    stub_label_event(pr, label, actor: "contributor")
+    described_class.perform_now(run.id)
+    expect(Llm::Request).not_to have_received(:call)
+    expect(run.reload.external_metadata).not_to have_key(described_class::RETRY_KEY)
+  end
+
+  it "honors local deactivation even when the parent is activated" do # @spec FOCUSED-RUN-020
+    project.update!(label_integration_mode: "ignored")
+    parent = create(:issue, project:, paid_activation_state: "activated")
+    pr.update!(parent_issue: parent, paid_activation_state: "deactivated")
+    described_class.perform_now(run.id)
+    expect(Llm::Request).not_to have_received(:call)
+    expect(run.reload.external_metadata).not_to have_key(described_class::RETRY_KEY)
+  end
+
+  it "keeps phase authorization mandatory for trusted feature activation" do # @spec FOCUSED-RUN-020
+    FeatureFlags.enable!(:automation_phases, project:)
+    project.update!(auto_scan_prs: false, automation_phase_settings: {
+      "phases" => { "coding" => false }, "release" => false, "deployment" => false
+    })
+    label = project.feature_activation_label_for("auto_scan_prs")
+    pr.update!(labels: [ label ])
+    stub_label_event(pr, label)
+    described_class.perform_now(run.id)
+    expect(Llm::Request).not_to have_received(:call)
+    expect(run.reload.external_metadata).not_to have_key(described_class::RETRY_KEY)
+  end
+
   it "surfaces a denied budget without spending verification attempts" do # @spec FOCUSED-RUN-021
     allow(CostBudgets::Check).to receive(:call).and_return({ allowed: false })
     described_class.perform_now(run.id)
@@ -172,5 +281,11 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
     pr.update!(labels: [ "paid-automation" ])
     described_class.perform_now(run.id)
     expect(described_class.due?(run.reload)).to be(false)
+  end
+
+  def stub_label_event(record, label, actor: "viamin")
+    event = OpenStruct.new(event: "labeled", label: OpenStruct.new(name: label),
+      actor: OpenStruct.new(login: actor), created_at: 1.hour.ago)
+    allow(client).to receive(:issue_events).with(project.full_name, record.github_number).and_return([ event ])
   end
 end

@@ -324,15 +324,17 @@
 - [x] **FOCUSED-RUN-020** — When a no-change PR follow-up has unavailable
   GitHub evidence or a verification timeout and the captured head and trusted threads still match,
   Paid SHALL retry verification on that run at most three times with delays
-  of one, five and fifteen minutes. It SHALL recheck authorization and scope,
-  preserve review allowances and use the normal resolution checks. A stale,
+  of one, five and fifteen minutes. It SHALL recheck authorization and scope
+  using the scanner's activation and author-trust rules, including trusted
+  feature labels and parent activation.
+  It SHALL preserve review allowances and use the normal resolution checks. A stale,
   paused or superseded scope SHALL NOT authorize a resolution. For a complete
   comparison below the provider cutoff, Paid SHALL retain every file's
   metadata and prioritize reviewed paths within the existing prompt budgets.
   Incomplete comparisons SHALL remain blocked with a distinct reason.
   A diff budget failure SHALL receive at most one reassessment with the
   compact format within the same attempt allowance.
-  *Code:* `ReviewThreads::RetryVerificationJob`, `ScanPaidPrsActivity`,
+  *Code:* `ReviewThreads::RetryVerificationJob`, `Automation::PullRequestScanPolicy`, `ScanPaidPrsActivity`,
   `AssessFollowupReviewThreadsActivity`.
   *Tests:* `spec/jobs/review_threads/retry_verification_job_spec.rb`,
   `spec/temporal/activities/assess_followup_review_threads_activity_spec.rb`,
