@@ -2594,7 +2594,7 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         pr_issue.update_column(:last_pr_scan_at, nil)
         stub_github_for_pr(checks: [ stale_red ], workflow_runs: [ running.merge(status: "completed", conclusion: "failure") ])
         result = activity.execute(project_id: project.id)
-        expect(automation_scan_results(result).sole[:triggers]).to include(type: "ci_failure", details: [ "Workflow: CI" ])
+        expect(automation_scan_results(result).sole[:triggers]).to include(hash_including(type: "ci_failure", details: [ "Workflow: CI" ]))
         expect(github_client).not_to have_received(:rerun_workflow_run)
       end
 
@@ -2610,6 +2610,27 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(automation_scan_results(activity.execute(project_id: project.id))).to be_empty
         observation = InboxHistoryEvent.find_by!(project:, result: "repair_parked")
         expect(observation.metadata.dig("repair_park", "reason")).to eq("lockfile_inspection")
+      end
+
+      # @spec AUTO-MERGE-023
+      it "parks unchanged CI repairs across polls and permits changed failure content" do
+        checks = [ { name: "rspec", conclusion: "failure", output_text: "assertion failed" } ]
+        2.times do
+          create(:agent_run, project:, issue: pr_issue, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+            trigger_type: "automatic", status: "no_output", error_message: "no_changes", expected_remote_head_sha: "abc123",
+            completed_at: 1.minute.ago, external_metadata: { "ci_repair_evidence" => Ci::RepairEvidence.call(checks) })
+        end
+        stub_github_for_pr(checks:)
+        2.times do
+          pr_issue.update_column(:last_pr_scan_at, nil)
+          expect(automation_scan_results(described_class.new.execute(project_id: project.id))).to be_empty
+        end
+        observation = InboxHistoryEvent.find_by!(project:, result: "repair_parked")
+        expect(observation.metadata.dig("repair_park", "reason")).to eq("ci_no_changes")
+        expect(observation.metadata.dig("repair_park", "head_sha")).to eq("abc123")
+        pr_issue.update_column(:last_pr_scan_at, nil)
+        stub_github_for_pr(checks: [ checks.first.merge(output_text: "different assertion") ])
+        expect(automation_scan_results(described_class.new.execute(project_id: project.id))).not_to be_empty
       end
 
       it "calls rerun_workflow_run with the correct run_id" do

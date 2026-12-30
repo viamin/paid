@@ -365,7 +365,8 @@ module Activities
       return unless observed && coding_decision
 
       PullRequests::RepeatedRepairFailure.call(issue:, head_sha: observed[:head_sha],
-        focus: coding_decision[:focus] || "general")
+        focus: coding_decision[:focus] || "general",
+        ci_evidence: coding_decision.dig(:focus_evidence, :ci_repair_evidence))
     end
 
     def record_delivery_observation(issue, outcome:, decisions: [], triggers: [], park: nil)
@@ -3293,11 +3294,14 @@ module Activities
     CI_FAILURE_CONCLUSIONS = %w[failure cancelled timed_out stale].freeze
 
     # @spec AUTO-MERGE-014
-    def ci_failure_triggers(checks)
+    def ci_failure_triggers(checks, head_sha: nil)
       failed = failed_checks_from(checks)
       return [] if failed.empty?
 
-      [ { type: "ci_failure", details: failed.map { |c| c[:name] } } ]
+      [ { type: "ci_failure", details: failed.map { |c| c[:name] },
+          evidence: { ci_repair_evidence: Ci::RepairEvidence.call(failed),
+            ci_repair_head_sha: head_sha || failed.first[:head_sha],
+            ci_repair_check_runs: failed.map { |check| check.slice(:id, :name, :workflow_run_id, :run_attempt) } }.compact } ]
     end
 
     # Wraps ci_failure_triggers with transient failure detection and retry.
@@ -3318,7 +3322,7 @@ module Activities
         failed_checks = attempt_ci_rerun(failed_checks, client, project, issue, head_sha:, receipt:, rerunnable:)
       end
 
-      ci_failure_triggers(failed_checks)
+      ci_failure_triggers(failed_checks, head_sha:)
     end
 
     def ci_retry_cooling_down?(issue)

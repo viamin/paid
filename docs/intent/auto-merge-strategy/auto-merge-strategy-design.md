@@ -492,3 +492,22 @@ failure and release condition. A new revision, a successful manual attempt,
 or an explicit operational reset reopens the work. The scanner still evaluates
 merge, review and independently focused work. The park does not reset or
 invalidate existing artifact-only recovery.
+
+CI repair also pauses after two consecutive automatic `ci_fix` runs with
+`no_output/no_changes` on the same head and equivalent failed-check evidence.
+The PR progress history counts only CI repairs; reviews neither consume nor
+renew this allowance. Admission snapshots check names, provider identities,
+conclusions and output digests. Original check/run IDs and attempt numbers
+remain in the admission snapshot as provenance, not renewal authority. A new
+head, changed failure content, successful manual repair or explicit operational
+reset permits new
+work. Missing evidence cannot establish renewal. Returning to previously
+exhausted evidence on the same head does not replenish its allowance.
+
+The scanner and locked queue admission enforce the same bound. The existing
+technical blocker records the head, checks, run IDs and recovery action against
+the source issue. An unlinked PR stays parked with a diagnostic to link its
+source issue; Paid does not invent an owner issue. A renewed repair resolves
+only this technical stop; CI and all other merge gates remain independent. This does not reinterpret run outcome
+presentation (#6344), diagnose logs (#6342), or change issue-only no-output
+continuations (#5317).

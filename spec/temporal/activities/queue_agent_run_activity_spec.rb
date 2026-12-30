@@ -43,6 +43,88 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(project.agent_runs.count).to eq(1)
     end
 
+    # @spec AUTO-MERGE-023
+    it "persists CI evidence and refuses a third unchanged repair across activity instances and duplicate delivery" do
+      pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
+      evidence = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure", app_slug: "github-actions" } ])
+      input = { project_id: project.id, issue_id: pr.id, source_pull_request_number: 42,
+                goal: "create_pr", focus: "ci_fix", focus_evidence: { ci_repair_evidence: evidence, ci_repair_check_runs: [ { id: 7, run_attempt: 2 } ] } }
+      2.times do
+        result = described_class.new.execute(input)
+        run = AgentRun.find(result.fetch(:agent_run_id))
+        expect(run.external_metadata).to include("ci_repair_evidence" => evidence, "ci_repair_check_runs" => [ { "id" => 7, "run_attempt" => 2 } ])
+        expect(described_class.new.execute(input)).to include(duplicate: true, agent_run_id: run.id)
+        run.update!(status: "no_output", error_message: "no_changes", completed_at: Time.current)
+      end
+      2.times do
+        expect(described_class.new.execute(input)).to include(queued: false, reason: "repeated_repair_failure")
+      end
+      expect(project.agent_runs.count).to eq(2)
+      expect(PullRequests::TechnicalMergeBlockers.blocked?(pr.reload)).to be(true)
+
+      pr.update!(operational_failure_reset_at: Time.current)
+      expect(described_class.new.execute(input)).to include(queued: true)
+      expect(PullRequests::TechnicalMergeBlockers.entries(pr.reload)).to be_empty
+    end
+
+    # @spec AUTO-MERGE-023
+    it "admits changed CI evidence but rejects a stale head observation" do
+      pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
+      evidence = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure" } ])
+      2.times do
+        create(:agent_run, project:, issue: pr, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+          trigger_type: "automatic", status: "no_output", error_message: "no_changes", completed_at: Time.current,
+          expected_remote_head_sha: pr.last_scanned_head_sha, external_metadata: { "ci_repair_evidence" => evidence })
+      end
+      input = { project_id: project.id, issue_id: pr.id, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix" }
+      stale = { ci_repair_evidence: evidence, ci_repair_head_sha: "b" * 40 }
+      expect(activity.execute(input.merge(focus_evidence: stale))).to include(queued: false, reason: "ci_repair_head_changed")
+      changed = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "timed_out" } ])
+      expect(activity.execute(input.merge(focus_evidence: { ci_repair_evidence: changed }))).to include(queued: true)
+    end
+
+    context "with simultaneous CI repair admissions" do
+      self.use_transactional_tests = false
+
+      after { project.account.destroy! }
+
+      # @spec AUTO-MERGE-023
+      it "refuses both contenders and records one technical stop" do
+        pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
+        evidence = Ci::RepairEvidence.call([ { name: "RSpec", conclusion: "failure" } ])
+        2.times do
+          create(:agent_run, project:, issue: pr, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+            trigger_type: "automatic", status: "no_output", error_message: "no_changes", completed_at: Time.current,
+            expected_remote_head_sha: pr.last_scanned_head_sha, external_metadata: { "ci_repair_evidence" => evidence })
+        end
+        input = { project_id: project.id, issue_id: pr.id, source_pull_request_number: 42,
+                  goal: "create_pr", focus: "ci_fix", focus_evidence: { ci_repair_evidence: evidence } }
+        expect(concurrent_ci_admissions(input)).to all(include(queued: false, reason: "repeated_repair_failure"))
+        expect(project.agent_runs.count).to eq(2)
+        expect(PullRequests::TechnicalMergeBlockers.entries(pr.reload).size).to eq(1)
+        expect(project.account.account_activity_events.where(action: "pull_request.technical_blocker_recorded").count).to eq(1)
+      end
+
+      def concurrent_ci_admissions(input)
+        ready = Queue.new
+        release = Queue.new
+        workers = Array.new(2) do
+          Thread.new do
+            ActiveRecord::Base.connection_pool.with_connection do
+              ready << true
+              release.pop
+              described_class.new.execute(input)
+            end
+          end
+        end
+        2.times { ready.pop }
+        2.times { release << true }
+        workers.map(&:value)
+      ensure
+        workers&.each(&:join)
+      end
+    end
+
     it "rejects an issue from another project even within the same account" do
       other_project = create(:project, account: user.account)
       other_issue = create(:issue, project: other_project)
