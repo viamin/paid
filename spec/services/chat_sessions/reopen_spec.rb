@@ -12,8 +12,15 @@ RSpec.describe ChatSessions::Reopen do
   let(:container) { instance_double(Docker::Container, id: "restored-container") }
   let(:backend) { instance_double(Containers::Backends::Base) }
 
-  before do
+  around do |example|
+    original_adapter = ActiveJob::Base.queue_adapter
     ActiveJob::Base.queue_adapter = :test
+    example.run
+  ensure
+    ActiveJob::Base.queue_adapter = original_adapter
+  end
+
+  before do
     allow(Containers::ProvisionForChat).to receive(:call) do |chat_session:, **opts|
       # The reopen path defers the ready flip until restore completes, so the
       # stub must honor `ready:` to exercise the real ProvisionWorkspace flow.

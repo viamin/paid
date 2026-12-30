@@ -421,7 +421,7 @@ module Activities
       reason, reason_key = if op_breaker
         [ operational_failure_reason, Issue::PR_ESCALATION_REASON_OPERATIONAL_FAILURES ]
       elsif token_limit_breach
-        [ pr_auto_continue_token_limit_reason(token_limit_breach), Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT ]
+        [ token_limit_breach[:reason], Issue::PR_ESCALATION_REASON_PR_AUTO_CONTINUE_TOKEN_LIMIT ]
       elsif no_progress_stuck && retry_escalation
         [ review_goal_retry_escalation_reason(project, issue, progress_state:), Issue::PR_ESCALATION_REASON_REVIEW_GOAL_RETRY_LIMIT ]
       elsif no_progress_stuck && failure_limit
@@ -897,6 +897,11 @@ module Activities
       logger.info(message: "pr_scanner.review_reconciliation_blocked", agent_run_id: run.id,
         issue_id: issue.id, head_sha: head_sha, reason: state["reason"],
         release_condition: state["release_condition"])
+      # @spec FOCUSED-RUN-022
+      if result[:phase] == "ready"
+        technical = technical_followup_trigger(issue, pr_data:, checks: fetch_check_runs(client, project, pr_data))
+        return result.merge(triggers: [ technical ], focus: focus_for(project, [ technical ])) if technical
+      end
       :skipped
     end
 
@@ -2854,28 +2859,12 @@ module Activities
     def pr_auto_continue_token_limit_breach(project, issue, budget: pr_auto_continue_token_limit_budget(project, issue))
       return if project.pr_escalation_limits_suspended?
 
-      budget if budget[:used] >= budget[:limit]
+      budget if PullRequests::TokenBudget.breached?(budget)
     end
 
     # @spec PR-ESCALATION-007
     def pr_auto_continue_token_limit_budget(project, issue)
-      used = pr_auto_continue_tokens_used(project, issue)
-      limit = issue.pr_auto_continue_token_limit_effective_limit(project.max_pr_auto_continue_tokens)
-
-      { used: used, limit: limit, remaining: [ limit - used, 0 ].max }
-    end
-
-    def pr_auto_continue_tokens_used(project, issue)
-      AgentRun.pr_auto_continue_tokens_used(
-        project: project,
-        issue: issue,
-        pr_number: issue.github_number
-      )
-    end
-
-    def pr_auto_continue_token_limit_reason(breach)
-      "PR auto-continue token limit reached " \
-        "(#{breach[:used].to_i}/#{breach[:limit].to_i} recorded tokens)"
+      PullRequests::TokenBudget.call(project: project, pr_number: issue.github_number, issue: issue)
     end
 
     def pr_progress_state(project, issue, current_head_sha: nil, current_head_updated_at: nil,

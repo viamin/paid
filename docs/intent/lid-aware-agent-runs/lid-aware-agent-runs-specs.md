@@ -89,29 +89,48 @@
 
 ## Proposed planning approval policy
 
-The following unchecked claims are proposed under RDR-085 and tracked by
+The following unchecked claims are planning intent under Accepted RDR-085,
+tracked by
 [#6158](https://github.com/viamin/paid/issues/6158). They do not assert shipped
 behavior or authorize implementation before Final handoff.
 
 - [ ] **LID-RUNS-008** — When a project configures planning approvals, the system
   SHALL keep the approval policy independent from Full/Scoped/disabled coverage,
   preserve existing coverage values, and default absent policy to stage approvals.
+  It SHALL snapshot the effective policy and instruction revision for each planning
+  lineage; a more permissive change SHALL NOT silently migrate in-flight work,
+  and rollback SHALL preserve history and stop the next dependent boundary.
 - [ ] **LID-RUNS-009** — While consolidated planning approval is effective, the
   agent SHALL draft linked HLD/LLD/EARS artifacts, edge audits, provisional
   decisions and verification strategy without routine intermediate approval stops,
   and SHALL request essential missing information or resolve contradictory
-  constraints before relying on an invented answer.
+  constraints before relying on an invented answer. Consolidation SHALL require
+  an owner-authorized, supported repository overlay for the applicable paths;
+  missing, conflicting or unreadable instructions SHALL retain mandatory stops.
 - [ ] **LID-RUNS-010** — Before implementation under consolidated planning
   approval, the system SHALL require authorized approval of the presented plan's
   exact artifact revision and scope, including its decision summary and links;
-  pending, rejected or stale decisions SHALL NOT authorize continuation.
+  pending, rejected or stale decisions SHALL NOT authorize continuation. The
+  identity SHALL bind tenant/project/work scope, artifact and authored-source
+  revisions, summary, required PR heads, policy and presentation generation.
+  Decision commit SHALL atomically recheck authority, readiness and that identity;
+  rejection SHALL return to drafting, duplicate commands SHALL be idempotent and
+  concurrent responses SHALL have only one effective winner.
 - [ ] **LID-RUNS-011** — When approved intent materially changes under consolidated
   planning approval, the system SHALL require approval of the changed plan revision
   before implementation continues and SHALL preserve prior decision history.
+  Source drift SHALL invalidate dependent continuation until a revision-bound
+  agent_harness assessment resolves materiality; unavailable, malformed or stale
+  assessments SHALL remain unknown. Editorial correspondence SHALL NOT bypass
+  independently required exact-head feature approval. Retries SHALL retain
+  identity and revalidate current authority without reviving stale decisions.
 - [ ] **LID-RUNS-012** — When exposing a project's planning approval policy, native
   UI and external-agent API/MCP contracts SHALL expose equivalent effective policy
   and decision state, distinguish coverage from approval timing, and honor
-  reconciled repository instructions and existing authorization controls.
+  reconciled repository instructions and existing authorization controls. All
+  surfaces SHALL share readiness, package identity/generation, effective-policy
+  reason and decision results through the existing approval capability; selecting
+  planning approvals SHALL NOT migrate feature delivery policy.
 - [ ] **LID-RUNS-013** — While consolidated planning approval is effective, the
   system SHALL preserve authored/inferred provenance, proposed/approved decision
   distinction, test-first execution, @spec linkage and coherence reporting, and

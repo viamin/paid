@@ -26,6 +26,10 @@ class RepositoryUpdaterQualificationCases(unittest.TestCase):
         for item in receipt["fixture_files"]:
             contents = (FIXTURES / item["path"]).read_bytes()
             self.assertEqual(item["sha256"], hashlib.sha256(contents).hexdigest())
+        bound = {item["path"]: item["sha256"] for item in receipt["fixture_files"]}
+        for item in receipt["fixture_changes_after_execution"]:
+            self.assertIn(item["path"], bound)
+            self.assertNotEqual(item["executed_sha256"], bound[item["path"]])
         outcomes = {item["candidate"]: item for item in receipt["candidates"]}
         self.assertEqual(set(outcomes), {"paid_agents", "dependabot_core", "renovate", "updatecli"})
         self.assertEqual(outcomes["renovate"]["interface"], "public CLI local dry-run")
