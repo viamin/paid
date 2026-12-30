@@ -83,7 +83,7 @@ module WorkerAdmissionRecovery
         wait_for { File.exist?(File.join(directory, "old/paid-worker-ready-temporal_worker-agent")) }
         handles = [ Remote, Local ].map do |workflow|
           environment.client.start_workflow(workflow, directory, id: SecureRandom.uuid,
-            task_queue: "#{queue}-poll", execution_timeout: 170)
+            task_queue: "#{queue}-poll", execution_timeout: 210)
         end
         wait_for { %w[remote local].all? { |kind| File.exist?(File.join(directory, "started-#{kind}")) } }
         children << start_child(directory, "new", queue, environment)

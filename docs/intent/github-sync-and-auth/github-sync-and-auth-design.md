@@ -41,6 +41,26 @@ When staged-closeout adoption is configured, sync resolves the PR detail before 
 authoritatively observed merge revision for downstream reconciliation, and
 does not advance its watermark when that detail is unavailable.
 
+Historical closed PR prerequisites are reconciled independently of the incremental
+issue watermark and staged-closeout enrollment. Each project sync selects at
+most 50 unresolved closed PR targets of open, same-account dependencies, oldest
+observation first, with a one-hour retry interval. It stops between requests
+after ten seconds to leave room for the rest of the poll activity. Local edges
+retain their project binding. Qualified external edges must match the tracked
+project's canonical repository; an upstream-targeting project cannot resolve a
+qualified fork reference through an upstream PR with the same number. No
+repository-history scan is needed. The target project's client supplies a typed PR response whose number, base repository, URL, closed
+state, merge flag, merge timestamp and revision must agree before merge metadata
+is recorded. Upstream targets use the configured upstream repository and existing
+read credential path; conflicting stored URLs remain blocked.
+
+Rate limits propagate through the activity retry contract. Other provider errors
+and identity conflicts are logged with project/target identifiers and leave the
+prerequisite blocking. A persisted observation timestamp bounds retries and
+rotates the selected page without moving the issue-list watermark. Verified
+merges use the existing merge observer and refresh dependent projections; normal
+partial-closeout sweeps retain audit deduplication, owner and attempt limits.
+
 Code-scanning alerts are represented as synthetic issues, but their remediation
 context is not reduced to a rule title. Sync selects instances matching the
 project's target branch explicitly. It retains the alert identity, rule/tool,

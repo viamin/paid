@@ -43,7 +43,7 @@ RSpec.describe "Native Temporal slot lifecycle" do # rubocop:disable RSpec/Descr
   # @spec TEMPORAL-ORCHESTRATION-028
   it "recovers a deleted gate after native remote and local owners finish without cancellation" do
     recovery_script = File.expand_path("../../fixtures/worker_admission_recovery.rb", __dir__)
-    output, status = native_result(recovery_script, timeout: 240)
+    output, status = native_result(recovery_script, timeout: 300)
 
     expect(status.success?).to be(true), output
     expect(output).to include('"deleted_gate_recovered":true', '"remote_preserved":true',

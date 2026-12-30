@@ -30,4 +30,14 @@ RSpec.describe RepositoryUpdaterQualification do
     expect(receipt.dig("selection", "selected")).to eq([])
     expect(receipt.dig("selection", "recommendation")).to be_a(String).and include("one producer")
   end
+
+  # @spec UPGRADE-015
+  it "ties each post-execution change to a fixture with a different current digest" do
+    current_digests = receipt.fetch("fixture_files").to_h { |file| [ file.fetch("path"), file.fetch("sha256") ] }
+
+    receipt.fetch("fixture_changes_after_execution").each do |change|
+      current_digest = current_digests.fetch(change.fetch("path"))
+      expect(change.fetch("executed_sha256")).not_to eq(current_digest)
+    end
+  end
 end
