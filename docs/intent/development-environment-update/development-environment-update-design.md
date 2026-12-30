@@ -437,10 +437,9 @@ forward update instead. Checkouts and journals are retained for diagnosis.
 ## Local worker snapshots
 
 `bin/dev-update --snapshot` captures the current effective source on main into
-a private local branch and worktree. The Python executor uses
-`bin/lib/dev_worker_snapshot.py` to call the Ruby snapshot tool
-in `bin/lib/dev_worker_snapshot.rb`. Only signatures, paths and receipts cross
-that boundary. Normal commit hooks remain mandatory. The capture
+a private local branch and worktree. The executor uses
+`bin/lib/dev_worker_snapshot.rb` to fingerprint the editing checkout.
+Normal commit hooks remain mandatory. The capture
 preserves the primary HEAD, index, tracked edits and untracked source. Ignored
 configuration is supplied through the existing operating-configuration path;
 secret-looking paths, symlink edits, oversized captures, unresolved conflicts
@@ -661,6 +660,11 @@ validate that the worktree belongs to the same repository, is distinct from the
 editing checkout, has clean committed source and has the requested revision.
 Verify frozen dependencies, database and queued-work compatibility, operating
 service identity, shared slot budgets and the required ignored configuration.
+The Ruby handoff calls `bin/lib/dev_executor_preflight.rb` for source,
+configuration and main-push evidence checks. The controller reads the policy
+from the pinned Git revision and runs `bin/lib/dev_executor_probe.rb` through
+the target's Rails runner. The probe observes job ownership and workflow replay
+without taking claims. Only validated observations may authorize a stop.
 Workflow bodies and the patch-guard registry normally match the old cohort.
 For an AgentExecutionWorkflow-only transition, preflight must replay every open
 execution against the target code before allowing a stop. Bound visibility to
@@ -690,6 +694,26 @@ Keep active and unknown row owners blocking, including claims that precede a
 perform timestamp. Retained interrupted history and natively inactive owners
 remain available for ordinary recovery. Preserve histories, attempt counts and
 scheduling inputs during the read-only check.
+
+The coordinator holds the workspace update lock while it reads or advances
+the private protocol 1 journal. It calls the Ruby maintenance controller for
+drain and revalidates the bound source inside the acknowledgement block.
+Launch planning returns an explicit command without executing it. Recovery
+uses the recorded target, verifies the observed boots and records retirement
+evidence before releasing the four launch gates under the shared pool lock.
+For an existing protocol 1 launch file, the coordinator renders the recorded
+plan with both Python and Ruby shell quoting. It accepts only an exact match
+and preserves the existing file. New plans use Ruby quoting.
+
+The executor delegates process discovery to `bin/lib/dev_executor_supervisor.rb`.
+It uses the worker controller's bounded process inventory and verifies primary
+ownership through `bin/lib/dev_executor_primary.rb`. The target must have a
+detached Overmind process that owns its socket and a complete live service
+inventory. The handoff journal retains process identities across recovery.
+Before release, the supervisor resolves each Temporal role to its worker
+descendant and compares the PID and start time with that role's readiness
+record. A matching worker outside the assigned process tree cannot establish
+ownership.
 
 An absent editing-checkout Overmind socket, including a command failure normalized
 by the generation manager, may use an orphaned primary tmux
@@ -758,7 +782,7 @@ cannot prepare, stop, relaunch or select another target.
 
 ### Operator sequence
 
-Run the reviewed `bin/lib/dev_executor_handoff.py` coordinator with `--workspace`
+Run `ruby bin/lib/dev_executor_handoff.rb` from the reviewed checkout with `--workspace`
 pointing at the editing checkout. Its own source may come from a separate
 reviewed checkout; do not copy it over editing work. Use the operating environment
 and explicitly retain `PAID_DEVELOPMENT_DATABASE` and

@@ -6,9 +6,62 @@ require_relative "rolling_worker_locks"
 
 module Paid
   module WorkerAdmission
+    module RollingWorkerFences
+      private
+
+      def generation = @state.fetch("generation")
+      def old = @state.fetch("old")
+      def pool = old.fetch("agent").fetch("slot_pool").fetch("directory")
+      def request = { "generation" => generation, "kind" => "rolling" }
+      def present?(path) = File.exist?(path) || File.symlink?(path)
+
+      def pool_owner
+        path = File.join(pool, "rolling-handoff.json")
+        owner = { "generation" => generation, "journal" => File.realpath(@journal) }
+        if present?(path) && metadata(path) != owner
+          raise AdmissionError, "another handoff is pending; finish its recorded journal before starting another"
+        end
+        [ path, owner ]
+      end
+
+      def claim_pool
+        path, owner = pool_owner
+        WorkerAdmission.write_json(path, owner) unless present?(path)
+      end
+
+      def release_pool
+        path, = pool_owner
+        File.unlink(path) if present?(path)
+      end
+
+      def verify_requests(paths)
+        paths.each_value do |path|
+          file = WorkerAdmission.request_path(path)
+          if present?(file) && metadata(file)["generation"] != generation
+            raise AdmissionError, "another controller owns an admission request"
+          end
+        end
+      end
+
+      def fence(paths)
+        verify_requests(paths)
+        paths.each_value do |path|
+          file = WorkerAdmission.request_path(path)
+          next if present?(file)
+
+          File.open(file, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |stream|
+            stream.write(JSON.generate(request))
+            stream.flush
+            stream.fsync
+          end
+        end
+      end
+    end
+
     # @spec TEMPORAL-ORCHESTRATION-028
     class RollingWorkerHandoff
       include RollingWorkerIdentity
+      include RollingWorkerFences
 
       TERMINAL = %w[complete rolled_back].freeze
       ROLLBACK = %w[rollback_draining rollback_retiring].freeze
@@ -77,14 +130,9 @@ module Paid
       end
 
       def phase = @state.fetch("phase")
-      def generation = @state.fetch("generation")
-      def old = @state.fetch("old")
       def replacement = @state.fetch("new")
       def workers = old.values + replacement.values
-      def pool = old.fetch("agent").fetch("slot_pool").fetch("directory")
       def path_record = { "old" => @old_paths, "new" => @new_paths }
-      def request = { "generation" => generation, "kind" => "rolling" }
-      def present?(path) = File.exist?(path) || File.symlink?(path)
 
       def save(new_phase = phase)
         @state["phase"] = new_phase
@@ -145,48 +193,6 @@ module Paid
         verify_survivor(phase == "rolled_back")
         release_pool
         phase
-      end
-
-      def pool_owner
-        path = File.join(pool, "rolling-handoff.json")
-        owner = { "generation" => generation, "journal" => File.realpath(@journal) }
-        if present?(path) && metadata(path) != owner
-          raise AdmissionError, "another handoff is pending; finish its recorded journal before starting another"
-        end
-        [ path, owner ]
-      end
-
-      def claim_pool
-        path, owner = pool_owner
-        WorkerAdmission.write_json(path, owner) unless present?(path)
-      end
-
-      def release_pool
-        path, = pool_owner
-        File.unlink(path) if present?(path)
-      end
-
-      def verify_requests(paths)
-        paths.each_value do |path|
-          file = WorkerAdmission.request_path(path)
-          if present?(file) && metadata(file)["generation"] != generation
-            raise AdmissionError, "another controller owns an admission request"
-          end
-        end
-      end
-
-      def fence(paths)
-        verify_requests(paths)
-        paths.each_value do |path|
-          file = WorkerAdmission.request_path(path)
-          next if present?(file)
-
-          File.open(file, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |stream|
-            stream.write(JSON.generate(request))
-            stream.flush
-            stream.fsync
-          end
-        end
       end
 
       def standby?(role, value, workers)
@@ -371,16 +377,5 @@ module Paid
         save(rollback ? "rolled_back" : "complete")
       end
     end
-  end
-end
-
-# Metadata-only entry point for the Python generation and executor managers.
-if $PROGRAM_NAME == __FILE__
-  begin
-    paths = JSON.parse($stdin.read)
-    puts JSON.generate(Paid::WorkerAdmission::RollingWorkerIdentity.snapshot(paths))
-  rescue StandardError => error
-    warn(error.is_a?(Paid::WorkerAdmission::AdmissionError) ? error.message : error.class.name)
-    exit 1
   end
 end

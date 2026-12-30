@@ -3561,6 +3561,16 @@ RSpec.describe Containers::Provision do
           }
       end
 
+      it "keeps the provider abort when stopping the container interrupts the reader" do # @spec CONTAINER-RUNTIME-095
+        allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
+          block.call(:stderr, quota_error)
+          raise Containers::DockerExecWithStdin::InterruptedExec.new(operation: "read_output")
+        end
+
+        expect { service.execute("kilo run --auto", abort_patterns:) }
+          .to raise_error(described_class::OutputAbortError) { |error| expect(error.matched_output).to eq(quota_error) }
+      end
+
       # @spec STAGED-CLOSEOUT-ADOPTION-011
       it "preserves the output abort when another instance deletes the run" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &block|
@@ -4902,6 +4912,18 @@ RSpec.describe Containers::Provision do
     end
 
     context "with startup timeout" do
+      it "keeps the watchdog timeout when stopping the container interrupts the reader" do # @spec CONTAINER-RUNTIME-095
+        allow(mock_container).to receive(:exec) do
+          Timeout.timeout(2) { Thread.pass until container_stopped.true? }
+          raise Containers::DockerExecWithStdin::InterruptedExec.new(operation: "inspect_exec")
+        end
+
+        expect { service.execute("hung_command", startup_timeout: 0.01) }
+          .to raise_error(described_class::StartupTimeoutError) { |error|
+            expect(error.diagnostics).to include(container_stop_requested: true)
+          }
+      end
+
       it "fires when exec produces no output" do
         allow(mock_container).to receive(:exec) do |_cmd, **_opts, &_block|
           Timeout.timeout(5) { sleep 0.01 until container_stopped.true? }

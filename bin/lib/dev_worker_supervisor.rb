@@ -173,6 +173,12 @@ module Paid
     def socket_absent?(path, timeout)
       return true if path.bytesize > MAX_SOCKET_PATH_BYTES
 
+      with_supervisor_socket(path, timeout) { false }
+    rescue Errno::ENOENT, Errno::ECONNREFUSED
+      true
+    end
+
+    def with_supervisor_socket(path, timeout)
       socket = Socket.new(Socket::AF_UNIX, Socket::SOCK_STREAM, 0)
       begin
         address = Socket.sockaddr_un(path)
@@ -182,12 +188,10 @@ module Paid
           errno = socket.getsockopt(Socket::SOL_SOCKET, Socket::SO_ERROR).int
           raise SystemCallError.new("supervisor socket", errno) unless errno.zero?
         end
+        yield socket
       ensure
         socket.close
       end
-      false
-    rescue Errno::ENOENT, Errno::ECONNREFUSED
-      true
     end
 
     def each_owned_process
@@ -298,23 +302,5 @@ module Paid
         raise Error, "startup web listener is not owned by its service"
       end
     end
-  end
-end
-
-if $PROGRAM_NAME == __FILE__
-  begin
-    input = JSON.parse($stdin.read)
-    root = input.fetch("root")
-    supervisor = Paid::DevWorkerSupervisor.new(root)
-    result = case input.fetch("operation")
-    when "socket" then supervisor.primary_socket
-    when "absent" then supervisor.primary_socket_absent?
-    else raise ArgumentError, "unknown supervisor operation"
-    end
-    puts JSON.generate(result)
-  rescue StandardError => error
-    # Only controller-authored messages may cross the boundary.
-    warn(error.is_a?(Paid::WorkerAdmission::AdmissionError) ? error.message : error.class.name)
-    exit 1
   end
 end

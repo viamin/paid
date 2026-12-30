@@ -295,6 +295,7 @@ module Activities
       )
     end
 
+    # @spec MAIN-CI-012
     def attempt_merge(provider, project, issue, pr_data)
       return false if technical_merge_blocked_result(project, issue, pr_data.number)
 
@@ -314,6 +315,10 @@ module Activities
       )
       @merged_commit_sha = result.sha if result.merged && result.respond_to?(:sha)
       result.merged
+    rescue Automation::Providers::RepositoryProvider::TechnicalMergeBlocked => e
+      record_attempt(project, issue, status: "blocked", reason_code: AutoMergeAttempt::REASON_TECHNICAL_MERGE_BLOCKED,
+        message: e.message, credential_mode: AutoMergeAttempt.primary_credential_mode(project))
+      false
     rescue Automation::Providers::RepositoryProvider::ProviderError => e
       logger.warn(
         message: "pr_review.merge_failed_expected",

@@ -166,12 +166,7 @@ RSpec.describe Paid::DevExecutorWorkflowReplay, :no_db do
   end
 
   def run_preflight_with_registry(previous)
-    code, status = Open3.capture2(
-      { "PYTHONPATH" => Rails.root.join("bin/lib").to_s, "PYTHONDONTWRITEBYTECODE" => "1" },
-      "python3", "-c", "from dev_executor_handoff import PREFLIGHT; print(PREFLIGHT)"
-    )
-    raise "Preflight source unavailable" unless status.success?
-
+    code = Rails.root.join("bin/lib/dev_executor_probe.rb").read
     script = <<~RUBY
       require #{Rails.root.join("config/environment").to_s.inspect}
       require "temporalio/client"
