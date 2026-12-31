@@ -23,7 +23,8 @@
   `spec/services/pre_commit_requirements/evaluate_spec.rb`,
   `spec/services/quality_metrics/collect_mutation_score_spec.rb`,
   `spec/services/containers/provision_spec.rb`,
-  `spec/services/containers/git_operations_spec.rb`.
+  `spec/services/containers/git_operations_spec.rb`,
+  `spec/integration/mutation_scoring_consistency_spec.rb`.
   *Code:* `MutationSweeps::Run`, `MutantResultsReader`,
   `PreCommitRequirements::Evaluate`, `QualityMetrics::CollectMutationScore`,
   `Containers::Provision`, `Containers::GitOperations`.
