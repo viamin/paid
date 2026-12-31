@@ -53,4 +53,35 @@ RSpec.describe QualityFeedback::ParseMutant do
       expect(result.warnings).to be_empty
     end
   end
+
+  it "builds the feedback of a container report" do # @spec QUALITY-LOOPS-014
+    report = {
+      total_mutations: 4,
+      killed_mutations: 3,
+      errored: 0,
+      alive_mutations: [
+        { "subject" => "Foo#bar", "subject_path" => "lib/foo.rb", "source_line" => 3, "mutation_diff" => "true -> false" }
+      ],
+      source_path: ".mutant/results/run.yml"
+    }
+
+    result = described_class.from_report(report)
+
+    expect(result).not_to be_success
+    expect(result.errors).to contain_exactly(
+      hash_including(file: "lib/foo.rb", line: 3, rule: "alive_mutation", severity: "high")
+    )
+    expect(result.raw_output).to eq(".mutant/results/run.yml")
+  end
+
+  it "bounds the survivors reported from a container report" do # @spec QUALITY-LOOPS-014
+    survivors = Array.new(120) do |index|
+      { "subject" => "Foo#bar#{index}", "subject_path" => "lib/foo.rb", "source_line" => index,
+        "mutation_diff" => "true -> false" }
+    end
+
+    result = described_class.from_report(alive_mutations: survivors, source_path: ".mutant/results/run.yml")
+
+    expect(result.errors.size).to eq(100)
+  end
 end

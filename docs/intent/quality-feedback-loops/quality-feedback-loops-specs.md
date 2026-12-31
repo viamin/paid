@@ -22,11 +22,14 @@
   `spec/services/mutant_results_reader_spec.rb`,
   `spec/services/pre_commit_requirements/evaluate_spec.rb`,
   `spec/services/quality_metrics/collect_mutation_score_spec.rb`,
+  `spec/services/quality_feedback/parse_mutant_spec.rb`,
   `spec/services/containers/provision_spec.rb`,
   `spec/services/containers/git_operations_spec.rb`,
-  `spec/integration/mutation_scoring_consistency_spec.rb`.
+  `spec/integration/mutation_scoring_consistency_spec.rb`,
+  `spec/paid/lid_entry_point_annotations_spec.rb`.
   *Code:* `MutationSweeps::Run`, `MutantResultsReader`,
   `PreCommitRequirements::Evaluate`, `QualityMetrics::CollectMutationScore`,
+  `QualityFeedback::ParseMutant`,
   `Containers::Provision`, `Containers::GitOperations`.
 
 - [x] **QUALITY-LOOPS-013** — During local agent execution, required issue, PR

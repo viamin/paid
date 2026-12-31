@@ -10,7 +10,7 @@ module QualityFeedback
       new(...).call
     end
 
-    def self.from_report(report)
+    def self.from_report(report) # @spec QUALITY-LOOPS-014
       new(worktree_path: nil).from_report(report)
     end
 
