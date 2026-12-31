@@ -165,6 +165,22 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+  it "checks the replacement checkout with the bounded worker Git reader before draining" do
+    prepare_standby
+    git("worktree", "add", "--detach", state.fetch("source"), head)
+    replacement.each_value do |worker|
+      worker["deployment_revision"] = "development:#{head}:#{Digest::SHA256.hexdigest("")}"
+    end
+    allow(controller).to receive(:check_source).and_call_original
+    allow(controller).to receive(:stop_originals).and_return(false)
+
+    expect(controller.recover(state)).to be_nil
+    expect(JSON.parse(File.read(journal)).fetch("phase")).to eq("bootstrap_draining")
+    File.write(File.join(state.fetch("source"), "unexpected"), "dirty")
+    expect { controller.recover(state) }.to raise_error(Paid::WorkerAdmission::AdmissionError, /clean, fixed revision/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
   it "keeps a verified standby recorded through drain failure and refuses a changed boot" do
     prepare_standby
     allow(controller).to receive(:stop_originals).and_raise(Paid::WorkerAdmission::AdmissionError, "still active")
