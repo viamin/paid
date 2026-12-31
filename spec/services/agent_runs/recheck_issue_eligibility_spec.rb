@@ -21,6 +21,71 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     )
   end
 
+  # @spec CONTAINER-RUNTIME-096
+  it "resolves an earlier generic notice when rechecking an interrupted run" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "read_output" } })
+    notice = AgentRuns::DockerInterruption.publish(producer)
+    AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+    expect(Notifications::Resolve).not_to receive(:call)
+
+    AgentRuns::AdmissionInbox.preserved_work(producer)
+
+    expect(Notification.active.blocking.where(subject: producer)).to contain_exactly(notice)
+  end
+
+  # @spec CONTAINER-RUNTIME-096
+  it "preserves an unrelated admission notice on an interrupted run" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "launch" } })
+    other = AgentRuns::AdmissionInbox.publish(producer, "Automation authorization withdrawn", "Check policy")
+
+    AgentRuns::AdmissionInbox.preserved_work(producer)
+
+    expect(other.reload).to be_active
+  end
+
+  # @spec CONTAINER-RUNTIME-096
+  it "resolves the title-matched generic notice directly" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "launch" } })
+    generic = AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+    expect(Notifications::Resolve).not_to receive(:call)
+
+    AgentRuns::AdmissionInbox.preserved_work(producer)
+
+    expect(generic.reload).not_to be_active
+  end
+
+  # @spec CONTAINER-RUNTIME-096
+  it "does not resolve a replaced admission hold when retrying an interrupted run" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "launch" } })
+    generic = AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+    generic.update!(title: "Automation authorization withdrawn for run ##{producer.id}", description: "Check policy")
+
+    producer.retry!
+
+    expect(generic.reload).to be_active
+  end
+
+  # @spec CONTAINER-RUNTIME-096 EAGER-QUEUE-018
+  it "keeps one specific interruption notice when a replacement is rejected" do
+    issue = create(:issue, project:, github_state: "open")
+    producer = create(:agent_run, :failed, project:, issue:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "read_output" } })
+    notice = AgentRuns::DockerInterruption.publish(producer)
+    replacement = queued_auto_pick_run(issue:)
+
+    expect(Notifications::Publish).not_to receive(:call)
+    expect(described_class.call(replacement)).to be(true)
+    expect(Notification.active.blocking.where(subject: producer)).to contain_exactly(notice)
+    expect(notice.reload.title).to include("output")
+
+    producer.retry!
+    expect(Notification.active.blocking.where(subject: producer)).to be_empty
+  end
+
   context "with queued technical acceptance work" do # @spec AUTO-MERGE-012
     let(:pr_issue) { create(:issue, :pull_request, project:) }
     let(:run) do

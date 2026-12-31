@@ -164,8 +164,9 @@ when the connection is healthy. Use the recorded operation to explain the
 interruption in the Inbox. Exclude exception messages and command data.
 An intentional stop for an abort or watchdog timeout retains its original
 classification even if the stop interrupts the reader. Keep the specific
-Inbox explanation until Retry resolves it. The interruption record blocks
-blind replacement even if workspace retention is unavailable.
+Inbox explanation when queue admission rechecks preserved work. Retry
+resolves the notice. The interruption record blocks blind replacement even
+if workspace retention is unavailable.
 If recovery cannot establish a complete result, preserve the original
 workspace for inspection and stop automatic activity replay. The operator
 can inspect the run before authorizing a fresh attempt.

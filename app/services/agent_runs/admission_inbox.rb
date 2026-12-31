@@ -6,18 +6,28 @@ module AgentRuns
   # facts even if the user dismisses an alert or a notification is stale.
   class AdmissionInbox
     SOURCE = "agent_run_admission_blocked"
+    PRESERVED_WORK_TITLE = "Preserved implementation work"
     PAUSE_KEY = "admission_pause"
     DEFERRALS_KEY = "admission_deferrals"
     MAX_DEFERRALS = 5
 
     def self.preserved_work(run)
       return if run.recoverable_rate_limited?
+      return publish_interruption(run) if run.external_metadata["interrupted_docker_exec"]
 
       message = "Inspect run ##{run.id} for a saved revision, pull request or retained workspace. " \
                 "If no result can be recovered, use Retry on the run page to authorize a fresh attempt."
       message = "Unpause the issue before retrying. #{message}" if run.issue&.paused?
-      publish(run, "Preserved implementation work", message)
+      publish(run, PRESERVED_WORK_TITLE, message)
     end
+
+    # @spec CONTAINER-RUNTIME-096
+    def self.publish_interruption(run)
+      notice = DockerInterruption.publish(run)
+      resolve_preserved_work_notice(run)
+      notice
+    end
+    private_class_method :publish_interruption
 
     def self.publish(run, title, message)
       notification = Notification.active.find_by(account_id: run.project.account_id, subject: run, source: SOURCE, user_id: nil)
@@ -30,8 +40,20 @@ module AgentRuns
     end
 
     def self.resolve(run)
+      return resolve_preserved_work_notice(run) if run.external_metadata["interrupted_docker_exec"]
+
       Notifications::Resolve.call(account: run.project.account, subject: run, source: SOURCE)
     end
+
+    def self.resolve_preserved_work_notice(run)
+      # Other admission holds share this source. Only retire the old generic notice.
+      Notification.transaction do
+        previous = Notification.active.lock.find_by(account_id: run.project.account_id, subject: run,
+          source: SOURCE, user_id: nil, title: "#{PRESERVED_WORK_TITLE} for run ##{run.id}")
+        previous&.update!(resolved_at: Time.current)
+      end
+    end
+    private_class_method :resolve_preserved_work_notice
 
     # Reconcile only outstanding review decisions on this PR. A later
     # follow-up may be unrelated to a preserved implementation on its issue.
