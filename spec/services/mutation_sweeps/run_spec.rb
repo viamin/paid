@@ -7,7 +7,7 @@ RSpec.describe MutationSweeps::Run do # @spec QUALITY-LOOPS-014
     let(:project) { create(:project, primary_language: "Ruby") }
     let(:git) { instance_double(Containers::GitOperations, head_sha: "a" * 40) }
     let(:services) { instance_double(Containers::ServiceProvisioner, provision: {}, cleanup: nil) }
-    let(:success) { Containers::Provision::Result.success(stdout: "", stderr: "", exit_code: 0) }
+    let(:success) { Containers::Provision::Result.success(stdout: "PAID_BUNDLE=configured\n", stderr: "", exit_code: 0) }
     let(:report) { { total_mutations: 20, killed_mutations: 19, source_path: ".mutant/results/run.yml" } }
     let(:container_service) { instance_double(Containers::Provision) }
 
@@ -70,7 +70,41 @@ RSpec.describe MutationSweeps::Run do # @spec QUALITY-LOOPS-014
       described_class.call(project:)
 
       expect(container_service).to have_received(:execute)
-        .with(array_including("sh", "-ec"), hash_including(timeout: 5.minutes, stream: true)).once
+        .with(array_including("sh", "-ec"), hash_including(timeout: 5.minutes, stream: true,
+          env: { "GIT_ALLOW_PROTOCOL" => "file" })).once
+    end
+
+    it "runs a bundled wrapper with the verified image bundle and frozen lockfile" do
+      PreCommitRequirement.find_by(name: "mutant").update!(command: "bundle exec rake mutant")
+      prepared = Containers::Provision::Result.success(stdout: "PAID_BUNDLE=system\n\xFF\nPAID_BUNDLE=image\n", exit_code: 0)
+      allow(container_service).to receive(:execute).and_return(prepared, success)
+
+      described_class.call(project:)
+
+      expect(container_service).to have_received(:execute).with(
+        a_string_including("bundle exec rake mutant"),
+        hash_including(env: { "BUNDLE_PATH" => "/usr/local/bundle", "BUNDLE_FROZEN" => "true" }))
+    end
+
+    it "removes the workspace path when using system gems for the mutation command" do
+      prepared = Containers::Provision::Result.success(stdout: "PAID_BUNDLE=system\n", exit_code: 0)
+      allow(container_service).to receive(:execute).and_return(prepared, success)
+
+      described_class.call(project:)
+
+      expect(container_service).to have_received(:execute).with(
+        a_string_including("unset BUNDLE_PATH", "bundle exec mutant run"),
+        hash_including(env: { "BUNDLE_PATH__SYSTEM" => "true", "BUNDLE_FROZEN" => "true" }))
+    end
+
+    it "rejects an unrecognized bundle selection without using a checkout-supplied path" do
+      prepared = Containers::Provision::Result.success(stdout: "PAID_BUNDLE=/workspace/untrusted\n", exit_code: 0)
+      allow(container_service).to receive(:execute).and_return(prepared)
+
+      expect { described_class.call(project:) }.to raise_error(/bundle selection/)
+      expect(container_service).to have_received(:execute).once
+      expect(QualityMetric.last.metadata).to include("stage" => "dependencies")
+      expect(QualityMetric.last.mutation_kill_rate).to be_nil
     end
 
     it "skips the dependency stage for a sweep command that does not use Bundler" do

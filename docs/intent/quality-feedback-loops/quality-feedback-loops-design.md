@@ -139,10 +139,15 @@ and firewall setup. The sweep must not bypass that policy for dependencies. For 
 check the locked Mutant dependency and prepare the frozen bundle before running
 the configured command. Never change the project's lockfile to satisfy a sweep.
 
-The runtime owns the locked dependencies. A Bundler recipe resolves them from
-the runtime's bundle path, a vendored cache, or a prepared dependency image;
-the restricted firewall leaves no package-registry route. A sweep whose runtime
-cannot supply the locked gems is an unmet runtime prerequisite, not a mutation
+The runtime owns the locked dependencies. A Bundler recipe checks the configured
+bundle, the image's system gems and the standard image bundle before installing
+from a local cache. The mutation command uses the same frozen bundle that passed
+the dependency check. The container reports only a fixed selection, never a
+path supplied by the checkout. A prepared dependency image can supply the bundle.
+The restricted firewall leaves no package-registry route. Bundler can still
+attempt Git fetches with `--local`, so preparation permits only local Git
+transports. A sweep whose runtime cannot supply the locked gems is an unmet
+runtime prerequisite, not a mutation
 result: it fails with the dependency stage and exit status recorded, and it
 never produces a score.
 

@@ -6,9 +6,11 @@
   report before cleanup, allowing a bounded wait for publication. Bundler-based
   sweeps SHALL prepare locked dependencies and identify missing prerequisites.
   A Bundler-based sweep SHALL require the locked gems to be present in the
-  execution runtime, through an installed bundle path, a vendored cache, or a
-  prepared dependency image, and SHALL report an unmet runtime prerequisite
-  instead of a mutation result.
+  execution runtime, through an installed bundle path, system gems, a vendored
+  cache, or a prepared dependency image. It SHALL use the verified frozen bundle
+  for the mutation command, restrict dependency preparation to local Git
+  transports, and report an unmet runtime prerequisite instead of a mutation
+  result.
   Paid SHALL apply the restricted network policy and scope the proxy token to
   Git operations. Paid SHALL retry an empty successful report read once
   without rerunning the mutation command. A failed check SHALL invalidate any earlier score. Paid SHALL score only positive, consistent
