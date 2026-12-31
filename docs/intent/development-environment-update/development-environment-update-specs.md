@@ -408,7 +408,11 @@
   SHALL agree on all signing variables, including absence. For later rolling
   updates with the same orphaned primary, Paid SHALL verify the previous
   generation's live worker identities and source, require the same agreement,
-  and retain the previous signing digest as a launch prerequisite. An unobservable
+  and retain the previous signing digest as a launch prerequisite. The web
+  listener SHALL belong to the owned web pane and its `bin/dev-web` launcher.
+  When Puma has erased the environment, Paid SHALL require the verified Ruby
+  listener's launcher to agree with the tmux server and both workers.
+  Ambiguous signing variables SHALL defer. An unobservable
   or inconsistent primary supervisor environment SHALL defer before
   sharing configuration and again before launch. No dotenv file SHALL contribute
   a key, and a differing resolved key

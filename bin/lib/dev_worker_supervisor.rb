@@ -235,13 +235,14 @@ module Paid
       server = verified_orphan_server(state, workers)
       return unless server
       verify_coverage(workers.values)
-      web = orphan_web_listener(Integer(File.basename(server), 10))
+      web = orphan_web_processes(Integer(File.basename(server), 10))
       return unless web
 
-      processes = [ server, web ] + workers.values.map { |worker| File.join(@proc_root, worker.fetch("pid").to_s) }
+      processes = [ server, *web ] + workers.values.map { |worker| File.join(@proc_root, worker.fetch("pid").to_s) }
       settings = processes.map { |directory| signing_variables(directory) }
       return unless settings.uniq.one? && WorkerAdmission::RollingWorkerIdentity.snapshot(paths) == workers
       return unless verified_orphan_server(state, workers) == server
+      return unless orphan_web_processes(Integer(File.basename(server), 10)) == web
 
       settings.first
     rescue Error, SystemCallError, KeyError, TypeError, ArgumentError, JSON::ParserError
@@ -274,34 +275,54 @@ module Paid
       servers.first if servers.one? && primary_socket_absent? && primary_supervisors.empty?
     end
 
-    def orphan_web_listener(server_pid)
+    def orphan_web_processes(server_pid)
       records = process_snapshot(observation_deadline)
-      listeners = records.keys.filter_map do |pid|
-        next unless WorkerAdmission.descends_from?(pid, server_pid, records)
+      pane = unique_child(records, server_pid) do |directory|
+        args = arguments(directory)
+        args.size == 2 && args.first == "sh" && args.last.start_with?("/tmp/overmind-") && File.basename(args.last) == "web"
+      end
+      launcher = unique_child(records, pane) { |directory| arguments(directory) == %w[bash bin/dev-web] }
+      listener = unique_child(records, launcher) do |directory|
+        File.basename(File.realpath(File.join(directory, "exe"))).match?(/\Aruby(?:\d+(?:\.\d+)*)?\z/)
+      end
+      verify_listeners(listener)
+      paths = [ pane, launcher, listener ].map { |pid| File.join(@proc_root, pid.to_s) }
+      # Puma overwrites its process title and can erase the original environment.
+      # In that case the verified web launcher supplies the web-side evidence.
+      paths.pop unless bounded_bytes(File.join(paths.last, "environ")).include?("=")
+      paths
+    end
+
+    def unique_child(records, parent)
+      children = records.keys.select do |pid|
+        next unless records.fetch(pid).fetch("parent") == parent
 
         directory = File.join(@proc_root, pid.to_s)
-        next unless File.stat(directory).uid == Process.uid && File.realpath(File.join(directory, "cwd")) == @workspace
-
-        verify_listeners(pid)
-        directory
-      rescue Errno::ENOENT, Errno::ESRCH, Error
-        nil
+        File.stat(directory).uid == Process.uid && File.realpath(File.join(directory, "cwd")) == @workspace &&
+          yield(directory) && process_stat(directory) == records.fetch(pid).slice("parent", "start_ticks")
       end
-      listeners.first if listeners.one?
+      raise Error, "primary web process identity is unknown" unless children.one?
+
+      children.first
     end
 
     def signing_variables(directory)
       before = process_stat(directory)
-      variables = process_environment(directory).slice(*SIGNING_VARIABLES)
+      environment = process_environment(directory)
+      raise Error, "signing process environment is unavailable" if environment.empty?
       raise Error, "signing process changed during observation" unless process_stat(directory) == before
 
-      variables
+      environment.slice(*SIGNING_VARIABLES)
     end
 
     def process_environment(directory)
-      bounded_bytes(File.join(directory, "environ")).split("\0").filter_map do |entry|
-        entry.split("=", 2) if entry.include?("=")
-      end.to_h
+      bounded_bytes(File.join(directory, "environ")).split("\0").each_with_object({}) do |entry, environment|
+        name, value = entry.split("=", 2)
+        next unless value
+        raise Error, "ambiguous signing environment" if SIGNING_VARIABLES.include?(name) && environment.key?(name)
+
+        environment[name] = value
+      end
     end
 
     def primary_supervisors

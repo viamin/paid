@@ -111,12 +111,16 @@ RSpec.describe Paid::DevWorkerSupervisor do
       Paid::WorkerAdmission.write_json(File.join(root, "tmp/dev-worker-generations/current.json"),
         { "phase" => "bootstrap_starting", "bootstrap_originals" => workers, "old_readiness" => root })
       process(140, 130, [ "sh", "/tmp/overmind-fixture/web" ])
-      process(141, 140, %w[puma])
+      process(142, 140, %w[bash bin/dev-web])
+      process(141, 142, %w[puma])
+      File.write(File.join(root, "ruby"), "")
+      File.unlink(File.join(proc_root, "141/exe"))
+      File.symlink(File.join(root, "ruby"), File.join(proc_root, "141/exe"))
       allow(supervisor).to receive(:wrapper_unchanged?).and_return(true)
       allow(supervisor).to receive(:verify_listeners).and_raise(error, "not a listener")
       allow(supervisor).to receive(:verify_listeners).with(141).and_return(nil)
       allow(identity).to receive(:snapshot).and_return(workers)
-      [ 100, 101, 130, 141 ].each do |pid|
+      [ 100, 101, 130, 140, 141, 142 ].each do |pid|
         File.write(File.join(proc_root, pid.to_s, "environ"), "SECRET_KEY_BASE=fixture\0OTHER=private")
       end
     end
@@ -133,6 +137,35 @@ RSpec.describe Paid::DevWorkerSupervisor do
       allow(supervisor).to receive(:check_source)
       expect(supervisor.signing_environment).to eq("SECRET_KEY_BASE" => "fixture")
       workers.fetch("poll")["revision"] = "c" * 40
+      expect(supervisor.signing_environment).to be_nil
+    end
+
+    it "rejects a listener attached to a different pane or launcher" do
+      File.write(File.join(proc_root, "140/cmdline"), "sh\0/tmp/overmind-fixture/jobs\0")
+      expect(supervisor.signing_environment).to be_nil
+      File.write(File.join(proc_root, "140/cmdline"), "sh\0/tmp/overmind-fixture/web\0")
+      File.write(File.join(proc_root, "142/cmdline"), "bash\0bin/other\0")
+      expect(supervisor.signing_environment).to be_nil
+    end
+
+    it "uses the verified launcher when Puma has erased its environment" do
+      File.write(File.join(proc_root, "141/environ"), "puma\0\0")
+      expect(supervisor.signing_environment).to eq("SECRET_KEY_BASE" => "fixture")
+      File.write(File.join(proc_root, "142/environ"), "SECRET_KEY_BASE=other")
+      expect(supervisor.signing_environment).to be_nil
+    end
+
+    it "rejects erased worker environments even when signing variables are absent everywhere" do
+      [ 100, 101, 130, 140, 141, 142 ].each do |pid|
+        File.write(File.join(proc_root, pid.to_s, "environ"), "OTHER=private")
+      end
+      expect(supervisor.signing_environment).to eq({})
+      File.write(File.join(proc_root, "100/environ"), "")
+      expect(supervisor.signing_environment).to be_nil
+    end
+
+    it "rejects duplicate signing variables even when the last value matches" do
+      File.write(File.join(proc_root, "100/environ"), "SECRET_KEY_BASE=other\0SECRET_KEY_BASE=fixture")
       expect(supervisor.signing_environment).to be_nil
     end
 

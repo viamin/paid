@@ -592,7 +592,10 @@ For a later rolling update, the primary web pane remains on the original
 tmux server while the worker roles run in the previous immutable generation.
 Verify that generation's live readiness and source, require agreement with
 the primary server and web listener, and match its recorded signing digest
-before launching.
+before launching. Bind the listener to the exact Overmind web pane and
+`bin/dev-web` parent. Puma can overwrite the environment when it changes
+its process title. In that case, verify the Ruby listener and use the live
+web launcher's environment as the web-side observation.
 If the supervisor environment cannot be verified, defer before sharing
 configuration or starting a replacement.
 The replacement worker
