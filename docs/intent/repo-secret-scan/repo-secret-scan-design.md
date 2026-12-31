@@ -71,3 +71,7 @@ The repository bootstrap path installs the pinned scanner version ahead of
 time, but the shared wrapper remains self-sufficient and can install the
 scanner when it is missing. The installation target stays under the repo's
 ignored temp/tooling area so the binary never becomes a tracked artifact.
+
+The installer owns its temporary download directory for the lifetime of a
+subshell. Its exit trap removes that directory on success or failure while
+preserving the installed binary and the original failure status.
