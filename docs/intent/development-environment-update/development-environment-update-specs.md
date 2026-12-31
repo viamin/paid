@@ -402,10 +402,13 @@
   fallback signing file into the ignored snapshot configuration. The replacement
   worker SHALL resolve the same signing key as the primary application: the
   worker environment SHALL mirror the running primary supervisor's signing
-  variables. During initial orphan conversion only, Paid SHALL verify the
+  variables. During initial orphan conversion, Paid SHALL verify the
   recorded original workers against live readiness and the orphan retirement
   checks. The owned tmux server, both workers and its primary web listener
-  SHALL agree on all signing variables, including absence. An unobservable
+  SHALL agree on all signing variables, including absence. For later rolling
+  updates with the same orphaned primary, Paid SHALL verify the previous
+  generation's live worker identities and source, require the same agreement,
+  and retain the previous signing digest as a launch prerequisite. An unobservable
   or inconsistent primary supervisor environment SHALL defer before
   sharing configuration and again before launch. No dotenv file SHALL contribute
   a key, and a differing resolved key

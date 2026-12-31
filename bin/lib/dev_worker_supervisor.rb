@@ -7,10 +7,13 @@ require "open3"
 require "socket"
 require_relative "worker_admission_cohort"
 require_relative "rolling_worker_identity"
+require_relative "rolling_worker_handoff"
 
 module Paid
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
   class DevWorkerSupervisor < WorkerAdmission::Cohort
+    include WorkerAdmission::RollingWorkerIdentity
+
     Error = WorkerAdmission::AdmissionError
     SIGNING_VARIABLES = %w[SECRET_KEY_BASE SECRET_KEY_BASE_DUMMY RAILS_MASTER_KEY].freeze
     SERVICES = %w[overmind tmux bin/jobs bin/temporal_worker bin/dev- puma bin/rails].freeze
@@ -224,30 +227,51 @@ module Paid
       return unless File.exist?(journal)
 
       state = WorkerAdmission.read_json(journal, private_file: true)
-      return unless state["phase"] == "bootstrap_starting"
+      return unless %w[bootstrap_starting starting].include?(state["phase"])
+      return unless primary_socket_absent?
 
-      workers = state.fetch("bootstrap_originals")
-      paths = readiness_paths_for(workers)
-      return unless WorkerAdmission::RollingWorkerIdentity.snapshot(paths) == workers
-      return unless orphan_can_retire?(workers)
-
+      paths = WorkerAdmission::RollingWorkerHandoff.readiness_paths(state.fetch("old_readiness"))
+      workers = WorkerAdmission::RollingWorkerIdentity.snapshot(paths)
+      server = verified_orphan_server(state, workers)
+      return unless server
       verify_coverage(workers.values)
-      server = tmux_server(workers.fetch("agent").fetch("pid"), "agent")
       web = orphan_web_listener(Integer(File.basename(server), 10))
       return unless web
 
       processes = [ server, web ] + workers.values.map { |worker| File.join(@proc_root, worker.fetch("pid").to_s) }
       settings = processes.map { |directory| signing_variables(directory) }
       return unless settings.uniq.one? && WorkerAdmission::RollingWorkerIdentity.snapshot(paths) == workers
-      return unless orphan_can_retire?(workers)
+      return unless verified_orphan_server(state, workers) == server
 
       settings.first
     rescue Error, SystemCallError, KeyError, TypeError, ArgumentError, JSON::ParserError
       nil
     end
 
-    def readiness_paths_for(workers)
-      workers.transform_values { |worker| worker.fetch("admission_gate").fetch("readiness_file") }
+    def verified_orphan_server(state, workers)
+      if state["phase"] == "bootstrap_starting"
+        return unless workers == state.fetch("bootstrap_originals") && orphan_can_retire?(workers)
+
+        return tmux_server(workers.fetch("agent").fetch("pid"), "agent")
+      end
+
+      previous = state.fetch("previous_source")
+      return unless previous.fetch("signing_digest").to_s.match?(/\A[0-9a-f]{64}\z/)
+
+      workers.each_value do |worker|
+        return unless worker.fetch("workspace") == previous.fetch("source") && worker.fetch("revision") == state.fetch("old_revision")
+
+        check_source(worker, observation_deadline)
+      end
+      servers = []
+      each_owned_process do |directory|
+        next unless File.read(File.join(directory, "comm")).start_with?("tmux")
+        next unless File.realpath(File.join(directory, "cwd")) == @workspace
+        next unless File.basename(File.realpath(File.join(directory, "exe"))) == "tmux"
+
+        servers << directory
+      end
+      servers.first if servers.one? && primary_socket_absent? && primary_supervisors.empty?
     end
 
     def orphan_web_listener(server_pid)

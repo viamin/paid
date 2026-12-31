@@ -108,7 +108,6 @@ RSpec.describe Paid::DevWorkerSupervisor do
     let(:identity) { Paid::WorkerAdmission::RollingWorkerIdentity }
 
     before do
-      workers.each_value { |worker| worker["admission_gate"] = { "readiness_file" => marker } }
       Paid::WorkerAdmission.write_json(File.join(root, "tmp/dev-worker-generations/current.json"),
         { "phase" => "bootstrap_starting", "bootstrap_originals" => workers, "old_readiness" => root })
       process(140, 130, [ "sh", "/tmp/overmind-fixture/web" ])
@@ -124,6 +123,17 @@ RSpec.describe Paid::DevWorkerSupervisor do
 
     it "recovers only the signing variables from the verified primary cohort" do
       expect(supervisor.signing_environment).to eq("SECRET_KEY_BASE" => "fixture")
+    end
+
+    it "verifies the previous generation and the primary web server after the original workers retire" do
+      workers.each_value { |worker| worker["workspace"] = source }
+      Paid::WorkerAdmission.write_json(File.join(root, "tmp/dev-worker-generations/current.json"),
+        { "phase" => "starting", "old_readiness" => root, "old_revision" => "a" * 40,
+          "previous_source" => { "source" => source, "signing_digest" => "b" * 64 } })
+      allow(supervisor).to receive(:check_source)
+      expect(supervisor.signing_environment).to eq("SECRET_KEY_BASE" => "fixture")
+      workers.fetch("poll")["revision"] = "c" * 40
+      expect(supervisor.signing_environment).to be_nil
     end
 
     it "refuses a changed worker or a different web signing environment" do

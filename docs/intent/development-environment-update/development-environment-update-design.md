@@ -588,6 +588,11 @@ conversion after Overmind exits, the verified tmux server still owns the
 original service panes. Use its signing variables only when the captured
 worker identities still match live readiness, both verified worker chains
 share that server and its web listener and both workers agree with it.
+For a later rolling update, the primary web pane remains on the original
+tmux server while the worker roles run in the previous immutable generation.
+Verify that generation's live readiness and source, require agreement with
+the primary server and web listener, and match its recorded signing digest
+before launching.
 If the supervisor environment cannot be verified, defer before sharing
 configuration or starting a replacement.
 The replacement worker
