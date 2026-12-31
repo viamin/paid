@@ -4,6 +4,7 @@ require "spec_helper"
 require "fileutils"
 require "open3"
 require "tmpdir"
+require "yaml"
 require_relative "../support/exec_tmpdir"
 
 # @spec REPO-DEPENDENCY-AUDIT-010
@@ -43,6 +44,32 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  # @spec REPO-DEPENDENCY-AUDIT-016
+  it "reports an unusable ignore-file configuration as a configuration error" do
+    Dir.mktmpdir("bundler-audit-spec", exec_tmpdir) do |dir|
+      script_path = prepare_fixture(dir, ignore_config: "ignore: GHSA-demo-demo-demo\n")
+
+      _stdout, stderr, status = Open3.capture3(env(dir), script_path, chdir: dir)
+
+      expect(status.exitstatus).to eq(3)
+      expect(stderr).to include("configuration is invalid")
+    end
+  end
+
+  # @spec REPO-DEPENDENCY-AUDIT-017
+  it "cites a tracking issue for every ignored advisory" do
+    path = File.expand_path("../../config/bundler-audit.yml", __dir__)
+    lines = File.read(path).lines
+    entries = lines.each_with_index.select { |line, _index| line.match?(/^\s+- (GHSA|CVE)-/) }
+
+    expect(entries.map { |line, _index| line.strip.delete_prefix("- ") }).to eq(YAML.safe_load_file(path).fetch("ignore"))
+
+    entries.each do |line, index|
+      expect(rationale_above(lines, index)).to match(/tracked by #\d+/i),
+                                                "#{line.strip} must cite a tracking issue"
+    end
+  end
+
   it "reports an audit that exits zero without a report as an incomplete scan" do
     Dir.mktmpdir("bundler-audit-spec", exec_tmpdir) do |dir|
       script_path = prepare_fixture(dir, cli: :silent_zero_exit)
@@ -74,13 +101,13 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
     }
   end
 
-  def prepare_fixture(dir, advisory: false, gemfile_lock: true, cli: nil)
+  def prepare_fixture(dir, advisory: false, gemfile_lock: true, cli: nil, ignore_config: "ignore: []\n")
     FileUtils.mkdir_p(File.join(dir, "bin"))
     FileUtils.mkdir_p(File.join(dir, "config"))
     FileUtils.mkdir_p(File.join(dir, "advisory-db", "gems"))
     FileUtils.cp(File.expand_path("../../bin/bundler-audit", __dir__), File.join(dir, "bin", "bundler-audit"))
     FileUtils.chmod("+x", File.join(dir, "bin", "bundler-audit"))
-    File.write(File.join(dir, "config", "bundler-audit.yml"), "ignore: []\n")
+    File.write(File.join(dir, "config", "bundler-audit.yml"), ignore_config)
 
     if gemfile_lock
       File.write(File.join(dir, "Gemfile.lock"), <<~LOCK)
@@ -143,5 +170,17 @@ RSpec.describe "bin/bundler-audit" do # rubocop:disable RSpec/DescribeClass
     return "exit 0" if outcome == :silent_zero_exit
 
     'raise Database::DownloadFailed, "advisory database download failed"'
+  end
+
+  # The comment block that documents an ignored advisory sits directly above
+  # its list entry, so the rationale is read from the lines before it.
+  def rationale_above(lines, index)
+    block = []
+    cursor = index - 1
+    while cursor >= 0 && lines[cursor].strip.start_with?("#")
+      block.unshift(lines[cursor])
+      cursor -= 1
+    end
+    block.join
   end
 end

@@ -187,6 +187,15 @@ YAML in the repository, and so reviewers see structured entries rather
 than opaque shell comments. The file path is fixed so `bin/audit` does
 not have to discover a config.
 
+The Bundler audit component keeps its exceptions in the scanner's own
+`ignore` list at `config/bundler-audit.yml`, because that is the file
+the scanner already reads. The list holds one advisory ID per entry, and
+the comment above an entry records why the finding is not reachable,
+which lockfile change would remove it, and the issue that tracks that
+change. An entry is deleted as soon as the locked gem can carry the
+fix, so the list never carries an advisory the repository could have
+resolved.
+
 ## Run-Time Enforcement
 
 The wrapper script `bin/yarn-audit-check` runs `yarn audit --json` and

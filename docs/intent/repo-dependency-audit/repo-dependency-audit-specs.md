@@ -59,6 +59,21 @@
   *Tests:* `spec/scripts/yarn_audit_check_spec.rb`.
   *Code:* `bin/yarn-audit-check`, `config/security/yarn-audit-allowlist.yml`.
 
+- [x] **REPO-DEPENDENCY-AUDIT-016** — When `bin/bundler-audit` reads
+  `config/bundler-audit.yml` and the ignore list is not a list of advisory
+  ID strings, the wrapper SHALL report the run as a configuration error
+  and SHALL NOT report the audit as passed.
+  *Tests:* `spec/scripts/bundler_audit_spec.rb`.
+  *Code:* `bin/bundler-audit`.
+
+- [x] **REPO-DEPENDENCY-AUDIT-017** — Every advisory ID in
+  `config/bundler-audit.yml` SHALL carry a comment above it that states why
+  the finding is not reachable and names the tracking issue that follows the
+  resolution, so an exception without a tracked resolution cannot keep the
+  run green.
+  *Tests:* `spec/scripts/bundler_audit_spec.rb`.
+  *Code:* `bin/bundler-audit`, `config/bundler-audit.yml`.
+
 ## CI Integration
 
 - [x] **REPO-DEPENDENCY-AUDIT-006** — When the Security workflow runs

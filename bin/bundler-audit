@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# @spec REPO-DEPENDENCY-AUDIT-010
+# @spec REPO-DEPENDENCY-AUDIT-010, REPO-DEPENDENCY-AUDIT-016,
+# @spec REPO-DEPENDENCY-AUDIT-017
 #
 # Runs Bundler audit and reports the outcome through the audit failure
 # contract shared by every audit component. See
@@ -16,6 +17,11 @@
 #
 # The audit report is written to a file, so a completed audit is
 # distinguishable from an audit that never produced a report.
+#
+# The advisory exceptions live in the scanner's own ignore list at
+# config/bundler-audit.yml. An unusable ignore file is a configuration
+# error, and every listed advisory carries a rationale and a tracking
+# issue in the comment above it.
 
 module Security
   # Raised when the audit cannot run because of its configuration.

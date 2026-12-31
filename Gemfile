@@ -46,6 +46,12 @@ gem "multi_json", ">= 1.21.2"
 # cannot reintroduce a vulnerable release.
 gem "rdoc", ">= 8.2.0", require: false
 
+# Bootsnap's transitive MessagePack dependency. 1.8.8 fixes the JRuby
+# decoder and packer advisories (GHSA-2h8x-wf8h-5gp6, GHSA-9jqc-mfr7-47f3,
+# GHSA-vqmj-5m9p-qq9h). Pin the fixed line so a transitive resolution
+# cannot reintroduce a vulnerable release.
+gem "msgpack", ">= 1.8.8", require: false
+
 # Soft-delete for low-volume reference records
 gem "discard"
 
@@ -151,7 +157,10 @@ gem "thruster", require: false
 
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
-  gem "debug", platforms: %i[mri windows], require: "debug/prelude"
+  # 1.11.2 fixes the remote debugger cookie checks (GHSA-7r39-x8rp-x2hf,
+  # GHSA-wg5r-4h8f-3w25). Pin the fixed line so a resolution cannot
+  # reintroduce a vulnerable release.
+  gem "debug", ">= 1.11.2", platforms: %i[mri windows], require: "debug/prelude"
 
   # N+1 query detection for Rails requests and specs.
   gem "pg_query", require: false
