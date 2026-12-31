@@ -656,6 +656,58 @@ RSpec.describe Llm::Request do
     expect(provider).to have_received(:send_message).once
   end
 
+  context "with a ZDR fallback before a non-ZDR fallback" do
+    let(:zdr_runner) { create(:runner, user: owner, runner_key: "claude", zero_data_retention: true) }
+    let(:last_runner) do
+      create(:runner, user: owner, runner_key: "gemini",
+        tier_models: { "mid" => { "model_id" => "gemini-mid", "provider_id" => 17 } })
+    end
+
+    before do
+      [ zdr_runner, last_runner ].each do |candidate|
+        create(:runner_credential, runner: candidate, account: project.account)
+        allow(AgentHarness).to receive(:provider_class).with(candidate.runner_key.to_sym).and_return(provider_class)
+      end
+      allow(provider).to receive(:subscription_unset_vars).and_return([])
+    end
+
+    # @spec MODEL-POLICY-024 PARTIAL-CLOSEOUT-049
+    it "does not let a model-less ZDR fallback block a subsequent eligible runner" do
+      allow(Runners::ResolveTierModel).to receive(:call).and_call_original
+      allow(Runners::ResolveTierModel).to receive(:call).with(hash_including(runner: zdr_runner))
+        .and_return(Runners::ResolveTierModel::Result.new(error: "No model", error_type: :missing_model))
+      attempts = [ AgentHarness::TimeoutError.new("primary timeout"), response ]
+      allow(provider).to receive(:send_message) do
+        result = attempts.shift
+        raise result if result.is_a?(Exception)
+
+        result
+      end
+
+      result = described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
+        fallback_runner_identifiers: [ zdr_runner.routing_key, last_runner.routing_key ])
+      expect(result).to eq(response)
+      expect(described_class.attempt_trace_for(result)[:attempts].pluck(:outcome)).to eq(%w[timeout skipped success])
+      expect(Containers::StandaloneTextExecutor).not_to have_received(:new).with(hash_including(runner: zdr_runner))
+    end
+
+    # @spec MODEL-POLICY-024
+    it "keeps the ZDR requirement once a fallback receives the prompt" do
+      allow(Runners::ResolveTierModel).to receive(:call).and_call_original
+      allow(Runners::ResolveTierModel).to receive(:call).with(hash_including(runner: zdr_runner))
+        .and_return(Runners::ResolveTierModel::Result.new(model_id: "runner-mid"))
+      allow(provider).to receive(:send_message).and_raise(AgentHarness::TimeoutError)
+
+      expect { described_class.call(agent_run: run, prompt: "Assess", timeout: 120,
+        fallback_runner_identifiers: [ zdr_runner.routing_key, last_runner.routing_key ]) }
+        .to raise_error(AgentHarness::TimeoutError) do |error|
+          trace = described_class.attempt_trace_for(error)
+          expect(trace[:attempts].last).to include(runner_id: last_runner.id, outcome: "skipped", skip_reason: "privacy_policy")
+        end
+      expect(provider).to have_received(:send_message).twice
+    end
+  end
+
   # @spec LLM-ROUTING-002 PARTIAL-CLOSEOUT-049
   it "still reports missing model configuration for the primary runner" do
     allow(Runners::ResolveTierModel).to receive(:call)
