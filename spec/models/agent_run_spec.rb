@@ -58,6 +58,25 @@ RSpec.describe AgentRun do
     )
   end
 
+  # @spec REVIEW-RESULT-001
+  it "retains a technical release condition beside the terminal result category" do
+    agent_run = create(:agent_run, :review_goal)
+
+    agent_run.record_review_execution_diagnostic!(
+      selected_execution_route: "claude_code",
+      agent_result_category: "infrastructure_pre_start",
+      release_condition: "Verify container repair before normal admission"
+    )
+    agent_run.record_review_execution_diagnostic!(publication_attempted: true, publication_outcome: "succeeded")
+
+    expect(agent_run.reload.review_execution_diagnostics).to include(
+      "selected_execution_route" => "claude_code",
+      "agent_result_category" => "infrastructure_pre_start",
+      "release_condition" => "Verify container repair before normal admission",
+      "publication_outcome" => "succeeded"
+    )
+  end
+
   describe ".ransackable_attributes" do
     # @spec AGENT-RUNS-INDEX-004
     it "limits Agent Runs index filtering to its explicitly allowlisted attributes" do

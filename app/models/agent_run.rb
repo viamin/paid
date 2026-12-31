@@ -3359,9 +3359,10 @@ class AgentRun < ApplicationRecord
   end
 
   # The review agent and its auxiliary container commands are different
-  # execution surfaces. Retain only the main-agent terminal receipt and the
-  # bounded publication facts so a cleaned-up review can be diagnosed without
-  # preserving prompts, credentials, or tool output.
+  # execution surfaces. Retain only the main-agent terminal receipt, the
+  # bounded publication facts and the technical release condition so a
+  # cleaned-up review can be diagnosed without preserving prompts,
+  # credentials, or tool output.
   # @spec REVIEW-RESULT-001 REVIEW-RESULT-002
   REVIEW_EXECUTION_RECEIPT_KEYS = %w[
     selected_execution_route agent_result_category publication_attempted

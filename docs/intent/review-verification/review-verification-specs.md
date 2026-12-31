@@ -134,7 +134,10 @@
 
 - [x] **REVIEW-RESULT-001** — When a review-goal main agent terminates, the
   system SHALL retain a sanitized receipt identifying its selected execution
-  route and terminal result category. Auxiliary container commands SHALL NOT
+  route and terminal result category. When the review ends before provider
+  execution begins, the receipt SHALL also retain the technical release
+  condition that gates ordinary admission, so an unstarted review is never
+  represented as exhausted providers. Auxiliary container commands SHALL NOT
   be represented as the agent result.
   *Code:* `AgentRun#record_review_execution_diagnostic!`,
   `Activities::RunAgentActivity`.

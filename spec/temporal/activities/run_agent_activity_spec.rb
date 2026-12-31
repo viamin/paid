@@ -3376,7 +3376,7 @@ RSpec.describe Activities::RunAgentActivity do
   end
 
   describe "#execute", :container_execution do
-    # @spec RUNNER-FALLBACK-025, REVIEW-RESULT-005
+    # @spec RUNNER-FALLBACK-025, REVIEW-RESULT-001, REVIEW-RESULT-005
     it "retains a pre-start exit 137 as infrastructure without claiming its cause" do
       agent_run.update!(goal: "review", source_pull_request_number: 6208)
       docker_container = instance_double(Docker::Container, id: "abc123", refresh!: nil,

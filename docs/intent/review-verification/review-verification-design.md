@@ -234,9 +234,12 @@ through the normal workflow failure path, preserving the
 ## Pre-start container stops
 
 A containerized review that fails before main execution retains an
-`infrastructure_pre_start` receipt under the runner-fallback contract. The PR
-scanner routes the latest review's stop through the existing
-`review_environment_unavailable` path, including after source-head changes.
-It does not automatically retry unchanged infrastructure or grant review credit.
-After verified capability repair, a normally admitted later review supersedes
-that stop; budgets, history and the qualified-publication gate remain intact.
+`infrastructure_pre_start` receipt under the runner-fallback contract. That
+receipt carries the terminal result category and the technical release condition
+that gates ordinary admission, so an unstarted review is never reported as
+exhausted providers. The PR scanner routes the latest review's stop through the
+existing `review_environment_unavailable` path, including after source-head
+changes. It does not automatically retry unchanged infrastructure or grant
+review credit. After verified capability repair, a normally admitted later
+review supersedes that stop; budgets, history and the qualified-publication gate
+remain intact.

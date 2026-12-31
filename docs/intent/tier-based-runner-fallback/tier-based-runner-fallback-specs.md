@@ -342,7 +342,9 @@
   activity SHALL retain a sanitized `infrastructure`
   attempt with `pre_start` stage, available container evidence and an actionable
   repair/admission release condition, then fail non-retryably as
-  `PreStartInfrastructureFailed` rather than provider exhaustion. It SHALL NOT
+  `PreStartInfrastructureFailed` rather than provider exhaustion. A review-goal
+  run SHALL retain that release condition on its run-level review-execution
+  receipt beside the terminal result category (REVIEW-RESULT-001). It SHALL NOT
   send another provider into the unavailable environment, trip provider
   circuits, infer a termination cause,
   waive review, or reset history or budgets. Cancellation SHALL retain precedence;
