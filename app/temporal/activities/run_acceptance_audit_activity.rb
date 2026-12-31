@@ -45,7 +45,7 @@ module Activities
     # sees the committed settlement and opens the focused re-decision.
     def record_assessment_and_route_drift(agent_run, snapshot)
       agent_run.issue.with_lock do
-        agent_run.update!(reconciliation: agent_run.reconciliation.merge("assessment" => snapshot))
+        agent_run.update!(reconciliation: agent_run.reconciliation.except("acceptance_audit_inventory").merge("assessment" => snapshot))
         route_acceptance_drift(agent_run)
       end
     end
@@ -54,7 +54,12 @@ module Activities
       Llm::AnalyzePartialCloseout.call(agent_run: agent_run,
         fallback_runner_identifiers: fallbacks,
         # Inventory and verdict share this budget; each runner remains capped.
-        timeout: [ 2 * Llm::AnalyzePartialCloseout::TIMEOUT * (fallbacks.size + 1), MAX_ASSESSMENT_TIMEOUT ].min)
+        timeout: [ 2 * Llm::AnalyzePartialCloseout::TIMEOUT * (fallbacks.size + 1), MAX_ASSESSMENT_TIMEOUT ].min) do |inventory, revision|
+        # @spec PARTIAL-CLOSEOUT-066
+        checkpoint = { "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+                       "criterion_inventory" => inventory }
+        agent_run.update!(reconciliation: agent_run.reconciliation.merge("acceptance_audit_inventory" => checkpoint))
+      end
     rescue Llm::AnalyzePartialCloseout::AssessmentFailure => error
       agent_run.update!(reconciliation: agent_run.reconciliation.merge(
         "acceptance_audit_failure" => failure_diagnostic(error)

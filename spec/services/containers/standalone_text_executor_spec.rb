@@ -740,6 +740,39 @@ RSpec.describe Containers::StandaloneTextExecutor do
   end
 
   # @spec LLM-ROUTING-006
+  context "with an admitted acceptance audit" do
+    let(:request) { instance_double(IssueContinuationRequest, evidence: { "continuation_mode" => "acceptance_audit" }) }
+    let(:run) do
+      instance_double(AgentRun, analyze_issue_goal?: true, continuation_request: request,
+        external_metadata: { "requested_resources" => { "memory_bytes" => 3.gigabytes } })
+    end
+
+    it "uses the host reservation for both memory limits" do
+      captured_payload
+      stub_text_exec { [ [], [], 0 ] }
+
+      described_class.new(account:, runner:, timeout: 30, agent_run: run).execute([ "codex", "exec", "hello" ])
+
+      expect(backend).to have_received(:create_container).with(hash_including(
+        "HostConfig" => hash_including("Memory" => 3.gigabytes, "MemorySwap" => 3.gigabytes)
+      ))
+    end
+
+    it "caps large reservations and falls back for missing or invalid reservations" do
+      [ [ 4.gigabytes, 4.gigabytes ], [ 8.gigabytes, 4.gigabytes ], [ nil, 1.gigabyte ],
+        [ -1, 1.gigabyte ], [ "4294967296", 1.gigabyte ] ].each do |reserved, expected|
+        run.external_metadata["requested_resources"]["memory_bytes"] = reserved
+        expect(described_class.memory_limit_for(run)).to eq(expected)
+      end
+    end
+
+    it "keeps the default for other analysis runs" do
+      allow(run).to receive(:continuation_request).and_return(nil)
+      expect(described_class.memory_limit_for(run)).to eq(1.gigabyte)
+    end
+  end
+
+  # @spec LLM-ROUTING-006
   it "bounds private CLI home storage separately from temporary storage" do
     captured_payload
     stub_text_exec { [ [], [], 0 ] }

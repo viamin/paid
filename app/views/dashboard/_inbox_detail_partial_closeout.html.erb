@@ -253,7 +253,18 @@
     <% audit_stopped = audit_retry_state && (
          (audit_allowance_exhausted && audit_retry_state.code != :not_terminal) ||
          %i[retry_exhausted authentication_or_configuration budget_exhausted non_transient_failure cancelled].include?(audit_retry_state.code)) %>
-    <% if audit_stopped %>
+    <%# @spec PARTIAL-CLOSEOUT-066 %>
+    <% if audit_retry_state&.code.in?(%i[memory_capacity_recovered scope_capacity_recovered]) %>
+      <p class="rounded-md bg-blue-50 p-2 text-sm text-blue-900">
+        <% if audit_retry_state.code == :memory_capacity_recovered %>
+          The previous audit ran out of memory. A fresh audit can use more memory.
+        <% else %>
+          The recorded criteria now fit the audit limit.
+        <% end %>
+        A fresh audit still requires admission.
+        <%= audit_retry_state.attempts %> of <%= audit_retry_state.max_attempts %> attempts used.
+      </p>
+    <% elsif audit_stopped %>
       <p class="rounded-md bg-amber-50 p-2 text-sm text-amber-900">
         Automatic acceptance-audit retries for this evidence generation stopped after
         <%= audit_retry_state.attempts %> of <%= audit_retry_state.max_attempts %> attempts

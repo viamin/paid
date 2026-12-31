@@ -671,6 +671,22 @@ RSpec.describe "dashboard inbox detail navigation intent", type: :view do
       assert_single_primary_action!(fragment, "Link prerequisite")
     end
 
+    # @spec PARTIAL-CLOSEOUT-066
+    it "explains the recovered audit capacity without claiming a retry has started" do
+      allow(PartialCloseouts::Assessment).to receive(:call).and_return(
+        PartialCloseouts::Assessment::Result.new(stale: true, assessment: {}, criteria: [], next_action: {},
+          source_revision: nil, current_source_revision: "abc", intent_revision: nil, assessed_at: nil)
+      )
+      allow(PartialCloseouts::AutoAudit).to receive(:retry_state).and_return(
+        PartialCloseouts::AutoAudit::RetryState.new(code: :memory_capacity_recovered, attempts: 1, max_attempts: 3)
+      )
+
+      fragment = render_detail_partial(entry)
+
+      expect(fragment.text).to include("more memory", "1 of 3 attempts", "admission")
+      expect(fragment.text).not_to include("retries for this evidence generation stopped")
+    end
+
     # @spec PARTIAL-CLOSEOUT-056
     it "renders the retry-exhaustion stop reason with its attempt count and operator action" do
       TenantContext.with_system_access do

@@ -9,6 +9,12 @@ module PartialCloseouts
   # current implementation or a closed child completed a criterion.
   # @spec PARTIAL-CLOSEOUT-023 PARTIAL-CLOSEOUT-032
   class Assessment
+    MAX_CRITERIA = 32
+    MAX_INVENTORY_BYTES = 64.kilobytes
+    INVENTORY_RECORD_SQL = "COALESCE(reconciliation->'assessment', reconciliation->'acceptance_audit_inventory')"
+    INVENTORY_FILTER = "reconciliation ? 'assessment' OR reconciliation ? 'acceptance_audit_inventory'"
+    ScopeHistory = Data.define(:criteria, :inventories)
+
     Result = Data.define(:assessment, :criteria, :source_revision, :current_source_revision,
       :intent_revision, :assessed_at, :stale, :next_action) do
       def stale? = stale
@@ -97,18 +103,30 @@ module PartialCloseouts
       actual.size == expected.size && actual.uniq.size == actual.size && actual.to_h == expected
     end
 
-    def self.current_inventory_for(issue)
-      intent_revision = intent_revision_for(issue)
-      required_scope = recorded_scope_for(issue)
-      AgentRun.where(issue:).where("reconciliation ? 'assessment'").order(id: :desc).each do |run|
-        assessment = run.reconciliation.to_h["assessment"].to_h.deep_stringify_keys
-        next unless assessment["intent_revision"] == intent_revision && current_inventory?(assessment)
-        next unless (required_scope - recorded_inventory(assessment)).empty?
+    def self.valid_extracted_criteria?(criteria)
+      criteria.is_a?(Array) && criteria.size <= MAX_CRITERIA &&
+        criteria.all? { |text| text.is_a?(String) && text.strip.present? && !text.include?("\0") } &&
+        criteria.sum(&:bytesize) <= MAX_INVENTORY_BYTES && criteria.map(&:strip).uniq.size == criteria.size
+    end
 
-        return assessment["criterion_inventory"]
+    def self.current_inventory_for(issue, required_keys: [], history: scope_history_for([ issue ]).fetch(issue.id))
+      required_scope = history.criteria | required_keys
+      history.inventories.sort_by(&:first).reverse_each do |_, inventory|
+        next unless valid_extracted_criteria?(inventory.pluck("criterion"))
+        next unless (required_scope - normalized_criteria(inventory)).empty?
+        next unless (required_keys - inventory.pluck("criterion")).empty?
+
+        return inventory
       end
       []
     end
+
+    def self.valid_checkpoint?(issue, inventory, intent_revision)
+      valid_inventory?(inventory) && valid_extracted_criteria?(inventory.pluck("criterion")) && inventory.all? do |entry|
+        entry["id"] == inventory_id(issue:, intent_revision:, criterion: entry["criterion"])
+      end
+    end
+    private_class_method :valid_checkpoint?
 
     # A self-consistent recent record cannot retire another recorded obligation.
     # @spec PARTIAL-CLOSEOUT-066
@@ -129,31 +147,42 @@ module PartialCloseouts
     # payloads. Batch consumers share this query across their issue set.
     # @spec PARTIAL-CLOSEOUT-066 OPERATOR-INBOX-016
     def self.recorded_scopes_for(issues)
-      scopes = issues.to_h { |issue| [ issue.id, [] ] }
-      return scopes if issues.empty?
+      scope_history_for(issues).transform_values(&:criteria)
+    end
 
+    def self.scope_history_for(issues)
+      history = issues.to_h { |issue| [ issue.id, ScopeHistory.new([], []) ] }
+      return history if history.empty?
+
+      by_id = issues.index_by(&:id)
       revisions = issues.to_h { |issue| [ issue.id, intent_revision_for(issue) ] }
-      fields = [ "reconciliation->'assessment'->>'intent_revision'",
-        "reconciliation->'assessment'->'criterion_inventory'",
+      fields = [ "#{INVENTORY_RECORD_SQL}->>'intent_revision'",
+        "#{INVENTORY_RECORD_SQL}->>'criterion_inventory_source_revision'",
+        "#{INVENTORY_RECORD_SQL}->'criterion_inventory'",
+        "reconciliation->'assessment' IS NULL",
         "jsonb_path_query_array(reconciliation, '$.assessment.criteria[*].criterion')" ].map { |field| Arel.sql(field) }
-      rows = AgentRun.where(issue_id: scopes.keys).where("reconciliation ? 'assessment'")
+      rows = AgentRun.where(issue_id: history.keys).where(INVENTORY_FILTER)
         .group(:issue_id, *fields).order(Arel.sql("MIN(agent_runs.id)"))
-        .pluck(:issue_id, *fields)
-      rows.each do |issue_id, revision, inventory, criteria|
+        .pluck(:issue_id, *fields, Arel.sql("MAX(agent_runs.id)"))
+      rows.each do |issue_id, revision, provenance, inventory, checkpoint, criteria, latest_id|
         next unless revisions.fetch(issue_id) == revision
+        next if checkpoint && (provenance != revision || !valid_checkpoint?(by_id.fetch(issue_id), inventory, revision))
 
         assessment = { "criterion_inventory" => inventory,
           "criteria" => Array(criteria).map { |criterion| { "criterion" => criterion } } }
-        scopes.fetch(issue_id).concat(recorded_scope(assessment))
+        entry = history.fetch(issue_id)
+        entry.criteria.concat(recorded_scope(assessment))
+        entry.inventories << [ latest_id, inventory ] if provenance == revision && valid_inventory?(inventory)
       end
       # @spec PARTIAL-CLOSEOUT-077
-      DesignDeliveryAuthorization.where(issue_id: scopes.keys).where.not(merged_sha: nil)
+      DesignDeliveryAuthorization.where(issue_id: history.keys).where.not(merged_sha: nil)
         .pluck(:issue_id, :intent_revision, :criteria).each do |issue_id, revision, criteria|
           next unless revisions.fetch(issue_id) == revision
 
-          scopes.fetch(issue_id).concat(criteria + [ DesignDeliveryAuthorization::DESIGN_SCOPE_CRITERION ])
+          history.fetch(issue_id).criteria.concat(criteria + [ DesignDeliveryAuthorization::DESIGN_SCOPE_CRITERION ])
         end
-      scopes.transform_values(&:uniq)
+      history.each_value { |entry| entry.criteria.uniq! }
+      history
     end
 
     def self.recorded_scope(assessment)

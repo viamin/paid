@@ -1199,6 +1199,20 @@ including operator-requested attempts and attempts made under an earlier
 approved-intent revision, because an issue-body edit changes the approved
 intent without changing the evidence; retries wait 30 minutes and then use
 a capped 60-minute delay.
+A higher extraction limit can make a previously impossible inventory feasible.
+When the latest audit stopped before extraction and the recorded count still
+matches the current scope, the sweep may request a fresh report under the
+same evidence and intent revisions. The failed attempt remains counted.
+The new request uses ordinary admission and preserves the original failure.
+The same rule applies when the latest failed audit's attempt trace confirms
+an out-of-memory kill and its admitted text memory limit now exceeds the
+recorded limit. This covers a provider failure followed by a fallback setup
+error. A signal alone or a failure at the current limit cannot reopen admission.
+Once a capacity failure is resolved, a later transient failure can use its
+ordinary retry path and backoff within the original allowance.
+With attempts remaining, the Inbox identifies recovered memory or criterion
+capacity and leaves admission to the normal guards. A spent allowance still
+shows the stop reason and the attempt-limit action.
 A changed approved intent may permit a further attempt against the same
 source revision without resetting that revision's attempt budget. When
 automatic retries stop, the Inbox detail pane shows the stop reason and
@@ -1398,6 +1412,9 @@ identities. A separate semantic request establishes the inventory from current
 source intent before the completion verdict, without using native successes or
 verdict states to choose its scope. A first or revised-intent verdict cannot establish
 its own inventory. Both requests share the existing bounded assessment timeout.
+Extraction and verdict validation each support up to 32 criteria. The separate
+limit of ten gaps bounds follow-up work. A criterion can be assessed without
+creating a new work item. A scope of more than 32 remains unresolved.
 An empty inventory or source intent beyond the existing evidence bound cannot
 authorize closure. For an unchanged intent revision, deterministic code gives a
 fresh extraction the union of recorded inventories and distinct recorded
@@ -1417,11 +1434,9 @@ audit, within the unchanged evidence-generation attempt allowance, and cannot
 authorize closure by itself. The bounded rejection
 diagnostic retains the omitted count and representative criterion labels, so
 persisting the failure does not reduce its explanation to an Array type name.
-A combined scope
-beyond the extraction bound stays unresolved with a scope-capacity diagnostic
-before any semantic request; neither truncation nor an impossible prompt is a
-recovery path. It requires every
-current identity exactly once in the verdict. This prevents
+Paid reports a scope-capacity diagnostic before any semantic request when
+the combined scope exceeds the extraction bound. The verdict must contain
+every current identity exactly once. This prevents
 a successful scoped native check from erasing a release, adoption, human, or
 external obligation. An intent revision creates a fresh inventory and retains
 the older assessment as history. A legacy or provenance-mismatched inventory
@@ -1431,6 +1446,17 @@ A record without any inventory keeps the existing refusal, because it carries
 no scope to refresh from. An optimistic malformed report may still request the
 existing bounded binding-repair audit when all required measured evidence is
 ready; this does not make the old report eligible for closure.
+An acceptance audit saves a newly validated inventory before requesting its
+verdict. If the verdict fails, the inventory remains separate from the failure
+diagnostic and any assessment. It contributes to the same-intent scope and
+can seed the next attempt when all identities match the issue and the
+inventory covers the recorded scope. A completed report supersedes the
+checkpoint. An inventory alone supplies no verdict or closure authority.
+The same validation governs checkpoint reuse and historical scope. Invalid
+checkpoints contribute no identities. New reviewed keys absent from an old
+inventory require extraction, with the union of required keys and recorded
+scope checked against capacity first. Extracted text is bounded at 64 KiB
+and identities must be distinct after whitespace trimming.
 Current owner state is resolved from the project-scoped issue record, so a
 closed child cannot silently satisfy an unmet criterion. The assessment also
 records a classification (`awaiting_final_audit`, `blocked_implementation`,

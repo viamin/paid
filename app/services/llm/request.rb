@@ -392,7 +392,7 @@ module Llm
     def executor_for(runner, timeout:, deadline:)
       cleanup_options = @cleanup_deadline ? { cleanup_deadline: @cleanup_deadline } : {}
       Containers::StandaloneTextExecutor.new(account: @account || runner.user.account, runner: runner, timeout: timeout,
-        deadline: deadline, **cleanup_options)
+        agent_run: agent_run, deadline: deadline, **cleanup_options)
     end
 
     def monotonic_now

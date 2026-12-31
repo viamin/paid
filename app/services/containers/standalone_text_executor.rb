@@ -177,9 +177,21 @@ module Containers
 
     attr_reader :diagnostics
 
-    def initialize(account:, runner:, timeout:, deadline: nil, cleanup_deadline: nil, clock: Process.method(:clock_gettime))
+    # @spec LLM-ROUTING-006
+    def self.memory_limit_for(agent_run)
+      return DEFAULTS[:memory_bytes] unless agent_run && AgentRuns::RecheckIssueEligibility.acceptance_audit_run?(agent_run)
+
+      resources = agent_run.external_metadata["requested_resources"]
+      reserved = resources["memory_bytes"] if resources.is_a?(Hash)
+      return DEFAULTS[:memory_bytes] unless reserved.is_a?(Integer) && reserved.positive?
+
+      [ reserved, 4.gigabytes ].min
+    end
+
+    def initialize(account:, runner:, timeout:, agent_run: nil, deadline: nil, cleanup_deadline: nil, clock: Process.method(:clock_gettime))
       @account = account
       @runner = runner
+      @memory_bytes = self.class.memory_limit_for(agent_run)
       @timeout = timeout.to_i
       @deadline = deadline
       @cleanup_deadline = cleanup_deadline || deadline
@@ -686,7 +698,7 @@ module Containers
         "HostConfig" => {
           "ReadonlyRootfs" => true, "CapDrop" => [ "ALL" ],
           "SecurityOpt" => [ "no-new-privileges:true" ],
-          "Memory" => DEFAULTS[:memory_bytes], "MemorySwap" => DEFAULTS[:memory_bytes],
+          "Memory" => @memory_bytes, "MemorySwap" => @memory_bytes,
           "CpuPeriod" => 100_000, "CpuQuota" => DEFAULTS[:cpu_quota], "PidsLimit" => DEFAULTS[:pids_limit],
           "Tmpfs" => { "/tmp" => "exec,size=#{64 * 1024 * 1024},mode=1777", "/home/agent" => "size=#{256 * 1024 * 1024},mode=0700,uid=1000,gid=1000" },
           "NetworkMode" => NetworkPolicy::INFRA_NETWORK_NAME

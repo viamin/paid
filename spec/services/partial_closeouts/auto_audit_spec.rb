@@ -28,9 +28,8 @@ RSpec.describe PartialCloseouts::AutoAudit do
       title: "Record the independent acceptance decision")
   end
 
-  def recorded_inventory
+  def recorded_inventory(names = [ "Retain native evidence", "Retain release evidence" ])
     revision = PartialCloseouts::Assessment.intent_revision_for(issue)
-    names = [ "Retain native evidence", "Retain release evidence" ]
     inventory = names.map do |name|
       { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision: revision, criterion: name), "criterion" => name }
     end
@@ -79,6 +78,120 @@ RSpec.describe PartialCloseouts::AutoAudit do
 
     expect(result.code).to eq(:assessment_current)
     expect(queries.grep(/jsonb_path_query_array/).size).to eq(1)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  context "when an audit failed during provider execution" do
+    let(:first) { described_class.call(issue:).agent_run }
+    let(:attempt) { { "oom_killed" => "true", "memory_limit_bytes" => 1.gigabyte.to_s } }
+
+    before do
+      first.update!(status: "failed", completed_at: Time.current,
+        external_metadata: { "requested_resources" => { "memory_bytes" => 4.gigabytes } },
+        reconciliation: { "acceptance_audit_failure" => {
+          "category" => "configuration_error", "attempt_trace" => { "attempts" => [ attempt, { "phase" => "setup" } ] }
+        } })
+    end
+
+    it "admits a fresh report with more memory even after a fallback setup failure" do
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(first.reload.status).to eq("failed")
+      expect(described_class.attempt_count(issue, first.continuation_request.evidence.fetch("source_revision"))).to eq(2)
+      result.agent_run.update!(status: "failed", completed_at: Time.current,
+        reconciliation: { "acceptance_audit_failure" => { "category" => "configuration_error" } })
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+    end
+
+    it "reports the memory increase while attempts remain and preserves the exhausted stop reason" do
+      expect(described_class.retry_state(issue).code).to eq(:memory_capacity_recovered)
+      project.update!(acceptance_audit_max_attempts: 1)
+      expect(described_class.retry_state(issue).code).to eq(:authentication_or_configuration)
+    end
+
+    it "allows a later transient failure to retry through the shared mechanism" do
+      recovered = described_class.call(issue:).agent_run
+      recovered.update!(status: "failed", completed_at: 2.hours.ago,
+        reconciliation: { "acceptance_audit_failure" => { "category" => "timeout" } })
+
+      expect(described_class.call(issue:)).to be_scheduled
+      expect(recovered.reload.status).to eq("retried")
+      expect(first.reload.status).to eq("failed")
+    end
+
+    it "respects the evidence-generation budget" do
+      project.update!(acceptance_audit_max_attempts: 1)
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+    end
+
+    [ { "oom_killed" => "false", "termination_signal" => "9" }, { "memory_limit_bytes" => "unknown" },
+      { "memory_limit_bytes" => 4.gigabytes.to_s } ].each do |override|
+      context "with #{override}" do
+        let(:attempt) { { "oom_killed" => "true", "memory_limit_bytes" => 1.gigabyte.to_s }.merge(override) }
+
+        it "does not reopen admission without a confirmed increase" do
+          expect(described_class.call(issue:).code).to eq(:already_audited)
+        end
+      end
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  context "when an earlier audit stopped before extracting its recorded scope" do
+    let(:criteria) { Array.new(30) { |index| "Preserve obligation #{index}" } }
+    let(:limit) { 10 }
+    let(:first) { described_class.call(issue:).agent_run }
+
+    before do
+      recorded_inventory(criteria)
+      first.update!(status: "failed", completed_at: Time.current, reconciliation: {
+        "acceptance_audit_failure" => {
+          "category" => "recorded_scope_exceeds_limit", "stage" => "inventory",
+          "invalid_fields" => [ { "path" => "criteria.size", "actual" => criteria.size.to_s,
+                                 "expected" => "at most #{limit} criteria per extraction" } ]
+        }
+      })
+    end
+
+    it "admits a fresh audit once the scope fits and retains the failed attempt" do
+      result = described_class.call(issue:)
+
+      expect(result).to be_scheduled
+      expect(result.agent_run.goal).to eq("analyze_issue")
+      expect(first.reload.status).to eq("failed")
+      expect(described_class.attempt_count(issue, first.continuation_request.evidence.fetch("source_revision"))).to eq(2)
+
+      result.agent_run.update!(status: "failed", completed_at: Time.current,
+        reconciliation: { "acceptance_audit_failure" => { "category" => "configuration_error" } })
+      expect(described_class.call(issue:).code).to eq(:already_audited)
+    end
+
+    it "reports that the recorded scope now fits" do
+      expect(described_class.retry_state(issue).code).to eq(:scope_capacity_recovered)
+    end
+
+    it "honors backoff after a transient failure on the fresh audit" do
+      recovered = described_class.call(issue:).agent_run
+      recovered.update!(status: "failed", completed_at: Time.current,
+        reconciliation: { "acceptance_audit_failure" => { "category" => "timeout" } })
+
+      expect(described_class.call(issue:).code).to eq(:retry_backoff)
+    end
+
+    it "preserves the attempt budget" do
+      project.update!(acceptance_audit_max_attempts: 1)
+      expect(described_class.call(issue:).code).to eq(:retry_exhausted)
+    end
+
+    context "with scope still above the limit" do
+      let(:criteria) { Array.new(33) { |index| "Preserve obligation #{index}" } }
+      let(:limit) { 32 }
+
+      it "keeps the failed audit stopped" do
+        expect(described_class.call(issue:).code).to eq(:already_audited)
+      end
+    end
   end
 
   # @spec PARTIAL-CLOSEOUT-037

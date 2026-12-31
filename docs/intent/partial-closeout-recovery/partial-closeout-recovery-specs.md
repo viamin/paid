@@ -95,7 +95,16 @@
   and revision provenance. First and revised-intent inventories SHALL be established
   by a separate source-intent semantic request before completion verdicts; a
   verdict SHALL NOT define its own completeness baseline. Every inventory criterion SHALL occur exactly once
-  in the assessment; a missing, duplicate, reworded, or mismatched identity
+  in the assessment. Before requesting a verdict, an acceptance audit SHALL
+  retain a newly validated inventory separately from its assessment and
+  diagnostics. Subsequent attempts SHALL reuse it only for the same issue
+  and intent with valid identities and full recorded scope. Invalid checkpoints
+  SHALL NOT contribute to scope. Extraction SHALL reject embedded NULs, duplicate
+  trimmed identities and aggregate criterion text exceeding 64 KiB.
+  The union of reviewed keys and recorded obligations SHALL fit the capacity
+  before extraction. Reuse SHALL cover both sets. The inventory
+  alone SHALL NOT supply an assessment or authorize closure. A missing,
+  duplicate, reworded, or mismatched identity
   SHALL leave the assessment unresolved and SHALL NOT become acceptance by
   disappearance. Successful native validations may support their matching
   criteria but SHALL retain unrelated release, downstream-adoption, human, or
@@ -108,7 +117,9 @@
   inventories and distinct criteria across every assessment for that revision,
   and SHALL be rejected when it omits or substitutes
   any criterion from that scope. A persisted bounded rejection diagnostic SHALL
-  retain the omitted count and representative criterion labels. Scope beyond the supported extraction bound
+  retain the omitted count and representative criterion labels. Extraction and
+  verdict validation SHALL support up to 32 distinct criteria with a separate
+  limit of ten follow-up gaps. Scope beyond the supported extraction bound
   SHALL remain unresolved, preserve every obligation, and report unavailable
   scope capacity before issuing a semantic request. Deterministic code validates inventory
   identity and completeness. Reused inventories and the final source-closing
@@ -116,19 +127,35 @@
   A narrower provenance-bound record SHALL NOT retire an older obligation;
   omitted obligations SHALL be presented as unknown without rewriting the stored
   assessment. It SHALL request a normal bounded refresh without creating closure authority
-  or resetting the evidence-generation attempt allowance;
+  or resetting the evidence-generation attempt allowance. When the latest
+  audit stopped before extraction because its recorded scope exceeded the
+  limit and that same scope now fits, the sweep SHALL permit a fresh report
+  through ordinary admission within the same evidence-generation allowance.
+  When the latest failed audit records an out-of-memory kill at a positive
+  memory limit below the now-supported limit for its reservation, the sweep
+  SHALL permit the same bounded fresh admission. Missing diagnostics or an
+  unchanged limit SHALL NOT grant this exception.
+  The original failure SHALL remain counted and retain its status.
+  A later transient failure SHALL remain eligible for bounded retry after
+  backoff when the earlier capacity failure has been resolved.
+  When the latest failure qualifies for capacity recovery and attempts remain,
+  the Inbox SHALL identify the increased capacity and explain that admission
+  is still required. It SHALL retain the stop reason when the allowance is spent.
   `agent_harness` remains the semantic assessor. Inventory lookup and closure
   decisions SHALL remain scoped to the source issue and its account/project.
   *Code:* `app/services/llm/analyze_partial_closeout.rb`,
   `app/services/partial_closeouts/assessment.rb`,
   `app/services/partial_closeouts/source_closure_disposition.rb`,
   `app/services/partial_closeouts/audit_refresh_needed.rb`,
-  `app/services/partial_closeouts/auto_audit.rb`.
+  `app/services/partial_closeouts/auto_audit.rb`,
+  `app/views/dashboard/_inbox_detail_partial_closeout.html.erb`,
+  `app/temporal/activities/run_acceptance_audit_activity.rb`.
   *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
   `spec/services/partial_closeouts/source_closure_disposition_spec.rb`,
   `spec/services/partial_closeouts/audit_refresh_needed_spec.rb`,
   `spec/services/partial_closeouts/assessment_spec.rb`,
   `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/views/dashboard/inbox_detail_navigation_intent_spec.rb`,
   `spec/services/issues/request_acceptance_audit_spec.rb`,
   `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
   `spec/services/issues/auto_resolve_closeout_spec.rb`.

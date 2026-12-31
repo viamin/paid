@@ -23,7 +23,9 @@
   SHALL reject revoked or changed canonical credential generations.
 - [x] **LLM-ROUTING-006** — A standalone isolated text request SHALL bound
   prompt and output size, deadline, cancellation, and egress. Its container SHALL
-  have a 1 GiB memory limit with no additional swap allowance while preserving
+  have a 1 GiB memory limit unless it executes an acceptance audit with a
+  positive integer admitted memory reservation. Each such attempt SHALL use
+  that reservation up to 4 GiB. All containers SHALL allow no additional swap and preserve
   CPU and process limits (#5206), a 256 MiB private home tmpfs and a separate
   64 MiB temporary tmpfs (#5211); it SHALL remove
   its container after success, failure, timeout, provisioning failure, or
@@ -159,8 +161,8 @@
   preparation, stdin, argv and materialized environment, never their values.
   These observations SHALL remain distinct from the cgroup
   total peak and SHALL NOT be represented as process attribution or provider
-  output. The existing memory, CPU, PID, input, output and deadline limits,
-  routing, fallback and retry policy SHALL remain unchanged. The request trace
+  output. The diagnostic collection SHALL preserve the limits in LLM-ROUTING-006
+  and the request's routing, fallback and retry policy. The request trace
   and persisted acceptance receipt SHALL allowlist the observations end to end.
   *Code:* `Containers::StandaloneTextExecutor`, `Llm::Request`,
   `PartialCloseouts::AcceptanceAuditFailure`.
