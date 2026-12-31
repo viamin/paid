@@ -27,6 +27,15 @@ RSpec.describe Llm::Request do
     allow(standalone_executor).to receive(:close)
   end
 
+  # @spec LLM-ROUTING-006
+  it "passes the audit run to the isolated executor for resource enforcement" do
+    allow(provider).to receive(:subscription_unset_vars).and_return([])
+
+    described_class.call(agent_run: run, prompt: "Assess", timeout: 30)
+
+    expect(Containers::StandaloneTextExecutor).to have_received(:new).with(hash_including(agent_run: run))
+  end
+
   # @spec LLM-ROUTING-014 LLM-ROUTING-016
   it "keeps structural executor diagnostics in the request attempt trace" do
     allow(provider).to receive(:subscription_unset_vars).and_return([])

@@ -9,6 +9,21 @@ RSpec.describe PartialCloseouts::Assessment do
     create(:issue, :pull_request, project:, github_state: "closed", pr_review_phase: "merged", parent_issue: issue)
   end
 
+  # @spec PARTIAL-CLOSEOUT-066
+  it "rejects a saved inventory whose identities belong to a different issue" do
+    other = create(:issue, project:, title: issue.title, body: issue.body)
+    revision = described_class.intent_revision_for(issue)
+    criterion = "Measure latency"
+    entry = { "id" => described_class.inventory_id(issue: other, intent_revision: revision, criterion:), "criterion" => criterion }
+    create(:agent_run, project:, issue:, goal: "analyze_issue", reconciliation: {
+      "acceptance_audit_inventory" => { "intent_revision" => revision, "criterion_inventory_source_revision" => revision,
+                                        "criterion_inventory" => [ entry ] }
+    })
+
+    expect(described_class.current_inventory_for(issue)).to be_empty
+    expect(described_class.recorded_scope_for(issue)).to be_empty
+  end
+
   context "when a current assessment omits recorded scope" do
     let(:revision) { described_class.intent_revision_for(issue) }
     let(:names) { [ "Measure latency", "Publish measurements", "Adopt the release", "Record operator acceptance" ] }

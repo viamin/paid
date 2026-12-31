@@ -77,7 +77,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
 
     context "when combined scope exceeds extraction capacity" do
-      let(:obligations) { Array.new(PartialCloseouts::Reconcile::MAX_GAPS + 1) { |index| "Preserve obligation #{index}" } }
+      let(:obligations) { Array.new(33) { |index| "Preserve obligation #{index}" } }
 
       before do
         persisted_assessment(obligations[0...-1])
@@ -107,6 +107,36 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
     scope = diagnostic.fetch("invalid_fields").find { |field| field["path"] == "criteria.recorded_scope" }
     expect(scope.fetch("actual")).to include("Publish the containing release")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "rejects inventories unsafe to save or reuse" do
+    [ [ criterion, " #{criterion} " ], [ criterion, "with\0nul" ], [ criterion, "x" * 64.kilobytes ] ].each do |keys|
+      expect(service.send(:valid_inventory_payload?, "criteria" => keys)).to be(false)
+    end
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "stops before a request when a single legacy inventory exceeds capacity" do
+    allow(service).to receive(:required_criterion_keys).and_return([])
+    persisted_assessment(Array.new(33) { |index| "Legacy #{index}" })
+    expect(Llm::Request).not_to receive(:call)
+
+    expect { service.call }.to raise_error(described_class::AssessmentFailure, /recorded scope exceeds/)
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "reports oversized inventory text without including its contents" do
+    fields = service.send(:inventory_invalid_fields, "criteria" => [ criterion, "secret" * 12_000 ])
+    expect(fields).to include(include(path: "criteria.bytes", actual: 72_000 + criterion.bytesize))
+    expect(fields.to_json).not_to include("secret")
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
+  it "checks the union of recorded and required keys before sending an impossible prompt" do
+    persisted_assessment(Array.new(32) { |index| "Recorded #{index}" })
+    expect(Llm::Request).not_to receive(:call)
+    expect { service.call }.to raise_error(described_class::AssessmentFailure, /recorded scope exceeds/)
   end
 
   it "accepts the exact required identity without deciding satisfaction" do
@@ -249,6 +279,27 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
 
     # @spec PARTIAL-CLOSEOUT-066
+    context "with 32 recorded criteria across separate assessments" do
+      let(:source_criteria) { Array.new(32) { |index| "Preserve obligation #{index}" } }
+      let(:returned_criteria) { source_criteria }
+
+      before do
+        persisted_assessment(source_criteria.first(16))
+        persisted_assessment(source_criteria.last(16))
+      end
+
+      it "extracts and assesses every recorded identity within the same audit" do
+        result = service.call
+
+        expect(result.fetch("criterion_inventory")).to eq(inventory_for(source_criteria))
+        expect(result.fetch("criteria").pluck("criterion")).to eq(source_criteria)
+        expect(described_class::INVENTORY_SCHEMA.dig(:properties, :criteria, :maxItems)).to eq(32)
+        expect(described_class::RESPONSE_SCHEMA.dig(:properties, :criteria, :maxItems)).to eq(32)
+        expect(described_class::RESPONSE_SCHEMA.dig(:properties, :gaps, :maxItems)).to eq(10)
+      end
+    end
+
+    # @spec PARTIAL-CLOSEOUT-066
     it "rejects a completion that reuses a newer narrowed provenance-bound inventory" do
       persisted_assessment(source_criteria)
       persisted_assessment(native_criteria)
@@ -362,6 +413,15 @@ RSpec.describe Llm::AnalyzePartialCloseout do
 
     context "when the verdict contains every source criterion" do
       let(:returned_criteria) { source_criteria }
+
+      # @spec PARTIAL-CLOSEOUT-066
+      it "extracts again if a newly required key is absent from the stored inventory" do
+        persisted_assessment(native_criteria)
+        allow(service).to receive(:required_criterion_keys).and_return([ source_criteria.last ])
+
+        expect(service.call.fetch("criterion_inventory")).to eq(inventory_for(source_criteria))
+        expect(Llm::Request).to have_received(:call).twice
+      end
 
       # @spec PARTIAL-CLOSEOUT-066
       it "binds the verdict to inventory established independently of completion states" do

@@ -47,12 +47,37 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
   end
 
   # @spec PARTIAL-CLOSEOUT-066
+  it "reuses a validated inventory after a failed verdict without publishing an assessment" do
+    criterion = "Preserve source acceptance provenance"
+    issue.update!(body: criterion)
+    inventory = inventory_for(criterion)
+    allow(Llm::Request).to receive(:call).and_return(Struct.new(:output).new({ "criteria" => [ criterion ] }.to_json))
+    allow(Llm::Request).to receive(:call).with(hash_including(prompt: a_string_starting_with("Compare approved")))
+      .and_raise(AgentHarness::TimeoutError)
+
+    expect { described_class.new.execute(agent_run_id: run.id) }.to raise_error(Llm::AnalyzePartialCloseout::AssessmentFailure)
+    run.reload.update!(status: "failed", completed_at: Time.current)
+    expect(run.reconciliation).not_to have_key("assessment")
+    expect(PartialCloseouts::Assessment.recorded_scope_for(issue)).to eq([ criterion ])
+
+    stub_closeout_responses(criterion:, inventory:)
+    repeat_run = create(:agent_run, :queued, project:, issue:, goal: "analyze_issue")
+    described_class.new.execute(agent_run_id: repeat_run.id)
+
+    expect(repeat_run.reload.reconciliation.dig("assessment", "criterion_inventory")).to eq(inventory)
+    expect(Llm::Request).to have_received(:call).with(hash_including(
+      prompt: a_string_starting_with("Inventory source criteria")
+    )).once
+    issue.update!(body: "Different approved intent")
+    expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to be_empty
+  end
+
+  # @spec PARTIAL-CLOSEOUT-066
   it "preserves authoritative inventory through a second unchanged audit" do
     criterion = "Preserve source acceptance provenance"
     issue.update!(body: criterion)
     intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
-    inventory = [ { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision:, criterion:),
-      "criterion" => criterion } ]
+    inventory = inventory_for(criterion)
     stub_closeout_responses(criterion:, inventory:)
 
     described_class.new.execute(agent_run_id: run.id)
@@ -252,6 +277,12 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
   end
 
   private
+
+  def inventory_for(criterion)
+    intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
+    [ { "id" => PartialCloseouts::Assessment.inventory_id(issue:, intent_revision:, criterion:),
+        "criterion" => criterion } ]
+  end
 
   def stub_closeout_responses(criterion:, inventory:)
     allow(Llm::Request).to receive(:call) do |prompt:, **|

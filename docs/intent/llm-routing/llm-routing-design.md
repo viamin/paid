@@ -44,8 +44,10 @@ runner's materialized credentials through the existing container credential
 path and invokes the harness with tools disabled. A `tools: none` option alone
 is not evidence that a driver disables its tools; the container boundary is
 therefore required even when the driver advertises tool control.
-Each standalone container has a 1 GiB memory limit and the same combined
-memory-and-swap limit, so requests cannot consume additional swap. CPU and
+Standalone containers normally have a 1 GiB memory limit. Each acceptance
+audit stage and fallback uses the run's admitted memory reservation, capped
+at 4 GiB. Without a positive integer reservation the default applies.
+The combined memory-and-swap limit equals the memory limit. CPU and
 process limits remain enforced. The private `/home/agent` tmpfs is bounded at
 256 MiB (mode 0700, uid/gid 1000), while `/tmp` remains bounded at 64 MiB
 (#5211). Actual tmpfs consumption counts toward the container memory limit.
@@ -202,8 +204,8 @@ within the existing request deadline and a short diagnostic observation limit.
 Missing or malformed receipts and diagnostic timeouts cannot replace the original
 execution outcome. Only allowlisted structural fields enter request attempt
 traces, assessment receipts and structured logs. No command text, environment,
-credential, provider output or raw diagnostic errors are retained. Memory limits,
-provider classification and retry policy remain unchanged.
+credential, provider output or raw diagnostic errors are retained. The receipt
+records the effective memory limit for the attempt.
 
 Report-only acceptance audits budget criterion inventory and verdict as two
 stages within the existing 300-second assessment ceiling. Each runner attempt

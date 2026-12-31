@@ -6,7 +6,7 @@ module PartialCloseouts
   # through the shared retry mechanism. The issue lock covers the
   # historical-attempt check and admission so overlapping sweeps cannot
   # schedule the same retry.
-  # @spec PARTIAL-CLOSEOUT-037 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-056 TRUSTED-MEASUREMENTS-006
+  # @spec PARTIAL-CLOSEOUT-037 PARTIAL-CLOSEOUT-048 PARTIAL-CLOSEOUT-051 PARTIAL-CLOSEOUT-056 PARTIAL-CLOSEOUT-066 TRUSTED-MEASUREMENTS-006
   class AutoAudit
     LEGACY_PHASE_DEFERRAL_ERROR = "Authorization for analyze_issue was withdrawn before the run started " \
       "(phase_disabled); it will be re-seeded when the phase permits it again"
@@ -100,7 +100,11 @@ module PartialCloseouts
       end
 
       failure = AcceptanceAuditFailure.classify(newest)
-      code = failure == :transient_transport && attempts >= maximum_attempts ? :retry_exhausted : failure
+      code = if attempts >= maximum_attempts
+        failure == :transient_transport ? :retry_exhausted : failure
+      else
+        capacity_recovery(newest) || failure
+      end
       RetryState.new(code: code, attempts: attempts, max_attempts: maximum_attempts)
     end
 
@@ -131,13 +135,17 @@ module PartialCloseouts
       intent_runs = audit_runs(requests, intent_revision: Assessment.intent_revision_for(issue))
       current_assessment = Assessment.call(issue, recorded_scope:)
       refresh_snapshot = current_assessment.assessment if refreshable_assessment?(current_assessment, recorded_scope)
-      recovered = recovery&.recovered? || false
-      repeatable = intent_runs.all? do |run|
-        retryable_failure?(run) || refreshable_completion?(run, refresh_snapshot) || deferred_attempt?(run)
-      end
+      newest = intent_runs.first
+      recovered = recovery&.recovered? || capacity_recovery(newest, recorded_scope)
       # A recovered input is a new bounded assessment, not a repeat of the
       # incomplete report that already exists for this generation.
-      return :already_audited unless recovered || repeatable
+      unless recovered
+        repeatable = intent_runs.all? do |run|
+          retryable_failure?(run) || refreshable_completion?(run, refresh_snapshot) || deferred_attempt?(run) ||
+            capacity_recovery(run, recorded_scope)
+        end
+        return :already_audited unless repeatable
+      end
       # The retry budget belongs to the source revision — the evidence
       # generation — not to the approved-intent revision. Any issue-body edit
       # changes the intent revision, so a budget keyed to it would let one edit
@@ -145,9 +153,8 @@ module PartialCloseouts
       # review).
       attempt_count = audit_attempt_count(requests)
       return :retry_exhausted if attempt_count >= maximum_attempts
-      return if intent_runs.empty? || refreshable_completion?(intent_runs.first, refresh_snapshot)
+      return if newest.nil? || refreshable_completion?(newest, refresh_snapshot)
 
-      newest = intent_runs.first
       return recover_deferral(newest) if deferred_attempt?(newest)
       return nil if recovered
 
@@ -157,6 +164,44 @@ module PartialCloseouts
       end
 
       newest
+    end
+
+    # Only the latest capacity failure can earn a fresh audit.
+    # A later failure retains its own retry policy.
+    # @spec PARTIAL-CLOSEOUT-066
+    def capacity_recovery(run, recorded_scope = nil)
+      return unless run&.status == "failed"
+
+      failure = run.reconciliation["acceptance_audit_failure"]
+      return unless failure.is_a?(Hash)
+      return unless failure["category"].in?(%w[recorded_scope_exceeds_limit configuration_error unsuccessful_response])
+      return unless run.continuation_request&.evidence&.dig("intent_revision") == Assessment.intent_revision_for(issue)
+
+      if failure["category"] == "recorded_scope_exceeds_limit"
+        return :scope_capacity_recovered if scope_now_fits?(failure, recorded_scope)
+      elsif memory_limit_increased?(run)
+        return :memory_capacity_recovered
+      end
+      nil
+    end
+
+    def memory_limit_increased?(run)
+      failure = AcceptanceAuditFailure.diagnostic_for(run)
+      limit = Containers::StandaloneTextExecutor.memory_limit_for(run)
+      Array(failure.dig("attempt_trace", "attempts")).any? do |attempt|
+        previous = Integer(attempt["memory_limit_bytes"], 10, exception: false)
+        attempt["oom_killed"] == "true" && previous&.positive? && previous < limit
+      end
+    end
+
+    def scope_now_fits?(failure, recorded_scope)
+      return false unless failure["stage"] == "inventory"
+
+      field = Array(failure["invalid_fields"]).first
+      return false unless field.is_a?(Hash) && field["path"] == "criteria.size"
+
+      count = (recorded_scope || Assessment.recorded_scope_for(issue)).size
+      count.between?(1, Assessment::MAX_CRITERIA) && field["actual"].to_s == count.to_s
     end
 
     # A queued audit the system cancelled before it started because its
