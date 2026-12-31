@@ -305,6 +305,48 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       end
     end
 
+    it "does not guess which runners are unused when the prior trace is missing" do
+      run.update!(external_metadata: run.external_metadata.merge(
+        "review_thread_assessment" => state.merge("requests" => [ { "category" => "success" }, requests.last ])
+      ))
+      expect(described_class.retry_at(run)).to be_nil
+    end
+
+    it "does not send review evidence if automation is withdrawn during collection" do
+      allow(client).to receive(:detailed_compare_files) do
+        pr.update!(auto_continue_paused: true)
+        [ { filename: "app/input.rb", patch: "+validate(input)" } ]
+      end
+      described_class.perform_now(run.id)
+      expect(Llm::Request).not_to have_received(:call)
+      expect(run.reload.external_metadata.fetch("review_thread_assessment")).to eq(state)
+    end
+
+    it "waits for the grace period before reporting a worker lost during evidence collection" do
+      allow(client).to receive(:detailed_compare_files).and_raise(AgentHarness::CancelledError)
+      expect { described_class.perform_now(run.id) }.to raise_error(AgentHarness::CancelledError)
+      described_class.reconcile!(run.reload)
+      expect(Notification.active.blocking.exists?(subject: run)).to be false
+
+      travel 16.minutes do
+        described_class.perform_now(run.id)
+        described_class.reconcile!(run.reload)
+      end
+      expect(client).to have_received(:detailed_compare_files).once
+      expect(Notification.active.blocking.find_by!(subject: run).description).to include("Retry")
+    end
+
+    it "checks the fallback order once before locking the run and once before dispatch" do
+      depths = []
+      allow(Llm::AssessmentFallback).to receive(:call) do
+        depths << ActiveRecord::Base.connection.open_transactions
+        fallback
+      end
+      outside_job = ActiveRecord::Base.connection.open_transactions
+      described_class.perform_now(run.id)
+      expect(depths).to eq([ outside_job, outside_job ])
+    end
+
     it "rechecks eligibility after the claim before sending review evidence" do
       allow(client).to receive(:detailed_compare_files) do
         allow(Llm::AssessmentFallback).to receive(:call).and_return({})

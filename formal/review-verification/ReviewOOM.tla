@@ -15,7 +15,6 @@ Init ==
             adjusted |-> FALSE, eligible |-> available, current |-> TRUE,
             enabled |-> TRUE, supported |-> FALSE, pulse |-> FALSE]
 
-\* A confirmed OOM has a different eligible execution plan available.
 \* Paid selects an unused eligible verifier.
 Recoverable ==
     /\ s.failure = "OOM" /\ s.eligible /\ s.current /\ s.enabled
@@ -34,7 +33,21 @@ Poll ==
 
 Claim ==
     /\ s.phase = "Queued" /\ Recoverable
-    /\ s' = [s EXCEPT !.phase = "Verifying", !.adjusted = TRUE, !.attempts = @ + 1]
+    /\ s' = [s EXCEPT !.phase = "Claimed", !.adjusted = TRUE, !.attempts = @ + 1]
+
+\* Evidence collection can outlive the claim. Only the worker can send it.
+Dispatch ==
+    /\ s.phase = "Claimed" /\ s.current /\ s.enabled /\ s.eligible
+    /\ s' = [s EXCEPT !.phase = "Verifying"]
+
+\* A lost worker leaves a durable claim. A scan reports it after grace.
+LoseWorker ==
+    /\ s.phase \in {"Claimed", "Verifying"}
+    /\ s' = [s EXCEPT !.phase = "Abandoned"]
+
+Expire ==
+    /\ s.phase = "Abandoned"
+    /\ s' = [s EXCEPT !.phase = "Inbox"]
 
 Verify ==
     /\ s.phase = "Verifying" /\ s.current /\ s.enabled /\ s.eligible
@@ -47,14 +60,15 @@ Resolve ==
     /\ s' = [s EXCEPT !.phase = "Resolved"]
 
 Invalidate ==
-    /\ s.phase \in {"Unavailable", "Queued", "Verifying", "Authorized"}
+    /\ s.phase \in {"Unavailable", "Queued", "Claimed", "Verifying", "Authorized"}
     /\ \/ s' = [s EXCEPT !.current = FALSE, !.phase = "Superseded"]
        \/ s' = [s EXCEPT !.enabled = FALSE, !.phase = "Inbox"]
        \/ /\ s.phase # "Authorized"
           /\ s' = [s EXCEPT !.eligible = FALSE, !.phase = "Inbox"]
 
-Next == Scan \/ Poll \/ Claim \/ Verify \/ Resolve \/ Invalidate
-Spec == Init /\ [][Next]_s /\ WF_s(Scan) /\ WF_s(Claim) /\ WF_s(Verify) /\ WF_s(Resolve)
+Next == Scan \/ Poll \/ Claim \/ Dispatch \/ Verify \/ Resolve \/ Invalidate \/ LoseWorker \/ Expire
+Spec == Init /\ [][Next]_s /\ WF_s(Scan) /\ WF_s(Claim) /\ WF_s(Dispatch)
+             /\ WF_s(Verify) /\ WF_s(Resolve) /\ WF_s(Expire)
 
 NoSilentStall ==
     (s.phase \notin {"Inbox", "Resolved", "Superseded"}) ~>
@@ -64,6 +78,10 @@ NoSilentStall ==
 AutomaticRecovery ==
     (s.phase = "Unavailable" /\ Recoverable) ~>
     (s.adjusted \/ ~s.current \/ ~s.enabled \/ ~s.eligible)
+
+ClaimProgress ==
+    (s.phase = "Claimed") ~>
+    (s.phase \in {"Verifying", "Abandoned"} \/ ~s.current \/ ~s.enabled \/ ~s.eligible)
 
 Bounded == s.attempts <= MaxRetries
 OneAdjustment ==

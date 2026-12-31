@@ -77,6 +77,8 @@ module Activities
       end
       verification_runner = input[:verification_runner] if input[:verification_retry]
       if verification_runner
+        return unavailable_result unless block_given? && yield(agent_run.reload)
+
         eligible = Llm::AssessmentFallback.call(agent_run, timeout: TIMEOUT)
         unless Array(eligible[:fallback_runner_identifiers]).include?(verification_runner)
           return unavailable("verification_runner_unavailable", agent_run, head_sha, threads)

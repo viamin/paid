@@ -8,16 +8,17 @@ inconclusive results. GitHub failures, timeouts and diff budgets have
 separate retry rules.
 
 An eligible plan means an unused verifier permitted by the current policy
-and resources. Eligibility can be lost before the
-verification finishes. A change to the captured scope retires this
-obligation. A new scope is outside the model. The model assumes fair
-scanning, dispatch, verification and resolution. An Inbox item may wait
-indefinitely. Verification can produce evidence, fail again or be
-inconclusive. No transition starts a coding run.
+and resources. A scope change retires the obligation. The model assumes
+fair scanning, dispatch, verification, resolution and expiry of abandoned
+claims. An Inbox item may wait indefinitely. No transition starts a coding run.
 
 - `NoSilentStall` permits an Inbox pause. `AutomaticRecovery` requires
   an adjusted verification claim after a confirmed OOM if permission,
   scope, eligibility and remaining retry budget allow it.
+- `ClaimProgress` checks the gap between the durable claim and dispatch.
+  The worker can lose permission, eligibility or scope while collecting
+  evidence. If the worker disappears, the scanner reports the abandoned
+  claim after grace. Expiry abstracts the 15-minute timer.
 - `OneAdjustment` charges the shared counter once on claim. A second OOM
   goes to the Inbox. Unknown failures and permanent failures cannot claim
   an adjustment.
@@ -34,7 +35,7 @@ outcomes, two eligibility states and zero through three spent retries.
 | --- | ---: | --- |
 | OOMCurrent | 192 | Existing progress check passes |
 | OOMStall | 192 | AutomaticRecovery fails, exit 13 |
-| OOMAdjusted | 303 | All checks pass |
+| OOMAdjusted | 309 | All checks pass |
 
 The counterexample starts with an eligible plan, zero attempts and a
 confirmed OOM. Scan sends it to the Inbox. Poll repeats indefinitely with

@@ -125,23 +125,27 @@ module ReviewThreads
     # returned by the router can justify a different verification route.
     def oom_retry_runner(run, state)
       requests = state["requests"]
-      return unless requests.is_a?(Array) && requests.all? { |request| request.is_a?(Hash) }
+      return unless requests.is_a?(Array) && requests.size.between?(1, MAX_REQUESTS)
+      return unless requests.all? { |request| request.is_a?(Hash) }
 
       requests = safe_requests(requests)
       failure = requests.last
-      return unless failure && failure["category"] == "provider_unsuccessful" && failure["retryable"] != false
+      return unless failure["category"] == "provider_unsuccessful" && failure["retryable"] != false
 
       trace = failure["trace"]
       return unless trace && trace["selected_attempt_ordinal"]
 
-      failed = trace["attempts"].find { |attempt| attempt["ordinal"] == trace["selected_attempt_ordinal"] }
-      return unless failed && failed["oom_killed"] == true && failed["outcome"] == "unsuccessful_response"
+      selected = trace["attempts"].select { |attempt| attempt["ordinal"] == trace["selected_attempt_ordinal"] }
+      return unless selected.one? && selected.first["oom_killed"] == true && selected.first["outcome"] == "unsuccessful_response"
 
-      attempts = requests.flat_map { |request| request.dig("trace", "attempts") || [] }
-      return unless attempts.all? { |attempt| attempt["runner"].present? }
+      traces = requests.map { |request| request.dig("trace", "attempts") }
+      return unless traces.all?(&:present?)
+
+      used = traces.flatten.pluck("runner")
+      return unless used.all? { |key| key.is_a?(String) && key.present? }
 
       candidates = Llm::AssessmentFallback.call(run, timeout: Activities::AssessFollowupReviewThreadsActivity::TIMEOUT)
-      (Array(candidates[:fallback_runner_identifiers]) - attempts.pluck("runner")).first
+      (Array(candidates[:fallback_runner_identifiers]) - used).first
     end
 
     def safe_requests(requests)

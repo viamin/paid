@@ -336,10 +336,15 @@
   compact format within the same attempt allowance.
   When the selected unsuccessful provider attempt confirms an OOM and
   permits retry, Paid SHALL use at most one remaining attempt for a single
-  request to the first unused eligible fallback. Paid SHALL preserve the
-  original diagnostics and claim the runner durably before dispatch.
-  It SHALL recheck eligibility before the request and SHALL NOT repeat the
-  adjustment after a worker loss, a second failure or duplicate delivery.
+  request to the first unused eligible fallback. If the recorded requests
+  cannot identify every attempted runner, Paid SHALL leave verification
+  blocked. Paid SHALL preserve the original diagnostics and claim the runner
+  durably before dispatch.
+  It SHALL recheck authorization and runner eligibility after gathering
+  evidence and before sending the request. It SHALL NOT repeat the adjustment
+  after a worker loss, a second failure or duplicate delivery.
+  A scan SHALL wait for the grace period before reporting a lost claim or
+  pending request.
   Without an eligible alternative, Paid SHALL surface the stop in the Inbox.
   *Code:* `ReviewThreads::RetryVerificationJob`, `Automation::PullRequestScanPolicy`, `ScanPaidPrsActivity`,
   `AssessFollowupReviewThreadsActivity`.

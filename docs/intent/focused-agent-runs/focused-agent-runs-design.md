@@ -407,14 +407,13 @@ An earlier diff budget failure gets one reassessment with the compact
 evidence format. If the evidence still does not fit, the scanner stops
 retrying that run. All reasons share the same attempt counter.
 
-For a provider failure, the selected attempt's recorded OOM flag identifies
-a memory kill. An exit code or signal alone cannot identify it. The scanner
-can schedule one verification retry using the first eligible fallback absent
-from all recorded requests. The claim reserves that runner and preserves
-the original diagnostics before external work. The activity rechecks the
-runner's eligibility and sends one request within the normal deadline.
-If the runner becomes unavailable, fails again or loses its worker, the
-scanner surfaces the stop in the Inbox. Repeating the original routing
+For a provider failure, the selected attempt's OOM flag confirms a memory
+kill. The scanner can schedule one retry with the first eligible fallback
+absent from all recorded requests. The claim preserves the original
+diagnostics. After collecting evidence, the job rechecks authorization and
+runner eligibility before sending a single request. The scanner waits for
+the grace period before reporting a lost claim or pending request. A failed
+or unavailable verifier triggers an Inbox alert. Repeating the original routing
 order could reproduce the same failure. The [OOM model](../../../formal/review-verification/OOM.md)
 checks progress while an eligible alternative remains available.
 
