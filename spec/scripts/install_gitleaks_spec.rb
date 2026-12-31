@@ -4,21 +4,25 @@ require "spec_helper"
 require "fileutils"
 require "open3"
 require "tmpdir"
+require_relative "../support/exec_tmpdir"
 
 # @spec REPO-SECRET-SCAN-003
 RSpec.describe "bin/install-gitleaks" do # rubocop:disable RSpec/DescribeClass
-  let(:directory) { Dir.mktmpdir("gitleaks-installer") }
+  include ExecTmpdir
+
+  let(:directory) { Dir.mktmpdir("gitleaks-installer", exec_tmpdir) }
   let(:tools) { File.join(directory, "tools") }
   let(:scratch) { File.join(directory, "scratch with spaces") }
   let(:installation) { File.join(directory, "installed") }
-  let(:binary) { File.join(installation, "gitleaks-v8.30.1") }
+  let(:version) { File.read(File.expand_path("../../bin/install-gitleaks", __dir__))[/^version="([^"]+)"$/, 1] }
+  let(:binary) { File.join(installation, "gitleaks-v#{version}") }
 
   before do
     FileUtils.mkdir_p([ tools, scratch, installation ])
     stub_tool("curl", 'exit "${DOWNLOAD_STATUS:-0}"')
     stub_tool("sha256sum", 'cat >/dev/null; exit "${CHECKSUM_STATUS:-0}"')
     stub_tool("tar", <<~SH)
-      printf '#!/bin/sh\nprintf "8.30.1\\n"\n' > "$4/gitleaks"
+      printf '#!/bin/sh\nprintf "#{version}\\n"\n' > "$4/gitleaks"
       chmod +x "$4/gitleaks"
     SH
   end
