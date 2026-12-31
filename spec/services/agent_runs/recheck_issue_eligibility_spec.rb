@@ -21,6 +21,29 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     )
   end
 
+  # @spec CONTAINER-RUNTIME-096
+  it "resolves an earlier generic notice when rechecking an interrupted run" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "read_output" } })
+    notice = AgentRuns::DockerInterruption.publish(producer)
+    AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+
+    AgentRuns::AdmissionInbox.preserved_work(producer)
+
+    expect(Notification.active.blocking.where(subject: producer)).to contain_exactly(notice)
+  end
+
+  # @spec CONTAINER-RUNTIME-096
+  it "preserves an unrelated admission notice on an interrupted run" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "launch" } })
+    other = AgentRuns::AdmissionInbox.publish(producer, "Automation authorization withdrawn", "Check policy")
+
+    AgentRuns::AdmissionInbox.preserved_work(producer)
+
+    expect(other.reload).to be_active
+  end
+
   # @spec CONTAINER-RUNTIME-096 EAGER-QUEUE-018
   it "keeps one specific interruption notice when a replacement is rejected" do
     issue = create(:issue, project:, github_state: "open")

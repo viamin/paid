@@ -1521,8 +1521,10 @@ remains separately unchecked in CONTAINER-RUNTIME-070.
   preserve eligible workspace evidence, notify the operator and prevent
   automatic activity replay whenever output remains incomplete, even if
   the exit status is zero. Rechecking preserved work SHALL keep the specific
-  interruption notice until the user retries the run. An interrupted
-  implementation SHALL block blind replacement even without retained files.
+  interruption notice until the user retries the run and SHALL resolve any
+  earlier generic preserved-work notice for the same run. Other admission
+  notices SHALL remain. An interrupted implementation SHALL block blind
+  replacement even without retained files.
   *Tests:* `spec/services/containers/docker_exec_with_stdin_spec.rb`,
   `spec/temporal/activities/run_agent_activity_spec.rb`,
   `spec/services/agent_runs/recheck_issue_eligibility_spec.rb`.
