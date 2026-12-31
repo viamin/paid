@@ -27,6 +27,7 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
       external_metadata: { "interrupted_docker_exec" => { "operation" => "read_output" } })
     notice = AgentRuns::DockerInterruption.publish(producer)
     AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+    expect(Notifications::Resolve).not_to receive(:call)
 
     AgentRuns::AdmissionInbox.preserved_work(producer)
 
@@ -42,6 +43,18 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     AgentRuns::AdmissionInbox.preserved_work(producer)
 
     expect(other.reload).to be_active
+  end
+
+  # @spec CONTAINER-RUNTIME-096
+  it "resolves the title-matched generic notice directly" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "launch" } })
+    generic = AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+    expect(Notifications::Resolve).not_to receive(:call)
+
+    AgentRuns::AdmissionInbox.preserved_work(producer)
+
+    expect(generic.reload).not_to be_active
   end
 
   # @spec CONTAINER-RUNTIME-096 EAGER-QUEUE-018

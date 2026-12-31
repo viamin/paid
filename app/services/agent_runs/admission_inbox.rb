@@ -28,7 +28,7 @@ module AgentRuns
       Notification.transaction do
         previous = Notification.active.lock.find_by(account_id: run.project.account_id, subject: run,
           source: SOURCE, user_id: nil, title: "#{PRESERVED_WORK_TITLE} for run ##{run.id}")
-        resolve(run) if previous
+        previous&.update!(resolved_at: Time.current)
       end
       notice
     end
