@@ -84,7 +84,9 @@
   allocated and elapsed time, execution phase or `unknown`, normalized outcome,
   and request correlation identifiers. Candidates not executed because policy,
   availability, credentials, or the total deadline prevented execution SHALL be
-  marked `skipped`. The terminal raised failure SHALL identify the actual
+  marked `skipped`. An optional fallback with no tier model or configured
+  runtime SHALL be skipped with reason `missing_model` and SHALL NOT mask an
+  executed runner's outcome. The terminal raised failure SHALL identify the actual
   producing attempt; permanent authentication/configuration failures retain
   their existing precedence over transient failures. No entry may contain a
   prompt, response, credential, URL, HTTP body, or unbounded error text.

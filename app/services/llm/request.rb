@@ -6,6 +6,9 @@ require "weakref"
 module Llm
   # Routes application text through owned, configured runners and credentials.
   class Request
+    class MissingModel < AgentHarness::ConfigurationError; end
+    private_constant :MissingModel
+
     MAX_ATTEMPTS = 5
     DEADLINE_PROTOCOL = 1
     FROZEN_ATTEMPT_TRACES = {}
@@ -149,6 +152,12 @@ module Llm
       finish_attempt(attempt, "unsuccessful_response")
       nil
     rescue AgentHarness::Error => failure
+      # An optional fallback with no executable model never reached a provider.
+      # Keep the primary's configuration failure and genuine policy errors authoritative.
+      if failure.is_a?(MissingModel) && attempt[:ordinal] > 1 && @fallback_runner_identifiers.present?
+        return skipped(attempt, "missing_model")
+      end
+
       Rails.logger.warn(message: "llm.request_runner_failed", runner_id: runner.id,
         project_id: @project&.id, agent_run_id: agent_run&.id, error_class: failure.class.name)
       finish_attempt(attempt, normalized_outcome(failure))
@@ -421,7 +430,10 @@ module Llm
         @policy_model_id = runner.direct_outbound_model_id.presence || configured.model
         return configured
       end
-      raise AgentHarness::ConfigurationError, "No permitted model for this LLM request: #{resolved.error}" if resolved.failure?
+      if resolved.failure?
+        error_class = resolved.error_type == :missing_model ? MissingModel : AgentHarness::ConfigurationError
+        raise error_class, "No permitted model for this LLM request: #{resolved.error}"
+      end
       @policy_model_id = resolved.model_id
       if runner.free_model_policy?
         return runner.free_model_policy_runner_runtime(
