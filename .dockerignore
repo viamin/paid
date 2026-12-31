@@ -14,6 +14,11 @@
 /config/master.key
 /config/credentials/*.key
 
+# Keep local deployment files and nested checkouts out of the build context.
+/.local/
+/.worktrees/
+/config/credentials/production.yml.enc
+
 # Ignore all logfiles and tempfiles.
 /log/*
 /tmp/*
