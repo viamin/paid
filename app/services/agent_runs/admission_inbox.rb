@@ -24,12 +24,7 @@ module AgentRuns
     # @spec CONTAINER-RUNTIME-096
     def self.publish_interruption(run)
       notice = DockerInterruption.publish(run)
-      # Other admission holds share this source. Only retire the old generic notice.
-      Notification.transaction do
-        previous = Notification.active.lock.find_by(account_id: run.project.account_id, subject: run,
-          source: SOURCE, user_id: nil, title: "#{PRESERVED_WORK_TITLE} for run ##{run.id}")
-        previous&.update!(resolved_at: Time.current)
-      end
+      resolve_preserved_work_notice(run)
       notice
     end
     private_class_method :publish_interruption
@@ -45,8 +40,20 @@ module AgentRuns
     end
 
     def self.resolve(run)
+      return resolve_preserved_work_notice(run) if run.external_metadata["interrupted_docker_exec"]
+
       Notifications::Resolve.call(account: run.project.account, subject: run, source: SOURCE)
     end
+
+    def self.resolve_preserved_work_notice(run)
+      # Other admission holds share this source. Only retire the old generic notice.
+      Notification.transaction do
+        previous = Notification.active.lock.find_by(account_id: run.project.account_id, subject: run,
+          source: SOURCE, user_id: nil, title: "#{PRESERVED_WORK_TITLE} for run ##{run.id}")
+        previous&.update!(resolved_at: Time.current)
+      end
+    end
+    private_class_method :resolve_preserved_work_notice
 
     # Reconcile only outstanding review decisions on this PR. A later
     # follow-up may be unrelated to a preserved implementation on its issue.

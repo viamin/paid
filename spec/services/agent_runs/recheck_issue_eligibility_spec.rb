@@ -57,6 +57,18 @@ RSpec.describe AgentRuns::RecheckIssueEligibility do # @spec EAGER-QUEUE-005 @sp
     expect(generic.reload).not_to be_active
   end
 
+  # @spec CONTAINER-RUNTIME-096
+  it "does not resolve a replaced admission hold when retrying an interrupted run" do
+    producer = create(:agent_run, :failed, project:, goal: "create_pr",
+      external_metadata: { "interrupted_docker_exec" => { "operation" => "launch" } })
+    generic = AgentRuns::AdmissionInbox.publish(producer, "Preserved implementation work", "Inspect retained work")
+    generic.update!(title: "Automation authorization withdrawn for run ##{producer.id}", description: "Check policy")
+
+    producer.retry!
+
+    expect(generic.reload).to be_active
+  end
+
   # @spec CONTAINER-RUNTIME-096 EAGER-QUEUE-018
   it "keeps one specific interruption notice when a replacement is rejected" do
     issue = create(:issue, project:, github_state: "open")
