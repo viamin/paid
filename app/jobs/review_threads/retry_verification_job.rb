@@ -21,10 +21,11 @@ module ReviewThreads
 
       retry_state = run.external_metadata[RETRY_KEY] || {}
       return unless retry_state.is_a?(Hash)
+      return if retry_state["oom_runner"].present?
       attempts = retry_state.fetch("attempts", 0)
       return unless attempts.is_a?(Integer) && attempts.between?(0, DELAYS.length - 1)
       return PENDING_GRACE if state["status"] == "pending" && state["reason"].in?(%w[awaiting_assessment model_request assessment_retry])
-      return unless state["status"] == "unavailable" && retryable?(state, attempts)
+      return unless state["status"] == "unavailable" && retryable?(run, state, attempts)
 
       DELAYS[attempts]
     end
@@ -54,6 +55,9 @@ module ReviewThreads
 
     def self.recovery_message(run)
       state = run.external_metadata.fetch(FollowupAssessment::KEY)
+      if state["status"] == "pending" && run.external_metadata.dig(RETRY_KEY, "oom_runner")
+        return if Time.iso8601(state.fetch("recorded_at")) + PENDING_GRACE > Time.current
+      end
       if state["status"] == "authorized"
         if state["resolution"].blank? && Time.iso8601(state.fetch("recorded_at")) + PENDING_GRACE > Time.current
           return
@@ -62,6 +66,8 @@ module ReviewThreads
       elsif (due = retry_at(run))
         perform_later(run.id) if due <= Time.current
         nil
+      elsif state["reason"] == "provider_unsuccessful" && run.external_metadata.dig(RETRY_KEY, "oom_runner")
+        "The alternate verifier failed after a memory kill. Inspect the attempts and use Retry on the run page to start a new follow-up."
       else
         "Inspect the captured review feedback and verification result. Use Retry on the run page to start a new follow-up."
       end
@@ -70,8 +76,9 @@ module ReviewThreads
     end
     private_class_method :recovery_message
 
-    def self.retryable?(state, attempts)
+    def self.retryable?(run, state, attempts)
       case state["reason"]
+      when "provider_unsuccessful" then FollowupAssessment.oom_retry_runner(run, state).present?
       when "github_unavailable" then true
       when "verification_timeout" then state.dig("requests", -1, "retryable") != false
       when "diff_budget_exceeded" then attempts.zero?
@@ -92,7 +99,8 @@ module ReviewThreads
       return unless state
 
       result = Activities::AssessFollowupReviewThreadsActivity.new.execute(
-        agent_run_id: run.id, thread_ids: state.fetch("thread_versions").keys, verification_retry: true
+        agent_run_id: run.id, thread_ids: state.fetch("thread_versions").keys, verification_retry: true,
+        verification_runner: run.external_metadata.dig(RETRY_KEY, "oom_runner")
       )
       return unless result[:authorized] && current?(run.reload)
 
@@ -146,9 +154,14 @@ module ReviewThreads
 
         state = run.external_metadata.fetch(FollowupAssessment::KEY)
         attempts = run.external_metadata.dig(RETRY_KEY, "attempts").to_i + 1
-        run.update!(external_metadata: run.external_metadata.merge(
-          RETRY_KEY => { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
-        ))
+        retry_state = { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
+        if state["reason"] == "provider_unsuccessful"
+          runner = FollowupAssessment.oom_retry_runner(run, state)
+          next unless runner
+
+          retry_state.merge!("oom_runner" => runner, "oom_requests" => FollowupAssessment.safe_requests(state["requests"]))
+        end
+        run.update!(external_metadata: run.external_metadata.merge(RETRY_KEY => retry_state))
         state
       end
     end

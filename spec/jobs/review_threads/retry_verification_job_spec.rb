@@ -208,6 +208,114 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
     expect(pr.reload.draft_review_count).to eq(0)
   end
 
+  # @spec FOCUSED-RUN-020
+  context "when the independent verifier ran out of memory" do
+    let(:requests) do
+      [
+        { "category" => "success", "trace" => { "attempts" => [ { "runner" => "runner:6", "outcome" => "success" } ] } },
+        { "category" => "provider_unsuccessful", "exit_code" => 247, "trace" => {
+          "selected_attempt_ordinal" => 1, "attempts" => [
+            { "ordinal" => 1, "runner" => "runner:7", "outcome" => "unsuccessful_response", "oom_killed" => true }
+          ]
+        } }
+      ]
+    end
+    let(:state) { super().merge("reason" => "provider_unsuccessful", "requests" => requests) }
+    let(:fallback) { { fallback_runner_identifiers: %w[runner:7 runner:8 runner:9], per_runner_timeout: 60 } }
+
+    before do
+      allow(Llm::AssessmentFallback).to receive(:call).and_return(fallback)
+    end
+
+    it "schedules one verification on the first unused runner and retains the original trace" do
+      allow(described_class).to receive(:perform_later)
+      described_class.reconcile!(run)
+      expect(described_class).to have_received(:perform_later).with(run.id)
+      expect { 2.times { described_class.perform_now(run.id) } }.not_to change(AgentRun, :count)
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: run, runner: "runner:8", timeout: anything).once
+      expect(run.reload.external_metadata.fetch(described_class::RETRY_KEY)).to include(
+        "attempts" => 1, "oom_runner" => "runner:8", "oom_requests" => requests
+      )
+      expect(pr.reload.draft_review_count).to eq(0)
+    end
+
+    it "does not repeat a failed adjustment or fall back to the original runner" do
+      failed = AgentHarness::Response.new(output: "", error: "", exit_code: 247, duration: 1, provider: :codex)
+      allow(Llm::Request).to receive(:call).and_return(failed)
+      allow(Llm::Request).to receive(:attempt_trace_for).with(failed).and_return(
+        selected_attempt_ordinal: 1, attempts: [ { ordinal: 1, runner: "runner:8", oom_killed: true, outcome: "unsuccessful_response" } ]
+      )
+      described_class.perform_now(run.id)
+      travel 1.hour do
+        described_class.perform_now(run.id)
+        described_class.reconcile!(run.reload)
+      end
+      expect(Llm::Request).to have_received(:call).once
+      expect(Notification.active.blocking.find_by!(subject: run).description).to include("Retry")
+    end
+
+    it "respects the shared backoff and stops after a lost worker" do
+      run.update!(external_metadata: run.external_metadata.merge(described_class::RETRY_KEY => { "attempts" => 1 }))
+      expect(described_class.due?(run)).to be false
+      travel 5.minutes do
+        allow(Llm::Request).to receive(:call).and_raise(AgentHarness::CancelledError)
+        expect { described_class.perform_now(run.id) }.to raise_error(AgentHarness::CancelledError)
+      end
+      travel 1.hour do
+        described_class.perform_now(run.id)
+        expect(described_class.retry_at(run.reload)).to be_nil
+      end
+      expect(Llm::Request).to have_received(:call).once
+      expect(run.external_metadata.dig(described_class::RETRY_KEY, "attempts")).to eq(2)
+    end
+
+    it "does not spend an attempt when no unused runner is eligible" do
+      allow(Llm::AssessmentFallback).to receive(:call).and_return(fallback_runner_identifiers: [ "runner:7" ])
+      described_class.perform_now(run.id)
+      described_class.reconcile!(run)
+      expect(run.reload.external_metadata).not_to have_key(described_class::RETRY_KEY)
+      expect(Notification.active.blocking.find_by!(subject: run).description).to include("Retry")
+    end
+
+    it "uses the owner's eligible fallback order and honors a selected-only run" do
+      allow(Llm::AssessmentFallback).to receive(:call).and_call_original
+      owner = project.effective_owner
+      primary = owner.runners.find_or_create_by!(runner_key: "claude", auth_type: "subscription")
+      alternate = create(:runner, user: owner, runner_key: "codex")
+      create(:runner_credential, runner: alternate, account: project.account)
+      owner.settings.update!(fallback_enabled: true, fallback_runners: [ alternate.routing_key ])
+      run.update!(runner: primary, external_metadata: run.external_metadata.merge("runner_selection_mode" => "selected_only"))
+      expect(described_class.retry_at(run)).to be_nil
+
+      run.update!(external_metadata: run.external_metadata.except("runner_selection_mode"))
+      described_class.perform_now(run.id)
+      expect(Llm::Request).to have_received(:call).with(hash_including(runner: alternate.routing_key)).once
+    end
+
+    it "rejects a signal alone, a different selected attempt and an explicitly nonretryable failure" do
+      failure = requests.last
+      trace = failure.fetch("trace")
+      [ failure.merge("trace" => trace.merge("attempts" => [ { "ordinal" => 1, "runner" => "runner:7", "termination_signal" => 9 } ])),
+        failure.merge("trace" => trace.merge("selected_attempt_ordinal" => 2)),
+        failure.merge("retryable" => false) ].each do |invalid|
+        run.update!(external_metadata: run.external_metadata.merge(
+          "review_thread_assessment" => state.merge("requests" => [ requests.first, invalid ])
+        ))
+        expect(described_class.retry_at(run)).to be_nil
+      end
+    end
+
+    it "rechecks eligibility after the claim before sending review evidence" do
+      allow(client).to receive(:detailed_compare_files) do
+        allow(Llm::AssessmentFallback).to receive(:call).and_return({})
+        [ { filename: "app/input.rb", patch: "+validate(input)" } ]
+      end
+      described_class.perform_now(run.id)
+      expect(Llm::Request).not_to have_received(:call)
+      expect(described_class.retry_at(run.reload)).to be_nil
+    end
+  end
+
   it "retries timed-out verification within the shared allowance" do
     run.update!(external_metadata: run.external_metadata.merge(
       "review_thread_assessment" => state.merge("reason" => "verification_timeout")

@@ -3789,6 +3789,25 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(review_pr.reload.draft_review_count).to eq(0)
       end
 
+      it "schedules an unused verifier after a confirmed OOM without reopening coding" do # @spec FOCUSED-RUN-020
+        state = no_change_run.external_metadata.fetch(ReviewThreads::FollowupAssessment::KEY)
+        state.merge!("status" => "unavailable", "reason" => "provider_unsuccessful", "recorded_at" => 2.minutes.ago.iso8601,
+          "requests" => [ { "category" => "provider_unsuccessful", "trace" => {
+            "selected_attempt_ordinal" => 1, "attempts" => [
+              { "ordinal" => 1, "runner" => "runner:7", "outcome" => "unsuccessful_response", "oom_killed" => true }
+            ]
+          } } ])
+        no_change_run.update!(external_metadata: { ReviewThreads::FollowupAssessment::KEY => state })
+        allow(Llm::AssessmentFallback).to receive(:call).and_return(fallback_runner_identifiers: %w[runner:7 runner:8])
+        allow(ReviewThreads::RetryVerificationJob).to receive(:perform_later)
+
+        result = activity.execute(project_id: project.id)
+
+        expect(ReviewThreads::RetryVerificationJob).to have_received(:perform_later).with(no_change_run.id)
+        expect(automation_scan_results(result)).to be_empty
+        expect(review_pr.reload.draft_review_count).to eq(0)
+      end
+
       # @spec FOCUSED-RUN-014
       it "offers one focused recovery for inconclusive feedback" do
         result = activity.execute(project_id: project.id)
