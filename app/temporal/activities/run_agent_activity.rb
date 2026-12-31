@@ -146,6 +146,7 @@ module Activities
     CHANGE_DETECTION_MAX_ATTEMPTS = 3
     CHANGE_DETECTION_RETRY_BACKOFF = 0.25
     POST_RUN_BOOKKEEPING_ERROR_TYPE = "PostRunBookkeepingFailed"
+    PRE_START_RELEASE_CONDITION = "Verify container repair before normal admission"
 
     def self.runner_order(agent_type:, fallback_enabled:, fallback_runners:)
       return [ agent_type ].select { |p| container_executable?(p) } unless fallback_enabled
@@ -714,7 +715,7 @@ module Activities
             if pre_start
               diagnostics = diagnostics.merge(stage: "pre_start", container_id: agent_run.container_id,
                 inspection_status: diagnostics.fetch(:inspection_status, "unavailable"),
-                release_condition: "Verify container repair before normal admission").compact
+                release_condition: PRE_START_RELEASE_CONDITION).compact
             end
             agent_run.record_runner_attempt(
               attempt_label,
@@ -1921,7 +1922,8 @@ module Activities
       agent_run.with_lock do
         if agent_run.fail!(error: message)
           agent_run.record_review_execution_diagnostic!(selected_execution_route: route,
-            agent_result_category: Reviews::EnvironmentBlockedRuns::PRE_START_CATEGORY)
+            agent_result_category: Reviews::EnvironmentBlockedRuns::PRE_START_CATEGORY,
+            release_condition: PRE_START_RELEASE_CONDITION)
         end
       end
       raise Temporalio::Error::ApplicationError.new(message, type: "PreStartInfrastructureFailed", non_retryable: true)

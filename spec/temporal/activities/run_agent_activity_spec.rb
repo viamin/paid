@@ -3396,7 +3396,10 @@ RSpec.describe Activities::RunAgentActivity do
         "diagnostics" => include("stage" => "pre_start", "container_id" => "abc123",
           "container_exit_code" => 137, "oom_killed" => false, "inspection_status" => "available",
           "release_condition" => /repair.*normal admission/i))
-      expect(agent_run.review_execution_diagnostics).to include("agent_result_category" => "infrastructure_pre_start")
+      expect(agent_run.review_execution_diagnostics).to include(
+        "agent_result_category" => "infrastructure_pre_start",
+        "release_condition" => "Verify container repair before normal admission"
+      )
     end
 
     # @spec RUNNER-FALLBACK-025

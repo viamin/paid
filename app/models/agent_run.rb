@@ -3366,11 +3366,13 @@ class AgentRun < ApplicationRecord
   REVIEW_EXECUTION_RECEIPT_KEYS = %w[
     selected_execution_route agent_result_category publication_attempted
     publication_outcome publication_http_status publication_error_class
+    release_condition
   ].freeze
 
   def record_review_execution_diagnostic!(selected_execution_route: nil, agent_result_category: nil,
                                           publication_attempted: nil, publication_outcome: nil,
-                                          publication_http_status: nil, publication_error_class: nil)
+                                          publication_http_status: nil, publication_error_class: nil,
+                                          release_condition: nil)
     return unless review_goal?
 
     with_lock do
@@ -3386,6 +3388,7 @@ class AgentRun < ApplicationRecord
       receipt["publication_outcome"] = publication_outcome.to_s if publication_outcome.present?
       receipt["publication_http_status"] = publication_http_status.to_i if publication_http_status.present?
       receipt["publication_error_class"] = publication_error_class.to_s.truncate(200) if publication_error_class.present?
+      receipt["release_condition"] = release_condition.to_s.truncate(500) if release_condition.present?
       receipt["recorded_at"] = Time.current.iso8601
       update_columns(review_execution_diagnostics: receipt)
     end
