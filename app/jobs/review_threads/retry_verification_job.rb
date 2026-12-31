@@ -14,31 +14,33 @@ module ReviewThreads
     self.perform_timeout = 3.minutes
     good_job_control_concurrency_with(total_limit: 1, key: -> { "review_verification_#{arguments.first}" })
 
-    def self.retry_delay(run)
+    def self.retry_plan(run)
       state = run.external_metadata[FollowupAssessment::KEY]
       return unless state.is_a?(Hash) && state["status"].in?(%w[unavailable pending])
       return unless state["head_sha"].present? && state["thread_versions"].is_a?(Hash) && state["thread_versions"].present?
 
       retry_state = run.external_metadata[RETRY_KEY] || {}
       return unless retry_state.is_a?(Hash)
+      return if retry_state["oom_runner"].present?
       attempts = retry_state.fetch("attempts", 0)
       return unless attempts.is_a?(Integer) && attempts.between?(0, DELAYS.length - 1)
-      return PENDING_GRACE if state["status"] == "pending" && state["reason"].in?(%w[awaiting_assessment model_request assessment_retry])
-      return unless state["status"] == "unavailable" && retryable?(state, attempts)
+      delay = retry_delay(state, attempts)
+      return unless delay
 
-      DELAYS[attempts]
+      times = [ state["recorded_at"], retry_state["attempted_at"] ].compact.map { |value| Time.iso8601(value) }
+      return if times.empty?
+
+      if state["reason"] == "provider_unsuccessful"
+        runner = FollowupAssessment.oom_retry_runner(run, state)
+        return unless runner
+      end
+      { due_at: times.max + delay, runner: runner }
+    rescue ArgumentError, TypeError
+      nil
     end
 
     def self.retry_at(run)
-      delay = retry_delay(run)
-      return unless delay
-
-      state = run.external_metadata.fetch(FollowupAssessment::KEY)
-      retry_state = run.external_metadata[RETRY_KEY].to_h
-      times = [ state["recorded_at"], retry_state["attempted_at"] ].compact.map { |value| Time.iso8601(value) }
-      times.max + delay if times.any?
-    rescue ArgumentError, TypeError
-      nil
+      retry_plan(run)&.fetch(:due_at)
     end
 
     def self.due?(run)
@@ -54,6 +56,10 @@ module ReviewThreads
 
     def self.recovery_message(run)
       state = run.external_metadata.fetch(FollowupAssessment::KEY)
+      retry_state = run.external_metadata[RETRY_KEY]
+      if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized"
+        return oom_recovery_message(state, retry_state)
+      end
       if state["status"] == "authorized"
         if state["resolution"].blank? && Time.iso8601(state.fetch("recorded_at")) + PENDING_GRACE > Time.current
           return
@@ -70,30 +76,47 @@ module ReviewThreads
     end
     private_class_method :recovery_message
 
-    def self.retryable?(state, attempts)
+    def self.oom_recovery_message(state, retry_state)
+      if state["status"] == "pending" || state["requests"] == retry_state["oom_requests"]
+        return if Time.iso8601(retry_state.fetch("attempted_at")) + PENDING_GRACE > Time.current
+
+        return "The alternate verification did not finish. Inspect the run and use Retry to start a new follow-up."
+      end
+
+      "Review verification ran out of memory and the alternate attempt failed. Inspect the run and use Retry to start a new follow-up."
+    end
+    private_class_method :oom_recovery_message
+
+    def self.retry_delay(state, attempts)
+      if state["status"] == "pending"
+        return PENDING_GRACE if state["reason"].in?(%w[awaiting_assessment model_request assessment_retry])
+        return
+      end
+
       case state["reason"]
-      when "github_unavailable" then true
-      when "verification_timeout" then state.dig("requests", -1, "retryable") != false
-      when "diff_budget_exceeded" then attempts.zero?
-      else false
+      when "provider_unsuccessful", "github_unavailable" then DELAYS[attempts]
+      when "verification_timeout" then DELAYS[attempts] unless state.dig("requests", -1, "retryable") == false
+      when "diff_budget_exceeded" then DELAYS[attempts] if attempts.zero?
       end
     end
-    private_class_method :retryable?
+    private_class_method :retry_delay
 
     def perform(agent_run_id)
       run = AgentRun.find_by(id: agent_run_id)
       return unless run
-      return unless self.class.due?(run)
-      observed = run.external_metadata.fetch(FollowupAssessment::KEY)
-      workflow_id = run.temporal_workflow_id
+      plan = self.class.retry_plan(run)
+      return unless plan && plan.fetch(:due_at) <= Time.current
       return if pending_owner_active?(run)
 
-      state = claim(run, observed:, workflow_id:)
+      state = claim(run, plan)
       return unless state
 
       result = Activities::AssessFollowupReviewThreadsActivity.new.execute(
-        agent_run_id: run.id, thread_ids: state.fetch("thread_versions").keys, verification_retry: true
-      )
+        agent_run_id: run.id, thread_ids: state.fetch("thread_versions").keys, verification_retry: true,
+        verification_runner: plan[:runner]
+      ) do |candidate|
+        candidate.external_metadata[FollowupAssessment::KEY] == state && current?(candidate)
+      end
       return unless result[:authorized] && current?(run.reload)
 
       Activities::ResolveReviewThreadsActivity.new.execute(
@@ -132,12 +155,13 @@ module ReviewThreads
     # the run lock to keep that call out of the critical section. The
     # rechecks below stay local, and perform re-runs current? after the
     # assessment as the authoritative gate before any resolution.
-    def claim(run, observed:, workflow_id:)
+    def claim(run, plan)
+      observed = run.external_metadata.slice(FollowupAssessment::KEY, RETRY_KEY)
+      workflow_id = run.temporal_workflow_id
       return unless current?(run)
 
       run.with_lock do
-        next unless run.temporal_workflow_id == workflow_id && run.external_metadata[FollowupAssessment::KEY] == observed
-        next unless self.class.due?(run)
+        next unless run.temporal_workflow_id == workflow_id && run.external_metadata.slice(FollowupAssessment::KEY, RETRY_KEY) == observed
         unless CostBudgets::Check.call(run.project, agent_run: run, read_only: true).fetch(:allowed)
           AgentRuns::AdmissionInbox.publish(run, "Verification budget exhausted",
             "Review the project cost budget before requesting another verification attempt.")
@@ -146,9 +170,11 @@ module ReviewThreads
 
         state = run.external_metadata.fetch(FollowupAssessment::KEY)
         attempts = run.external_metadata.dig(RETRY_KEY, "attempts").to_i + 1
-        run.update!(external_metadata: run.external_metadata.merge(
-          RETRY_KEY => { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
-        ))
+        retry_state = { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
+        if plan[:runner]
+          retry_state.merge!("oom_runner" => plan[:runner], "oom_requests" => FollowupAssessment.safe_requests(state["requests"]))
+        end
+        run.update!(external_metadata: run.external_metadata.merge(RETRY_KEY => retry_state))
         state
       end
     end

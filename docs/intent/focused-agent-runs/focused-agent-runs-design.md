@@ -407,6 +407,16 @@ An earlier diff budget failure gets one reassessment with the compact
 evidence format. If the evidence still does not fit, the scanner stops
 retrying that run. All reasons share the same attempt counter.
 
+For a provider failure, the selected attempt's OOM flag confirms a memory
+kill. The scanner can schedule one retry with the first eligible fallback
+absent from all recorded requests. The claim preserves the original
+diagnostics. After collecting evidence, the job rechecks authorization and
+runner eligibility before sending a single request. The scanner waits for
+the grace period before reporting a lost claim or pending request. A failed
+or unavailable verifier triggers an Inbox alert. Repeating the original routing
+order could reproduce the same failure. The [OOM model](../../../formal/review-verification/OOM.md)
+checks progress while an eligible alternative remains available.
+
 A pending review assessment can lose its worker between recording evidence
 and completing verification. After a grace period longer than the assessment
 timeout, the scanner may request the existing bounded verification job.

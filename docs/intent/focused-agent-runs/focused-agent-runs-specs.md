@@ -334,6 +334,18 @@
   Incomplete comparisons SHALL remain blocked with a distinct reason.
   A diff budget failure SHALL receive at most one reassessment with the
   compact format within the same attempt allowance.
+  When the selected unsuccessful provider attempt confirms an OOM and
+  permits retry, Paid SHALL use at most one remaining attempt for a single
+  request to the first unused eligible fallback. If the recorded requests
+  cannot identify every attempted runner, Paid SHALL leave verification
+  blocked. Paid SHALL preserve the original diagnostics and claim the runner
+  durably before dispatch.
+  It SHALL recheck authorization and runner eligibility after gathering
+  evidence and before sending the request. It SHALL NOT repeat the adjustment
+  after a worker loss, a second failure or duplicate delivery.
+  A scan SHALL wait for the grace period before reporting a lost claim or
+  pending request.
+  Without an eligible alternative, Paid SHALL surface the stop in the Inbox.
   *Code:* `ReviewThreads::RetryVerificationJob`, `Automation::PullRequestScanPolicy`, `ScanPaidPrsActivity`,
   `AssessFollowupReviewThreadsActivity`.
   *Tests:* `spec/jobs/review_threads/retry_verification_job_spec.rb`,

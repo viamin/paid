@@ -75,9 +75,18 @@ module Activities
       if agent_run.focus == "review_feedback"
         assessment_prompt = append_test_report(assessment_prompt, agent_run, head_sha, included_ids)
       end
+      verification_runner = input[:verification_runner] if input[:verification_retry]
+      if verification_runner
+        return unavailable_result unless block_given? && yield(agent_run.reload)
+
+        eligible = Llm::AssessmentFallback.call(agent_run, timeout: TIMEOUT)
+        unless Array(eligible[:fallback_runner_identifiers]).include?(verification_runner)
+          return unavailable("verification_runner_unavailable", agent_run, head_sha, threads)
+        end
+      end
       record_assessment(agent_run, "pending", "model_request", head_sha, threads, requests: requests)
       response, failure = request_assessment(assessment_prompt, agent_run, head_sha, threads,
-        requests: requests, recovery_current: recovery_current)
+        requests: requests, recovery_current: recovery_current, verification_runner: verification_runner)
       return unavailable(failure, agent_run, head_sha, threads, requests: requests) unless response
 
       thread_versions = threads.to_h { |thread| [ thread[:id].to_s, ReviewThreads::ContentDigest.call(thread) ] }
@@ -188,11 +197,12 @@ module Activities
     end
 
     # @spec FOCUSED-RUN-015 FOCUSED-RUN-022
-    def request_assessment(prompt, run, head_sha, threads, requests:, recovery_current: false)
+    def request_assessment(prompt, run, head_sha, threads, requests:, recovery_current: false, verification_runner: nil)
       deadline = assessment_now + TIMEOUT
-      fallback_options = Llm::AssessmentFallback.call(run, timeout: TIMEOUT)
+      fallback_options = verification_runner ? { runner: verification_runner } : Llm::AssessmentFallback.call(run, timeout: TIMEOUT)
       failure = nil
-      ReviewThreads::FollowupAssessment::MAX_REQUESTS.times do |index|
+      limit = verification_runner ? 1 : ReviewThreads::FollowupAssessment::MAX_REQUESTS
+      limit.times do |index|
         record_assessment(run, "pending", "assessment_retry", head_sha, threads, requests: requests) if index.positive?
         remaining = deadline - assessment_now
         if remaining <= 0
