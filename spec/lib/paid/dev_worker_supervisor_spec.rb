@@ -3,6 +3,7 @@
 require "rspec"
 require "tmpdir"
 require_relative "../../../bin/lib/dev_worker_supervisor"
+require_relative "../../../bin/lib/rolling_worker_identity"
 
 RSpec.describe Paid::DevWorkerSupervisor do
   let(:root) { Dir.mktmpdir("worker-supervisor") }
@@ -99,6 +100,49 @@ RSpec.describe Paid::DevWorkerSupervisor do
     allow(supervisor).to receive(:wrapper_unchanged?).and_return(true)
     process(200, 1, %w[overmind start])
     expect(supervisor.orphan_can_retire?(workers)).to be(false)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
+  context "when recovering a recorded orphan conversion" do
+    let(:workers) { orphan_workers }
+    let(:identity) { Paid::WorkerAdmission::RollingWorkerIdentity }
+
+    before do
+      workers.each_value { |worker| worker["admission_gate"] = { "readiness_file" => marker } }
+      Paid::WorkerAdmission.write_json(File.join(root, "tmp/dev-worker-generations/current.json"),
+        { "phase" => "bootstrap_starting", "bootstrap_originals" => workers, "old_readiness" => root })
+      process(140, 130, [ "sh", "/tmp/overmind-fixture/web" ])
+      process(141, 140, %w[puma])
+      allow(supervisor).to receive(:wrapper_unchanged?).and_return(true)
+      allow(supervisor).to receive(:verify_listeners).and_raise(error, "not a listener")
+      allow(supervisor).to receive(:verify_listeners).with(141).and_return(nil)
+      allow(identity).to receive(:snapshot).and_return(workers)
+      [ 100, 101, 130, 141 ].each do |pid|
+        File.write(File.join(proc_root, pid.to_s, "environ"), "SECRET_KEY_BASE=fixture\0OTHER=private")
+      end
+    end
+
+    it "recovers only the signing variables from the verified primary cohort" do
+      expect(supervisor.signing_environment).to eq("SECRET_KEY_BASE" => "fixture")
+    end
+
+    it "refuses a changed worker or a different web signing environment" do
+      allow(identity).to receive(:snapshot).and_return({})
+      expect(supervisor.signing_environment).to be_nil
+      allow(identity).to receive(:snapshot).and_return(workers)
+      File.write(File.join(proc_root, "141/environ"), "SECRET_KEY_BASE=different")
+      expect(supervisor.signing_environment).to be_nil
+    end
+
+    it "refuses an unowned listener and a live primary socket" do
+      File.write(File.join(proc_root, "140/stat"), "140 (process) S 1 #{([ 0 ] * 17).join(" ")} 1400")
+      expect(supervisor.signing_environment).to be_nil
+      File.write(File.join(proc_root, "140/stat"), "140 (process) S 130 #{([ 0 ] * 17).join(" ")} 1400")
+      server = UNIXServer.new(socket)
+      expect(supervisor.signing_environment).to be_nil
+    ensure
+      server&.close
+    end
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008

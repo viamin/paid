@@ -6,6 +6,7 @@ require "net/http"
 require "open3"
 require "socket"
 require_relative "worker_admission_cohort"
+require_relative "rolling_worker_identity"
 
 module Paid
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
@@ -46,7 +47,11 @@ module Paid
     end
 
     def signing_environment
-      primary_supervisors.first&.last&.slice(*SIGNING_VARIABLES)
+      supervisors = primary_supervisors
+      return supervisors.first.last.slice(*SIGNING_VARIABLES) if supervisors.one?
+      return if supervisors.any?
+
+      orphan_signing_environment
     end
 
     def primary_socket
@@ -213,6 +218,68 @@ module Paid
       bounded_bytes(File.join(directory, "cmdline")).split("\0").reject(&:empty?)
     end
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def orphan_signing_environment
+      journal = File.join(@workspace, "tmp/dev-worker-generations/current.json")
+      return unless File.exist?(journal)
+
+      state = WorkerAdmission.read_json(journal, private_file: true)
+      return unless state["phase"] == "bootstrap_starting"
+
+      workers = state.fetch("bootstrap_originals")
+      paths = readiness_paths_for(workers)
+      return unless WorkerAdmission::RollingWorkerIdentity.snapshot(paths) == workers
+      return unless orphan_can_retire?(workers)
+
+      verify_coverage(workers.values)
+      server = tmux_server(workers.fetch("agent").fetch("pid"), "agent")
+      web = orphan_web_listener(Integer(File.basename(server), 10))
+      return unless web
+
+      processes = [ server, web ] + workers.values.map { |worker| File.join(@proc_root, worker.fetch("pid").to_s) }
+      settings = processes.map { |directory| signing_variables(directory) }
+      return unless settings.uniq.one? && WorkerAdmission::RollingWorkerIdentity.snapshot(paths) == workers
+      return unless orphan_can_retire?(workers)
+
+      settings.first
+    rescue Error, SystemCallError, KeyError, TypeError, ArgumentError, JSON::ParserError
+      nil
+    end
+
+    def readiness_paths_for(workers)
+      workers.transform_values { |worker| worker.fetch("admission_gate").fetch("readiness_file") }
+    end
+
+    def orphan_web_listener(server_pid)
+      records = process_snapshot(observation_deadline)
+      listeners = records.keys.filter_map do |pid|
+        next unless WorkerAdmission.descends_from?(pid, server_pid, records)
+
+        directory = File.join(@proc_root, pid.to_s)
+        next unless File.stat(directory).uid == Process.uid && File.realpath(File.join(directory, "cwd")) == @workspace
+
+        verify_listeners(pid)
+        directory
+      rescue Errno::ENOENT, Errno::ESRCH, Error
+        nil
+      end
+      listeners.first if listeners.one?
+    end
+
+    def signing_variables(directory)
+      before = process_stat(directory)
+      variables = process_environment(directory).slice(*SIGNING_VARIABLES)
+      raise Error, "signing process changed during observation" unless process_stat(directory) == before
+
+      variables
+    end
+
+    def process_environment(directory)
+      bounded_bytes(File.join(directory, "environ")).split("\0").filter_map do |entry|
+        entry.split("=", 2) if entry.include?("=")
+      end.to_h
+    end
+
     def primary_supervisors
       expected = socket_path(@environment.fetch("OVERMIND_SOCKET", ".overmind.sock"))
       sources = [ @workspace ]
@@ -230,9 +297,7 @@ module Paid
         args = arguments(directory)
         next unless args[1] == "start" && File.basename(args.first) == "overmind"
 
-        environment = bounded_bytes(File.join(directory, "environ")).split("\0").filter_map do |entry|
-          entry.split("=", 2) if entry.include?("=")
-        end.to_h
+        environment = process_environment(directory)
         socket = environment.fetch("OVERMIND_SOCKET", ".overmind.sock")
         args.each_cons(2) { |option, value| socket = value if %w[--socket -s].include?(option) }
         matches << [ args, environment ] if socket_path(socket) == expected
