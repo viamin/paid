@@ -11,7 +11,7 @@ RSpec.describe "Mutation report scoring across the sweep and pre-commit surfaces
   let(:project) { create(:project, account: account, primary_language: "Ruby") }
   let(:services) { instance_double(Containers::ServiceProvisioner, provision: {}, cleanup: nil) }
   let(:container_service) { instance_double(Containers::Provision) }
-  let(:success) { Containers::Provision::Result.success(stdout: "", stderr: "", exit_code: 0) }
+  let(:success) { Containers::Provision::Result.success(stdout: "PAID_BUNDLE=configured\n", stderr: "", exit_code: 0) }
   let(:agent_run) do
     create(:agent_run, project: project, container_id: "container-123").tap do |run|
       run.update!(worktree_path: Containers::Provision::WORKSPACE_MOUNT)
