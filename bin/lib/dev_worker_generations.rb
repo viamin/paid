@@ -115,10 +115,9 @@ module Paid
       if mode == "snapshot"
         return prepare_snapshot(state, local_only: true, revision:)
       end
-      if DevLocalUpdates.enabled?(@root)
+      if DevLocalUpdates.enabled?(@root) && !primary_clean?
         return prepare_snapshot(state, local_only: false, revision: nil)
       end
-      raise Error, "automatic local snapshots are disabled; use an explicit snapshot update" if state["local_snapshot"]
 
       prepare(state)
     end
@@ -181,19 +180,30 @@ module Paid
       target = primary_git("rev-parse", "FETCH_HEAD")
       current = primary_git("rev-parse", "HEAD")
       primary_git("merge-base", "--is-ancestor", current, target)
-      changes = ([ current ] + old.values.map { |worker| worker.fetch("revision") }).uniq.flat_map do |revision|
+      revisions = ([ current ] + old.values.map { |worker| worker.fetch("revision") }).uniq
+      changes = revisions.flat_map do |revision|
         primary_git("diff", "--name-only", "-z", revision, target).split("\0")
       end
-      unless DevWorkerGenerationSnapshot.compatible?(changes)
+      incompatible = changes.uniq.reject { |path| DevWorkerGenerationSnapshot.compatible?([ path ]) }
+      if incompatible.any?
         return 3 unless previous
 
+        if previous["local_snapshot"]
+          paths = incompatible.first(5).map(&:inspect).join(", ")
+          raise Error, "local snapshot requires coordinated maintenance for #{paths}; current workers are preserved"
+        end
         raise Error, "cumulative changes require bin/dev-update --drained"
       end
-      if changes.empty?
+      leaving_snapshot = previous && previous["local_snapshot"]
+      if changes.empty? && (!leaving_snapshot || revisions == [ target ])
         return 3 unless previous
 
         command("bin/rails", "prompts:sync_defaults", timeout: 60)
         return 0
+      end
+      if leaving_snapshot
+        status = supervisor_status(@supervisor.primary_socket, @root)
+        raise Error, "primary web supervisor is unavailable; preserve the active snapshot" unless status && @supervisor.web_running?(status)
       end
       check_capacity(old)
       pool = old.fetch("agent").fetch("slot_pool").fetch("directory")
@@ -206,7 +216,7 @@ module Paid
                 "old_readiness" => old_directory, "new_readiness" => directory, "source" => File.join(directory, "source"),
                 "handoff" => File.join(directory, "handoff"), "pool" => pool, "generation" => File.basename(directory) }
       if previous
-        state["previous_source"] = previous.slice("source", "generation", "signing_digest")
+        state["previous_source"] = previous.slice("source", "generation", "signing_digest", "local_snapshot", "snapshot")
       end
       save(state, "starting")
       resume(state)

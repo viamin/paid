@@ -507,8 +507,20 @@ supervisor runs `bin/dev-local-updates --watch` through
 `bin/lib/dev_local_updates.rb`; an existing environment can
 start that watcher independently without restarting its services.
 
-With this opt-in, normal automatic upstream updates may enter the existing
-snapshot controller after upstream integration. The watcher also detects local
+On a clean managed checkout, a post-merge update follows upstream main even
+when a local snapshot owns the workers. It checks the cumulative diff against
+both the checkout and the loaded workers. If the snapshot has the same files
+as the target but a different commit, the handoff still adopts the exact
+upstream revision. It verifies primary web supervisor availability before
+launch because the final step requires a web restart. Rollback restores the
+prior snapshot identity and receipt.
+The watcher recognizes a completed main update when the clean primary and
+worker source both match the adopted revision and GoodJob has adopted it.
+An edit during verification remains eligible for a later local snapshot.
+
+With the opt-in, an automatic update on a dirty checkout may enter the
+snapshot controller after upstream integration. Without it, local edits defer
+the update. The watcher also detects local
 HEAD, index and source-content changes through the bounded snapshot input
 fingerprint, coalescing edits until ten seconds of quiet. It invokes the same
 snapshot updater without fetching or claiming adoption of absent upstream code.

@@ -54,13 +54,17 @@ RSpec.describe Paid::DevWorkerGenerations do
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
-  it "routes automatic snapshots only when enabled and requires upstream integration" do
+  it "routes dirty checkouts to automatic snapshots only when enabled" do
     allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(true)
+    allow(manager).to receive(:primary_git).with("rev-parse", "--abbrev-ref", "HEAD").and_return("main")
+    allow(manager).to receive(:primary_clean?).and_return(false)
     expect(manager).to receive(:prepare_snapshot).with(nil, local_only: false, revision: nil).and_return(0)
     expect(manager.run).to eq(0)
-    allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(false)
     save(state)
-    expect { manager.run }.to raise_error(error, /disabled/)
+    expect(manager).to receive(:prepare_snapshot).with(state, local_only: false, revision: nil).and_return(0)
+    expect(manager.run).to eq(0)
+    allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(false)
+    expect { manager.run }.to raise_error(error, /clean primary checkout/)
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-020 DEVELOPMENT-ENVIRONMENT-UPDATE-024
@@ -157,6 +161,50 @@ RSpec.describe Paid::DevWorkerGenerations do
     end
   end
 
+  def git(*args)
+    environment = ENV.keys.grep(/\AGIT_/).to_h { |name| [ name, nil ] }
+    output, error, result = Open3.capture3(environment, "git", *args, chdir: root)
+    raise error unless result.success?
+
+    output.strip
+  end
+
+  def prepare_upstream
+    git("init", "-b", "main")
+    git("config", "user.name", "Worker fixture")
+    git("config", "user.email", "fixture@example.test")
+    File.write(File.join(root, ".gitignore"), "tmp/\n")
+    git("add", ".gitignore")
+    git("commit", "-m", "test: establish baseline")
+    initial = git("rev-parse", "HEAD")
+    git("clone", "--bare", root, "tmp/upstream")
+    git("remote", "add", "origin", "tmp/upstream")
+    snapshot_revision = git("commit-tree", "HEAD^{tree}", "-p", initial, "-m", "test: local snapshot")
+    git("worktree", "add", "-b", "upstream", "tmp/editor", initial)
+    FileUtils.mkdir_p(File.join(root, "tmp/editor/app/services"))
+    File.write(File.join(root, "tmp/editor/app/services/example.rb"), "example\n")
+    git("-C", "tmp/editor", "add", "app/services/example.rb")
+    git("-C", "tmp/editor", "commit", "-m", "test: upstream change")
+    upstream = git("rev-parse", "upstream")
+    git("push", "origin", "upstream:main")
+    [ initial, snapshot_revision, upstream ]
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+  it "fetches an upstream advance without moving the editing checkout before adoption" do
+    initial, snapshot_revision, upstream = prepare_upstream
+    save(state.merge("target" => snapshot_revision, "good_job_adoption" => { "status" => "adopted", "target" => snapshot_revision }))
+    worker = { "revision" => snapshot_revision, "slot_pool" => { "directory" => state.fetch("pool") } }
+    allow(manager).to receive_messages(snapshot: { "agent" => worker, "poll" => worker }, check_cohort: nil,
+      verify_sources: nil, check_capacity: nil, supervisor_status: "running", resume: 2)
+    allow(supervisor).to receive_messages(primary_socket: File.join(root, ".overmind.sock"), web_running?: true)
+    allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(true)
+    expect(manager.run).to eq(2)
+    expect(recorded.fetch("target")).to eq(upstream)
+    expect(git("rev-parse", "HEAD")).to eq(initial)
+    expect(git("status", "--porcelain")).to be_empty
+  end
+
   context "with an active generation tracking main" do
     let(:changes) { "app/models/project.rb" }
     let(:old_revision) { "b" * 40 }
@@ -171,6 +219,61 @@ RSpec.describe Paid::DevWorkerGenerations do
       allow(manager).to receive(:primary_git).with("rev-parse", "FETCH_HEAD").and_return(target)
       allow(manager).to receive(:primary_git).with("rev-parse", "HEAD").and_return(target)
       allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target).and_return(changes)
+    end
+
+    context "when a local snapshot is serving a clean checkout" do
+      before do
+        save(state)
+        allow(manager).to receive_messages(check_capacity: nil, supervisor_status: "running", resume: 2)
+        allow(supervisor).to receive_messages(primary_socket: File.join(root, ".overmind.sock"), web_running?: true)
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+      it "selects upstream main with or without the local watcher" do
+        [ true, false ].each do |enabled|
+          save(state)
+          allow(Paid::DevLocalUpdates).to receive(:enabled?).and_return(enabled)
+          expect(manager.run).to eq(2)
+          expect(recorded).to include("target" => target, "phase" => "starting")
+          expect(recorded["previous_source"]).to include("local_snapshot" => true)
+          expect(recorded["local_snapshot"]).to be_falsey
+        end
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+      it "adopts the exact upstream commit even when the snapshot tree already matches" do
+        allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target).and_return("")
+        expect(manager.run).to eq(2)
+        expect(recorded.fetch("target")).to eq(target)
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+      it "restores the local snapshot receipt on rollback" do
+        original = state.merge("snapshot" => { "revision" => old_revision }, "target" => old_revision,
+          "good_job_adoption" => { "status" => "adopted", "target" => old_revision })
+        save(original)
+        expect(manager.run).to eq(2)
+        save(recorded.merge("phase" => "handoff"))
+        allow(manager).to receive(:handoff).with(anything, rollback: true).and_return("rolled_back")
+        expect(manager.run("rollback")).to eq(0)
+        expect(recorded).to include(original.slice("source", "generation", "local_snapshot", "target", "snapshot"))
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+      it "preserves the live snapshot when web cannot be restarted" do
+        allow(supervisor).to receive(:web_running?).and_return(false)
+        expect { manager.run }.to raise_error(error, /primary web/)
+        expect(recorded).to eq(state)
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024
+      it "identifies incompatible changes before capacity checks or launch" do
+        allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target)
+          .and_return("Gemfile.lock\0.dockerignore\0")
+        expect(manager).not_to receive(:check_capacity)
+        expect { manager.run }.to raise_error(error, /Gemfile.lock.*\.dockerignore/)
+        expect(recorded).to eq(state)
+      end
     end
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008

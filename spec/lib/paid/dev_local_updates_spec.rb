@@ -122,6 +122,25 @@ RSpec.describe Paid::DevLocalUpdates do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-0
     expect(replacement.status).to include("status" => "verified")
   end
 
+  it "recognizes a clean adopted main and captures subsequent edits" do
+    File.write(File.join(root, ".gitignore"), "tmp/\n")
+    git("add", ".gitignore")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "test: main")
+    revision = git("rev-parse", "HEAD")
+    source = File.join(root, "tmp/managed")
+    git("worktree", "add", "--detach", source, revision)
+    write_metadata(journal_path, phase: "active", target: revision, source: source,
+      good_job_adoption: { status: "adopted", target: revision })
+    allow(watcher).to receive(:signature).and_call_original
+    start_update
+    expect(watcher.status).to include("status" => "verified", "revision" => revision)
+    expect(watcher).not_to have_received(:launch)
+    File.write(File.join(root, ".gitignore"), "tmp/\nlog/\n")
+    watcher.tick(20)
+    watcher.tick(30)
+    expect(watcher).to have_received(:launch).with("--snapshot").once
+  end
+
   it "backs off for five minutes on failure and thirty seconds on pending recovery" do
     start_update
     finish_update(1, 11)

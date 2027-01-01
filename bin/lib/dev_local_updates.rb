@@ -98,8 +98,13 @@ module Paid
       branch, result = self.class.git(@root, "branch", "--show-current")
       raise Error, "automatic local snapshots require main" unless result.success? && branch.strip == "main"
 
-      recover = !@child && recovery_required?
+      state = generation unless @child
+      recover = state && (state["phase"] != "active" || !jobs_adopted?(state))
       observe(now) unless recover
+      if state && !recover && !state["local_snapshot"] && adopted_main?(state)
+        return publish("verified", result: "verified", next_attempt_at: 0, reason: nil, updater_pid: nil,
+          signature: @observed, revision: state.fetch("target"))
+      end
       return if @child || waiting?(now, recover)
 
       @attempt_signature = recover ? @state["signature"] : @observed
@@ -147,7 +152,9 @@ module Paid
     end
 
     def signature
-      DevWorkerSnapshot.new(@root).inputs.first
+      fingerprint, files = DevWorkerSnapshot.new(@root).inputs
+      @clean_input = files.empty?
+      fingerprint
     end
 
     def observe(now)
@@ -187,9 +194,21 @@ module Paid
       jobs["status"] == "adopted" && jobs["target"] == state["target"]
     end
 
-    def recovery_required?
-      state = generation
-      state && (state["phase"] != "active" || !jobs_adopted?(state))
+    def adopted_main?(state)
+      return false unless @clean_input
+
+      target = state.fetch("target")
+      return false unless target.is_a?(String) && DevWorkerSnapshot::REVISION.match?(target)
+
+      head, result = self.class.git(@root, "rev-parse", "HEAD", timeout: 5)
+      return false unless result.success? && head.strip == target
+
+      source = state.fetch("source")
+      raise Error, "managed source must be separate from the primary checkout" if File.realpath(source) == @root
+
+      verify_source(source, target)
+      verify_source(@root, target)
+      generation == state
     end
 
     def adopted_snapshot
