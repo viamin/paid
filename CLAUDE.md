@@ -26,6 +26,33 @@ another copy here.
 | Agent/container runtime work | [agent system](docs/AGENT_SYSTEM.md) and the owning runtime intent segment |
 | Architecture decision | [RDRs](docs/rdrs/) and the HLD |
 
+## Fixing forward
+
+Treat an obstacle as work to resolve. Prefer correcting the cause and verifying
+the result over waiting, retrying unchanged work, or working around the
+problem. Stop only the action that needs the missing condition, and continue
+the independent work inside the delegated scope. When a wait is unavoidable,
+name the owner, the next action, and the evidence that lets work resume.
+
+This is the tie-breaker for design and review decisions:
+
+- **A legitimate wait.** A change breaks a published interface contract, and
+  only the interface owner can accept that break for external consumers. The
+  decision is outside this role's authority: stop the work that depends on it,
+  name the owner and the decision, continue the independent work, and resume
+  when the owner records the decision.
+- **A repairable failure.** The required check names
+  `spec/models/renamed_example_spec.rb`, and the change renamed that file to
+  `spec/models/example_spec.rb`. The cause is in the workspace: correct the
+  invocation, re-run the check, and keep the check in force.
+
+Each role keeps its own authority: a coding agent repairs and verifies, a
+reviewer identifies the smallest repair and the check that will prove it, and a
+report-only agent identifies missing evidence and recommends how to obtain it.
+Fixing forward never means fixing past a project policy, an explicit hold, a
+trust boundary, or a required verification. See the
+[fixing-forward intent](docs/intent/fixing-forward/fixing-forward-design.md).
+
 ## Safety boundaries
 
 ### LLM and untrusted input

@@ -4899,7 +4899,16 @@ module Activities
       # appended to the pre-variant render. append_prompt_section keeps this
       # idempotent if a variant template already renders the section itself.
       rendered = maybe_assign_ab_test_variant(agent_run, REVIEW_GOAL_PROMPT_SLUG, rendered, vars)
-      append_review_depth_scope(agent_run, rendered)
+      rendered = append_review_depth_scope(agent_run, rendered)
+      append_fixing_forward_scope(agent_run, rendered)
+    end
+
+    # @spec FIXING-FORWARD-002 — the factory-wide fixing-forward guidance is
+    # appended outside the rendered review template, so a custom template
+    # cannot drop it. append_prompt_section keeps it idempotent when a
+    # template already renders the guidance itself.
+    def append_fixing_forward_scope(agent_run, rendered)
+      append_prompt_section(rendered, PromptAssembly::Sections::FixingForward.guidance_for(agent_run))
     end
 
     # @spec REVIEW-DEPTH-007 — append the investigation-scope section for the

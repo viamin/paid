@@ -4375,7 +4375,7 @@ class AgentRun < ApplicationRecord
         "  Canonical source: #{source.to_json}\n  Correspondence claims: #{claims.to_json}\n  Plan: #{plan.to_json}"
     end.join("\n")
 
-    <<~PROMPT
+    audit_prompt = <<~PROMPT
       Layered-verification audit for #{project.full_name} at revision #{audit.fetch("target_revision")}.
 
       This is an assessment-only run. Do not modify canonical intent, models, specs, tests, or production code.
@@ -4403,6 +4403,8 @@ class AgentRun < ApplicationRecord
       Obligations and plans:
       #{scope}
     PROMPT
+
+    "#{audit_prompt.chomp}\n\n#{fixing_forward_guidance}"
   end
 
   # @spec ISSUE-ENHANCEMENT-001
@@ -4427,11 +4429,25 @@ class AgentRun < ApplicationRecord
   end
 
   def prompt_for_analyze_issue
-    return work_item_goal_prompt("Assess whether the ticket has sufficient context to start implementation.") if work_item
-    return nil unless issue
+    prompt = if work_item
+      work_item_goal_prompt("Assess whether the ticket has sufficient context to start implementation.")
+    else
+      return nil unless issue
 
-    "Analyze issue ##{issue.github_number} in #{project.full_name}. " \
-      "Assess whether there is sufficient context to start implementation."
+      "Analyze issue ##{issue.github_number} in #{project.full_name}. " \
+        "Assess whether there is sufficient context to start implementation."
+    end
+
+    "#{prompt}\n\n#{fixing_forward_guidance}"
+  end
+
+  # The factory-wide fixing-forward guidance for this run's role. It is
+  # appended to the prompt outside every tenant-editable template, so a
+  # report-only assessment receives it even when its repository has no
+  # project guide.
+  # @spec FIXING-FORWARD-002
+  def fixing_forward_guidance
+    PromptAssembly::Sections::FixingForward.guidance_for(self)
   end
 
   # @spec UNIFIED-WORK-ITEMS-005

@@ -169,6 +169,43 @@ RSpec.describe PromptAssembly::BuildCustomPrompt do
     end
   end
 
+  describe "fixing forward guidance" do
+    # @spec FIXING-FORWARD-001
+    it "contributes one trusted required guidance section for a coding run" do
+      result = described_class.call(custom_prompt: "Do the thing", project: project, agent_run: agent_run)
+
+      section = result.sections.find { |s| s.key == :fixing_forward }
+      expect(section).to be_required
+      expect(section.trust_level).to eq(:trusted)
+      expect(result.text.scan(/^# Fixing Forward$/).length).to eq(1)
+      expect(section.content).to include("You may repair a defect in this run")
+    end
+
+    # @spec FIXING-FORWARD-001
+    it "keeps the guidance when a profile disables it" do
+      profile = PromptAssembly::Profile.new(disabled_sections: [ :fixing_forward ])
+      allow(PromptAssembly::ProfileResolution).to receive(:resolve).and_return(profile)
+
+      result = described_class.call(custom_prompt: "Do the thing", project: project, agent_run: agent_run)
+
+      expect(result.sections.map(&:key)).to include(:fixing_forward)
+      expect(result.skipped.map { |entry| entry[:key] }).not_to include(:fixing_forward)
+    end
+
+    # @spec FIXING-FORWARD-002
+    it "scopes a report-only run to the report-only authority" do
+      report_only_run = create(:agent_run, project: project, issue: nil, goal: "maintenance",
+        custom_prompt: "Inspect project evidence", maintenance_guidance: "Inspect project evidence",
+        maintenance_scope_kind: "broad")
+
+      result = described_class.call(custom_prompt: "Inspect project evidence", project: project,
+        agent_run: report_only_run)
+
+      expect(result.text.gsub(/\s+/, " ")).to include("This run is report-only")
+      expect(result.text.gsub(/\s+/, " ")).to include("A missing prerequisite is never permission to write")
+    end
+  end
+
   describe "issue-less create_pr runs" do
     it "produces a non-empty prompt with service environment for an issue-less manual run" do
       agent_run = create(:agent_run, project: project, issue: nil, custom_prompt: "Run this one-off task")
