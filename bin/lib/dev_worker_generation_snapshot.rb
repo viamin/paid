@@ -51,7 +51,7 @@ module Paid
       primary_head = require_descendant(revision, original) if revision
       unless previous
         pending = @source.inputs.last.keys
-        verify_baseline(changes(original, git("rev-parse", "HEAD")) | pending)
+        verify_baseline(changes(original, primary_git("rev-parse", "HEAD")) | pending)
       end
 
       # Check supervisor ownership and capacity before freezing the checkout.
@@ -64,7 +64,7 @@ module Paid
       destination = File.join(generation, "source")
       receipt = revision ? @source.capture_commit(destination, revision) : @source.capture(destination)
       begin
-        if primary_head && git("rev-parse", "HEAD") != primary_head
+        if primary_head && primary_git("rev-parse", "HEAD") != primary_head
           raise Error, "primary checkout moved during the pinned snapshot capture"
         end
         paths = changes(original, receipt.fetch("revision"))
@@ -118,7 +118,7 @@ module Paid
 
     private
 
-    def git(*arguments)
+    def primary_git(*arguments)
       environment = ENV.keys.grep(/\AGIT_/).to_h { |key| [ key, nil ] }
       output, status = Open3.capture2(environment, "timeout", "--kill-after=2s", "30s", "git", "-C", @root,
         *arguments, err: File::NULL)
@@ -128,20 +128,20 @@ module Paid
     end
 
     def verify_primary(local_only)
-      unless ENV.fetch("RAILS_ENV", "development") == "development" && git("rev-parse", "--abbrev-ref", "HEAD") == "main"
+      unless ENV.fetch("RAILS_ENV", "development") == "development" && primary_git("rev-parse", "--abbrev-ref", "HEAD") == "main"
         raise Error, "local snapshots require the development primary checkout on main"
       end
       return if local_only
 
-      git("fetch", "origin", "main")
-      unless git("rev-parse", "FETCH_HEAD") == git("rev-parse", "HEAD")
+      primary_git("fetch", "origin", "main")
+      unless primary_git("rev-parse", "FETCH_HEAD") == primary_git("rev-parse", "HEAD")
         raise Error, "integrate upstream before an automatic snapshot update; --snapshot freezes only the local tree"
       end
     end
 
     def changes(original, target)
       original.values.map { |worker| worker.fetch("revision") }.uniq.flat_map do |revision|
-        git("diff", "--name-only", "-z", revision, target).split("\0")
+        primary_git("diff", "--name-only", "-z", revision, target).split("\0")
       end.uniq
     end
 
@@ -154,9 +154,9 @@ module Paid
     def require_descendant(revision, original)
       raise Error, "snapshot revision must be a full commit SHA" unless DevWorkerSnapshot::REVISION.match?(revision)
 
-      head = git("rev-parse", "HEAD")
+      head = primary_git("rev-parse", "HEAD")
       begin
-        resolved = git("rev-parse", "--verify", "#{revision}^{commit}")
+        resolved = primary_git("rev-parse", "--verify", "#{revision}^{commit}")
       rescue Error
         raise Error, "pinned snapshot revision must identify an existing commit"
       end
@@ -164,7 +164,7 @@ module Paid
 
       sources = [ head ] + original.values.map { |worker| worker.fetch("revision") }
       sources.uniq.each do |source|
-        git("merge-base", "--is-ancestor", source, revision)
+        primary_git("merge-base", "--is-ancestor", source, revision)
       rescue Error
         raise Error, "pinned snapshot revision must descend from every active local worker revision and the primary HEAD"
       end

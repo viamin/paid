@@ -583,8 +583,21 @@ it is still empty. The updater neither generates a replacement primary key nor
 copies secret values into Git, launch arguments, metadata or logs.
 
 The primary web application boots under Overmind, so the running supervisor's
-environment decides which key the primary resolves. If that environment cannot
-be observed, defer before sharing configuration or starting a replacement.
+environment decides which key the primary resolves. During initial snapshot
+conversion after Overmind exits, the verified tmux server still owns the
+original service panes. Use its signing variables only when the captured
+worker identities still match live readiness, both verified worker chains
+share that server and its web listener and both workers agree with it.
+For a later rolling update, the primary web pane remains on the original
+tmux server while the worker roles run in the previous immutable generation.
+Verify that generation's live readiness and source, require agreement with
+the primary server and web listener, and match its recorded signing digest
+before launching. Bind the listener to the exact Overmind web pane and
+`bin/dev-web` parent. Puma can overwrite the environment when it changes
+its process title. In that case, verify the Ruby listener and use the live
+web launcher's environment as the web-side observation.
+If the supervisor environment cannot be verified, defer before sharing
+configuration or starting a replacement.
 The replacement worker
 resolves the key with the same environment variables, and the updater compares a
 digest of the key both workspaces resolve before either role starts. A worker

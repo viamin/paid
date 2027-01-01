@@ -22,6 +22,14 @@ Post-push source-closure assessments use the owner's enabled fallback order
 when the run's pinned runner cannot complete an isolated text request. The
 fallback budget stays below the assessment activity deadline; disabled
 fallbacks do not authorize another runner or billing mode.
+An optional fallback with neither a resolved tier model nor a configured
+runtime cannot execute a text request. Record it as skipped so its absence
+does not mask the outcome of an attempted runner. Missing primary models,
+authentication failures and explicit policy violations remain configuration
+or authentication failures.
+An optional candidate's ZDR declaration applies to its own setup and becomes
+binding for subsequent attempts only when Paid sends the request to that provider.
+The original project and primary requirements apply throughout.
 An isolated text request skips a subscription runner with no managed credential
 that is fresh or eligible for provider-owned refresh before provisioning a
 container. An expired, unrevoked rotating credential with supported refresh
