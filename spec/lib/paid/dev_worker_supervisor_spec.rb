@@ -140,6 +140,19 @@ RSpec.describe Paid::DevWorkerSupervisor do
       expect(supervisor.signing_environment).to be_nil
     end
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+    it "rejects starting recovery when a recorded worker is under another process chain" do
+      workers.each_value { |worker| worker["workspace"] = source }
+      Paid::WorkerAdmission.write_json(File.join(root, "tmp/dev-worker-generations/current.json"),
+        { "phase" => "starting", "old_readiness" => root, "old_revision" => "a" * 40,
+          "previous_source" => { "source" => source, "signing_digest" => "b" * 64 } })
+      process(131, 1, %w[other-server])
+      File.write(File.join(proc_root, "120/stat"), "120 (process) S 131 #{([ 0 ] * 17).join(" ")} 1200")
+      allow(supervisor).to receive(:check_source)
+
+      expect(supervisor.signing_environment).to be_nil
+    end
+
     it "rejects a listener attached to a different pane or launcher" do
       File.write(File.join(proc_root, "140/cmdline"), "sh\0/tmp/overmind-fixture/jobs\0")
       expect(supervisor.signing_environment).to be_nil

@@ -272,7 +272,13 @@ module Paid
 
         servers << directory
       end
-      servers.first if servers.one? && primary_socket_absent? && primary_supervisors.empty?
+      return unless servers.one? && primary_socket_absent? && primary_supervisors.empty?
+
+      server = servers.first
+      workers.each do |role, worker|
+        return unless tmux_server(worker.fetch("pid"), role) == server
+      end
+      server
     end
 
     def orphan_web_processes(server_pid)
