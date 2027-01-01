@@ -469,9 +469,14 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   review readiness, or re-enable a disabled automatic prepared-image flag.
   *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.
 
-- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-024** — When the repository-local
-  `paid.autoLocalSnapshots` setting is true, automatic development updates on
-  main SHALL use the existing snapshot controller, preserving upstream
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-024** — When an automatic upstream update
+  runs on clean managed main, Paid SHALL use the rolling main path even when
+  workers run a local snapshot. It SHALL verify the primary web supervisor
+  before leaving a local snapshot, adopt the exact upstream commit even for
+  identical trees, and restore snapshot identity on rollback. Incompatible
+  changes SHALL defer before launch. When the repository-local
+  `paid.autoLocalSnapshots` setting is true, automatic updates on dirty main
+  SHALL use the existing snapshot controller, preserving upstream
   integration requirements, executor pins, compatibility checks, pending-target
   ownership, safe admission, retirement, readiness and primary source. Missing
   or false settings SHALL NOT authorize automatic local capture; explicit
@@ -495,7 +500,10 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   malformed input and unsupported maintenance SHALL remain visible and deferred.
   Verified status and unchanged-input suppression SHALL bind to the active
   controller journal's full-workspace snapshot signature and revision, never
-  an attempted signature or updater exit alone. A rollback, missing evidence
+  an attempted signature or updater exit alone. For a managed main update,
+  the watcher SHALL verify the clean primary and immutable source at the
+  exact adopted revision with completed GoodJob adoption before suppressing
+  another capture. A rollback, missing evidence
   or partial pinned snapshot SHALL invalidate cached full-workspace adoption.
   Status SHALL expose watcher liveness, and disabling SHALL remain available
   when observation metadata is malformed.

@@ -206,9 +206,10 @@ normal rolling protocol; `--rollback` remains available before retirement.
 
 The snapshot commit remains local and is never merged into main. Later edits
 are input to the next snapshot, even while an admitted handoff is pending.
-Automatic updates can capture compatible local changes when upstream is already
-integrated; an uncaptured upstream revision defers explicitly. This preserves
-the source being tested rather than reporting a different revision adopted.
+An automatic upstream update on a clean managed checkout follows main through
+the rolling handoff. With local snapshots enabled, a dirty checkout can adopt
+compatible local changes once upstream is integrated. The watcher continues
+to capture only local source.
 
 Local snapshot ownership defers ordinary `--drained` maintenance before stopping
 workers. Schema or dependency changes need coordinated primary-source integration
