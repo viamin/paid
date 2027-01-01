@@ -142,7 +142,7 @@ module ReviewThreads
 
       used = traces.flatten.pluck("runner")
       return unless used.all? { |key| key.is_a?(String) && key.present? }
-      used += oom_runners(retry_state)
+      used += oom_attempted_runners(state, retry_state)
 
       candidates = Llm::AssessmentFallback.call(run, timeout: Activities::AssessFollowupReviewThreadsActivity::TIMEOUT)
       (Array(candidates[:fallback_runner_identifiers]) - used).first
@@ -160,6 +160,12 @@ module ReviewThreads
       (Array(retry_state["oom_runners"]) + [ retry_state["oom_runner"] ]).filter_map do |runner|
         runner if runner.is_a?(String) && runner.present?
       end.uniq.first(3)
+    end
+
+    def oom_attempted_runners(state, retry_state = {})
+      requests = oom_request_history(state, retry_state)
+      oom_runners(retry_state) + requests.flat_map { |request| request.dig("trace", "attempts").to_a.pluck("runner") }
+        .select { |runner| runner.is_a?(String) && runner.present? }.uniq.first(3)
     end
 
     def safe_requests(requests)

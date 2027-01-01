@@ -225,6 +225,7 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
 
     before do
       allow(Llm::AssessmentFallback).to receive(:call).and_return(fallback)
+      allow(client).to receive(:resolve_review_threads_batch).and_return(resolved: [ "thread" ], failed: [])
     end
 
     it "schedules one verification on the first unused runner and retains the original trace" do
@@ -242,7 +243,7 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
     it "uses the remaining retry allowance after successive OOMs" do # @spec FOCUSED-RUN-020
       failed = AgentHarness::Response.new(output: "", error: "", exit_code: 247, duration: 1, provider: :glm)
       successful = instance_double(AgentHarness::Response, success?: true,
-        output: { authorized: true, head_sha: "head", resolutions: [] }.to_json, exit_code: 0, metadata: {})
+        output: { authorized: true, head_sha: "head", resolutions: [ { thread_id: "thread", disposition: "already_fixed", rationale: "The input is validated." } ] }.to_json, exit_code: 0, metadata: {})
       allow(Llm::Request).to receive(:call).and_return(failed, successful)
       allow(Llm::Request).to receive(:attempt_trace_for).with(failed).and_return(
         selected_attempt_ordinal: 1, attempts: [ { ordinal: 1, runner: "runner:8", oom_killed: true, outcome: "unsuccessful_response" } ]
@@ -278,7 +279,11 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
         "oom_runners" => [ "runner:7", "runner:8" ], "oom_requests" => requests,
         "oom_claim_requests" => requests
       }
-      generic_state = state.merge("reason" => "github_unavailable", "recorded_at" => 1.hour.ago.iso8601)
+      generic_requests = [ { "category" => "success", "trace" => {
+        "attempts" => [ { "ordinal" => 1, "runner" => "runner:8", "outcome" => "success" } ]
+      } } ]
+      generic_state = state.merge("reason" => "github_unavailable", "recorded_at" => 1.hour.ago.iso8601,
+        "requests" => generic_requests)
       run.update!(external_metadata: run.external_metadata.merge(
         "review_thread_assessment" => generic_state, described_class::RETRY_KEY => oom_state
       ))
@@ -286,8 +291,10 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       described_class.perform_now(run.id)
 
       retry_state = run.reload.external_metadata.fetch(described_class::RETRY_KEY)
-      expect(retry_state).to include(oom_state.except("attempts", "attempted_at"))
+      expect(retry_state).to include(oom_state.except("attempts", "attempted_at", "oom_runners", "oom_requests"))
       expect(retry_state["attempts"]).to eq(2)
+      expect(retry_state["oom_requests"]).to include(*generic_requests)
+      expect(retry_state["oom_runners"]).to include("runner:6", "runner:7", "runner:8")
     end
 
     it "stops after the shared retry allowance is exhausted" do # @spec FOCUSED-RUN-021
@@ -298,7 +305,7 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       expect(described_class.retry_plan(run)).to be_nil
     end
 
-    it "does not repeat a failed adjustment or fall back to the original runner" do
+    it "uses the remaining adjustment before stopping without reusing a runner" do
       failed = AgentHarness::Response.new(output: "", error: "", exit_code: 247, duration: 1, provider: :codex)
       allow(Llm::Request).to receive(:call).and_return(failed)
       allow(Llm::Request).to receive(:attempt_trace_for).with(failed).and_return(
@@ -309,8 +316,8 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
         described_class.perform_now(run.id)
         described_class.reconcile!(run.reload)
       end
-      expect(Llm::Request).to have_received(:call).once
-      expect(Notification.active.blocking.find_by!(subject: run).description).to include("Retry")
+      expect(Llm::Request).to have_received(:call).twice
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: run, runner: "runner:9", timeout: anything).once
     end
 
     it "respects the shared backoff and stops after a lost worker" do
