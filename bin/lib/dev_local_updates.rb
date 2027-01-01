@@ -252,6 +252,13 @@ module Paid
     def finish(result, now)
       if result == 0
         adopted = adopted_snapshot
+        unless adopted
+          state = generation
+          if state && state["phase"] == "active" && !state["local_snapshot"] && jobs_adopted?(state)
+            observe(now)
+            adopted = { signature: @observed, revision: state.fetch("target") } if adopted_main?(state)
+          end
+        end
         raise Error, "updater completed without verified full-workspace snapshot evidence" unless adopted
 
         publish("verified", result: "verified", next_attempt_at: 0, reason: nil, updater_pid: nil, **adopted)

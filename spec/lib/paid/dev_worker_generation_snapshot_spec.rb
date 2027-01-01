@@ -84,6 +84,7 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
       "bootstrap_admission_generation" => "ack-fixture")
     Paid::WorkerAdmission.write_json(File.join(root, "tmp/worker-admission.json"),
       { "phase" => "acknowledged", "update_phase" => "stopped", "generation" => "ack-fixture",
+        "workspace" => state["coordinated_maintenance"] ? originals.fetch("poll").fetch("workspace") : root,
         "target_revision" => head, "snapshots" => originals })
     allow(controller).to receive(:original_present?).and_return(false)
     prepare_standby
@@ -222,6 +223,31 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
     expect { controller.recover(state) }.to raise_error(Paid::WorkerAdmission::AdmissionError, /uncertain/)
   end
 
+  it "verifies coordinated maintenance against the immutable original source" do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    state["coordinated_maintenance"] = true
+    acknowledge
+    expect { controller.recover(state) }.to raise_error(Errno::ENOENT)
+    old = originals.fetch("poll").fetch("workspace")
+    FileUtils.mkdir_p(File.join(old, "tmp"))
+    FileUtils.cp(File.join(root, "tmp/worker-admission.json"), File.join(old, "tmp/worker-admission.json"))
+    expect(controller.recover(state).fetch("phase")).to eq("adopted")
+    expect(request_paths).to be_empty
+  end
+
+  it "aborts an exclusive drain when the target changes before stop" do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    prepare_standby
+    state.merge!("phase" => "bootstrap_draining", "coordinated_maintenance" => true, "bootstrap_replacement" => replacement)
+    allow(controller).to receive(:snapshot).and_return(replacement, originals)
+    drain = instance_double(Paid::WorkerAdmission::Drain, acquire: nil, close: nil)
+    expect(Paid::WorkerAdmission::Drain).to receive(:new).with(originals.fetch("poll").fetch("workspace"), anything,
+      head, anything, gate_paths: anything).and_return(drain)
+    expect(drain).to receive(:abort)
+    expect(controller).not_to receive(:stop_process)
+    expect { controller.recover(state) { raise Paid::WorkerAdmission::AdmissionError, "source changed" } }
+      .to raise_error(Paid::WorkerAdmission::AdmissionError, /source changed/)
+    expect(request_paths.size).to eq(2)
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
   it "keeps both replacements fenced while an original is live or the acknowledgement is missing" do
     acknowledge
@@ -267,7 +293,7 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
     allow(controller).to receive(:original_present?).and_return(false)
     Paid::WorkerAdmission.write_json(File.join(root, "tmp/worker-admission.json"),
       { "phase" => "acknowledged", "update_phase" => "stopped", "generation" => "ack-fixture",
-        "target_revision" => head, "snapshots" => originals })
+        "workspace" => root, "target_revision" => head, "snapshots" => originals })
     expect(controller.recover(state).fetch("phase")).to eq("active")
   end
 

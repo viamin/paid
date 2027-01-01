@@ -336,6 +336,13 @@
   Explicit drained maintenance SHALL verify SDK
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.
+  When an active local snapshot needs a dependency update, explicit drained
+  maintenance SHALL require clean integrated main, installed locked dependencies
+  and a controllable primary web service. It SHALL recheck them before stop,
+  leave replacements fenced until the original instances exit and verify the
+  original source's acknowledgement. It SHALL finish GoodJob and web adoption
+  through the main path. Workflow, schema and runtime configuration changes
+  SHALL defer this transition.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.rb`, `bin/dev`,
   `bin/lib/dev_worker_supervisor.rb`, `bin/lib/dev_worker_capacity.rb`,
@@ -485,7 +492,10 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   workers run a local snapshot. It SHALL verify the primary web supervisor
   before leaving a local snapshot, adopt the exact upstream commit even for
   identical trees, and restore snapshot identity on rollback. Incompatible
-  changes SHALL defer before launch. When the repository-local
+  changes SHALL defer before launch. Dependency-only exceptions for an active
+  local snapshot SHALL require already integrated main and the exclusive
+  preflight and drain in DEVELOPMENT-ENVIRONMENT-UPDATE-008. Automatic
+  updates SHALL NOT install dependencies. When the repository-local
   `paid.autoLocalSnapshots` setting is true, automatic updates on dirty main
   SHALL use the existing snapshot controller, preserving upstream
   integration requirements, executor pins, compatibility checks, pending-target
@@ -502,7 +512,9 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-025** — While automatic local adoption is
   enabled in development on main, one workspace watcher SHALL coalesce source
-  changes for ten seconds before invoking the existing snapshot updater. It
+  changes for ten seconds before invoking the existing snapshot updater.
+  For an active local snapshot on clean main matching origin/main, the
+  watcher SHALL use the integrated main path without fetching. It
   SHALL preserve edits arriving during a handoff, suppress successful unchanged
   inputs across restarts, retry deferred inputs no more than every five minutes,
   and resume pending updates no more than every thirty seconds. Disabling or

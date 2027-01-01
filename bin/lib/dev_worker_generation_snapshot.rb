@@ -12,8 +12,9 @@ module Paid
     Handoff = WorkerAdmission::RollingWorkerHandoff
     RESTRICTED = %w[app/temporal/workflows/ config/ db/ Gemfile package.json yarn.lock].freeze
     COMPATIBLE = %w[app/services/ app/models/ app/jobs/ app/controllers/ app/views/ app/helpers/ app/assets/
-                    app/javascript/ app/temporal/activities/ spec/ docs/].freeze
-    CONTROLLERS = %w[bin/dev-update bin/lib/dev_worker_generations.rb bin/lib/dev_worker_generation_snapshot.rb
+                    app/javascript/ app/temporal/activities/ spec/ docs/ formal/].freeze
+    CONTROLLERS = %w[.dockerignore bin/dev-update bin/lib/dev_local_updates.rb bin/lib/dev_worker_generations.rb
+                     bin/lib/dev_worker_generation_snapshot.rb
                      bin/lib/dev_worker_snapshot.rb bin/jobs
                      bin/lib/dev_worker_supervisor.rb bin/lib/dev_worker_capacity.rb
                      bin/lib/dev_worker_signing.rb bin/lib/dev_worker_launch.rb
@@ -96,7 +97,7 @@ module Paid
       end
     end
 
-    def recover(state)
+    def recover(state, &revalidate)
       if state.fetch("phase") == "bootstrap_starting"
         workers = verify_replacement(state)
         handoff(state).verify_standby(workers)
@@ -107,7 +108,7 @@ module Paid
         unless verify_replacement(state) == state.fetch("bootstrap_replacement")
           raise Error, "snapshot standby boot changed during drain"
         end
-        return unless stop_originals(state)
+        return unless stop_originals(state, &revalidate)
 
         save(state, "bootstrap_activating")
       end
@@ -224,9 +225,19 @@ module Paid
       end
       gates = paths.values + [ File.join(directory, "paid-worker-ready-temporal_worker"),
                                File.join(directory, "paid-worker-ready-temporal_worker-both") ]
-      drain = WorkerAdmission::Drain.new(@root, paths, state.fetch("target"), processes, gate_paths: gates)
+      drain = WorkerAdmission::Drain.new(admission_root(state), paths, state.fetch("target"), processes, gate_paths: gates)
       drain.acquire(@timeout)
-      check_cohort(original.values + state.fetch("bootstrap_replacement").values)
+      begin
+        check_cohort(original.values + state.fetch("bootstrap_replacement").values)
+        if state["coordinated_maintenance"]
+          yield
+          raise Error, "standby changed during maintenance" unless verify_replacement(state) == state.fetch("bootstrap_replacement")
+          handoff(state).verify_standby(state.fetch("bootstrap_replacement"))
+        end
+      rescue StandardError
+        drain.abort
+        raise
+      end
       drain.checkpoint("stopping")
       state["bootstrap_admission_generation"] = drain.generation
       state["bootstrap_stop_requested"] = []
@@ -251,14 +262,23 @@ module Paid
       "#{worker.fetch("pid")}:#{worker.fetch("process_start_ticks")}"
     end
 
+    def admission_root(state)
+      return @root unless state["coordinated_maintenance"]
+
+      sources = state.fetch("bootstrap_originals").values.map { |worker| worker.fetch("workspace") }.uniq
+      raise Error, "maintenance requires one immutable original source" unless sources.one? && sources.first != @root
+
+      sources.first
+    end
+
     def activate(state)
       original = state.fetch("bootstrap_originals")
       raise Error, "snapshot original process remains alive" if original.values.any? { |worker| original_present?(worker) }
 
-      ack = metadata(File.join(@root, "tmp/worker-admission.json"))
+      ack = metadata(File.join(admission_root(state), "tmp/worker-admission.json"))
       unless ack["phase"] == "acknowledged" && %w[stopping stopped].include?(ack["update_phase"]) &&
           ack["generation"] == state.fetch("bootstrap_admission_generation") && ack["target_revision"] == state.fetch("target") &&
-          ack["snapshots"] == original
+          ack["workspace"] == admission_root(state) && ack["snapshots"] == original
         raise Error, "snapshot original acknowledgement is not verified"
       end
       replacement = verify_replacement(state)
@@ -266,7 +286,7 @@ module Paid
         raise Error, "snapshot replacement boot changed before activation"
       end
       handoff(state).release_standby(state.fetch("pool"), replacement, state.fetch("generation"))
-      save(state, "active")
+      save(state, state["coordinated_maintenance"] ? "adopted" : "active")
     end
   end
 end
