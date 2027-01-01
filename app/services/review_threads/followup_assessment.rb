@@ -141,6 +141,7 @@ module ReviewThreads
       return unless selected.one? && selected.first["oom_killed"] == true && selected.first["outcome"] == "unsuccessful_response"
 
       history = oom_request_history(state, retry_state)
+      return unless history.is_a?(Array)
       traces = history.map { |request| request.dig("trace", "attempts") }
       return unless traces.all?(&:present?)
 
@@ -157,6 +158,8 @@ module ReviewThreads
     end
 
     def safe_request_history(requests)
+      return unless requests.all? { |request| request.is_a?(Hash) }
+
       requests.filter_map { |request| safe_requests([ request ]).first }.uniq.first(MAX_OOM_REQUESTS)
     end
 
@@ -168,6 +171,8 @@ module ReviewThreads
 
     def oom_attempted_runners(state, retry_state = {})
       requests = oom_request_history(state, retry_state)
+      return [] unless requests.is_a?(Array)
+
       oom_runners(retry_state) + requests.flat_map { |request| request.dig("trace", "attempts").to_a.pluck("runner") }
         .select { |runner| runner.is_a?(String) && runner.present? }.uniq.first(3)
     end

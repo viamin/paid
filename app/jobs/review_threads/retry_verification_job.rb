@@ -178,10 +178,13 @@ module ReviewThreads
         retry_state = previous.merge("attempts" => attempts, "attempted_at" => Time.current.utc.iso8601)
         if plan[:runner] || previous["oom_runner"].present? || previous["oom_runners"].present? || previous["oom_requests"].present?
           oom_runners = FollowupAssessment.oom_attempted_runners(state, previous) + [ plan[:runner] ]
+          oom_requests = FollowupAssessment.oom_request_history(state, previous)
+          next unless oom_requests
+
           retry_state.merge!(
             "oom_runner" => plan[:runner] || previous["oom_runner"],
             "oom_runners" => oom_runners.compact.uniq.first(3),
-            "oom_requests" => FollowupAssessment.oom_request_history(state, previous)
+            "oom_requests" => oom_requests
           )
           retry_state["oom_claim_requests"] = state["requests"] if plan[:runner]
         end

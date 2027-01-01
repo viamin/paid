@@ -92,6 +92,24 @@ RSpec.describe ReviewThreads::FollowupAssessment do
     expect(Llm::AssessmentFallback).not_to have_received(:call)
   end
 
+  # @spec FOCUSED-RUN-020
+  it "blocks OOM retries when legacy request history contains a malformed entry" do
+    state = {
+      "requests" => [
+        { "category" => "provider_unsuccessful", "trace" => {
+          "selected_attempt_ordinal" => 1,
+          "attempts" => [ { "ordinal" => 1, "runner" => "runner-current", "oom_killed" => true,
+            "outcome" => "unsuccessful_response" } ]
+        } }
+      ]
+    }
+    retry_state = { "oom_requests" => [ "malformed legacy request" ] }
+    allow(Llm::AssessmentFallback).to receive(:call)
+
+    expect(described_class.oom_retry_runner(run, state, retry_state)).to be_nil
+    expect(Llm::AssessmentFallback).not_to have_received(:call)
+  end
+
   # @spec FOCUSED-RUN-015
   it "bounds persisted diagnostics and excludes raw request and provider content" do
     requests = 3.times.map do
