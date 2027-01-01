@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Issues::ParseDependencies do
-  let_it_be(:project) { create(:project) }
+  include_context "with stable project"
   let(:target) { create(:issue, project:) }
   let(:issue) { create(:issue, project:, body: bounded("Acceptance of ##{target.github_number}")) }
 
@@ -142,6 +142,20 @@ RSpec.describe Issues::ParseDependencies do
     expect(issue.reload.dependency_declaration_error).to be_nil
     expect(issue.ready_to_work?).to be(true)
     expect(Issue.ready_for_work(project)).to include(issue)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-017
+  it "preserves resolved edges and the wait when an older parse finishes late" do
+    issue.update!(body: bounded)
+    stale = described_class.new(issue:)
+    issue.update!(body: bounded("Acceptance of ##{target.github_number}", "Implementation of #999999"))
+    allow(DependencyBackfillJob).to receive(:perform_later)
+    described_class.call(issue:)
+
+    stale.call
+
+    expect(issue.reload.dependencies).to contain_exactly(target)
+    expect(issue.dependency_declaration_error).to include("#999999")
   end
 
   # @spec DEPENDENCY-DECLARATIONS-014
