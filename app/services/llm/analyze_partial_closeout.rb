@@ -230,7 +230,7 @@ module Llm
         "duplicate" => counts.select { |_reference, count| count > 1 }.keys,
         "unknown" => references.uniq - criterion_reference_index.keys,
         "conflicting" => Array(@criterion_reference_conflicts)
-      }.transform_values { |values| values.size }.reject { |_category, count| count.zero? }
+      }.transform_values(&:size).reject { |_category, count| count.zero? }
     end
 
     def criterion_reference_index
@@ -240,17 +240,16 @@ module Llm
     end
 
     def normalize_criterion_references(parsed)
+      @criterion_reference_conflicts = []
       return parsed unless parsed.is_a?(Hash) && expected_inventory.present? && parsed["criteria"].is_a?(Array)
 
-      @criterion_reference_conflicts = []
       parsed.deep_dup.tap do |normalized|
         normalized["criteria"] = normalized["criteria"].map do |entry|
           next entry unless entry.is_a?(Hash)
 
           authoritative = criterion_reference_index[entry["criterion_ref"]]
           next entry unless authoritative
-          if (entry["criterion"].present? && entry["criterion"] != authoritative["criterion"]) ||
-              (entry["criterion_id"].present? && entry["criterion_id"] != authoritative["id"])
+          if conflicting_reference?(entry, authoritative)
             @criterion_reference_conflicts << entry["criterion_ref"]
             next entry
           end
@@ -258,6 +257,13 @@ module Llm
           entry.merge("criterion" => authoritative["criterion"], "criterion_id" => authoritative["id"])
         end
       end
+    end
+
+    # A reference that disagrees with the authoritative entry is not a binding:
+    # it would carry a stale or invented identity into the verdict.
+    def conflicting_reference?(entry, authoritative)
+      (entry["criterion"].present? && entry["criterion"] != authoritative["criterion"]) ||
+        (entry["criterion_id"].present? && entry["criterion_id"] != authoritative["id"])
     end
 
     def strip_criterion_references!(parsed)

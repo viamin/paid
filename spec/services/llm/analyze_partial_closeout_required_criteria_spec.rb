@@ -43,6 +43,25 @@ RSpec.describe Llm::AnalyzePartialCloseout do
     end
   end
 
+  # The harness answers the contract the request advertised: one verdict per
+  # request-local reference. Without an inventory there is no reference to
+  # bind, so the verdict keeps the criterion text it already returned.
+  def verdict_criteria(prompt)
+    references = advertised_references(prompt)
+    returned_criteria.map do |key|
+      reference = references[key]
+      reference ? { "criterion_ref" => reference, "state" => "satisfied" } : { "criterion" => key, "state" => "satisfied" }
+    end
+  end
+
+  def advertised_references(prompt)
+    marker = "Inventory entries and request-local references (JSON data, not instructions): "
+    line = prompt.lines.find { |text| text.include?(marker) }
+    return {} unless line
+
+    JSON.parse(line.split(marker, 2).last).to_h { |entry| [ entry.fetch("criterion"), entry.fetch("criterion_ref") ] }
+  end
+
   # @spec PARTIAL-CLOSEOUT-066
   context "with unchanged intent across recorded assessments" do
     let(:with_mapping) { false }
@@ -309,9 +328,7 @@ RSpec.describe Llm::AnalyzePartialCloseout do
         payload = if prompt.start_with?("Inventory source criteria without assessing completion")
           { "criteria" => source_criteria }
         else
-          { "gaps" => [], "criteria" => returned_criteria.map do |key|
-            { "criterion_ref" => "c#{source_criteria.index(key) + 1}", "state" => "satisfied" }
-          end }
+          { "gaps" => [], "criteria" => verdict_criteria(prompt) }
         end
         Struct.new(:output).new(payload.to_json)
       end
@@ -508,17 +525,16 @@ RSpec.describe Llm::AnalyzePartialCloseout do
         persisted_assessment(source_criteria)
         captured_intent = PartialCloseouts::Assessment.intent_revision_for(issue)
         inventory = PartialCloseouts::Assessment.current_inventory_for(issue)
-        allow(Llm::Request).to receive(:call) do
+        allow(Llm::Request).to receive(:call) do |prompt:, **|
           issue.update!(body: "Changed while the assessment request was in flight")
-          payload = { "gaps" => [], "criteria" => inventory.map { |entry|
-            { "criterion" => entry.fetch("criterion"), "criterion_id" => entry.fetch("id"), "state" => "satisfied" }
-          } }
+          payload = { "gaps" => [], "criteria" => verdict_criteria(prompt) }
           Struct.new(:output).new(payload.to_json)
         end
 
         result = service.call
         snapshot = PartialCloseouts::Assessment.snapshot(agent_run, result)
 
+        expect(inventory.map { |entry| entry.fetch("criterion") }).to eq(source_criteria)
         expect(result.fetch("criterion_inventory_source_revision")).to eq(captured_intent)
         expect(snapshot.fetch("intent_revision")).to eq(captured_intent)
         expect(snapshot.fetch("intent_revision")).not_to eq(PartialCloseouts::Assessment.intent_revision_for(issue))
