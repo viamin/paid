@@ -75,6 +75,13 @@ RSpec.describe PromptAssembly::Sections::FixingForward, :no_db do
         "name the missing prerequisite, the next action, and how to obtain it instead of dropping the check"
       )
     end
+
+    # @spec PROMPT-ASSEMBLY-034
+    it "records the review role as structured provenance metadata" do
+      section = described_class.call(context)
+
+      expect(section.metadata).to eq(role: described_class::REVIEW_ROLE)
+    end
   end
 
   describe "the report-only role" do
@@ -118,6 +125,13 @@ RSpec.describe PromptAssembly::Sections::FixingForward, :no_db do
       expect(section.trust_level).to eq(:trusted)
       expect(section.required?).to be true
       expect(section.inclusion_reason).to eq("factory-wide fixing-forward guidance for the coding role")
+    end
+
+    # @spec PROMPT-ASSEMBLY-034
+    it "records the run role as structured provenance metadata" do
+      section = described_class.call(context)
+
+      expect(section.metadata).to eq(role: described_class::CODING_ROLE)
     end
 
     it "renders the role guidance exactly once" do

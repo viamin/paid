@@ -113,6 +113,10 @@ class PromptAssembly::Sections::FixingForward
     "factory-wide fixing-forward guidance for the #{role} role"
   end
 
+  def section_metadata
+    { role: role }
+  end
+
   def role
     self.class.role_for(agent_run)
   end

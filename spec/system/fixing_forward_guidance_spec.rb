@@ -52,6 +52,7 @@ RSpec.describe "Fixing-forward guidance reaches every Paid agent", system_driver
 
       section = run.reload.issue_prompt_assembly_provenance["sections"].find { |entry| entry["key"] == "fixing_forward" }
       expect(section).to include("trust_level" => "trusted", "required" => true)
+      expect(section["metadata"]).to eq("role" => "coding")
     end
   end
 
