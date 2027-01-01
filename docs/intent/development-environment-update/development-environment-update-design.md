@@ -440,7 +440,17 @@ the updater never stops their supervisor to perform a rolling handoff.
 
 `--drained` requests exclusive maintenance. Managed workers use the existing
 SDK drain protocol and instance-bound retirement before the ordinary full
-update can run. Durable stop intent prevents repeated termination signals;
+update can run. An active local snapshot can instead move to a clean, already
+integrated main with prepared dependencies. The updater checks the frozen
+Ruby bundle, the installed Yarn tree and primary web control before preparing
+a standby. It repeats the checks under exclusive admission before retiring
+the original workers. The acknowledgement belongs to the original immutable
+source. The replacement stays fenced until the original processes exit.
+GoodJob adoption and the primary web restart then use the ordinary main path.
+Changes to workflow commands, database or runtime configuration still require
+separate maintenance.
+
+For ordinary managed maintenance, durable stop intent prevents repeated termination signals;
 unknown process visibility and incomplete maintenance require recovery. A
 verified stopped receipt is required to bypass the ordinary primary-cohort
 drain, and remains pending until target readiness is verified. Migrations
@@ -524,6 +534,11 @@ the update. The watcher also detects local
 HEAD, index and source-content changes through the bounded snapshot input
 fingerprint, coalescing edits until ten seconds of quiet. It invokes the same
 snapshot updater without fetching or claiming adoption of absent upstream code.
+When the watcher sees an active local snapshot and clean main already matches
+the local origin/main ref, the controller selects that exact commit. Explicit
+snapshots still freeze local inputs. The automatic main path can use the
+exclusive dependency handoff for an already prepared checkout. It never
+installs dependencies or widens compatibility to workflow or schema changes.
 Known incompatible initial baselines defer before capture or commit hooks, and
 compatibility is checked again against the captured commit. Only development on
 main is eligible. Executor pins, ambiguous input, source races, incompatible
