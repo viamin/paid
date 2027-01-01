@@ -10,15 +10,16 @@ VARIABLE s
 Failures == {"OOM", "Unknown", "Permanent", "Inconclusive"}
 
 Init ==
-    \E spent \in 0..MaxRetries, available \in BOOLEAN, failure \in Failures :
+    \E spent \in 0..MaxRetries, available \in BOOLEAN,
+        candidates \in 0..MaxRetries, failure \in Failures :
         s = [phase |-> "Unavailable", failure |-> failure, attempts |-> spent,
-            adjusted |-> FALSE, eligible |-> available, current |-> TRUE,
+            candidates |-> candidates, eligible |-> available, current |-> TRUE,
             enabled |-> TRUE, supported |-> FALSE, pulse |-> FALSE]
 
 \* Paid selects an unused eligible verifier.
 Recoverable ==
     /\ s.failure = "OOM" /\ s.eligible /\ s.current /\ s.enabled
-    /\ ~s.adjusted /\ s.attempts < MaxRetries
+    /\ s.attempts < MaxRetries /\ s.candidates > 0
 
 Scan ==
     /\ s.phase = "Unavailable" /\ s.current /\ s.enabled
@@ -33,7 +34,7 @@ Poll ==
 
 Claim ==
     /\ s.phase = "Queued" /\ Recoverable
-    /\ s' = [s EXCEPT !.phase = "Claimed", !.adjusted = TRUE, !.attempts = @ + 1]
+    /\ s' = [s EXCEPT !.phase = "Claimed", !.candidates = @ - 1, !.attempts = @ + 1]
 
 \* Evidence collection can outlive the claim. Only the worker can send it.
 Dispatch ==
@@ -77,7 +78,7 @@ NoSilentStall ==
 \* Notification alone cannot discharge this obligation.
 AutomaticRecovery ==
     (s.phase = "Unavailable" /\ Recoverable) ~>
-    (s.adjusted \/ ~s.current \/ ~s.enabled \/ ~s.eligible)
+    (s.phase = "Claimed" \/ ~s.current \/ ~s.enabled \/ ~s.eligible \/ s.attempts = MaxRetries \/ s.candidates = 0)
 
 ClaimProgress ==
     (s.phase = "Claimed") ~>
@@ -85,7 +86,7 @@ ClaimProgress ==
 
 Bounded == s.attempts <= MaxRetries
 OneAdjustment ==
-    [][/\ s.adjusted => s'.adjusted /\ s'.attempts = s.attempts
-       /\ ~s.adjusted /\ s'.adjusted => Recoverable /\ s'.attempts = s.attempts + 1]_s
+    [][s'.phase = "Claimed" => s'.attempts = s.attempts + 1 /\
+       s'.candidates = s.candidates - 1]_s
 SafeResolution == s.phase = "Resolved" => s.current /\ s.enabled /\ s.supported
 =============================================================================

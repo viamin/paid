@@ -7,6 +7,7 @@ module ReviewThreads
     KEY = "review_thread_assessment"
     RECOVERY_KEY = "review_feedback_recovery"
     MAX_REQUESTS = 2
+    MAX_OOM_REQUESTS = MAX_REQUESTS + 3
     TRACE_FIELDS = %w[ordinal runner_id runner provider model outcome elapsed_ms allocated_ms phase skip_reason
       process_exit_code termination_signal oom_killed memory_peak_bytes memory_limit_bytes memory_baseline_bytes
       memory_observed_peak_anon_bytes memory_observed_peak_file_bytes memory_observed_peak_shmem_bytes
@@ -123,12 +124,13 @@ module ReviewThreads
     # @spec FOCUSED-RUN-020
     # A request can contain several attempts. Only the failure actually
     # returned by the router can justify a different verification route.
-    def oom_retry_runner(run, state)
-      requests = state["requests"]
-      return unless requests.is_a?(Array) && requests.size.between?(1, MAX_REQUESTS)
-      return unless requests.all? { |request| request.is_a?(Hash) }
+    def oom_retry_runner(run, state, retry_state = {})
+      raw_requests = state["requests"]
+      return unless raw_requests.is_a?(Array) && raw_requests.size.between?(1, MAX_REQUESTS) &&
+        raw_requests.all? { |request| request.is_a?(Hash) }
 
-      requests = safe_requests(requests)
+      requests = safe_requests(raw_requests)
+      return unless requests.is_a?(Array) && requests.size.between?(1, MAX_REQUESTS)
       failure = requests.last
       return unless failure["category"] == "provider_unsuccessful" && failure["retryable"] != false
 
@@ -138,14 +140,41 @@ module ReviewThreads
       selected = trace["attempts"].select { |attempt| attempt["ordinal"] == trace["selected_attempt_ordinal"] }
       return unless selected.one? && selected.first["oom_killed"] == true && selected.first["outcome"] == "unsuccessful_response"
 
-      traces = requests.map { |request| request.dig("trace", "attempts") }
+      history = oom_request_history(state, retry_state)
+      return unless history.is_a?(Array)
+      traces = history.map { |request| request.dig("trace", "attempts") }
       return unless traces.all?(&:present?)
 
       used = traces.flatten.pluck("runner")
       return unless used.all? { |key| key.is_a?(String) && key.present? }
+      used += oom_attempted_runners(state, retry_state)
 
       candidates = Llm::AssessmentFallback.call(run, timeout: Activities::AssessFollowupReviewThreadsActivity::TIMEOUT)
       (Array(candidates[:fallback_runner_identifiers]) - used).first
+    end
+
+    def oom_request_history(state, retry_state = {})
+      safe_request_history(Array(retry_state["oom_requests"]) + Array(state["requests"]))
+    end
+
+    def safe_request_history(requests)
+      return unless requests.all? { |request| request.is_a?(Hash) }
+
+      requests.filter_map { |request| safe_requests([ request ]).first }.uniq.first(MAX_OOM_REQUESTS)
+    end
+
+    def oom_runners(retry_state)
+      (Array(retry_state["oom_runners"]) + [ retry_state["oom_runner"] ]).filter_map do |runner|
+        runner if runner.is_a?(String) && runner.present?
+      end.uniq.first(3)
+    end
+
+    def oom_attempted_runners(state, retry_state = {})
+      requests = oom_request_history(state, retry_state)
+      return [] unless requests.is_a?(Array)
+
+      oom_runners(retry_state) + requests.flat_map { |request| request.dig("trace", "attempts").to_a.pluck("runner") }
+        .select { |runner| runner.is_a?(String) && runner.present? }.uniq.first(3)
     end
 
     def safe_requests(requests)
