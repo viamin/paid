@@ -180,7 +180,7 @@ group :development, :test do
 end
 
 group :test do
-  gem "crystalball", github: "viamin/crystalball", ref: "3a51238ac7e6d3be5e62a2228ed778ce2c7053f7", require: false
+  gem "crystalball", github: "viamin/crystalball", ref: "80f65d093b80c9e5d7b86826b2b0b27854bbfd32", require: false
   # Pact provider verification is intentionally held to the 1.x line: its
   # verifier CLI is the provider-side contract entry point until iOS pacts
   # are published to the broker.
