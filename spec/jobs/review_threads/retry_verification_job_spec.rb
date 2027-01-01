@@ -253,6 +253,8 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
 
       described_class.perform_now(run.id)
       travel 5.minutes do
+        expect(described_class).to receive(:perform_later).with(run.id)
+        described_class.reconcile!(run.reload)
         described_class.perform_now(run.id)
       end
 

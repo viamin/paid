@@ -57,7 +57,10 @@ module ReviewThreads
     def self.recovery_message(run)
       state = run.external_metadata.fetch(FollowupAssessment::KEY)
       retry_state = run.external_metadata[RETRY_KEY]
-      if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized"
+      oom_due = if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized"
+        retry_at(run)
+      end
+      if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized" && oom_due.nil?
         return oom_recovery_message(state, retry_state)
       end
       if state["status"] == "authorized"
@@ -65,7 +68,7 @@ module ReviewThreads
           return
         end
         "Review verification authorized a resolution, but the threads are still open. Inspect the result before retrying."
-      elsif (due = retry_at(run))
+      elsif (due = oom_due || retry_at(run))
         perform_later(run.id) if due <= Time.current
         nil
       else
@@ -77,7 +80,8 @@ module ReviewThreads
     private_class_method :recovery_message
 
     def self.oom_recovery_message(state, retry_state)
-      if state["status"] == "pending" || state["requests"] == retry_state["oom_requests"]
+      current_claim_requests = retry_state["oom_claim_requests"] || retry_state["oom_requests"]
+      if state["status"] == "pending" || state["requests"] == current_claim_requests
         return if Time.iso8601(retry_state.fetch("attempted_at")) + PENDING_GRACE > Time.current
 
         return "The alternate verification did not finish. Inspect the run and use Retry to start a new follow-up."
@@ -176,7 +180,8 @@ module ReviewThreads
           retry_state.merge!(
             "oom_runner" => plan[:runner],
             "oom_runners" => (Array(previous["oom_runners"]) + [ previous["oom_runner"], plan[:runner] ]).compact.uniq.first(3),
-            "oom_requests" => FollowupAssessment.oom_request_history(state, previous)
+            "oom_requests" => FollowupAssessment.oom_request_history(state, previous),
+            "oom_claim_requests" => state["requests"]
           )
         end
         run.update!(external_metadata: run.external_metadata.merge(RETRY_KEY => retry_state))
