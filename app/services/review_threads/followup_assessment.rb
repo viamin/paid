@@ -125,7 +125,11 @@ module ReviewThreads
     # A request can contain several attempts. Only the failure actually
     # returned by the router can justify a different verification route.
     def oom_retry_runner(run, state, retry_state = {})
-      requests = safe_requests(state["requests"])
+      raw_requests = state["requests"]
+      return unless raw_requests.is_a?(Array) && raw_requests.size.between?(1, MAX_REQUESTS) &&
+        raw_requests.all? { |request| request.is_a?(Hash) }
+
+      requests = safe_requests(raw_requests)
       return unless requests.is_a?(Array) && requests.size.between?(1, MAX_REQUESTS)
       failure = requests.last
       return unless failure["category"] == "provider_unsuccessful" && failure["retryable"] != false
