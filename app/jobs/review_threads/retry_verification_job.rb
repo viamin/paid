@@ -29,6 +29,8 @@ module ReviewThreads
 
       times = [ state["recorded_at"], retry_state["attempted_at"] ].compact.map { |value| Time.iso8601(value) }
       return if times.empty?
+      return if state["recorded_at"].present? && retry_state["attempted_at"].present? &&
+        Time.iso8601(retry_state["attempted_at"]) > Time.iso8601(state["recorded_at"])
 
       if state["reason"] == "provider_unsuccessful"
         runner = FollowupAssessment.oom_retry_runner(run, state, retry_state)

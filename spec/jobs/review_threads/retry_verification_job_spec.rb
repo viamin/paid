@@ -299,10 +299,14 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
 
     it "stops after the shared retry allowance is exhausted" do # @spec FOCUSED-RUN-021
       run.update!(external_metadata: run.external_metadata.merge(
-        described_class::RETRY_KEY => { "attempts" => 3, "oom_runner" => "runner:8", "oom_requests" => requests }
+        described_class::RETRY_KEY => {
+          "attempts" => 3, "attempted_at" => 1.hour.ago.iso8601, "oom_runner" => "runner:8", "oom_requests" => requests
+        }
       ))
 
       expect(described_class.retry_plan(run)).to be_nil
+      described_class.reconcile!(run)
+      expect(Notification.active.blocking.find_by!(subject: run).description).to include("Retry")
     end
 
     it "uses the remaining adjustment before stopping without reusing a runner" do
