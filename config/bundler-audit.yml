@@ -1,19 +1,6 @@
 # Audit all gems listed in the Gemfile for known security problems by running bin/bundler-audit.
 # CVEs that are not relevant to the application can be enumerated on the ignore list below.
-ignore:
-  # GHSA-vm4j-v228-xc7x (ruby-git, High) reports that `pull`, `remote_add` and
-  # other methods let an untrusted value reach git as an option. The fix
-  # shipped in ruby-git 5.7.2 and 6.1.0 and the 4.x line is out of support,
-  # so a version bump cannot resolve it: the only dependency on the `git` gem
-  # is the reviewed Crystalball fork pinned in the test group, whose gemspec
-  # requires `git >= 1.13, < 4.0`.
-  #
-  # The advisory is not reachable from this repository. Crystalball calls only
-  # `Git::Base#merge_base` and `Git::Base#diff` against the local checkout;
-  # none of the affected methods (`pull`, `remote_add`, `revert`,
-  # `config_set`, `worktree_add`, remote update, `describe`) are used, and the
-  # gem is a test-only dependency.
-  #
-  # Tracked by #6622: drop this entry once the Crystalball fork accepts a
-  # fixed `git` version.
-  - GHSA-vm4j-v228-xc7x
+#
+# The list is empty: the pinned Crystalball fork requires `git ~> 5.7.2`, which
+# carries the fix for GHSA-vm4j-v228-xc7x.
+ignore: []
