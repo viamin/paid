@@ -21,7 +21,7 @@ module ReviewThreads
 
       retry_state = run.external_metadata[RETRY_KEY] || {}
       return unless retry_state.is_a?(Hash)
-      return if retry_state["oom_runner"].present?
+      return if retry_state["oom_runner"].present? && state["status"] == "pending"
       attempts = retry_state.fetch("attempts", 0)
       return unless attempts.is_a?(Integer) && attempts.between?(0, DELAYS.length - 1)
       delay = retry_delay(state, attempts)
@@ -31,7 +31,7 @@ module ReviewThreads
       return if times.empty?
 
       if state["reason"] == "provider_unsuccessful"
-        runner = FollowupAssessment.oom_retry_runner(run, state)
+        runner = FollowupAssessment.oom_retry_runner(run, state, retry_state)
         return unless runner
       end
       { due_at: times.max + delay, runner: runner }
@@ -172,7 +172,12 @@ module ReviewThreads
         attempts = run.external_metadata.dig(RETRY_KEY, "attempts").to_i + 1
         retry_state = { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
         if plan[:runner]
-          retry_state.merge!("oom_runner" => plan[:runner], "oom_requests" => FollowupAssessment.safe_requests(state["requests"]))
+          previous = run.external_metadata[RETRY_KEY].to_h
+          retry_state.merge!(
+            "oom_runner" => plan[:runner],
+            "oom_runners" => (Array(previous["oom_runners"]) + [ previous["oom_runner"], plan[:runner] ]).compact.uniq.first(3),
+            "oom_requests" => FollowupAssessment.oom_request_history(state, previous)
+          )
         end
         run.update!(external_metadata: run.external_metadata.merge(RETRY_KEY => retry_state))
         state

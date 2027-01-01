@@ -239,6 +239,45 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       expect(pr.reload.draft_review_count).to eq(0)
     end
 
+    it "uses the remaining retry allowance after successive OOMs" do # @spec FOCUSED-RUN-020
+      failed = AgentHarness::Response.new(output: "", error: "", exit_code: 247, duration: 1, provider: :glm)
+      successful = instance_double(AgentHarness::Response, success?: true,
+        output: { authorized: true, head_sha: "head", resolutions: [] }.to_json, exit_code: 0, metadata: {})
+      allow(Llm::Request).to receive(:call).and_return(failed, successful)
+      allow(Llm::Request).to receive(:attempt_trace_for).with(failed).and_return(
+        selected_attempt_ordinal: 1, attempts: [ { ordinal: 1, runner: "runner:8", oom_killed: true, outcome: "unsuccessful_response" } ]
+      )
+      allow(Llm::Request).to receive(:attempt_trace_for).with(successful).and_return(
+        selected_attempt_ordinal: 1, attempts: [ { ordinal: 1, runner: "runner:9", outcome: "success" } ]
+      )
+
+      described_class.perform_now(run.id)
+      travel 5.minutes do
+        described_class.perform_now(run.id)
+      end
+
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: run, runner: "runner:8", timeout: anything).once
+      expect(Llm::Request).to have_received(:call).with(prompt: anything, agent_run: run, runner: "runner:9", timeout: anything).once
+      expect(run.reload.external_metadata.dig(described_class::RETRY_KEY, "attempts")).to eq(2)
+      expect(run.reload.external_metadata.fetch("review_thread_assessment")["status"]).to eq("authorized")
+    end
+
+    it "continues an older claimed OOM record with the next unused runner" do # @spec FOCUSED-RUN-020
+      run.update!(external_metadata: run.external_metadata.merge(
+        described_class::RETRY_KEY => { "attempts" => 1, "oom_runner" => "runner:8", "oom_requests" => requests }
+      ))
+
+      expect(described_class.retry_plan(run).fetch(:runner)).to eq("runner:9")
+    end
+
+    it "stops after the shared retry allowance is exhausted" do # @spec FOCUSED-RUN-021
+      run.update!(external_metadata: run.external_metadata.merge(
+        described_class::RETRY_KEY => { "attempts" => 3, "oom_runner" => "runner:8", "oom_requests" => requests }
+      ))
+
+      expect(described_class.retry_plan(run)).to be_nil
+    end
+
     it "does not repeat a failed adjustment or fall back to the original runner" do
       failed = AgentHarness::Response.new(output: "", error: "", exit_code: 247, duration: 1, provider: :codex)
       allow(Llm::Request).to receive(:call).and_return(failed)

@@ -19,9 +19,10 @@ claims. An Inbox item may wait indefinitely. No transition starts a coding run.
   The worker can lose permission, eligibility or scope while collecting
   evidence. If the worker disappears, the scanner reports the abandoned
   claim after grace. Expiry abstracts the 15-minute timer.
-- `OneAdjustment` charges the shared counter once on claim. A second OOM
-  goes to the Inbox. Unknown failures and permanent failures cannot claim
-  an adjustment.
+- `OneAdjustment` charges the shared counter once per durable claim. A second
+  OOM can claim the next unused eligible runner while attempts and candidates
+  remain; exhaustion goes to the Inbox. Unknown failures and permanent failures
+  cannot claim an adjustment.
 - `SafeResolution` requires a current scope, permission and supporting
   evidence. The model abstracts evidence quality and host capacity.
 

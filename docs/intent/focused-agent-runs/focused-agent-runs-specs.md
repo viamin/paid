@@ -334,15 +334,17 @@
   Incomplete comparisons SHALL remain blocked with a distinct reason.
   A diff budget failure SHALL receive at most one reassessment with the
   compact format within the same attempt allowance.
-  When the selected unsuccessful provider attempt confirms an OOM and
-  permits retry, Paid SHALL use at most one remaining attempt for a single
-  request to the first unused eligible fallback. If the recorded requests
-  cannot identify every attempted runner, Paid SHALL leave verification
-  blocked. Paid SHALL preserve the original diagnostics and claim the runner
-  durably before dispatch.
+  When the selected unsuccessful provider attempt confirms a retryable OOM,
+  Paid SHALL use the remaining attempts in the shared three-attempt allowance,
+  making one request per claim to the first currently eligible fallback absent
+  from the complete bounded history of attempted and claimed runners. If the
+  recorded requests cannot identify every attempted runner, Paid SHALL leave
+  verification blocked. Paid SHALL preserve the original diagnostics and claim
+  each runner durably before dispatch.
   It SHALL recheck authorization and runner eligibility after gathering
-  evidence and before sending the request. It SHALL NOT repeat the adjustment
-  after a worker loss, a second failure or duplicate delivery.
+  evidence and before sending the request. It SHALL NOT repeat a claim after a
+  worker loss or duplicate delivery, and SHALL stop after the shared allowance,
+  an ineligible failure or no eligible unused runner remains.
   A scan SHALL wait for the grace period before reporting a lost claim or
   pending request.
   Without an eligible alternative, Paid SHALL surface the stop in the Inbox.
@@ -355,8 +357,9 @@
 - [x] **FOCUSED-RUN-021** — When a pending assessment for a no-change PR
   follow-up outlives the assessment grace period and has no running workflow
   owner, Paid SHALL use the existing verification retry allowance for the
-  captured head and trusted thread versions. A running owner SHALL prevent
-  a duplicate claim. When no automatic verification or focused follow-up
+  captured head and trusted thread versions, including any remaining OOM
+  retries after prior provider fallbacks. A running owner SHALL prevent a
+  duplicate claim. When no automatic verification or focused follow-up
   remains for the unchanged scope, Paid SHALL link the original run and
   explicit retry action in the Inbox. Authorization alone SHALL NOT clear
   an alert while resolution is unconfirmed. The scanner SHALL retire alerts
