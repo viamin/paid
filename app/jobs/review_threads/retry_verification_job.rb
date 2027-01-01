@@ -173,10 +173,10 @@ module ReviewThreads
         end
 
         state = run.external_metadata.fetch(FollowupAssessment::KEY)
+        previous = run.external_metadata[RETRY_KEY].to_h
         attempts = run.external_metadata.dig(RETRY_KEY, "attempts").to_i + 1
-        retry_state = { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
+        retry_state = previous.merge("attempts" => attempts, "attempted_at" => Time.current.utc.iso8601)
         if plan[:runner]
-          previous = run.external_metadata[RETRY_KEY].to_h
           retry_state.merge!(
             "oom_runner" => plan[:runner],
             "oom_runners" => (Array(previous["oom_runners"]) + [ previous["oom_runner"], plan[:runner] ]).compact.uniq.first(3),

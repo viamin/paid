@@ -272,6 +272,24 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       expect(described_class.retry_plan(run).fetch(:runner)).to eq("runner:9")
     end
 
+    it "preserves OOM history when a claimed fallback advances through a generic retry" do # @spec FOCUSED-RUN-020
+      oom_state = {
+        "attempts" => 1, "attempted_at" => 1.hour.ago.iso8601, "oom_runner" => "runner:8",
+        "oom_runners" => [ "runner:7", "runner:8" ], "oom_requests" => requests,
+        "oom_claim_requests" => requests
+      }
+      generic_state = state.merge("reason" => "github_unavailable", "recorded_at" => 1.hour.ago.iso8601)
+      run.update!(external_metadata: run.external_metadata.merge(
+        "review_thread_assessment" => generic_state, described_class::RETRY_KEY => oom_state
+      ))
+
+      described_class.perform_now(run.id)
+
+      retry_state = run.reload.external_metadata.fetch(described_class::RETRY_KEY)
+      expect(retry_state).to include(oom_state.except("attempts", "attempted_at"))
+      expect(retry_state["attempts"]).to eq(2)
+    end
+
     it "stops after the shared retry allowance is exhausted" do # @spec FOCUSED-RUN-021
       run.update!(external_metadata: run.external_metadata.merge(
         described_class::RETRY_KEY => { "attempts" => 3, "oom_runner" => "runner:8", "oom_requests" => requests }
