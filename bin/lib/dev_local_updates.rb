@@ -182,7 +182,11 @@ module Paid
 
       state = read_metadata(@generation_path)
       phase = state["phase"]
-      raise Error, "recorded maintenance requires explicit operator recovery" if %w[maintenance stopped].include?(phase)
+      if %w[maintenance stopped].include?(phase)
+        return state if state["schema_update"].is_a?(Hash)
+
+        raise Error, "recorded maintenance requires explicit operator recovery"
+      end
       raise Error, "unknown generation phase" unless PHASES.include?(phase)
       raise Error, "malformed GoodJob adoption metadata" unless state.fetch("good_job_adoption", {}).is_a?(Hash)
 

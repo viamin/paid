@@ -227,7 +227,8 @@ RSpec.describe Paid::DevWorkerGenerations do
         worker = { "revision" => old_revision, "workspace" => state.fetch("source"), "slot_pool" => { "directory" => state.fetch("pool") } }
         allow(manager).to receive(:snapshot).and_return("agent" => worker, "poll" => worker)
         allow(manager).to receive_messages(check_capacity: nil, supervisor_status: "running", resume: 2)
-        allow(supervisor).to receive_messages(primary_socket: File.join(root, ".overmind.sock"), web_running?: true)
+        allow(supervisor).to receive_messages(primary_socket: File.join(root, ".overmind.sock"), web_running?: true, jobs_running?: true)
+        allow(adoption).to receive(:observe).and_return([ "adopted", {} ])
       end
 
       let(:snapshot_state) do
@@ -328,32 +329,110 @@ RSpec.describe Paid::DevWorkerGenerations do
         end
 
         # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-        it "rejects an extra operation even when the committed schema only changes a comment" do
+        it "routes an extra operation to exclusive maintenance even when the schema only changes a comment" do
           allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}")
             .and_return(migration.sub("def up", "def up\n    remove_column :agent_runs, :status"))
-          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
-          expect(recorded).to eq(snapshot_state)
+          expect(manager).to receive(:resume_schema).with(hash_including("schema_update" => hash_including("target" => target))).and_return(2)
+          expect(manager.run).to eq(2)
         end
 
         # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-        it "rejects a concurrent structural change to the same column" do
+        it "routes a concurrent structural change to the same column to exclusive maintenance" do
           allow(manager).to receive(:primary_git).with("show", "#{target}:db/schema.rb")
             .and_return(updated_schema.sub("null: false", "null: true"))
-          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
+          expect(manager).to receive(:resume_schema).and_return(2)
+          expect(manager.run).to eq(2)
+        end
+
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+        it "keeps the old workers serving if GoodJob cannot be controlled" do
+          allow(manager).to receive(:primary_git).with("show", "#{target}:db/schema.rb")
+            .and_return(updated_schema.sub("null: false", "null: true"))
+          allow(supervisor).to receive(:jobs_running?).and_return(false)
+          expect(manager).not_to receive(:resume_schema)
+          expect { manager.run }.to raise_error(error, /controllable web and GoodJob/)
           expect(recorded).to eq(snapshot_state)
         end
 
         # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
-        it "rejects interpolation and edits to existing migrations" do
+        it "keeps interpolated comments out of the rolling path and rejects edits to existing migrations" do
           allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}")
             .and_return(migration.sub('"new"', '"#{call_me}"'))
-          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
+          expect(manager).to receive(:resume_schema).once.and_return(2)
+          expect(manager.run).to eq(2)
           allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}").and_return(migration)
           allow(manager).to receive(:primary_git).with("diff", "--name-status", "--no-renames", "-z", old_revision, target, "--", "db")
             .and_return("M\0#{path}\0M\0db/schema.rb\0")
           expect { manager.run }.to raise_error(error, /coordinated maintenance/)
           expect(recorded).to eq(snapshot_state)
         end
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007 DEVELOPMENT-ENVIRONMENT-UPDATE-008
+      it "pins a new migration before draining the active snapshot and resumes it without fetching again" do
+        path = "db/migrate/20270102000000_add_receipt.rb"
+        allow(manager).to receive(:primary_git).with("rev-parse", "HEAD").and_return(old_revision)
+        allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target)
+          .and_return("#{path}\0db/schema.rb\0app/models/project.rb")
+        allow(manager).to receive(:primary_git).with("diff", "--name-status", "--no-renames", "-z", old_revision, target, "--", "db")
+          .and_return("A\0#{path}\0M\0db/schema.rb\0")
+        allow(manager).to receive(:resume_schema) do |original|
+          expect(original.dig("schema_update", "target")).to eq(target)
+          save(original.merge("phase" => "maintenance"))
+          2
+        end
+        expect(manager.run).to eq(2)
+        expect(manager).not_to receive(:primary_git).with("fetch", any_args)
+        expect(manager.run("recover")).to eq(2)
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007 DEVELOPMENT-ENVIRONMENT-UPDATE-008
+      it "does not start replacement workers on migration failure and retries the pinned target" do
+        plan = { "target" => target, "old_revision" => old_revision, "old_readiness" => directory, "phase" => "starting" }
+        save(snapshot_state.merge("phase" => "stopped", "schema_update" => plan))
+        maintenance = instance_double(Paid::DevWorkerMaintenance, drain: 4)
+        allow(Paid::DevWorkerMaintenance).to receive(:new).and_return(maintenance)
+        updater = described_class.new(root, readiness:, timeout: 1)
+        allow(updater).to receive(:stop_control_plane)
+        allow(updater).to receive(:command).and_raise(error, "migration failed")
+        expect(updater).not_to receive(:launcher)
+        expect { updater.run("recover") }.to raise_error(error, /migration failed/)
+        expect(recorded).to include("phase" => "stopped", "schema_update" => plan)
+      end
+
+      def stopped_schema_updater
+        plan = state.merge("old_revision" => old_revision, "old_readiness" => directory, "phase" => "starting")
+        original = snapshot_state.merge("phase" => "stopped", "schema_update" => plan)
+        maintenance = instance_double(Paid::DevWorkerMaintenance, drain: 4, verify_stopped: nil)
+        allow(Paid::DevWorkerMaintenance).to receive(:new).and_return(maintenance)
+        launcher = instance_double(Paid::DevWorkerLaunch)
+        allow(Paid::DevWorkerLaunch).to receive(:new).and_return(launcher)
+        handoff = instance_double(Paid::WorkerAdmission::RollingWorkerHandoff, verify_standby: nil)
+        allow(Paid::WorkerAdmission::RollingWorkerHandoff).to receive(:new).and_return(handoff)
+        allow(supervisor).to receive(:jobs_running?).and_return(false, true)
+        workers = { "poll" => { "service_identity" => "fixture" }, "agent" => { "service_identity" => "fixture" } }
+        save(original.merge("maintenance_snapshots" => workers))
+        updater = described_class.new(root, readiness:, timeout: 1)
+        allow(updater).to receive_messages(snapshot: workers, verify_startup_web: nil, stop_control_plane: nil,
+                                           primary_git: "", supervisor_status: "running", command: "")
+        allow(updater).to receive(:primary_git).with("rev-parse", "--abbrev-ref", "HEAD").and_return("main")
+        allow(updater).to receive(:primary_git).with("rev-parse", "HEAD").and_return(target)
+        [ updater, workers, launcher, handoff ]
+      end
+
+      # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007 DEVELOPMENT-ENVIRONMENT-UPDATE-008
+      it "resumes the same standby after migration and releases it only after both services adopt" do
+        updater, workers, launcher, handoff = stopped_schema_updater
+        expect(updater).to receive(:command).with("env", "PAID_SKIP_AUTO_SCHEMA_DUMP=1", "bin/rails", "db:migrate", timeout: 120).once
+        expect(launcher).to receive(:start).once.and_return(workers)
+        expect(adoption).to receive(:adopt).twice.and_return(false, true)
+        expect(adoption).to receive(:update_primary).ordered
+        expect(handoff).to receive(:release_standby).once.ordered
+        expect(updater.run("recover")).to eq(2)
+        expect(recorded.fetch("phase")).to eq("adopted")
+        expect(updater.run("recover")).to eq(0)
+        expect(recorded.fetch("phase")).to eq("active")
+        expect(recorded).not_to have_key("schema_stop")
       end
 
       # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024 DEVELOPMENT-ENVIRONMENT-UPDATE-025

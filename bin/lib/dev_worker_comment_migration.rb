@@ -21,9 +21,6 @@ module Paid
       match = PATH.match(path)
       return unless match
 
-      changes = @git.call("diff", "--name-status", "--no-renames", "-z", from, target, "--", "db").split("\0")
-      return unless changes == [ "A", path, "M", SCHEMA ]
-
       comments = migration_comments(@git.call("show", "#{target}:#{path}"))
       return unless comments
 

@@ -78,6 +78,11 @@ module Paid
         end
         return resume_snapshot(state)
       end
+      if state["schema_update"] || state["schema_stop"]
+        raise Error, "finish the recorded migration before requesting another operation" if revision || !%w[auto recover snapshot drained].include?(mode)
+
+        return state["schema_update"] ? resume_schema(state) : restart_schema(state)
+      end
       raise Error, "unknown generation phase" unless %w[starting handoff adopted active maintenance stopped].include?(phase)
       if mode == "drained" && state["local_snapshot"]
         raise Error, "finish the pending handoff before maintenance" unless phase == "active"
@@ -195,7 +200,6 @@ module Paid
       target = integrated || primary_git("rev-parse", "FETCH_HEAD")
       current = primary_git("rev-parse", "HEAD")
       primary_git("merge-base", "--is-ancestor", current, target)
-      raise Error, "integrate upstream main before drained maintenance" if drained && current != target
       raise Error, "primary moved during watcher preflight" if integrated && current != target
 
       revisions = ([ current ] + old.values.map { |worker| worker.fetch("revision") }).uniq
@@ -204,10 +208,15 @@ module Paid
       end
       incompatible = changes.uniq.reject { |path| DevWorkerGenerationSnapshot.compatible?([ path ]) }
       leaving_snapshot = previous && previous["local_snapshot"]
-      if previous && revisions == [ current ] && !drained && incompatible.any?
-        comment_migration = DevWorkerCommentMigration.new(method(:primary_git)).version(current, target, incompatible)
-        incompatible.clear if comment_migration
+      if previous && revisions == [ current ] && migration_update?(current, target, incompatible)
+        unless drained
+          comment_migration = DevWorkerCommentMigration.new(method(:primary_git)).version(current, target, incompatible)
+        end
+        schema_update = !comment_migration
+        incompatible.clear
       end
+      raise Error, "integrate upstream main before drained maintenance" if drained && current != target && !schema_update
+
       drained ||= leaving_snapshot && current == target && incompatible.any? && (incompatible - DEPENDENCY_FILES).empty?
       incompatible -= DEPENDENCY_FILES if drained
       if incompatible.any?
@@ -225,7 +234,9 @@ module Paid
         command("bin/rails", "prompts:sync_defaults", timeout: 60)
         return 0
       end
-      if drained
+      if schema_update
+        verify_schema_preflight(previous, old, current)
+      elsif drained
         unless old.values.all? { |worker| worker["workspace"] == previous["source"] && worker["revision"] == previous["target"] }
           raise Error, "worker identity differs from the active snapshot"
         end
@@ -247,11 +258,123 @@ module Paid
         state["previous_source"] = previous.slice("source", "generation", "signing_digest", "local_snapshot", "snapshot")
       end
       state["comment_migration"] = comment_migration if comment_migration
+      return resume_schema(previous.merge("schema_update" => state)) if schema_update
+
       if drained
         state.merge!("phase" => "bootstrap_starting", "coordinated_maintenance" => true, "bootstrap_originals" => old)
       end
       save(state, state.fetch("phase"))
       drained ? resume_snapshot(state) : resume(state)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-007 DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def migration_update?(current, target, paths)
+      migrations = paths - [ "db/schema.rb" ]
+      return false unless migrations.any? && migrations.all? { |path| DevWorkerCommentMigration::PATH.match?(path) }
+
+      entries = primary_git("diff", "--name-status", "--no-renames", "-z", current, target, "--", "db").split("\0")
+      expected = migrations.flat_map { |path| [ "A", path ] }
+      expected += [ "M", "db/schema.rb" ] if paths.include?("db/schema.rb")
+      entries == expected
+    end
+
+    def verify_schema_preflight(previous, workers, current)
+      unless previous["target"] == current && previous.dig("good_job_adoption", "status") == "adopted" &&
+          previous.dig("good_job_adoption", "target") == current &&
+          workers.values.all? { |worker| worker["workspace"] == previous["source"] }
+        raise Error, "migration requires the active managed source and completed GoodJob adoption"
+      end
+      verify_schema_services(previous)
+      command("env", "BUNDLE_FROZEN=true", "bundle", "check", timeout: 60)
+    end
+
+    def verify_schema_services(previous)
+      status = supervisor_status(@supervisor.primary_socket, @root)
+      unless status && @supervisor.web_running?(status) && @supervisor.jobs_running?(status) &&
+          @adoption.observe(previous).first == "adopted"
+        raise Error, "migration requires controllable web and GoodJob services on the recorded source"
+      end
+    end
+
+    def verify_schema_checkout(plan, before_stop: false)
+      allowed = [ plan.fetch("old_revision") ]
+      allowed << plan.fetch("target") unless before_stop
+      unless development? && primary_git("rev-parse", "--abbrev-ref", "HEAD") == "main" &&
+          allowed.include?(primary_git("rev-parse", "HEAD")) && primary_clean?
+        raise Error, "migration requires the recorded clean main checkout"
+      end
+    end
+
+    def resume_schema(state)
+      plan = state.fetch("schema_update")
+      unless %w[active maintenance stopped].include?(state["phase"]) && state["target"] == plan["old_revision"] &&
+          state["new_readiness"] == plan["old_readiness"] && plan["target"].match?(/\A[0-9a-f]{40}\z/)
+        raise Error, "invalid managed migration plan"
+      end
+      verify_schema_checkout(plan, before_stop: state["phase"] != "stopped")
+      result = @maintenance.drain(state) do
+        verify_schema_checkout(plan, before_stop: true)
+        verify_schema_services(state)
+      end
+      return 2 unless result == 4
+
+      stop_control_plane(state.fetch("source"))
+      verify_schema_checkout(plan)
+      primary_git("merge", "--ff-only", "--no-overwrite-ignore", plan.fetch("target"))
+      command("env", "PAID_SKIP_AUTO_SCHEMA_DUMP=1", "bin/rails", "db:migrate", timeout: 120)
+      plan["schema_stop"] = state.except("schema_update")
+      save(plan, "starting")
+      restart_schema(plan)
+    end
+
+    def stop_control_plane(source)
+      socket = @supervisor.primary_socket
+      deadline = monotonic + @timeout
+      requested = false
+      loop do
+        status = supervisor_status(socket, @root)
+        raise Error, "primary supervisor unavailable during migration" unless status
+        return if @supervisor.control_plane_stopped?(status, source)
+        raise Error, "web and GoodJob did not stop for migration" if monotonic >= deadline
+
+        unless requested
+          command("overmind", "stop", "--socket", socket, "web", "jobs")
+          requested = true
+        end
+        sleep 0.2
+      end
+    end
+
+    def restart_schema(state)
+      raise Error, "invalid migration restart phase" unless %w[starting adopted].include?(state["phase"])
+
+      previous = state.fetch("schema_stop")
+      @maintenance.verify_stopped(previous)
+      verify_schema_checkout(state)
+      raise Error, "migrated checkout moved" unless primary_git("rev-parse", "HEAD") == state["target"]
+
+      if state["phase"] == "starting"
+        workers = launcher(state).start
+        check_services(previous.fetch("maintenance_snapshots"), workers)
+        controller(state).verify_standby(workers)
+        save(state, "adopted")
+      end
+      workers = snapshot(Handoff.readiness_paths(state.fetch("new_readiness")))
+      controller(state).verify_standby(workers)
+      socket = @supervisor.primary_socket
+      status = supervisor_status(socket, @root)
+      raise Error, "primary supervisor unavailable after migration" unless status
+      command("overmind", "restart", "--socket", socket, "jobs") unless @supervisor.jobs_running?(status)
+      return 2 unless @adoption.adopt(state)
+
+      @adoption.update_primary(state)
+      verify_startup_web(socket)
+      raise Error, "replacement workers changed during service startup" unless snapshot(Handoff.readiness_paths(state.fetch("new_readiness"))) == workers
+
+      controller(state).release_standby(state.fetch("pool"), workers, state.fetch("generation"))
+      state.delete("schema_stop")
+      save(state, "active")
+      0
     end
 
     # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
