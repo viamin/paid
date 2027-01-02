@@ -679,9 +679,9 @@ projects, and queries open plan reviews. So the badge is async, not inline:
    `inbox_nav_badge_mobile`) pointing at `GET /inbox/count` — the same lazy-frame
    pattern the notification bell's dropdown content already uses. Page render
    never builds the queue.
-2. `Inbox::Count` computes an approximate candidate count in a couple of
-   indexed queries — no issue bodies, no `ClarifyingQuestions::Parse` — and
-   caches it per user for 90 seconds via `Dashboard::CacheVersion` (scope
+2. `Inbox::Count` uses the actionable availability projection, including
+   the same question-presence check as the list. The projection caches
+   counts per user for 90 seconds via `Dashboard::CacheVersion` (scope
    `:inbox`), the same account-scoped version-bump pattern
    `Dashboard::QueuePreview` uses.
 3. The version bumps on queue-mutating events: `Issue` bumps it whenever
@@ -692,15 +692,15 @@ projects, and queries open plan reviews. So the badge is async, not inline:
    every decision write (covers both a new pending plan review appearing and
    an existing one resolving, since `open_plan_reviews` reads the latest
    decision per workflow).
-4. The count is intentionally approximate: it includes `needs_input` rows
-   without checking whether they have parseable questions yet (questionless
-   rows are rare and self-repair during sync), trading exactness for staying
-   a couple of single-purpose indexed queries instead of an
-   `Inbox::Queue`-shaped scan. Drift is bounded to that one edge case and a
-   TTL window.
+4. A cycle spanning multiple projects counts once in the badge and once
+   per participating project in the filter. The Inbox shows the exact
+   rendered total. Both badge links open the unfiltered actionable list.
+   A compact indicator above 99 keeps the exact count in its accessible
+   label. The appearance setting hides both navigation badges without
+   mutating requests or marking notifications read.
 
 Future inbox kinds extend the count the same way `Inbox::Queue` extends: add
-the candidate query to `Inbox::Count` and a matching cache-bump site, no nav
+the candidate query to `Inbox::Availability` and a matching cache-bump site, no nav
 or controller changes needed. `action_required` uses notification lifecycle
 updates as its cache-bump source. `escalated_pr` needed no new cache-bump
 site: `Issue#merge_approval_candidate_state_changed?` already watches
@@ -825,8 +825,8 @@ the interactive action control in the sticky action area.
 - `spec/requests/navigation_spec.rb` covers top-level nav placement, Insights
   dropdown removal, and the lazy badge frame markup.
 - `spec/requests/inbox_spec.rb` also covers `GET /inbox/count` badge
-  rendering (zero/hidden, count, `99+` cap).
-- `spec/services/inbox/count_spec.rb` covers the approximate count query and
+  rendering (zero/hidden, count, compact indicator above 99).
+- `spec/services/inbox/count_spec.rb` covers the actionable count and
   cache invalidation on needs_input transitions and decision writes.
 - `spec/services/inbox/queue_spec.rb` and `spec/services/inbox/count_spec.rb`
   cover `escalated_pr` discovery, scoping, and cache invalidation on

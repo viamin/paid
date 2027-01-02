@@ -226,6 +226,11 @@ and contextual chat. Queue listings
 and badges remain cheap local projections and do not construct this detail
 evidence. See `docs/intent/operator-inbox/`.
 
+Navigation badges direct attention to work the signed-in operator can act on.
+Each opens its counted collection, with an exact total and a way to address
+the items. Operators can hide the badges across devices without changing work.
+See [10 Badge Commandments](https://randsinrepose.com/archives/badge-commandments/).
+
 For approval-gated features (RDR-066/RDR-067), the same authority applies at
 the design level: an agent PR that drifts
 from the human-approved design stops and asks a human. A one-PR exception can

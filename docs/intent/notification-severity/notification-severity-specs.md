@@ -37,13 +37,16 @@
 - [x] **NOTIFICATION-SEVERITY-004** — When computing the bell-badge unread
   count — whether for a full render or for a Turbo-stream bell replacement
   broadcast after publish/resolve — the system SHALL count only active,
-  unread notifications with severity `warning` or `error`; `info`
-  notifications SHALL NOT contribute to the badge count.
+  unread blocking notifications visible to the current user. Nonblocking
+  updates SHALL NOT contribute. The badge SHALL link directly to the same
+  collection with an exact accessible count and a bulk-read action limited
+  to that collection. Broadcasts SHALL refresh under each viewer's scope.
   *Code:* `app/models/notification.rb` (`.badging` scope),
   `app/helpers/notifications_helper.rb#unread_notification_count`,
   `app/services/notifications/broadcasting.rb`.
   *Test:* `spec/models/notification_spec.rb`, `spec/helpers/notifications_helper_spec.rb`,
-  `spec/services/notifications/publish_spec.rb`, `spec/services/notifications/resolve_spec.rb`.
+  `spec/services/notifications/publish_spec.rb`, `spec/services/notifications/resolve_spec.rb`,
+  `spec/requests/notifications_spec.rb`, `spec/system/inbox_navigation_spec.rb`.
 
 - [x] **NOTIFICATION-SEVERITY-005** — The notifications index page SHALL
   continue to list and allow filtering by `info`-severity notifications; the
@@ -56,13 +59,21 @@
 - [x] **NOTIFICATION-SEVERITY-006** — The bell dropdown's "Mark all read"
   button visibility SHALL be driven by whether any active, unread
   notification exists (any severity, including `info`), independent of the
-  badge count. Restricting the badge to `warning`/`error` (SEVERITY-004)
+  badge count. Restricting the badge to blocking alerts (SEVERITY-004)
   SHALL NOT hide the bulk-read action when only `info` notifications are
   unread, since the dropdown itself still lists them.
   *Code:* `app/helpers/notifications_helper.rb#unread_notifications?`,
   `app/views/notifications/_bell.html.erb`,
   `app/services/notifications/broadcasting.rb`.
   *Test:* `spec/helpers/notifications_helper_spec.rb`.
+
+- [x] **NOTIFICATION-SEVERITY-020** — When a user disables navigation badges
+  in Appearance, Paid SHALL hide Inbox and bell counts on subsequent renders
+  and refreshes across devices for that user. The preference SHALL preserve
+  access to both collections, read state, and other users' preferences.
+  *Code:* `app/views/layouts/application.html.erb`, `app/views/user_settings/edit.html.erb`,
+  `app/controllers/user_settings_controller.rb`.
+  *Test:* `spec/requests/navigation_spec.rb`.
 
 - [x] **NOTIFICATION-SEVERITY-007** — When a notification is persisted with
   `blocking: true`, the system SHALL require severity `error`, SHALL expose

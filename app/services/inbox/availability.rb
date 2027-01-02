@@ -75,7 +75,7 @@ module Inbox
     # Unfiltered grand total, independent of the active kind/project filter —
     # used to tell "nothing anywhere" apart from "this combination is empty".
     def total_count
-      @total_count ||= matrix.sum { |_kind, per_project| per_project.values.sum }
+      @total_count ||= Inbox::Queue::KINDS.sum { |kind| count_for_kind(kind, projects: []) }
     end
 
     # Project ids with >=1 item of `entry_kind`, regardless of the active
@@ -94,8 +94,15 @@ module Inbox
 
     attr_reader :kinds, :projects, :scope, :user
 
-    def count_for_kind(entry_kind)
+    def count_for_kind(entry_kind, projects: self.projects)
       per_project = matrix[entry_kind]
+      if entry_kind == Inbox::Queue::DEPENDENCY_CYCLE_KIND
+        ids = projects.map(&:id)
+        return @cycles.size if ids.empty?
+
+        return @cycles.count { |cycle| cycle.intersect?(ids) }
+      end
+
       projects.any? ? projects.sum { |project| per_project[project.id].to_i } : per_project.values.sum
     end
 
@@ -130,7 +137,12 @@ module Inbox
 
       return @matrix ||= uncached_matrix.merge(@kind_project_counts) if @kind_project_counts.any?
 
-      @matrix ||= Rails.cache.fetch(cache_key, expires_in: CACHE_TTL) { uncached_matrix }
+      return @matrix if @matrix
+
+      @matrix, @cycles = Rails.cache.fetch(cache_key, expires_in: CACHE_TTL) do
+        [ uncached_matrix, @cycles ]
+      end
+      @matrix
     end
 
     def uncached_matrix
@@ -138,6 +150,7 @@ module Inbox
     end
 
     def matrix_from(entries)
+      @cycles = entries.select(&:dependency_cycle?).map { |entry| entry.record.project_ids }
       Inbox::Queue::KINDS.index_with do |entry_kind|
         entries.select { |entry| entry.kind == entry_kind }.flat_map { |entry| entry_project_ids(entry) }.tally
       end
@@ -189,9 +202,8 @@ module Inbox
     end
 
     def dependency_cycle_by_project
-      Inbox::Queue.call(user:, kind: Inbox::Queue::DEPENDENCY_CYCLE_KIND)
-        .flat_map { |entry| entry_project_ids(entry) }
-        .tally
+      @cycles = Inbox::Queue.call(user:, kind: Inbox::Queue::DEPENDENCY_CYCLE_KIND).map { |entry| entry.record.project_ids }
+      @cycles.flatten.tally
     end
 
     def needs_input_by_project
@@ -333,7 +345,7 @@ module Inbox
     end
 
     def cache_key
-      "inbox/availability/#{user.account_id}/#{user.id}/#{scope}/#{Dashboard::CacheVersion.current(user.account, scope: Dashboard::CacheVersion::INBOX_SCOPE)}/#{governed_project_ids.join("-")}"
+      "inbox/availability/v2/#{user.account_id}/#{user.id}/#{scope}/#{Dashboard::CacheVersion.current(user.account, scope: Dashboard::CacheVersion::INBOX_SCOPE)}/#{governed_project_ids.join("-")}"
     end
   end
 end

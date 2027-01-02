@@ -1031,6 +1031,7 @@ class Issue < ApplicationRecord
 
   def inbox_count_cache_invalidation_needed?
     saved_change_to_needs_input_since? ||
+      (paid_state == "needs_input" && (saved_change_to_needs_input_questions? || saved_change_to_body?)) ||
       saved_change_to_manual_review_started_at? ||
       saved_change_to_runner_retry_abandoned_at? ||
       saved_change_to_closeout_resolved_at? ||

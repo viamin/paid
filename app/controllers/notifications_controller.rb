@@ -1,8 +1,16 @@
 # frozen_string_literal: true
 
 class NotificationsController < ApplicationController
+  include Notifications::Broadcasting
+
   def index
     authorize Notification
+
+    if params[:bell] == "true"
+      @visible_notifications = policy_scope(Notification)
+      render partial: "notifications/bell"
+      return
+    end
 
     if params[:dropdown] == "true"
       @dropdown_notifications = policy_scope(Notification).active.unread.recent.limit(10)
@@ -12,9 +20,12 @@ class NotificationsController < ApplicationController
 
     scope = policy_scope(Notification).visible.recent
 
+    scope = scope.badging if params[:filter] == "blocking"
     scope = scope.unread if params[:filter] == "unread"
-    scope = scope.where(severity: params[:severity]) if params[:severity].present? && params[:severity].in?(Notification.severities.keys)
-    scope = scope.where(source: params[:source]) if params[:source].present?
+    if params[:filter] != "blocking"
+      scope = scope.where(severity: params[:severity]) if params[:severity].present? && params[:severity].in?(Notification.severities.keys)
+      scope = scope.where(source: params[:source]) if params[:source].present?
+    end
 
     @pagy, @notifications = pagy(scope, limit: 25)
   end
@@ -23,6 +34,7 @@ class NotificationsController < ApplicationController
     @notification = policy_scope(Notification).find(params[:id])
     authorize @notification
     @notification.update!(read_at: Time.current)
+    broadcast_notification_updates(current_account, user: @notification.user)
 
     respond_to do |format|
       format.turbo_stream do
@@ -39,6 +51,7 @@ class NotificationsController < ApplicationController
     @notification = policy_scope(Notification).find(params[:id])
     authorize @notification
     @notification.update!(dismissed_at: Time.current)
+    broadcast_notification_updates(current_account, user: @notification.user)
 
     respond_to do |format|
       format.turbo_stream do
@@ -53,7 +66,9 @@ class NotificationsController < ApplicationController
 
   def mark_all_read
     authorize Notification
-    policy_scope(Notification).active.unread.update_all(read_at: Time.current)
+    scope = policy_scope(Notification).active.unread
+    scope = scope.badging if params[:filter] == "blocking"
+    broadcast_notification_updates(current_account) if scope.update_all(read_at: Time.current).positive?
 
     respond_to do |format|
       format.turbo_stream do
@@ -67,7 +82,8 @@ class NotificationsController < ApplicationController
       end
       format.html do
         redirect_params = { filter: params[:filter], severity: params[:severity], source: params[:source] }.compact_blank
-        redirect_to notifications_path(**redirect_params), notice: "All notifications marked as read."
+        notice = params[:filter] == "blocking" ? "Blocking notifications marked as read." : "All notifications marked as read."
+        redirect_to notifications_path(**redirect_params), notice:
       end
     end
   end

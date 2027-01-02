@@ -20,6 +20,6 @@ module NotificationsHelper
   private
 
   def visible_notifications
-    NotificationPolicy::Scope.new(current_user, Notification).resolve
+    @visible_notifications ||= NotificationPolicy::Scope.new(current_user, Notification).resolve
   end
 end

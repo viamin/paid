@@ -2949,15 +2949,20 @@ RSpec.describe "Inbox" do
 
       expect(badge_text(document, "inbox_nav_badge_desktop")).to eq("3")
       expect(badge_text(document, "inbox_nav_badge_mobile")).to eq("3")
+      badge = document.at_css("#inbox_nav_badge_desktop a")
+      expect(badge["aria-label"]).to eq("3 actionable Inbox items")
+      get badge["href"]
+      expect(response.body).to include("3 actionable items")
     end
 
-    it "caps the displayed count at 99+ once past the display cap" do
+    it "uses a compact indicator with an exact accessible count above 99" do
       101.times { |n| create(:issue, :needs_input, project: project, github_number: 1000 + n, body: questions_body) }
 
       get inbox_count_path
 
       document = Nokogiri::HTML(response.body)
-      expect(badge_text(document, "inbox_nav_badge_desktop")).to eq("99+")
+      expect(document.at_css("#inbox_nav_badge_desktop a")["aria-label"]).to eq("101 actionable Inbox items")
+      expect(badge_text(document, "inbox_nav_badge_desktop")).to be_empty
     end
 
     it "matches the Inbox page's needs-input entry count when questions parse cleanly" do
