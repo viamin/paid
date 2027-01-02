@@ -91,6 +91,8 @@ and a single action to mark the counted notifications read. Reading leaves
 the underlying work intact. Account and user streams invalidate the bell
 after changes. Each viewer reloads it under their own policy scope and
 appearance preference, preserving personal notifications in the total.
+Bulk reads update shared and personal rows atomically. Personal-only reads
+refresh the recipient's stream. A shared change refreshes all account viewers.
 
 `info` notifications remain visible and filterable on the notifications
 index page. The blocking filter uses the same scope as the badge.

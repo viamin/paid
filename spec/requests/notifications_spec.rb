@@ -191,6 +191,20 @@ RSpec.describe "Notifications" do
   end
 
   describe "POST /notifications/mark_all_read" do
+    # @spec NOTIFICATION-SEVERITY-004
+    it "refreshes only the recipient when the blocking collection contains personal alerts alone" do
+      create(:notification, :error, account:, user:, blocking: true)
+      create(:notification, :warning, account:)
+      allow(Turbo::StreamsChannel).to receive(:broadcast_replace_to)
+
+      post mark_all_read_notifications_path, params: { filter: "blocking" }
+
+      expect(Turbo::StreamsChannel).to have_received(:broadcast_replace_to)
+        .with(user, :notification_updates, hash_including(target: "notification_bell"))
+      expect(Turbo::StreamsChannel).not_to have_received(:broadcast_replace_to)
+        .with(account, :notification_updates, anything)
+    end
+
     it "marks all unread notifications as read" do
       n1 = create(:notification, account: account)
       n2 = create(:notification, account: account)

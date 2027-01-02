@@ -5,7 +5,7 @@ module Inbox
   # filters dialog only offers selections that cannot yield an empty list.
   #
   # Unfiltered page renders supply their already-built entries. Filtered
-  # renders mirror Inbox::Count's per-kind scopes (SQL counts/signal checks on
+  # renders share Inbox::Count's per-kind scopes (SQL counts/signal checks on
   # the same visibility rules every inbox lane uses) rather than
   # Inbox::Queue's full entry build, and caches the per-user matrix behind
   # the same Dashboard::CacheVersion key + short TTL the nav badge uses.
@@ -34,13 +34,12 @@ module Inbox
     end
 
     # @spec INBOX-PHASE-RELEVANCE-005
-    # When any visible project runs the phase model, or the user has personally
-    # removed a request, the matrix is derived from the same scope-filtered
-    # queue the list renders. Personal removal is independent of rollout.
+    # Phase relevance and alternate scopes require the same scope-filtered
+    # entries as the list. Personal removal only affects its own lanes.
     def governed?
       return false if @entries
 
-      governed_project_ids.any? || personal_removals?
+      governed_project_ids.any? || scope != Inbox::Queue::ACTIONABLE_SCOPE
     end
 
     def governed_entries
@@ -146,7 +145,18 @@ module Inbox
     end
 
     def uncached_matrix
-      governed? ? matrix_from(governed_entries) : Inbox::Queue::KINDS.index_with { |k| count_by_project(k) }
+      return matrix_from(governed_entries) if governed?
+
+      removed_kinds = InboxRemoval.active.where(user:).distinct.pluck(:entry_kind)
+      # These two lanes already use the scoped queue.
+      removed_kinds -= [ Inbox::Queue::DEPENDENCY_CYCLE_KIND, Inbox::Queue::FEATURE_DECISION_KIND ]
+      Inbox::Queue::KINDS.index_with do |kind|
+        if removed_kinds.include?(kind) && !@kind_project_counts.key?(kind)
+          Inbox::Queue.call(user:, kind:).flat_map { |entry| entry_project_ids(entry) }.tally
+        else
+          count_by_project(kind)
+        end
+      end
     end
 
     def matrix_from(entries)
@@ -174,10 +184,6 @@ module Inbox
       ) do
         Automation::RolloutGuard.enabled_project_ids(visible_project_ids).sort
       end
-    end
-
-    def personal_removals?
-      InboxRemoval.active.where(user: user).exists?
     end
 
     def count_by_project(entry_kind)

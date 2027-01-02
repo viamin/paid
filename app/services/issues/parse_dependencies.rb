@@ -1021,6 +1021,11 @@ module Issues
       return unless stale_ids.any?
 
       issue.issue_dependencies.where(depends_on_issue_id: stale_ids).delete_all
+      # @spec OPERATOR-INBOX-010
+      # Bulk deletion bypasses IssueDependency's commit callbacks.
+      ActiveRecord.after_all_transactions_commit do
+        Dashboard::CacheVersion.bump(issue.project.account, scope: Dashboard::CacheVersion::INBOX_SCOPE)
+      end
     end
 
     def remove_stale_external_deps(current_external_keys, new_external_keys)

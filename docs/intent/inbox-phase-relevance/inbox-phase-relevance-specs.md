@@ -40,7 +40,8 @@
   access SHALL share one phase-relevance policy, preserve account isolation,
   and preserve existing authorization checks. Any project setting that changes
   phase relevance SHALL invalidate the Inbox cache version before a subsequent
-  list, badge, or availability read.
+  list, badge, or availability read. With phase relevance disabled, personal
+  removal SHALL NOT force full queue construction for unrelated lanes.
   *Tests:* `spec/services/inbox/count_spec.rb`, `spec/models/project_spec.rb`,
   `spec/requests/api/v1/inbox_spec.rb`
   *Code:* `Inbox::Count`, `Inbox::Availability`, `Inbox::Queue`, `Project`

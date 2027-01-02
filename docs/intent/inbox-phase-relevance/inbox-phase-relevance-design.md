@@ -75,6 +75,8 @@ badges, and indicators share grants, manual-action state, and record-specific
 ownership without independently rebuilding every queue lane when the matrix is
 already warm. With rollout disabled, the shared projection uses per-lane
 queries and applies the same personal suppression as the actionable list.
+An active personal removal requires entry construction only for the affected
+lanes, leaving unrelated lanes on their lightweight count paths.
 
 ## Personal removal
 

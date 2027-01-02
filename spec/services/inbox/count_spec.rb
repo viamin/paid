@@ -29,6 +29,27 @@ RSpec.describe Inbox::Count do
   end
 
   describe ".call" do
+    # @spec OPERATOR-INBOX-010 AUTO-PICK-QUEUE-015
+    it "invalidates a warm count when a cycle appears, stops blocking or is repaired" do
+      first = create(:issue, project:)
+      second = create(:issue, project:)
+      create(:issue_dependency, issue: first, depends_on_issue: second)
+      expect(described_class.call(user:)).to eq(0)
+
+      edge = create_legacy_issue_dependency(issue: second, depends_on_issue: first)
+      expect(described_class.call(user:)).to eq(1)
+      second.update!(paid_state: "completed")
+      expect(described_class.call(user:)).to eq(0)
+      second.update!(paid_state: "new")
+      expect(described_class.call(user:)).to eq(1)
+      first.update!(github_state: "closed")
+      expect(described_class.call(user:)).to eq(0)
+      first.update!(github_state: "open")
+      expect(described_class.call(user:)).to eq(1)
+      edge.destroy!
+      expect(described_class.call(user:)).to eq(0)
+    end
+
     # @spec OPERATOR-INBOX-010 INBOX-FOUNDATION-010
     it "excludes questionless rows and refreshes when questions change without a state transition" do
       issue = create(:issue, :needs_input, project:, needs_input_questions: [])
@@ -55,7 +76,7 @@ RSpec.describe Inbox::Count do
     end
 
     # @spec INBOX-PHASE-RELEVANCE-009
-    it "resolves only removed requests when the phase rollout is off" do
+    it "reads only affected entry lanes for personal removals when the phase rollout is off" do
       allow(GithubClient).to receive(:new).and_return(instance_double(GithubClient, issue_comments: []))
       removed = create(:issue, :needs_input, project:, github_state: "open",
         needs_input_questions: [ "Which behavior?" ])
@@ -65,7 +86,9 @@ RSpec.describe Inbox::Count do
         user:, entry_id: "#{Inbox::Queue::CLARIFYING_QUESTIONS_KIND}:#{removed.id}"
       ), user:)
 
+      allow(Inbox::Queue).to receive(:call).and_call_original
       expect(described_class.call(user:)).to eq(1)
+      expect(Inbox::Queue).not_to have_received(:call).with(user:, scope: Inbox::Queue::ACTIONABLE_SCOPE)
     end
 
     # @spec INBOX-PHASE-RELEVANCE-009 @spec FEATURE-APPROVAL-013

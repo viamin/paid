@@ -3,7 +3,7 @@
 require "rails_helper"
 
 RSpec.describe Issues::ParseDependencies do
-  let_it_be(:project) { create(:project) }
+  let_it_be(:project) { TenantContext.with_system_access { create(:project) } }
   let(:target) { create(:issue, project:) }
   let(:issue) { create(:issue, project:, body: bounded("Acceptance of ##{target.github_number}")) }
 
@@ -58,12 +58,15 @@ RSpec.describe Issues::ParseDependencies do
     expect(issue.reload.issue_dependencies.pluck(:depends_on_issue_id)).to contain_exactly(target.id, undeclared.id)
   end
 
-  # @spec DEPENDENCY-DECLARATIONS-014
+  # @spec DEPENDENCY-DECLARATIONS-014 OPERATOR-INBOX-010
   it "applies a bounded trusted comment removal without a body backfill" do
     described_class.call(issue:)
     issue.update!(body: "Ordinary context without an authoritative declaration")
 
+    allow(Dashboard::CacheVersion).to receive(:bump).and_call_original
     described_class.call(issue:, comments: [ bounded("Remove dependency ##{target.github_number}") ])
+    expect(Dashboard::CacheVersion).to have_received(:bump)
+      .with(project.account, scope: Dashboard::CacheVersion::INBOX_SCOPE)
 
     expect(issue.reload.issue_dependencies).to be_empty
   end

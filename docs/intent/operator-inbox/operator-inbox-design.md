@@ -693,7 +693,9 @@ projects, and queries open plan reviews. So the badge is async, not inline:
    an existing one resolving, since `open_plan_reviews` reads the latest
    decision per workflow).
 4. A cycle spanning multiple projects counts once in the badge and once
-   per participating project in the filter. The Inbox shows the exact
+   per participating project in the filter. Changes to effective edges
+   and node eligibility invalidate the shared matrix after commit.
+   The Inbox shows the exact
    rendered total. Both badge links open the unfiltered actionable list.
    A compact indicator above 99 keeps the exact count in its accessible
    label. The appearance setting hides both navigation badges without

@@ -68,7 +68,7 @@ class NotificationsController < ApplicationController
     authorize Notification
     scope = policy_scope(Notification).active.unread
     scope = scope.badging if params[:filter] == "blocking"
-    broadcast_notification_updates(current_account) if scope.update_all(read_at: Time.current).positive?
+    mark_visible_notifications_read(scope)
 
     respond_to do |format|
       format.turbo_stream do
@@ -85,6 +85,22 @@ class NotificationsController < ApplicationController
         notice = params[:filter] == "blocking" ? "Blocking notifications marked as read." : "All notifications marked as read."
         redirect_to notifications_path(**redirect_params), notice:
       end
+    end
+  end
+
+  private
+
+  # @spec NOTIFICATION-SEVERITY-004
+  def mark_visible_notifications_read(scope)
+    time = Time.current
+    shared, personal = Notification.transaction do
+      [ scope.where(user_id: nil).update_all(read_at: time),
+        scope.where(user_id: current_user.id).update_all(read_at: time) ]
+    end
+    if shared.positive?
+      broadcast_notification_updates(current_account)
+    elsif personal.positive?
+      broadcast_notification_updates(current_account, user: current_user)
     end
   end
 end

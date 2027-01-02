@@ -708,6 +708,8 @@
   questionless rows, link to the unfiltered Inbox and expose the exact
   count in its accessible name. It SHALL hide at zero and use a compact
   indicator above 99. The unfiltered Inbox SHALL show its rendered total.
+  Committed changes to cycle edges and membership SHALL invalidate the
+  cached Inbox projection before the next badge or filter read.
   *Code:* `app/views/layouts/application.html.erb`,
   `app/controllers/inbox_controller.rb`, `app/services/inbox/count.rb`,
   `app/services/dashboard/cache_version.rb`, `app/models/issue.rb`,

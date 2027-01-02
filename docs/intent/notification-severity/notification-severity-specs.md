@@ -41,6 +41,7 @@
   updates SHALL NOT contribute. The badge SHALL link directly to the same
   collection with an exact accessible count and a bulk-read action limited
   to that collection. Broadcasts SHALL refresh under each viewer's scope.
+  A personal-only change SHALL refresh only the recipient's stream.
   *Code:* `app/models/notification.rb` (`.badging` scope),
   `app/helpers/notifications_helper.rb#unread_notification_count`,
   `app/services/notifications/broadcasting.rb`.

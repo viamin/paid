@@ -2,6 +2,8 @@
 
 class IssueDependency < ApplicationRecord
   after_commit :enqueue_partial_closeout_projection, on: [ :create, :update, :destroy ]
+  # @spec OPERATOR-INBOX-010
+  after_commit :invalidate_inbox_cycles, if: -> { local? || saved_change_to_depends_on_issue_id? }
   attr_accessor :cycle_provenance
   belongs_to :issue
   belongs_to :depends_on_issue, class_name: "Issue", optional: true
@@ -152,6 +154,12 @@ class IssueDependency < ApplicationRecord
   end
 
   private
+
+  # @spec OPERATOR-INBOX-010
+  def invalidate_inbox_cycles
+    account = issue&.project&.account
+    Dashboard::CacheVersion.bump(account, scope: Dashboard::CacheVersion::INBOX_SCOPE) if account
+  end
 
   # @spec PARTIAL-CLOSEOUT-042
   def enqueue_partial_closeout_projection
