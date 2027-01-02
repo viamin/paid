@@ -543,11 +543,13 @@ module Prompts
       )
     end
 
+    # @spec FOCUSED-RUN-023
     def ci_failures_section
       return paired_ci_section if focus == "review_feedback" && paired_pr_repair
 
       names = ci_failure_context.checks.map { |c| "- #{c[:name]} (#{c[:conclusion]})" }.join("\n")
       output = ci_failure_context.output
+      repair_packet = ci_repair_packet
 
       content = <<~SECTION
         # CI Status: FAILING
@@ -560,6 +562,7 @@ module Prompts
 
         #{ci_failure_guidance_section}
 
+        #{repair_packet}
         #{"Fix the issue causing these CI failures. " unless paired_pr_repair}Do not skip or disable checks.
       SECTION
 
@@ -571,6 +574,166 @@ module Prompts
         required: true,
         inclusion_reason: "failing CI checks present on branch"
       )
+    end
+
+    def ci_repair_packet
+      return "" unless focus == "ci_fix"
+
+      metadata = ci_repair_metadata
+      head = ci_repair_head(metadata)
+      check_runs = ci_repair_check_runs(metadata)
+      parts = [
+        "## Focused CI Repair Packet",
+        "Current PR head: `#{head}`",
+        ci_repair_identities(check_runs).join("\n"),
+        ci_repair_command_section(metadata, check_runs),
+        ci_setup_failure_section(check_runs),
+        ci_repair_instructions(head)
+      ].reject(&:blank?)
+
+      parts.join("\n\n")
+    end
+
+    def ci_repair_metadata
+      @agent_run&.external_metadata.to_h.stringify_keys
+    end
+
+    def ci_repair_head(metadata)
+      metadata["ci_repair_head_sha"].presence || pr_data.head.sha
+    end
+
+    # The recorded identities belong to the admitted attempt; the live failing
+    # checks are the fallback when the attempt recorded none.
+    def ci_repair_check_runs(metadata)
+      recorded = Array(metadata["ci_repair_check_runs"]).select { |check| check.is_a?(Hash) }
+      recorded.any? ? recorded : ci_failure_context.checks
+    end
+
+    def ci_repair_identities(check_runs)
+      check_runs.filter_map do |check|
+        name = check["name"] || check[:name]
+        next unless name.present?
+
+        check_id = check["id"] || check[:id]
+        run_id = check["workflow_run_id"] || check[:workflow_run_id]
+        identity = check_id.present? ? "`#{check_id}`/`#{name}`" : "`#{name}`"
+        "- Check identity: #{identity}#{ci_repair_run_reference(run_id, check)}"
+      end
+    end
+
+    # The Checks API reports no attempt number, so the attempt comes from the
+    # recorded check run or from the observed Actions run.
+    def ci_repair_run_reference(run_id, check)
+      return "" unless run_id.present?
+
+      attempt = ci_repair_run_attempt(run_id, check)
+      attempt.present? ? ", run `#{run_id}`, attempt #{attempt}" : ", run `#{run_id}`"
+    end
+
+    def ci_repair_run_attempt(run_id, check)
+      check["run_attempt"] || check[:run_attempt] || ci_failure_context.run_attempt(run_id)
+    end
+
+    # The exact command for the failing check comes from the check provider
+    # when it records one. Otherwise the failing check's own workflow job —
+    # the repository's trusted CI configuration at this head — names the
+    # commands it runs, and the agent identifies the failing step's command.
+    # The repository test command is the last resort and is never the failing
+    # check's command.
+    # @spec FOCUSED-RUN-023
+    def ci_repair_command_section(metadata, check_runs)
+      command = ci_provider_verification_command(metadata)
+      return "Verification command: `#{command}`" if command.present?
+
+      sources = ci_workflow_command_sources(check_runs)
+      return ci_workflow_command_section(sources) if sources.any?
+
+      ci_repair_command_fallback
+    end
+
+    # The provider command is the exact command for the failing check when the
+    # check provider recorded one.
+    # @spec FOCUSED-RUN-023
+    def ci_provider_verification_command(metadata)
+      recorded = metadata["ci_repair_verification_command"]
+      return recorded if Ci::RepairEvidence.bounded_command?(recorded)
+
+      Ci::RepairEvidence.verification_command(ci_failure_context.checks)
+    end
+
+    def ci_repair_command_fallback
+      "Repository test-command fallback: `#{test_command}`\n\n" \
+        "The failing check's exact command was not recorded. Recover it from the failing check's CI workflow " \
+        "configuration and name it before claiming verification."
+    end
+
+    def ci_workflow_command_sources(check_runs)
+      names = check_runs.filter_map { |check| (check["name"] || check[:name]).to_s.presence }.uniq
+      resolved = Ci::WorkflowCommands.call(check_names: names, workflow_files: ci_failure_context.workflow_files)
+
+      check_runs.filter_map do |check|
+        name = (check["name"] || check[:name]).to_s
+        source = resolved[name]
+        next if source.nil? || source[:commands].empty?
+
+        { name:, path: source[:path], commands: source[:commands] }
+      end
+    end
+
+    def ci_workflow_command_section(sources)
+      lines = sources.map do |source|
+        commands = source[:commands].map { |command| "`#{command}`" }.join(", ")
+        "- `#{source[:name]}` runs in `#{source[:path]}`: #{commands}"
+      end
+
+      [
+        "Failing check workflow commands (from the repository's CI workflow at this head):",
+        lines.join("\n"),
+        "The failing check's job may run several commands. Name the failing step's exact command " \
+          "before claiming verification."
+      ].join("\n\n")
+    end
+
+    # @spec AUTO-MERGE-026
+    def ci_setup_failure_section(check_runs)
+      return "" unless ci_failure_context.setup_failure?
+
+      parts = [
+        "## Setup Failure: Repository Or Environment?",
+        "A missing or empty check log is inconclusive: it is incomplete evidence, not proof of a repository defect.",
+        ci_setup_failure_details(check_runs)
+      ].reject(&:blank?)
+
+      parts.join("\n\n")
+    end
+
+    def ci_setup_failure_details(check_runs)
+      check_runs.filter_map do |check|
+        check_id = check["id"] || check[:id]
+        next unless check_id.present?
+
+        parts = [ "check_run_id: #{check_id}" ]
+        run_id = check["workflow_run_id"] || check[:workflow_run_id]
+        parts << "workflow_run_id: #{run_id}" if run_id.present?
+        attempt = ci_repair_run_attempt(run_id, check)
+        parts << "run_attempt: #{attempt}" if attempt.present?
+        "- #{parts.join(', ')}"
+      end.join("\n")
+    end
+
+    def ci_repair_instructions(head)
+      <<~TEXT
+        Diagnose the failure before editing.
+        Distinguish a repository defect from an unavailable execution environment.
+        If the environment is unavailable, do not change source code to work around it:
+        record the stop with `update_technical_merge_blocker`
+        (action `record`, key `#{PullRequests::RepeatedRepairFailure::ENVIRONMENT_UNAVAILABLE_KEY}`, head_sha `#{head}`)
+        naming the issue that owns the environment and the evidence needed to resume.
+        If the repository is defective, make the smallest repair, rerun the verification command for the failing check,
+        and report the resulting head.
+        Do not remove required checks, weaken coverage, or claim success unless the required check actually passes on
+        that head.
+      TEXT
     end
 
     # Built from the regression evidence persisted on the run at queue time, so

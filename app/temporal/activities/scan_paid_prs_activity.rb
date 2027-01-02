@@ -3198,9 +3198,9 @@ module Activities
     # Cooldown period after requesting a CI retry. Prevents triggering another
     # retry or agent run while the rerun is still in progress.
     CI_RETRY_COOLDOWN = Ci::RetryReceipt::OBSERVATION_WINDOW
-    CI_FAILURE_CONCLUSIONS = %w[failure cancelled timed_out stale].freeze
+    CI_FAILURE_CONCLUSIONS = %w[failure cancelled timed_out stale startup_failure].freeze
 
-    # @spec AUTO-MERGE-014
+    # @spec AUTO-MERGE-014 FOCUSED-RUN-023 AUTO-MERGE-026
     def ci_failure_triggers(checks, head_sha: nil)
       failed = failed_checks_from(checks)
       return [] if failed.empty?
@@ -3208,7 +3208,8 @@ module Activities
       [ { type: "ci_failure", details: failed.map { |c| c[:name] },
           evidence: { ci_repair_evidence: Ci::RepairEvidence.call(failed),
             ci_repair_head_sha: head_sha || failed.first[:head_sha],
-            ci_repair_check_runs: failed.map { |check| check.slice(:id, :name, :workflow_run_id, :run_attempt) } }.compact } ]
+            ci_repair_check_runs: failed.map { |check| check.slice(:id, :name, :workflow_run_id, :run_attempt) },
+            ci_repair_verification_command: Ci::RepairEvidence.verification_command(failed) }.compact } ]
     end
 
     # Wraps ci_failure_triggers with transient failure detection and retry.

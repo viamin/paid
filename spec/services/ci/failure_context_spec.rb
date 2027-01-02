@@ -141,6 +141,85 @@ RSpec.describe Ci::FailureContext do
     end
   end
 
+  describe "setup failure detection" do
+    # @spec AUTO-MERGE-026
+    it "treats a check that could not start as a setup failure" do
+      check = { id: 1, name: "rspec", conclusion: "startup_failure", output_text: "" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "treats a missing dependency as a setup failure" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "LoadError: cannot load such file -- temporalio_bridge" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "treats an empty check log as a setup failure because the evidence is missing" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "does not treat an ordinary test failure as a setup failure" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).not_to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "preserves the diagnosis when one failed check has output and another has none" do
+      with_output = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+      without_output = { id: 2, name: "rubocop", conclusion: "failure", output_text: "" }
+      allow(github_client).to receive(:check_run_log).with(repo, without_output).and_return("")
+
+      context = described_class.call(repo: repo, checks: [ with_output, without_output ], github_client: github_client)
+
+      expect(context.output).to include("Expected 2 to equal 3")
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "preserves the diagnosis when one failed check has output and another's log fetch fails" do
+      with_output = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+      without_output = { id: 2, name: "rubocop", conclusion: "failure", output_text: "" }
+      allow(github_client).to receive(:check_run_log).with(repo, without_output)
+        .and_raise(GithubClient::ApiError.new("Actions job log download failed (status 403)", status: 403))
+      allow(Rails.logger).to receive(:warn)
+
+      context = described_class.call(repo: repo, checks: [ with_output, without_output ], github_client: github_client)
+
+      expect(context.output).to include("Expected 2 to equal 3")
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "preserves the diagnosis when one failed check has output and another's log yields no diagnostic" do
+      with_output = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+      # A long log with no error-pattern lines extracts to no prompt evidence.
+      quiet_log = ".C\n" * 4_000
+      quiet_check = { id: 2, name: "rubocop", conclusion: "failure", output_text: quiet_log }
+      allow(github_client).to receive(:check_run_log).with(repo, quiet_check).and_return("")
+
+      context = described_class.call(repo: repo, checks: [ with_output, quiet_check ], github_client: github_client)
+
+      expect(context.output).to include("Expected 2 to equal 3")
+      expect(context.output).not_to include("## rubocop")
+      expect(context).to be_setup_failure
+    end
+  end
+
   describe "workflow file fetching" do
     it "fetches workflow files for failed checks" do
       check = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
@@ -161,6 +240,40 @@ RSpec.describe Ci::FailureContext do
       expect(context.workflow_content).to include(".github/workflows/test.yml")
       expect(context.workflow_content).to include("name: Test")
       expect(context.workflow_content).to include("```yaml")
+    end
+
+    # @spec FOCUSED-RUN-023
+    it "exposes the fetched workflow file for verification command derivation" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
+      allow(github_client).to receive(:check_run_log).with(repo, check).and_return("")
+
+      run_response = double(path: ".github/workflows/test.yml@main")
+      allow(github_client).to receive(:actions_run).with(repo, "12345").and_return(run_response)
+
+      workflow_yaml = "name: Test\non: push\njobs:\n  rspec:\n    steps:\n      - run: bundle exec rspec"
+      allow(github_client).to receive(:file_content)
+        .with(repo, path: ".github/workflows/test.yml", ref: "abc123")
+        .and_return(workflow_yaml)
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client, ref: "abc123")
+
+      expect(context.workflow_files).to contain_exactly(
+        hash_including(path: ".github/workflows/test.yml", content: workflow_yaml)
+      )
+    end
+
+    # @spec FOCUSED-RUN-023
+    it "records the attempt number the observed Actions run reports" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
+      allow(github_client).to receive(:check_run_log).with(repo, check).and_return("")
+      allow(github_client).to receive(:actions_run).with(repo, "12345")
+        .and_return(double(path: ".github/workflows/test.yml@main", run_attempt: 2))
+      allow(github_client).to receive(:file_content).and_return("name: Test\non: push")
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context.run_attempt("12345")).to eq(2)
+      expect(context.run_attempt("999")).to be_nil
     end
 
     it "deduplicates workflow files across multiple checks" do

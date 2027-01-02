@@ -32,6 +32,40 @@ Focus values (`AgentRun::FOCUSES`): `general`, `ci_fix`, `review_feedback`,
 behavior; manual/quick runs keep it. The column is non-null with a
 `"general"` default, so every run — old or new — resolves to a focus.
 
+### Reproducible CI setup repairs
+
+When a current-head required check fails during setup, the normal scanner may
+admit one existing-PR `ci_fix` run. The admission packet is immutable for that
+attempt and carries the current head, the failing check's identity (check run
+id, workflow run id, and the attempt the Actions run reports), bounded failure
+evidence, and the exact verification command when the check provider supplied
+one. The GitHub Checks API exposes no per-check command, so when the provider
+records none the prompt derives the failing check's own workflow commands from
+the repository's CI workflow file at that head — the trusted source for what the
+check runs — and requires the agent to name the failing step's exact command.
+The repository test command appears only as a labeled last-resort fallback for
+the case where no workflow command is available.
+
+The agent owns the semantic distinction between a repository defect and an
+unavailable execution image. A missing or unreadable log is incomplete
+evidence, never a repository defect. An environment diagnosis keeps any
+technical blocker and names the environment owner plus the evidence needed to
+resume; it does not remove required checks, weaken coverage, or authorize a
+merge. A repository repair must rerun the intended command and the scanner and
+merge gate must observe the actual required check green on the resulting head.
+Existing repair ownership, active-run exclusion, stale-head checks and
+`PullRequests::RepeatedRepairFailure` remain authoritative.
+
+`Ci::FailureContext#setup_failure?` decides when the evidence cannot support a
+repository-defect conclusion: a check that could not start, produced no log, or
+failed on a missing dependency or unreachable service. Only then does the
+repair prompt add a `Setup Failure: Repository Or Environment?` section with
+the failing check's `check_run_id`, `workflow_run_id` and `run_attempt`. The
+section names the `ci_environment_unavailable` technical merge blocker key, so
+an environment diagnosis reaches the parking path in
+`PullRequests::RepeatedRepairFailure` instead of ending as an unbounded repair
+attempt.
+
 ## Focus resolution
 
 The PR scanner resolves focus from the triggers it collected, not from a new

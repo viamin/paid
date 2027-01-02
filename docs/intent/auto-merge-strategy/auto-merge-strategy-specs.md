@@ -584,3 +584,22 @@
   *Code:* `app/services/pull_requests/repeated_repair_failure.rb`.
   *Tests:* `spec/services/pull_requests/repeated_repair_failure_spec.rb`,
   `spec/temporal/activities/queue_agent_run_activity_spec.rb`.
+
+- [x] **AUTO-MERGE-026** — A CI setup repair SHALL remain bound to its observed
+  PR head and failed-check identity. Admission SHALL reuse the existing repair
+  owner or run and SHALL refuse pending, stale, unavailable-authority, active,
+  or exhausted work. A repair that changes source code must be followed by the
+  actual required check passing on the resulting head before merge; an
+  environment diagnosis preserves its technical blocker and identifies the
+  owner and resume evidence. Missing diagnostics SHALL NOT establish a source
+  defect, and no repair may remove required checks or weaken coverage. The
+  repair prompt SHALL name the `ci_environment_unavailable` technical merge
+  blocker key so an environment diagnosis is recorded instead of retried.
+  *Code:* `ScanPaidPrsActivity#ci_failure_triggers`,
+  `Activities::QueueAgentRunActivity`, `PullRequests::RepeatedRepairFailure`,
+  `Prompts::BuildForPr#ci_repair_packet`, `Automation::Strategies::AutoMerge`.
+  *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/pull_requests/repeated_repair_failure_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`,
+  `spec/services/automation/strategies/auto_merge_spec.rb`.

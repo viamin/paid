@@ -80,6 +80,24 @@ RSpec.describe Activities::QueueAgentRunActivity do
       expect(PullRequests::TechnicalMergeBlockers.entries(pr.reload)).to be_empty
     end
 
+    # @spec FOCUSED-RUN-023
+    it "persists the head-bound verification packet for the existing repair agent" do
+      pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
+      input = { project_id: project.id, issue_id: pr.id, source_pull_request_number: 42, goal: "create_pr", focus: "ci_fix",
+                focus_evidence: { ci_repair_head_sha: "a" * 40, ci_repair_verification_command: "bundle exec rspec spec/temporal",
+                                  ci_repair_check_runs: [ { id: 39214, name: "RSpec", workflow_run_id: 39214, run_attempt: 1 } ],
+                                  ci_repair_evidence: [ { "name" => "RSpec", "app_slug" => "github-actions", "conclusion" => "failure" } ] } }
+
+      result = described_class.new.execute(input)
+      run = AgentRun.find(result.fetch(:agent_run_id))
+
+      expect(run.external_metadata).to include(
+        "ci_repair_head_sha" => "a" * 40,
+        "ci_repair_verification_command" => "bundle exec rspec spec/temporal",
+        "ci_repair_check_runs" => [ { "id" => 39214, "name" => "RSpec", "workflow_run_id" => 39214, "run_attempt" => 1 } ]
+      )
+    end
+
     # @spec AUTO-MERGE-025
     it "admits changed CI evidence but rejects a stale head observation" do
       pr = create(:issue, :pull_request, project:, github_number: 42, last_scanned_head_sha: "a" * 40, parent_issue: issue)
