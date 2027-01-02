@@ -1400,6 +1400,7 @@ RSpec.describe Containers::Provision do
         service.provision
       end
 
+      # @spec CONTAINER-RUNTIME-098
       it "seeds Codex with a proxy-backed config file" do
         select_codex_api_key_runner!
 
@@ -1409,10 +1410,25 @@ RSpec.describe Containers::Provision do
           [
             "sh",
             "-lc",
-            satisfy { |cmd| cmd.include?("/home/agent/.codex/config.toml") && decoded_base64_content(cmd).include?('model_provider = "paid"') }
+            satisfy { |cmd|
+              decoded = decoded_base64_content(cmd)
+              cmd.include?("/home/agent/.codex/config.toml") &&
+                decoded.include?('model_provider = "paid"') &&
+                decoded.include?('[model_providers.paid]') &&
+                decoded.include?('/api/proxy/openai/v1"') &&
+                decoded.include?('env_key = "OPENAI_API_KEY"') &&
+                decoded.include?('"X-Paid-Provider-Id" = "PAID_PROVIDER_ID"')
+            }
           ],
           user: "agent"
         )
+      end
+
+      # @spec CONTAINER-RUNTIME-098
+      it "allows the execution runner to override the initial proxy identity" do
+        select_codex_api_key_runner!
+        expect(service.send(:exec_environment, {})).to include("PAID_PROVIDER_ID=#{agent_run.runner_id}")
+        expect(service.send(:exec_environment, { "PAID_PROVIDER_ID" => "999" })).to include("PAID_PROVIDER_ID=999")
       end
 
       it "pins a Paid-selected top-level model so Codex does not default to an unsupported model" do
@@ -1429,8 +1445,8 @@ RSpec.describe Containers::Provision do
               decoded = decoded_base64_content(cmd)
               cmd.include?("/home/agent/.codex/config.toml") &&
                 decoded.include?('model = "gpt-5.1"') &&
-                decoded.include?("[chatgpt]") &&
-                decoded.index('model = "gpt-5.1"') < decoded.index("[chatgpt]")
+                decoded.include?("[model_providers.paid]") &&
+                decoded.index('model = "gpt-5.1"') < decoded.index("[model_providers.paid]")
             }
           ],
           user: "agent"
@@ -1451,8 +1467,8 @@ RSpec.describe Containers::Provision do
               decoded = decoded_base64_content(cmd)
               cmd.include?("/home/agent/.codex/config.toml") &&
                 decoded.include?(notify_line) &&
-                decoded.include?("[chatgpt]") &&
-                decoded.index(notify_line) < decoded.index("[chatgpt]")
+                decoded.include?("[model_providers.paid]") &&
+                decoded.index(notify_line) < decoded.index("[model_providers.paid]")
             }
           ],
           user: "agent"
@@ -5618,6 +5634,21 @@ RSpec.describe Containers::Provision do
       allow(service).to receive(:codex_container_model_id).and_return(nil)
 
       expect(service.send(:codex_model_config_line)).to be_nil
+    end
+  end
+
+  describe ".codex_config_toml_body" do
+    # @spec CONTAINER-RUNTIME-098
+    it "generates the provider table used by the seeded Codex config" do
+      body = described_class.codex_config_toml_body(proxy_base_url: "http://localhost:8080")
+
+      expect(body).to include('model_provider = "paid"')
+      expect(body).to include("[model_providers.paid]")
+      expect(body).to include('base_url = "http://localhost:8080/api/proxy/openai/v1"')
+      expect(body).to include('env_key = "OPENAI_API_KEY"')
+      expect(body).to include('wire_api = "responses"')
+      expect(body).to include("supports_websockets = false")
+      expect(body).to include('env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }')
     end
   end
 

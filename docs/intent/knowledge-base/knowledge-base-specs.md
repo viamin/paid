@@ -35,6 +35,15 @@
   `config/initializers/knowledge_collectors.rb`.
   *Test:* `spec/services/knowledge/collector_runner_spec.rb`.
 
+- [x] **KNOWLEDGE-020** — When the project has a GitHub credential, the
+  containerized collector SHALL authenticate the pinned host fetch with that
+  credential. The credential SHALL stay out of the Git arguments, checkout,
+  container, and diagnostics. A project without a credential SHALL retain
+  anonymous fetch behavior. Failure diagnostics SHALL redact the credential
+  used by that fetch even if a later lookup would return a different token.
+  *Code:* `app/services/knowledge/containerized_runner.rb`.
+  *Test:* `spec/services/knowledge/containerized_runner_spec.rb`.
+
 - [x] **KNOWLEDGE-016** — When the containerized knowledge collector fetches a
   pinned repository commit on the host, it SHALL allow the shallow fetch up to
   five minutes before failing as a `CloneError`, and SHALL remove the temporary

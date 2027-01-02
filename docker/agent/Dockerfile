@@ -614,9 +614,8 @@ COPY docker/agent/scripts/warden-scan /usr/local/bin/warden-scan
 COPY docker/agent/warden /opt/warden
 COPY docs/lid /opt/paid-lid/docs/lid
 COPY bin/coherence-check.mjs /opt/paid-lid/bin/coherence-check.mjs
-RUN chmod +x /usr/local/bin/git-credential-paid \
-    && chmod +x /usr/local/bin/warden-scan
-RUN chmod +x /opt/paid-lid/bin/coherence-check.mjs
+# @spec CONTAINER-RUNTIME-097
+RUN chmod 0755 /usr/local/bin/git-credential-paid /usr/local/bin/warden-scan /opt/paid-lid/bin/coherence-check.mjs
 
 # Configure git at system level so it works with ReadonlyRootfs.
 # The credential helper fetches tokens from the secrets proxy on demand.
@@ -628,6 +627,7 @@ WORKDIR /workspace
 
 # Switch to non-root user
 USER agent
+RUN test -r /usr/local/bin/git-credential-paid && test -x /usr/local/bin/git-credential-paid
 
 # Default command (overridden at runtime)
 CMD ["bash"]

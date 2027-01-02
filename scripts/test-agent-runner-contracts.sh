@@ -47,14 +47,9 @@ CONTAINER_EXECUTABLE_KEYS=$(cd "${PROJECT_ROOT}" && "${RUBY_CONTRACT_ENV[@]}" bu
 # Generate the Codex config TOML body and notify line as Paid would.
 CODEX_CONFIG_TOML_BODY=$(cd "${PROJECT_ROOT}" && "${RUBY_CONTRACT_ENV[@]}" bundle exec ruby -e "
   require 'bundler/setup'
-  require 'agent_harness'
-  runner = AgentHarness.provider(:codex)
-  puts runner.config_file_content(
-    model_provider: 'test',
-    base_url: 'http://localhost:8080/api/proxy/openai',
-    env_key: 'OPENAI_API_KEY',
-    wire_api: 'responses'
-  )
+  require_relative 'app/services/containers/image_resolver'
+  require_relative 'app/services/containers/provision'
+  puts Containers::Provision.codex_config_toml_body(proxy_base_url: 'http://localhost:8080')
 ")
 
 CODEX_NOTIFY_LINE=$(cd "${PROJECT_ROOT}" && "${RUBY_CONTRACT_ENV[@]}" bundle exec ruby -e "

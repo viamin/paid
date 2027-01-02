@@ -215,6 +215,26 @@ module Containers
       CODEX_NOTIFY_LINE
     end
 
+    def self.codex_config_toml_body(proxy_base_url:)
+      proxy_url = toml_string_escape("#{proxy_base_url}/api/proxy/openai/v1")
+      <<~TOML
+        model_provider = "paid"
+
+        [model_providers.paid]
+        name = "Paid OpenAI proxy"
+        base_url = "#{proxy_url}"
+        env_key = "OPENAI_API_KEY"
+        wire_api = "responses"
+        supports_websockets = false
+        env_http_headers = { "X-Paid-Provider-Id" = "PAID_PROVIDER_ID" }
+      TOML
+    end
+
+    # Escapes a value for a TOML basic string.
+    def self.toml_string_escape(value)
+      JSON.generate(value.to_s)[1...-1]
+    end
+
     def compatibility_validate_backend_mount_support!(record_telemetry: false)
       validate_backend_mount_support!(record_telemetry: record_telemetry)
     end
@@ -1851,18 +1871,9 @@ module Containers
     # CLI uses API-key auth against Paid's OpenAI proxy instead of cached
     # ChatGPT credentials. This keeps containerized runs aligned with Paid's
     # runner configuration.
+    # @spec CONTAINER-RUNTIME-098
     def seed_codex_config!(auth_source: RunnerAuthAttempt::AUTH_SOURCE_API_KEY_PROXY)
-      config_toml = codex_harness_provider.config_file_content(
-        model_provider: "paid",
-        base_url: "#{proxy_base_url}/api/proxy/openai",
-        env_key: "OPENAI_API_KEY",
-        wire_api: "responses"
-      )
-      # Pin a Paid-selected top-level model so the Codex CLI does not fall back
-      # to its built-in default. The proxy config has no model of its own, so
-      # without this the CLI may select its built-in default.
-      # The model key must precede the [chatgpt] table to remain a top-level
-      # TOML key.
+      config_toml = self.class.codex_config_toml_body(proxy_base_url: proxy_base_url)
       content = [ codex_notify_line, codex_model_config_line, config_toml ].compact.join("\n\n")
 
       write_container_file("/home/agent/.codex/config.toml", content)
@@ -1877,7 +1888,7 @@ module Containers
       model_id = codex_container_model_id
       return nil if model_id.blank?
 
-      %(model = "#{toml_string_escape(model_id)}")
+      %(model = "#{self.class.toml_string_escape(model_id)}")
     end
 
     def seed_codex_credentials!
@@ -1943,10 +1954,6 @@ module Containers
     def codex_container_auth_type
       subscription_runner = agent_run&.runner&.runner_key == "codex" && agent_run.runner.subscription?
       subscription_runner || codex_subscription_auth? ? "subscription" : Runners::DefaultTierModelIds::DEFAULT_AUTH_TYPE
-    end
-
-    def toml_string_escape(value)
-      JSON.generate(value.to_s)[1...-1]
     end
 
     # Appends the Codex notify hook to config.toml inside the container.
@@ -3122,6 +3129,9 @@ module Containers
         "GEMINI_API_KEY=paid-run:#{agent_run.id}:#{agent_run.proxy_token}",
         "PAID_GEMINI_SUBSCRIPTION_AUTH=#{gemini_subscription_auth? ? 1 : 0}"
       ]
+
+      runner = agent_run.runner
+      env << "PAID_PROVIDER_ID=#{runner.id}" if runner&.runner_key == "codex" && runner.api_key?
 
       # Append runner-specific CLI settings (e.g. sandbox flags, retry config)
       # from agent-harness so the gem is the single source of truth.

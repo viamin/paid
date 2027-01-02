@@ -95,6 +95,9 @@ retains its own evidence and remaining work is eligible for ordinary scans.
 
 ## Review-thread closure evidence
 
+Paid Agent review uses the configured reviewer App slug for feedback routing.
+Only its `[bot]` login is managed in the project's general username allowlist.
+
 The review-feedback prompt captures trusted unresolved thread identities so a
 follow-up can address the feedback, but capture, successful execution, a push,
 or a rebase are not proof that any particular finding is repaired. Before the

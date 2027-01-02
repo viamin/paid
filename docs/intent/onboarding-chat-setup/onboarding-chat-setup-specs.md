@@ -128,3 +128,23 @@ ONBOARD-CHAT-014 transition/empty-provider regressions:
 
 OpenRouter free-policy bootstrap regressions:
 `spec/services/onboarding/configure_chat_runner_free_catalog_spec.rb`.
+
+- [x] **ONBOARD-CHAT-018** — When a workspace has an active GitHub App
+  installation, the onboarding forms SHALL allow the user to complete GitHub
+  setup and connect a covered repository without a personal access token.
+  The first-project form SHALL accept exactly one active account credential.
+  An inaccessible repository or unavailable installation SHALL leave the
+  step retryable without creating a project. When no credential is available
+  and the App is configured, Add Project SHALL offer the installation flow,
+  and the App installation SHALL return the user to the page that started it.
+  Add Project SHALL reject inactive credentials and verify App access even
+  when the browser submits cached metadata. The first-project form SHALL
+  retain the entered repository and credential choice after a failed attempt.
+  *Code:* `app/controllers/onboarding_controller.rb`,
+  `app/controllers/github_app/installations_controller.rb`,
+  `app/views/onboarding/show.html.erb`,
+  `app/views/onboarding/steps/_github_token.html.erb`,
+  `app/views/onboarding/steps/_first_project.html.erb`,
+  `app/views/projects/new.html.erb`.
+  *Tests:* `spec/requests/onboarding_spec.rb`, `spec/requests/projects_spec.rb`,
+  `spec/requests/github_app/installations_spec.rb`.

@@ -358,7 +358,7 @@ module PullRequests
 
     def body_only_bot_clean_comment_present?(allowed_bot_logins, latest_review)
       return false if allowed_bot_logins.empty?
-      return false unless allowed_bot_logins.subset?(Activities::ScanPaidPrsActivity::BODY_ONLY_REVIEW_BOT_LOGINS)
+      return false unless allowed_bot_logins.subset?(Activities::ScanPaidPrsActivity.body_only_review_bot_logins)
 
       latest_clean_comment = latest_body_only_bot_clean_comment(allowed_bot_logins)
       return false unless latest_clean_comment
@@ -461,7 +461,7 @@ module PullRequests
     def body_only_review_bot?(login)
       return false if login.nil?
 
-      Activities::ScanPaidPrsActivity::BODY_ONLY_REVIEW_BOT_LOGINS.include?(login.downcase)
+      Activities::ScanPaidPrsActivity.body_only_review_bot_logins.include?(login.downcase)
     end
 
     def body_only_review_needs_followup?(latest_review, last_run)

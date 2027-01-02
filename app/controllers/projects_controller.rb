@@ -135,6 +135,8 @@ class ProjectsController < ApplicationController
     @project = current_account.projects.build
     @github_tokens = policy_scope(GithubToken).active
     @github_installations = policy_scope(GithubInstallation).active
+    # @spec ONBOARD-CHAT-018
+    @project.github_installation = @github_installations.first if @github_tokens.empty? && @github_installations.one?
     authorize @project
   end
 
@@ -155,12 +157,14 @@ class ProjectsController < ApplicationController
     @project.allowed_github_usernames = [ @project.owner ] if @project.allowed_github_usernames.blank?
     authorize @project
 
-    unless @project.github_credential_present?
-      @project.errors.add(:base, "must select either a GitHub token or GitHub App installation")
+    unless @project.github_installation&.active? || @project.github_token&.active?
+      @project.errors.add(:base, "must select either a GitHub token or GitHub App installation that is active")
       return render :new, status: :unprocessable_content
     end
 
-    if @project.github_id.present? && @project.default_branch.present?
+    # @spec ONBOARD-CHAT-018
+    # A cached repository selection cannot prove the installation still has access.
+    if @project.github_token && @project.github_id.present? && @project.default_branch.present?
       save_project_with_cached_data
     else
       fetch_github_metadata
@@ -1200,6 +1204,12 @@ class ProjectsController < ApplicationController
     render :new, status: :unprocessable_content
   rescue GithubClient::Error => e
     @project.errors.add(:base, "Unexpected GitHub error: #{e.message}")
+    render :new, status: :unprocessable_content
+  rescue Github::AppInstallation::Error
+    @project.errors.add(:base, "Check that the GitHub App has access to this repository and try again.")
+    render :new, status: :unprocessable_content
+  rescue Github::AppJwt::Error => e
+    @project.errors.add(:base, "GitHub App authentication failed: #{e.message}")
     render :new, status: :unprocessable_content
   end
 

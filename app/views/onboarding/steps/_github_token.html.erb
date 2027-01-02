@@ -1,5 +1,20 @@
 <h2 class="text-lg font-semibold text-gray-900">Connect GitHub</h2>
-<p class="mt-1 text-sm text-gray-500">Add a Personal Access Token so Paid can access your repositories.</p>
+<%# @spec ONBOARD-CHAT-018 %>
+<% installations = current_account.github_installations.active %>
+<% if installations.any? %>
+  <p class="mt-1 text-sm text-gray-500">Choose an installation that has access to your repository.</p>
+  <% installations.each do |installation| %>
+    <%= button_to "Use GitHub App for #{installation.display_name}", onboarding_path, method: :patch,
+        params: { step: "github_token", github_installation_id: installation.id },
+        class: "mt-4 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500" %>
+  <% end %>
+<% elsif Github::AppRegistry.configured? %>
+  <p class="mt-1 text-sm text-gray-500">Connect paid-agents to this workspace and grant access to your repository.</p>
+  <%= link_to "Connect GitHub App", github_app_install_path(return_to: onboarding_path),
+      class: "mt-4 inline-block rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500" %>
+<% end %>
+
+<h3 class="mt-6 text-sm font-semibold text-gray-900">Use a personal access token</h3>
 
 <div class="mt-4 rounded-md bg-blue-50 p-4">
   <div class="flex">

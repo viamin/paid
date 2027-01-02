@@ -3421,13 +3421,11 @@ module Activities
     # rather than as inline review threads. These bots need the body-only
     # anti-loop guard in check_review_bot_status because thread resolution
     # cannot be used to detect "already addressed" state.
-    BODY_ONLY_REVIEW_BOT_LOGINS = %w[codex paid_agent]
-      .flat_map { |key| RunnerSupport::RUNNER_BOT_USERNAMES.fetch(key, []) }
-      .map(&:downcase)
-      .to_set
-      .freeze
-
     BODY_ONLY_REVIEW_PROVIDER_KEYS = %w[codex paid_agent].freeze
+
+    def self.body_only_review_bot_logins
+      BODY_ONLY_REVIEW_PROVIDER_KEYS.flat_map { |key| RunnerSupport.runner_bot_usernames_for(key).to_a }.to_set
+    end
     PAID_REVIEW_ENVIRONMENT_UNAVAILABLE_MARKER = "<!-- paid-review-environment-unavailable -->".freeze
     LEGACY_PAID_REVIEW_ENVIRONMENT_NOTICE = (
       "Limited static review: bounded dependency preparation timed out. " \
@@ -3893,7 +3891,7 @@ module Activities
     def body_only_review_bot?(login)
       return false if login.nil?
 
-      BODY_ONLY_REVIEW_BOT_LOGINS.include?(login.downcase)
+      self.class.body_only_review_bot_logins.include?(login.downcase)
     end
 
     def body_only_review_provider_key_for(login)
@@ -3920,7 +3918,7 @@ module Activities
     # suppress the pending trigger for Copilot.
     def body_only_bot_clean_comment_present?(client, project, issue, latest_review, allowed_bot_logins)
       return false if allowed_bot_logins.nil? || allowed_bot_logins.empty?
-      return false unless allowed_bot_logins.subset?(BODY_ONLY_REVIEW_BOT_LOGINS)
+      return false unless allowed_bot_logins.subset?(self.class.body_only_review_bot_logins)
 
       comments = pull_request_collector(project, client:).fetch_recent_issue_comments(issue:) || []
       bot_comments = comments.select do |c|
@@ -4551,7 +4549,7 @@ module Activities
       return 0 if reviews.nil?
 
       reviews = paid_agent_reviews_for_current_cycle(reviews, issue)
-      paid_agent_logins = RunnerSupport::RUNNER_BOT_USERNAMES.fetch("paid_agent", []).map(&:downcase).to_set
+      paid_agent_logins = RunnerSupport.runner_bot_usernames_for("paid_agent")
       reviews.count { |r| paid_agent_logins.include?(r[:user_login]&.downcase) }
     end
 
@@ -4627,7 +4625,7 @@ module Activities
       return false if enabled.blank?
 
       enabled.any? do |login|
-        BODY_ONLY_REVIEW_BOT_LOGINS.include?(login.downcase) &&
+        self.class.body_only_review_bot_logins.include?(login.downcase) &&
           !RunnerSupport.runner_bot_username_for?("paid_agent", login)
       end
     end

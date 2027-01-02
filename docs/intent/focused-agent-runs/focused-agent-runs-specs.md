@@ -205,13 +205,15 @@
   `spec/temporal/activities/scan_paid_prs_activity_spec.rb`.
 
 - [x] **FOCUSED-RUN-009** — When a project enables Paid Agent review, the
-  system SHALL add `paid-code-reviewer[bot]` to that project's trusted GitHub
+  system SHALL add the configured reviewer App's `[bot]` login to that project's trusted GitHub
   username allowlist; when that enabled reviewer leaves unresolved PR review
   threads, the PR follow-up prompt SHALL include those review comments and
   SHALL return their thread IDs for the current follow-up's evidence. The PR review-thread path SHALL also
-  accept GitHub's bare `paid-code-reviewer` app-author form only for configured
+  accept GitHub's bare reviewer App slug only for configured
   review-thread feedback, without adding that bare login to the global comment
   allowlist.
+  When the configured reviewer changes from the built-in default, the next
+  project save SHALL remove the previously managed default login.
   *Code:* `Project#ensure_paid_reviewer_bot_allowlisted`,
   `Prompts::BuildForPr#trusted_review_threads`,
   `Prompts::BuildForPr#unresolved_review_thread_ids`,

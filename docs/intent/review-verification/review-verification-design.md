@@ -135,8 +135,15 @@ when the head and comparison merge base still match the reviewed comparison.
 
 ## Posting (`Reviews::Verification::PostTrackedReview`)
 
+The reviewer GitHub App uses the deployment's encrypted credentials. The
+installation token uses the App ID, and review attribution uses the slug
+and its `[bot]` login. The existing ID and slug remain defaults for deployments
+without these entries. The private key stays specific to the reviewer App.
+When GitHub supplies the installation's App slug, it must match the configured
+reviewer to avoid posting under an identity that Paid would misclassify.
+
 Exactly one review per successful run, posted under the
-`paid-code-reviewer[bot]` identity with the same tracking semantics the
+configured reviewer bot identity with the same tracking semantics the
 container proxy produces:
 
 - the review-bot installation token is used (`Github::ReviewBotInstallationToken`),

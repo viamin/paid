@@ -49,6 +49,12 @@ RSpec.describe "GithubApp::Installations lifecycle" do
       expect(state[:account_id]).to eq(account.id)
     end
 
+    it "persists a safe return path for the callback" do
+      get github_app_install_path, params: { return_to: "/onboarding" }
+
+      expect(request.session[:github_app_install_state][:return_to]).to eq("/onboarding")
+    end
+
     it "redirects to integrations when the App is not configured" do
       allow(Github::AppRegistry).to receive(:configured?).and_return(false)
 
@@ -104,6 +110,17 @@ RSpec.describe "GithubApp::Installations lifecycle" do
       expect(claim.account_id).to eq(account.id)
       expect(claim.source).to eq("callback_with_state")
       expect(claim.state_token).to eq(token)
+    end
+
+    it "returns to onboarding after a successful installation" do
+      get github_app_install_path, params: { return_to: "/onboarding" }
+      token = request.session[:github_app_install_state][:token]
+
+      get github_app_callback_path, params: {
+        installation_id: installation_id, setup_action: "install", state: token
+      }
+
+      expect(response).to redirect_to(onboarding_path)
     end
 
     it "prefers the session-stored account_id over the current_account fallback" do

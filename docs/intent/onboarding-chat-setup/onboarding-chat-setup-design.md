@@ -25,6 +25,26 @@ to a minimal working setup.
 This segment records the intended design so the tracked phase issues can
 target EARS IDs instead of relying on issue prose alone.
 
+## Connecting an existing repository through the forms
+
+The `github_token` step records how the workspace connects to GitHub. An
+active App installation can complete this step without a personal access
+token. The first-project form uses the chosen credential to fetch repository
+metadata. For an App, refresh the installation's repository list as needed
+and check coverage before requesting a repository-scoped token.
+
+The App registration can have installations on GitHub that have yet to be
+linked to a Paid account. The empty project page directs users through the
+existing signed-in installation flow. Only active installations belonging to
+the current account are eligible for project creation. The browser's cached
+repository metadata cannot establish installation access. Check the selected
+installation against GitHub before saving. Keep the user's form inputs on
+retry, including the selected credential.
+
+The installation flow leaves the browser for GitHub, so the page that started
+it passes a local return path with the install request. The callback returns
+the user there instead of the integrations page.
+
 ## Planned Behavior
 
 1. **API key first.** The first step onboarding asks for is a provider API
