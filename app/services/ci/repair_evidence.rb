@@ -16,7 +16,8 @@ module Ci
         command = check[:verification_command] || check[:test_command] || check[:command]
         evidence["verification_command"] = command if bounded_command?(command)
         evidence
-      end.uniq.sort_by { |check| check.values.map(&:to_s) }
+      end.uniq { |evidence| evidence.except("verification_command") }
+        .sort_by { |evidence| evidence.except("verification_command").values.map(&:to_s) }
     end
 
     def self.verification_command(checks)
@@ -44,6 +45,5 @@ module Ci
     def self.bounded_command?(command)
       command.is_a?(String) && command.present? && command.length <= 500 && !command.match?(/[\r\n\x00]/)
     end
-    private_class_method :bounded_command?
   end
 end

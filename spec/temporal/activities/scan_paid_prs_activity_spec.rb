@@ -679,6 +679,15 @@ RSpec.describe Activities::ScanPaidPrsActivity do
 
       expect(activity.send(:ci_failure_triggers, checks)).to eq([])
     end
+
+    # @spec FOCUSED-RUN-023
+    it "omits a verification command the check provider did not supply" do
+      checks = [ { id: 1, name: "rspec", app_slug: "github-actions", conclusion: "failure", output_text: "boom" } ]
+
+      triggers = activity.send(:ci_failure_triggers, checks)
+
+      expect(triggers.sole[:evidence]).not_to have_key("ci_repair_verification_command")
+    end
   end
 
   describe "#execute" do

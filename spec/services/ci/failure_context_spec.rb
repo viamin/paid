@@ -141,6 +141,44 @@ RSpec.describe Ci::FailureContext do
     end
   end
 
+  describe "setup failure detection" do
+    # @spec AUTO-MERGE-026
+    it "treats a check that could not start as a setup failure" do
+      check = { id: 1, name: "rspec", conclusion: "startup_failure", output_text: "" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "treats a missing dependency as a setup failure" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "LoadError: cannot load such file -- temporalio_bridge" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "treats an empty check log as a setup failure because the evidence is missing" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "does not treat an ordinary test failure as a setup failure" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context).not_to be_setup_failure
+    end
+  end
+
   describe "workflow file fetching" do
     it "fetches workflow files for failed checks" do
       check = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }

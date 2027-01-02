@@ -852,18 +852,39 @@ RSpec.describe Prompts::BuildForPr do
                 verification_command: "bundle exec rspec spec/temporal" }
       allow(github_client).to receive(:check_runs_for_ref).with(project.full_name, "abc123").and_return([ check ])
       allow(github_client).to receive(:check_run_log).with(project.full_name, check).and_return("")
-      run = OpenStruct.new(
-        external_metadata: { "ci_repair_head_sha" => "abc123", "ci_repair_check_runs" => [ check.slice(:id, :name, :workflow_run_id, :run_attempt) ],
-                             "ci_repair_verification_command" => "bundle exec rspec spec/temporal" }
-      )
+      run = create(:agent_run, project: project, external_metadata: {
+        "ci_repair_head_sha" => "abc123",
+        "ci_repair_check_runs" => [ check.slice(:id, :name, :workflow_run_id, :run_attempt) ],
+        "ci_repair_verification_command" => "bundle exec rspec spec/temporal"
+      })
 
       prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true,
         focus: "ci_fix", agent_run: run)
 
       expect(prompt).to include("Current PR head: `abc123`", "Check identity: `7`/`rspec`",
-        "Check run: `39214`", "Verification command: `bundle exec rspec spec/temporal`",
-        "distinguish a repository defect from an unavailable execution environment",
-        "Do not remove required checks or weaken coverage")
+        "run `39214`", "Verification command: `bundle exec rspec spec/temporal`",
+        "Distinguish a repository defect from an unavailable execution environment",
+        "Do not remove required checks, weaken coverage")
+    end
+
+    # @spec FOCUSED-RUN-023
+    it "labels the repository test command as a fallback and requires the exact workflow command" do
+      check = { id: 7, name: "rubocop", app_slug: "github-actions", status: "completed", conclusion: "failure",
+                workflow_run_id: 39214, run_attempt: 1, output_text: "Layout/LineLength offense" }
+      allow(github_client).to receive(:check_runs_for_ref).with(project.full_name, "abc123").and_return([ check ])
+      allow(github_client).to receive(:check_run_log).with(project.full_name, check).and_return("")
+      run = create(:agent_run, project: project, external_metadata: {
+        "ci_repair_head_sha" => "abc123",
+        "ci_repair_check_runs" => [ check.slice(:id, :name, :workflow_run_id, :run_attempt) ]
+      })
+
+      prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true,
+        focus: "ci_fix", agent_run: run)
+
+      expect(prompt).to include("Repository test-command fallback: `bundle exec rspec`",
+        "The failing check's exact command was not recorded",
+        "Recover it from the failing check's CI workflow configuration and name it before claiming verification")
+      expect(prompt).not_to include("Verification command: `bundle exec rspec`")
     end
 
     it "includes pre-processed failure output" do

@@ -14,6 +14,11 @@ module Ci
       timeout: /Timeout::Error|timed?\s*out|deadline exceeded|Net::ReadTimeout/i
     }.freeze
 
+    # A check that never started, left no evidence, or failed on a missing
+    # dependency or unreachable service has not established a repository defect.
+    SETUP_FAILURE_CONCLUSIONS = %w[startup_failure].freeze
+    SETUP_FAILURE_TYPES = %i[database dependency environment service].freeze
+
     attr_reader :checks, :output, :failure_types, :workflow_content
 
     def self.call(...)
@@ -42,6 +47,17 @@ module Ci
 
     def failing?
       checks.any?
+    end
+
+    # Whether the observed failure can be read as a setup failure rather than a
+    # proven repository defect. A missing log is incomplete evidence, so it
+    # never rules the repository out.
+    # @spec AUTO-MERGE-026
+    def setup_failure?
+      return true if output.blank?
+      return true if checks.any? { |check| SETUP_FAILURE_CONCLUSIONS.include?(check[:conclusion].to_s) }
+
+      failure_types.intersect?(SETUP_FAILURE_TYPES)
     end
 
     # @spec FOCUSED-RUN-019

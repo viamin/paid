@@ -52,6 +52,16 @@ merge gate must observe the actual required check green on the resulting head.
 Existing repair ownership, active-run exclusion, stale-head checks and
 `PullRequests::RepeatedRepairFailure` remain authoritative.
 
+`Ci::FailureContext#setup_failure?` decides when the evidence cannot support a
+repository-defect conclusion: a check that could not start, produced no log, or
+failed on a missing dependency or unreachable service. Only then does the
+repair prompt add a `Setup Failure: Repository Or Environment?` section with
+the failing check's `check_run_id`, `workflow_run_id` and `run_attempt`. The
+section names the `ci_environment_unavailable` technical merge blocker key, so
+an environment diagnosis reaches the parking path in
+`PullRequests::RepeatedRepairFailure` instead of ending as an unbounded repair
+attempt.
+
 ## Focus resolution
 
 The PR scanner resolves focus from the triggers it collected, not from a new
