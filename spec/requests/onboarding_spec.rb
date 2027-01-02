@@ -183,11 +183,16 @@ RSpec.describe "Onboarding" do
       end
 
       # @spec ONBOARD-CHAT-018
+      # An error outside the App error families keeps the step retryable.
+      # WebMock::NetConnectNotAllowedError is intentionally not raised here:
+      # it subclasses Exception so unstubbed network calls fail specs loudly
+      # rather than become user-facing 422s, and RSpec cannot instantiate it
+      # from a class-plus-message (it silently raises ArgumentError instead).
       it "keeps the project step retryable for an unexpected refresh failure" do
         Onboarding::CompleteStep.call(account: account, step: "github_token")
         allow(Github::AppRegistry).to receive(:configured?).and_return(true)
         allow(Github::InstallationRepositories).to receive(:fetch)
-          .and_raise(WebMock::NetConnectNotAllowedError, "blocked by test")
+          .and_raise(RuntimeError, "unexpected refresh failure")
 
         patch onboarding_path, params: { step: "first_project", project: project_params }
 
