@@ -376,11 +376,13 @@ an execution budget. Provider-specific command/output behavior stays in
 Before main-agent execution starts, a stopped, missing or never-provisioned
 container is a technical prerequisite failure. Retain the sanitized attempt and
 container diagnostics before cleanup, with a non-retryable
-`PreStartInfrastructureFailed` activity outcome. Do not send another provider
-into that environment or change provider circuit state. Recovery requires
-verified environment repair and normal admission, preserving finite budgets and
-history. A review still requires a real qualified verdict. Exit 137 alone does
-not identify OOM or a signal sender; unavailable terminal provenance stays unknown.
+`PreStartInfrastructureFailed` activity outcome. A review-goal run retains the
+actionable release condition on its run-level review receipt beside the terminal
+result category. Do not send another provider into that environment or change
+provider circuit state. Recovery requires verified environment repair and
+normal admission, preserving finite budgets and history. A review still requires
+a real qualified verdict. Exit 137 alone does not identify OOM or a signal
+sender; unavailable terminal provenance stays unknown.
 
 ## Queue assignment lifecycle
 

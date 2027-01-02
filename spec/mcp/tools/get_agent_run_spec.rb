@@ -145,24 +145,22 @@ RSpec.describe Tools::GetAgentRun do
     it "includes the sanitized review-execution receipt for review runs" do
       run = create(:agent_run, :review_goal, project: create(:project, account: account),
         review_execution_diagnostics: {
-          "selected_execution_route" => "codex",
-          "agent_result_category" => "completed",
-          "publication_attempted" => true,
-          "publication_outcome" => "upstream_error",
+          "selected_execution_route" => "codex", "agent_result_category" => "completed",
+          "publication_attempted" => true, "publication_outcome" => "upstream_error",
           "publication_http_status" => 500,
           "publication_error_class" => "ActiveRecord::PendingMigrationError",
+          "release_condition" => "Verify container repair before normal admission",
           "untrusted" => "must not be exposed"
         })
 
       result = tool.call(agent_run_id: run.id)
 
       expect(result[:review_execution_diagnostics]).to eq(
-        "selected_execution_route" => "codex",
-        "agent_result_category" => "completed",
-        "publication_attempted" => true,
-        "publication_outcome" => "upstream_error",
+        "selected_execution_route" => "codex", "agent_result_category" => "completed",
+        "publication_attempted" => true, "publication_outcome" => "upstream_error",
         "publication_http_status" => 500,
-        "publication_error_class" => "ActiveRecord::PendingMigrationError"
+        "publication_error_class" => "ActiveRecord::PendingMigrationError",
+        "release_condition" => "Verify container repair before normal admission"
       )
     end
 
