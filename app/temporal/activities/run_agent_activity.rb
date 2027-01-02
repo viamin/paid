@@ -4900,7 +4900,8 @@ module Activities
       # idempotent if a variant template already renders the section itself.
       rendered = maybe_assign_ab_test_variant(agent_run, REVIEW_GOAL_PROMPT_SLUG, rendered, vars)
       rendered = append_review_depth_scope(agent_run, rendered)
-      append_fixing_forward_scope(agent_run, rendered)
+      rendered = append_fixing_forward_scope(agent_run, rendered)
+      rendered
     end
 
     # @spec FIXING-FORWARD-002 — the factory-wide fixing-forward guidance is

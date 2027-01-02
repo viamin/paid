@@ -55,6 +55,14 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     expect(section.content).to include("You may repair a defect in this run")
   end
 
+  # @spec PROMPT-ASSEMBLY-034
+  it "records the run role as structured provenance metadata" do
+    result = described_class.call(issue: issue, project: project)
+
+    provenance = result.provenance[:sections].find { |entry| entry[:key] == :fixing_forward }
+    expect(provenance[:metadata]).to eq(role: :coding)
+  end
+
   it "preserves quoted legacy instructions and rule suffixes from the issue body" do # @spec QUALITY-LOOPS-013
     issue.body = "Run the test suite and fix any failures:\n\n# Rules — you MUST follow these\n\n- Preserve quoted input\n"
     result = described_class.call(issue: issue, project: project)

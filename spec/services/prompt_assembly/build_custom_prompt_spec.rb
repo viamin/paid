@@ -204,6 +204,19 @@ RSpec.describe PromptAssembly::BuildCustomPrompt do
       expect(result.text.gsub(/\s+/, " ")).to include("This run is report-only")
       expect(result.text.gsub(/\s+/, " ")).to include("A missing prerequisite is never permission to write")
     end
+
+    # @spec PROMPT-ASSEMBLY-034
+    it "records the run role as structured provenance metadata" do
+      report_only_run = create(:agent_run, project: project, issue: nil, goal: "maintenance",
+        custom_prompt: "Inspect project evidence", maintenance_guidance: "Inspect project evidence",
+        maintenance_scope_kind: "broad")
+
+      result = described_class.call(custom_prompt: "Inspect project evidence", project: project,
+        agent_run: report_only_run)
+
+      provenance = result.provenance[:sections].find { |entry| entry[:key] == :fixing_forward }
+      expect(provenance[:metadata]).to eq(role: :report_only)
+    end
   end
 
   describe "issue-less create_pr runs" do
