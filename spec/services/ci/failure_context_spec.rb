@@ -203,6 +203,21 @@ RSpec.describe Ci::FailureContext do
       expect(context.output).to include("Expected 2 to equal 3")
       expect(context).to be_setup_failure
     end
+
+    # @spec AUTO-MERGE-026
+    it "preserves the diagnosis when one failed check has output and another's log yields no diagnostic" do
+      with_output = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+      # A long log with no error-pattern lines extracts to no prompt evidence.
+      quiet_log = ".C\n" * 4_000
+      quiet_check = { id: 2, name: "rubocop", conclusion: "failure", output_text: quiet_log }
+      allow(github_client).to receive(:check_run_log).with(repo, quiet_check).and_return("")
+
+      context = described_class.call(repo: repo, checks: [ with_output, quiet_check ], github_client: github_client)
+
+      expect(context.output).to include("Expected 2 to equal 3")
+      expect(context.output).not_to include("## rubocop")
+      expect(context).to be_setup_failure
+    end
   end
 
   describe "workflow file fetching" do

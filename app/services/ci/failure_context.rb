@@ -107,7 +107,10 @@ module Ci
         next unless remaining.positive?
 
         extracted = LogExtractor.call(redact(raw), max_chars: remaining)
-        next if extracted.blank?
+        if extracted.blank?
+          @checks_with_missing_output << check
+          next
+        end
 
         @single_check_output = extracted if checks.one?
         section = "## #{check[:name]}\n\n#{extracted.strip}"
