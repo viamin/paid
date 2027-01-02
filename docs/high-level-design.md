@@ -353,7 +353,16 @@ The operating principles that tie the approaches above to day-to-day work:
 - **Certainty belongs to scope.** Prefer explicit uncertainty per facet over
   a single feature-wide judgment of readiness.
 - **Learn through forward work.** Confidence-driven delivery favors follow-up
-  tasks and completion accounting over interrupting useful execution.
+  tasks and completion accounting over interrupting useful execution. Applied to
+  the whole factory, an obstacle is work to resolve: prefer correcting the cause
+  and verifying the result over waiting, retrying unchanged work, or working
+  around the problem; stop only the action that needs the missing condition,
+  continue the independent work inside the delegated scope, and, when a wait is
+  unavoidable, name the owner, the next action, and the evidence that lets work
+  resume. Each role keeps its own authority: a coding agent repairs and
+  verifies, a reviewer identifies the smallest repair and the check that will
+  prove it, and a report-only agent identifies missing evidence and recommends
+  how to obtain it.
 
 - **Data over configuration.** When a behavior could be a rule or a record,
   store the record.
@@ -383,7 +392,9 @@ The operating principles that tie the approaches above to day-to-day work:
 - **Models are commodities.** No bet on a single provider; today's best model
   is tomorrow's baseline.
 - **Fix forward.** Never skip hooks, disable linters, or ignore failing tests.
-  Fix the underlying issue.
+  Fix the underlying issue. This is the check-level expression of the
+  fixing-forward principle above: a failing check is work to resolve, not a
+  reason to stop.
 
 ## Goals
 

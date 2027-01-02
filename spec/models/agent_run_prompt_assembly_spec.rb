@@ -34,6 +34,15 @@ RSpec.describe AgentRun do
       expect(agent_run.instance_variable_get(:@prompt_assembly_result)).to be_a(PromptAssembly::Result)
     end
 
+    # @spec FIXING-FORWARD-001
+    it "carries one trusted fixing-forward instruction" do
+      prompt = agent_run.prompt_for_issue
+
+      expect(prompt.scan(/^# Fixing Forward$/).length).to eq(1)
+      expect(prompt.gsub(/\s+/, " ")).to include("Treat an obstacle as work to resolve")
+      expect(prompt.gsub(/\s+/, " ")).to include("correct an invocation that points at a stale path")
+    end
+
     it "renders the stored prompt version when one was selected at queue time" do
       prompt_record = Prompt.global.find_or_create_by!(slug: "coding.issue_implementation") do |prompt|
         prompt.name = "Issue implementation"
@@ -203,6 +212,20 @@ RSpec.describe AgentRun do
 
       agent_run.reload
       expect(agent_run.external_metadata["issue_prompt_assembly"]).to be_present
+    end
+  end
+
+  describe "#effective_prompt for a report-only assessment" do
+    let(:assessment_run) { create(:agent_run, project: project, issue: issue, goal: "analyze_issue") }
+
+    # @spec FIXING-FORWARD-002
+    it "carries one report-only fixing-forward instruction" do
+      prompt = assessment_run.effective_prompt
+
+      expect(prompt.scan(/^# Fixing Forward$/).length).to eq(1)
+      expect(prompt.gsub(/\s+/, " ")).to include("This run is report-only")
+      expect(prompt.gsub(/\s+/, " ")).to include("Report the missing evidence and recommend how to obtain it")
+      expect(prompt.gsub(/\s+/, " ")).to include("A missing prerequisite is never permission to write")
     end
   end
 

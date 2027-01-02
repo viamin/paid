@@ -11,7 +11,7 @@
 # areas may remain unmapped until they are converted. See docs/intent/README.md.
 
 schema_version: 2
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 
 # Taxonomy groups mapped segments by domain cluster. Purely organizational.
 taxonomy:
@@ -932,6 +932,16 @@ arrows:
     status: PARTIAL
     audited: 2026-11-15
     next: "Phases 1, 3, and 4 (contracts, assignment/lifecycle policy, and the guarded browser + project-page run integration) are implemented with checked EARS claims. Phase 2 data coverage (#4856), Phase 5 GitHub migration/cutover (#4859), Phase 6 PR relationships, and closeout (#4861) remain open under RDR-079."
+
+  fixing-forward:
+    title: Fixing Forward
+    path: docs/intent/fixing-forward/fixing-forward-design.md
+    specs: docs/intent/fixing-forward/fixing-forward-specs.md
+    parent: PAID
+    taxonomy: intelligence
+    status: OK
+    audited: 2027-01-01
+    next: "#6633 delivered the factory-wide fixing-forward guidance to the issue coding, PR repair, review, and report-only assessment prompts. Scheduling and merge decisions keep their own acceptance criteria."
 
 # Items found during mapping that don't yet belong to a segment.
 # arrow-maintenance cleans this up on each audit.
