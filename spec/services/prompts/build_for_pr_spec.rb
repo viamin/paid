@@ -864,7 +864,7 @@ RSpec.describe Prompts::BuildForPr do
       expect(prompt).to include("Current PR head: `abc123`", "Check identity: `7`/`rspec`",
         "run `39214`", "Verification command: `bundle exec rspec spec/temporal`",
         "Distinguish a repository defect from an unavailable execution environment",
-        "Do not remove required checks, weaken coverage")
+        "Do not remove required checks, weaken coverage, or claim success")
     end
 
     # @spec FOCUSED-RUN-023
@@ -1661,6 +1661,7 @@ RSpec.describe Prompts::BuildForPr do
               { id: 501, name: "rspec", app_slug: "github-actions", workflow_run_id: 9001, run_attempt: 1,
                 conclusion: "failure", output_text: "LoadError: cannot load such file -- temporalio_bridge" }
             ])
+          allow(github_client).to receive(:check_run_log).and_return("")
         end
 
         it "gives the agent the check identity, the exact verification command, and repo-vs-environment guidance" do # @spec AUTO-MERGE-026
@@ -1683,6 +1684,7 @@ RSpec.describe Prompts::BuildForPr do
               { id: 502, name: "rspec", app_slug: "github-actions", workflow_run_id: 9002, run_attempt: 1,
                 conclusion: "startup_failure", output_text: "" }
             ])
+          allow(github_client).to receive(:check_run_log).and_return("")
         end
 
         it "still gives repo-vs-environment guidance and does not treat the missing log as proof of a repository defect" do # @spec AUTO-MERGE-026
