@@ -31,6 +31,15 @@ RSpec.describe Ci::RepairEvidence do
   end
 
   # @spec FOCUSED-RUN-023
+  it "reads the command only from the provider's documented verification_command key" do
+    checks = [ { id: 7, name: "rspec", conclusion: "failure", test_command: "bundle exec rspec" },
+               { id: 8, name: "rubocop", conclusion: "failure", command: "bundle exec rubocop" } ]
+
+    expect(described_class.verification_command(checks)).to be_nil
+    expect(described_class.call(checks).map { |evidence| evidence["verification_command"] }).to all(be_nil)
+  end
+
+  # @spec FOCUSED-RUN-023
   it "rejects an unbounded command" do
     expect(described_class.bounded_command?("bundle exec rspec\nrm -rf /")).to be(false)
     expect(described_class.bounded_command?("bundle exec rspec")).to be(true)

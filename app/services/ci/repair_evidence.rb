@@ -28,9 +28,9 @@ module Ci
       commands.one? ? commands.first : nil
     end
 
-    # The provider names the command for a check; the first populated key wins.
+    # The provider names the command for a check under this key.
     def self.command_for(check)
-      check[:verification_command] || check[:test_command] || check[:command]
+      check[:verification_command]
     end
 
     # An absent summary cannot establish a change. Older receipts used the
