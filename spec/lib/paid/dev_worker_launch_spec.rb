@@ -40,6 +40,18 @@ RSpec.describe Paid::DevWorkerLaunch do
 
   def procfile = File.join(generation, "Procfile")
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "applies the pinned comment migration to the operating database before launching a standby" do
+    state["comment_migration"] = "20270102000000"
+    expect(launcher).to receive(:command).with("bin/rails", "db:migrate:up:primary", "VERSION=20270102000000",
+      cwd: source, environment: hash_including("PAID_DEVELOPMENT_DATABASE" => "primary",
+        "PAID_DEVELOPMENT_CABLE_DATABASE" => "cable", "PAID_SKIP_AUTO_SCHEMA_DUMP" => "1"), timeout: 60)
+      .and_raise(error, "migration failed")
+    expect(launcher).not_to receive(:launch_supervisor)
+    expect { launcher.start }.to raise_error(error, /migration failed/)
+    expect(state).not_to have_key("launch_requested")
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
   it "records launch intent before starting both standby workers and keeps credentials out of the Procfile" do
     allow(launcher).to receive(:launch_supervisor) do |cwd, file, socket, env|

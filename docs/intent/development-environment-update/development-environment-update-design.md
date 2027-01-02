@@ -450,6 +450,15 @@ GoodJob adoption and the primary web restart then use the ordinary main path.
 Changes to workflow commands, database or runtime configuration still require
 separate maintenance.
 
+A managed main update can roll a new, reversible column-comment migration
+when the migration contains only literal comments and the matching schema
+diff changes only that column's comment. The controller checks the committed
+source without executing it to classify the change. It applies the single
+version from the immutable target against the operating development database
+before starting the standby, with automatic schema dumping disabled. No
+primary checkout move is needed before retirement. A structural change, an
+additional migration or an unrecognized Ruby expression still defers.
+
 For ordinary managed maintenance, durable stop intent prevents repeated termination signals;
 unknown process visibility and incomplete maintenance require recovery. A
 verified stopped receipt is required to bypass the ordinary primary-cohort

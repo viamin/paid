@@ -343,10 +343,17 @@
   original source's acknowledgement. It SHALL finish GoodJob and web adoption
   through the main path. Workflow, schema and runtime configuration changes
   SHALL defer this transition.
+  For a managed main update, one new reversible column-comment migration
+  with a matching comment-only schema diff SHALL use the rolling path.
+  Paid SHALL inspect the committed migration without executing it, apply only
+  that version from the immutable target with schema dumping disabled and
+  preserve the primary checkout until retirement. Extra statements, structural
+  changes, other migrations or an unmatched diff SHALL defer before launch.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.rb`, `bin/dev`,
   `bin/lib/dev_worker_supervisor.rb`, `bin/lib/dev_worker_capacity.rb`,
   `bin/lib/dev_worker_launch.rb`,
+  `bin/lib/dev_worker_comment_migration.rb`,
   `bin/lib/dev_worker_adoption.rb`,
   `bin/lib/dev_worker_maintenance.rb`,
   `app/temporal/activities/trigger_dev_environment_update_activity.rb`,

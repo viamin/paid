@@ -3,6 +3,7 @@
 require "optparse"
 require_relative "dev_local_updates"
 require_relative "dev_worker_capacity"
+require_relative "dev_worker_comment_migration"
 require_relative "dev_worker_generation_snapshot"
 require_relative "dev_worker_launch"
 require_relative "dev_worker_adoption"
@@ -203,6 +204,10 @@ module Paid
       end
       incompatible = changes.uniq.reject { |path| DevWorkerGenerationSnapshot.compatible?([ path ]) }
       leaving_snapshot = previous && previous["local_snapshot"]
+      if previous && revisions == [ current ] && !drained && incompatible.any?
+        comment_migration = DevWorkerCommentMigration.new(method(:primary_git)).version(current, target, incompatible)
+        incompatible.clear if comment_migration
+      end
       drained ||= leaving_snapshot && current == target && incompatible.any? && (incompatible - DEPENDENCY_FILES).empty?
       incompatible -= DEPENDENCY_FILES if drained
       if incompatible.any?
@@ -225,7 +230,7 @@ module Paid
           raise Error, "worker identity differs from the active snapshot"
         end
         verify_maintenance_target(target)
-      elsif leaving_snapshot
+      elsif leaving_snapshot || comment_migration
         verify_primary_web
       end
       check_capacity(old)
@@ -241,6 +246,7 @@ module Paid
       if previous
         state["previous_source"] = previous.slice("source", "generation", "signing_digest", "local_snapshot", "snapshot")
       end
+      state["comment_migration"] = comment_migration if comment_migration
       if drained
         state.merge!("phase" => "bootstrap_starting", "coordinated_maintenance" => true, "bootstrap_originals" => old)
       end

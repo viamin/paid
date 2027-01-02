@@ -58,6 +58,14 @@ module Paid
       @state["signing_digest"] = digest
       write_procfile(settings)
       @signing.verify(@source, environment, digest)
+      if (version = @state["comment_migration"])
+        raise Error, "invalid comment migration version" unless version.is_a?(String) && version.match?(/\A\d{14}\z/)
+        clean = command("git", "status", "--porcelain", "--untracked-files=normal", cwd: @source)
+        raise Error, "comment migration requires a clean target checkout" unless clean.empty?
+
+        command("bin/rails", "db:migrate:up:primary", "VERSION=#{version}", cwd: @source,
+          environment: environment.merge("PAID_SKIP_AUTO_SCHEMA_DUMP" => "1", "RAILS_ENV" => "development"), timeout: 60)
+      end
       @state["launch_requested"] = true
       WorkerAdmission.write_json(File.join(@root, "tmp/dev-worker-generations/current.json"), @state)
       launch_supervisor(@source, @procfile, @socket, environment)

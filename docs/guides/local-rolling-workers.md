@@ -21,7 +21,10 @@ handoff. An uncertain launch is not repeated automatically; inspect the
 recorded supervisor and standby processes before recovery. Generation source and journals remain under
 `tmp/dev-worker-generations` for diagnosis.
 
-Use `bin/dev-update --drained` for incompatible changes such as migrations,
+One new reversible column-comment migration with a matching comment-only
+schema diff can roll from a managed checkout. The updater applies that
+version from the immutable replacement before starting its workers.
+Use `bin/dev-update --drained` for incompatible changes such as other migrations,
 workflow changes, dependencies, configuration or worker infrastructure.
 Managed workers must finish their admitted tasks before the full update runs.
 Use `bin/dev-update --rollback` to reverse an unfinished handoff before

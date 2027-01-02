@@ -14,7 +14,7 @@ module Paid
     COMPATIBLE = %w[app/services/ app/models/ app/jobs/ app/controllers/ app/views/ app/helpers/ app/assets/
                     app/javascript/ app/temporal/activities/ spec/ docs/ formal/].freeze
     CONTROLLERS = %w[.dockerignore bin/dev-update bin/lib/dev_local_updates.rb bin/lib/dev_worker_generations.rb
-                     bin/lib/dev_worker_generation_snapshot.rb
+                     bin/lib/dev_worker_generation_snapshot.rb bin/lib/dev_worker_comment_migration.rb
                      bin/lib/dev_worker_snapshot.rb bin/jobs
                      bin/lib/dev_worker_supervisor.rb bin/lib/dev_worker_capacity.rb
                      bin/lib/dev_worker_signing.rb bin/lib/dev_worker_launch.rb

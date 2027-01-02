@@ -281,6 +281,81 @@ RSpec.describe Paid::DevWorkerGenerations do
         expect(recorded).to eq(snapshot_state)
       end
 
+      context "with an incoming column comment migration" do
+        def path = "db/migrate/20270102000000_document_receipt.rb"
+
+        def migration
+          <<~RUBY
+            class DocumentReceipt < ActiveRecord::Migration[8.1]
+              BEFORE = "old"
+              AFTER = "new"
+              def up
+                change_column_comment :agent_runs, :receipt, AFTER
+              end
+              def down
+                change_column_comment :agent_runs, :receipt, BEFORE
+              end
+            end
+          RUBY
+        end
+        def schema
+          <<~RUBY
+            ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
+              create_table "agent_runs" do |t|
+                t.jsonb "receipt", null: false, comment: "old"
+              end
+            end
+          RUBY
+        end
+        def updated_schema = schema.sub("old", "new")
+
+        before do
+          allow(manager).to receive(:primary_git).with("rev-parse", "HEAD").and_return(old_revision)
+          allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target)
+            .and_return("app/models/project.rb\0#{path}\0db/schema.rb")
+          allow(manager).to receive(:primary_git).with("diff", "--name-status", "--no-renames", "-z", old_revision, target, "--", "db")
+            .and_return("A\0#{path}\0M\0db/schema.rb\0")
+          allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}").and_return(migration)
+          allow(manager).to receive(:primary_git).with("show", "#{old_revision}:db/schema.rb").and_return(schema)
+          allow(manager).to receive(:primary_git).with("show", "#{target}:db/schema.rb").and_return(updated_schema)
+        end
+
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+        it "pins a matching comment migration to the target without updating the primary checkout" do
+          expect(manager).not_to receive(:primary_git).with("merge", any_args)
+          expect(manager.run).to eq(2)
+          expect(recorded).to include("phase" => "starting", "target" => target, "comment_migration" => "20270102000000")
+        end
+
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+        it "rejects an extra operation even when the committed schema only changes a comment" do
+          allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}")
+            .and_return(migration.sub("def up", "def up\n    remove_column :agent_runs, :status"))
+          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
+          expect(recorded).to eq(snapshot_state)
+        end
+
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+        it "rejects a concurrent structural change to the same column" do
+          allow(manager).to receive(:primary_git).with("show", "#{target}:db/schema.rb")
+            .and_return(updated_schema.sub("null: false", "null: true"))
+          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
+          expect(recorded).to eq(snapshot_state)
+        end
+
+        # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+        it "rejects interpolation and edits to existing migrations" do
+          allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}")
+            .and_return(migration.sub('"new"', '"#{call_me}"'))
+          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
+          allow(manager).to receive(:primary_git).with("show", "#{target}:#{path}").and_return(migration)
+          allow(manager).to receive(:primary_git).with("diff", "--name-status", "--no-renames", "-z", old_revision, target, "--", "db")
+            .and_return("M\0#{path}\0M\0db/schema.rb\0")
+          expect { manager.run }.to raise_error(error, /coordinated maintenance/)
+          expect(recorded).to eq(snapshot_state)
+        end
+      end
+
       # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-024 DEVELOPMENT-ENVIRONMENT-UPDATE-025
       it "automatically drains prepared dependency changes without fetching from the watcher" do
         allow(manager).to receive(:primary_git).with("diff", "--name-only", "-z", old_revision, target).and_return("Gemfile.lock")
