@@ -845,6 +845,27 @@ RSpec.describe Prompts::BuildForPr do
       expect(prompt).not_to include("rubocop (success)")
     end
 
+    # @spec FOCUSED-RUN-023
+    it "gives a focused repair the head, check identity and verification boundary" do
+      check = { id: 7, name: "rspec", app_slug: "github-actions", status: "completed", conclusion: "failure",
+                workflow_run_id: 39214, run_attempt: 1, output_text: "Temporal native bridge missing",
+                verification_command: "bundle exec rspec spec/temporal" }
+      allow(github_client).to receive(:check_runs_for_ref).with(project.full_name, "abc123").and_return([ check ])
+      allow(github_client).to receive(:check_run_log).with(project.full_name, check).and_return("")
+      run = OpenStruct.new(
+        external_metadata: { "ci_repair_head_sha" => "abc123", "ci_repair_check_runs" => [ check.slice(:id, :name, :workflow_run_id, :run_attempt) ],
+                             "ci_repair_verification_command" => "bundle exec rspec spec/temporal" }
+      )
+
+      prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true,
+        focus: "ci_fix", agent_run: run)
+
+      expect(prompt).to include("Current PR head: `abc123`", "Check identity: `7`/`rspec`",
+        "Check run: `39214`", "Verification command: `bundle exec rspec spec/temporal`",
+        "distinguish a repository defect from an unavailable execution environment",
+        "Do not remove required checks or weaken coverage")
+    end
+
     it "includes pre-processed failure output" do
       prompt = described_class.call(
         project: project,
@@ -1609,6 +1630,49 @@ RSpec.describe Prompts::BuildForPr do
         expect_priority_list(prompt, [ "1. Fix the failing CI checks on this PR" ])
         expect(prompt).not_to include(Prompts::BuildForPr::ALREADY_ADDRESSED_MARKER)
         expect(prompt).not_to include("same classes of issues the reviewers")
+      end
+
+      context "when the failing check looks like a setup failure" do
+        before do
+          allow(github_client).to receive(:check_runs_for_ref)
+            .with(project.full_name, "abc123")
+            .and_return([
+              { id: 501, name: "rspec", app_slug: "github-actions", workflow_run_id: 9001, run_attempt: 1,
+                conclusion: "failure", output_text: "LoadError: cannot load such file -- temporalio_bridge" }
+            ])
+        end
+
+        it "gives the agent the check identity, the exact verification command, and repo-vs-environment guidance" do # @spec AUTO-MERGE-026
+          expect(prompt).to include("Setup Failure: Repository Or Environment?")
+          expect(prompt).to include("check_run_id: 501")
+          expect(prompt).to include("workflow_run_id: 9001")
+          expect(prompt).to include("run_attempt: 1")
+          expect(prompt).to include("bundle exec rspec")
+          expect(prompt).to include("update_technical_merge_blocker")
+          expect(prompt).to include(PullRequests::RepeatedRepairFailure::ENVIRONMENT_UNAVAILABLE_KEY)
+        end
+      end
+
+      context "when the failing check could not start and left no log" do
+        before do
+          allow(github_client).to receive(:check_runs_for_ref)
+            .with(project.full_name, "abc123")
+            .and_return([
+              { id: 502, name: "rspec", app_slug: "github-actions", workflow_run_id: 9002, run_attempt: 1,
+                conclusion: "startup_failure", output_text: "" }
+            ])
+        end
+
+        it "still gives repo-vs-environment guidance and does not treat the missing log as proof of a repository defect" do # @spec AUTO-MERGE-026
+          expect(prompt).to include("Setup Failure: Repository Or Environment?")
+          expect(prompt).to include("missing or empty check log is inconclusive")
+        end
+      end
+
+      context "when the failing check is an ordinary test failure" do
+        it "omits the setup-failure guidance" do # @spec AUTO-MERGE-026
+          expect(prompt).not_to include("Setup Failure: Repository Or Environment?")
+        end
       end
 
       context "when the CI failures have already cleared" do

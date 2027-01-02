@@ -32,6 +32,26 @@ Focus values (`AgentRun::FOCUSES`): `general`, `ci_fix`, `review_feedback`,
 behavior; manual/quick runs keep it. The column is non-null with a
 `"general"` default, so every run — old or new — resolves to a focus.
 
+### Reproducible CI setup repairs
+
+When a current-head required check fails during setup, the normal scanner may
+admit one existing-PR `ci_fix` run. The admission packet is immutable for that
+attempt and carries the current head, check identity, bounded failure evidence,
+and the exact verification command when the check provider supplied one. The
+repair prompt also carries a safe repository test-command fallback when no
+provider command was recorded, but requires the agent to recover and name the
+exact workflow command before claiming verification.
+
+The agent owns the semantic distinction between a repository defect and an
+unavailable execution image. A missing or unreadable log is incomplete
+evidence, never a repository defect. An environment diagnosis keeps any
+technical blocker and names the environment owner plus the evidence needed to
+resume; it does not remove required checks, weaken coverage, or authorize a
+merge. A repository repair must rerun the intended command and the scanner and
+merge gate must observe the actual required check green on the resulting head.
+Existing repair ownership, active-run exclusion, stale-head checks and
+`PullRequests::RepeatedRepairFailure` remain authoritative.
+
 ## Focus resolution
 
 The PR scanner resolves focus from the triggers it collected, not from a new

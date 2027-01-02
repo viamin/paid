@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
 module PullRequests
-  # @spec AUTO-MERGE-021 AUTO-MERGE-025
+  # @spec AUTO-MERGE-021 AUTO-MERGE-025 AUTO-MERGE-026
   class RepeatedRepairFailure
     HEAD_KEY = "admitted_pr_head"
     FAILURE_KEY = "pr_repair_failure"
+    ENVIRONMENT_UNAVAILABLE_KEY = "ci_environment_unavailable"
     # Legacy terminal rows carry these machine-generated diagnostic prefixes.
     FAILURE_CODES = {
       "lockfile_inspection" => /\APost-run dependency lockfile validation failed: Unable to inspect dependency lockfiles/,
@@ -20,6 +21,11 @@ module PullRequests
     end
 
     def self.evaluate(issue:, head_sha:, focus:, ci_evidence:)
+      if focus == "ci_fix" && (blocker = environment_blocker(issue, head_sha))
+        return { reason: ENVIRONMENT_UNAVAILABLE_KEY, focus:, head_sha:,
+          release_condition: blocker.fetch("release_condition"), technical_blocker: blocker }
+      end
+
       runs = AgentRun.pr_history_scope(project: issue.project, issue:, pr_number: issue.github_number)
         .where(goal: "create_pr",
         focus:, synthetic: false, execution_origin: "paid_native")
@@ -89,6 +95,12 @@ module PullRequests
       end
     end
 
+    def self.environment_blocker(issue, head_sha)
+      TechnicalMergeBlockers.entries(issue).find do |entry|
+        entry["key"] == ENVIRONMENT_UNAVAILABLE_KEY && entry["head_sha"] == head_sha
+      end
+    end
+
     def self.automatic?(run)
       run.automatic? || run.external_metadata["automatic_authorization"] == true
     end
@@ -110,6 +122,7 @@ module PullRequests
       FAILURE_CODES.find { |_code, pattern| pattern.match?(run.error_message.to_s) }&.first
     end
 
-    private_class_method :evaluate, :ci_attempts, :ci_no_change_park, :sync_ci_blocker, :automatic?, :run_head, :failed_on?
+    private_class_method :evaluate, :ci_attempts, :ci_no_change_park, :sync_ci_blocker, :environment_blocker,
+      :automatic?, :run_head, :failed_on?
   end
 end

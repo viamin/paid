@@ -661,6 +661,26 @@ RSpec.describe Activities::ScanPaidPrsActivity do
     end
   end
 
+  describe "#ci_failure_triggers" do
+    # @spec AUTO-MERGE-026
+    it "treats a check that could not start as a reproducible CI failure" do
+      checks = [ { id: 1, name: "rspec", app_slug: "github-actions", conclusion: "startup_failure", output_text: "" } ]
+
+      triggers = activity.send(:ci_failure_triggers, checks)
+
+      expect(triggers).to contain_exactly(hash_including(type: "ci_failure", details: [ "rspec" ]))
+    end
+
+    it "still ignores green and pending checks" do
+      checks = [
+        { id: 1, name: "rspec", conclusion: "success" },
+        { id: 2, name: "lint", conclusion: nil }
+      ]
+
+      expect(activity.send(:ci_failure_triggers, checks)).to eq([])
+    end
+  end
+
   describe "#execute" do
     context "with a pre-start infrastructure review failure" do
       let!(:pr_issue) do
@@ -1188,9 +1208,10 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         expect(decision_types(activity.execute(project_id: project.id))).to include("queue_create_pr_run")
       end
 
+      # @spec FOCUSED-RUN-023 AUTO-MERGE-026
       it "returns automation results instead of legacy trigger payloads" do
         check = { id: 7, workflow_run_id: 12, run_attempt: 2, app_slug: "github-actions", name: "rspec",
-                  conclusion: "failure", output_text: "assertion failed" }
+                  conclusion: "failure", output_text: "assertion failed", verification_command: "bundle exec rspec spec/temporal" }
         stub_github_for_pr(checks: [ check ])
 
         result = activity.execute(project_id: project.id)
@@ -1204,7 +1225,8 @@ RSpec.describe Activities::ScanPaidPrsActivity do
         )
         expect(result[:automation_results].sole.fetch(:decisions)).to eq([
           { type: "queue_create_pr_run", issue_id: pr_issue.id, source_pull_request_number: 42, focus: "ci_fix",
-            focus_evidence: { ci_repair_head_sha: "abc123", ci_repair_evidence: Ci::RepairEvidence.call([ check ]).map(&:symbolize_keys),
+            focus_evidence: { ci_repair_head_sha: "abc123", ci_repair_verification_command: "bundle exec rspec spec/temporal",
+                              ci_repair_evidence: Ci::RepairEvidence.call([ check ]).map(&:symbolize_keys),
                               ci_repair_check_runs: [ { id: 7, workflow_run_id: 12, run_attempt: 2, name: "rspec" } ] } },
           { type: "record_pr_followup", issue_id: pr_issue.id, labels_to_remove: [], expected_followup_count: 0 }
         ])

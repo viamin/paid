@@ -543,11 +543,13 @@ module Prompts
       )
     end
 
+    # @spec FOCUSED-RUN-023
     def ci_failures_section
       return paired_ci_section if focus == "review_feedback" && paired_pr_repair
 
       names = ci_failure_context.checks.map { |c| "- #{c[:name]} (#{c[:conclusion]})" }.join("\n")
       output = ci_failure_context.output
+      repair_packet = ci_repair_packet
 
       content = <<~SECTION
         # CI Status: FAILING
@@ -560,6 +562,7 @@ module Prompts
 
         #{ci_failure_guidance_section}
 
+        #{repair_packet}
         #{"Fix the issue causing these CI failures. " unless paired_pr_repair}Do not skip or disable checks.
       SECTION
 
@@ -571,6 +574,42 @@ module Prompts
         required: true,
         inclusion_reason: "failing CI checks present on branch"
       )
+    end
+
+    def ci_repair_packet
+      return "" unless focus == "ci_fix"
+
+      metadata = @agent_run&.external_metadata.to_h.stringify_keys
+      head = metadata["ci_repair_head_sha"].presence || pr_data.head.sha
+      check_runs = Array(metadata["ci_repair_check_runs"])
+      command = metadata["ci_repair_verification_command"].presence ||
+        ci_failure_context.checks.filter_map { |check| check[:verification_command] }.uniq.one? &&
+        ci_failure_context.checks.filter_map { |check| check[:verification_command] }.uniq.first
+      command ||= test_command
+      identities = check_runs.filter_map do |check|
+        name = check["name"] || check[:name]
+        next unless name.present?
+
+        check_id = check["id"] || check[:id]
+        run_id = check["workflow_run_id"] || check[:workflow_run_id]
+        run = run_id.present? ? ", run `#{run_id}`" : ""
+        identity = check_id.present? ? "`#{check_id}`/`#{name}`" : "`#{name}`"
+        "- Check identity: #{identity}#{run}"
+      end
+
+      <<~PACKET
+        ## Focused CI Repair Packet
+
+        Current PR head: `#{head}`
+        #{identities.join("\n")}
+        Verification command: `#{command}`
+
+        Investigate the setup failure before editing. Distinguish a repository defect from an unavailable execution environment;
+        a missing or unreadable log is incomplete evidence, not proof of a repository defect. If the environment is unavailable,
+        preserve the technical blocker and identify the environment owner and the concrete evidence needed to resume. If the
+        repository is defective, make the smallest repair, rerun the exact verification command, and report the resulting head.
+        Do not remove required checks, weaken coverage, or claim success without the actual required check passing on that head.
+      PACKET
     end
 
     # Built from the regression evidence persisted on the run at queue time, so

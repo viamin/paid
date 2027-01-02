@@ -276,7 +276,7 @@ RSpec.describe Automation::Strategies::AutoMerge, :no_db do
         expect(result.decisions.map(&:type)).to eq([ "noop" ])
       end
 
-      it "returns noop when checks are not green" do
+      it "returns noop when checks are not green" do # @spec AUTO-MERGE-026
         signals = human_signals(checks_green: false)
         result = strategy.evaluate(build_context(signals: signals))
 

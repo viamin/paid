@@ -43,6 +43,20 @@
   `#other_issues_section`, `#deferred_issue_descriptions`.
   *Test:* `spec/services/prompts/build_for_pr_spec.rb`.
 
+- [x] **FOCUSED-RUN-023** — When the normal PR scanner admits a current-head
+  `ci_fix` repair for a failed check, the existing repair agent SHALL receive
+  the current head, bounded check identity/evidence, and the exact provider
+  verification command when available, or a bounded instruction to recover it
+  from the workflow before claiming verification. The prompt SHALL require the
+  agent to distinguish a repository defect from an unavailable environment,
+  preserve required checks and coverage, and rerun the intended command. A
+  missing log SHALL remain incomplete evidence rather than a repository defect.
+  *Code:* `ScanPaidPrsActivity#ci_failure_triggers`,
+  `QueueAgentRunActivity`, `Prompts::BuildForPr#ci_failures_section`.
+  *Test:* `spec/temporal/activities/scan_paid_prs_activity_spec.rb`,
+  `spec/temporal/activities/queue_agent_run_activity_spec.rb`,
+  `spec/services/prompts/build_for_pr_spec.rb`.
+
 - [x] **FOCUSED-RUN-019** — When a project enables paired PR repairs and an
   automatic CI or review repair has a single trusted inline finding and
   a failing diagnostic at the same file and line on its admitted head, the

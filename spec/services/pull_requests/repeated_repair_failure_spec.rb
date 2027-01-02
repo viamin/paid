@@ -135,4 +135,57 @@ RSpec.describe PullRequests::RepeatedRepairFailure do
       expect(park).to be_nil
     end
   end
+
+  # @spec AUTO-MERGE-026
+  context "with a recorded ci_environment_unavailable technical blocker" do
+    let(:actor) { create(:user, :owner) }
+    let(:source) { create(:issue, project: issue.project) }
+    let(:issue) { create(:issue, :pull_request, project: create(:project, account: actor.account, created_by: actor)) }
+    let(:head) { "a" * 40 }
+
+    before { issue.update!(parent_issue: source) }
+
+    def record_environment_blocker(head: self.head)
+      PullRequests::TechnicalMergeBlockers.record!(issue:, actor:, key: described_class::ENVIRONMENT_UNAVAILABLE_KEY,
+        head_sha: head, reason: "Missing native bridge in the execution image; not a repository defect.",
+        owner_issue_id: source.id, release_condition: "Rerun the same check after the image is rebuilt.")
+    end
+
+    it "reuses the existing blocker instead of admitting another repair on the same head" do
+      record_environment_blocker
+
+      park = described_class.call(issue:, head_sha: head, focus: "ci_fix")
+
+      expect(park).to include(reason: described_class::ENVIRONMENT_UNAVAILABLE_KEY, head_sha: head,
+        release_condition: "Rerun the same check after the image is rebuilt.")
+      expect(PullRequests::TechnicalMergeBlockers.entries(issue).sole["key"]).to eq(described_class::ENVIRONMENT_UNAVAILABLE_KEY)
+    end
+
+    it "parks on a single occurrence without requiring a repeated attempt" do
+      record_environment_blocker
+
+      expect(AgentRun.where(issue:).count).to eq(0)
+      expect(described_class.call(issue:, head_sha: head, focus: "ci_fix")).to be_present
+    end
+
+    it "permits reassessment on a new head" do
+      record_environment_blocker
+
+      expect(described_class.call(issue:, head_sha: "b" * 40, focus: "ci_fix")).to be_nil
+    end
+
+    it "does not apply to other focuses" do
+      record_environment_blocker
+
+      expect(described_class.call(issue:, head_sha: head, focus: "review_feedback")).to be_nil
+    end
+
+    it "stops parking once the blocker is resolved" do
+      entry = record_environment_blocker
+      PullRequests::TechnicalMergeBlockers.resolve_observed!(issue:, actor:, key: described_class::ENVIRONMENT_UNAVAILABLE_KEY,
+        version: entry["version"], head_sha: head, evidence: "Image rebuilt; the same check now passes.")
+
+      expect(described_class.call(issue:, head_sha: head, focus: "ci_fix")).to be_nil
+    end
+  end
 end

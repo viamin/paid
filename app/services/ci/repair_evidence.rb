@@ -8,11 +8,23 @@ module Ci
 
     EMPTY_OUTPUT_DIGEST = Digest::SHA256.hexdigest("")
 
+    # @spec FOCUSED-RUN-023 AUTO-MERGE-026
     def self.call(checks)
       checks.map do |check|
-        { "name" => check[:name], "app_slug" => check[:app_slug], "conclusion" => check[:conclusion],
+        evidence = { "name" => check[:name], "app_slug" => check[:app_slug], "conclusion" => check[:conclusion],
           "output_digest" => check[:output_text].presence && Digest::SHA256.hexdigest(check[:output_text]) }
+        command = check[:verification_command] || check[:test_command] || check[:command]
+        evidence["verification_command"] = command if bounded_command?(command)
+        evidence
       end.uniq.sort_by { |check| check.values.map(&:to_s) }
+    end
+
+    def self.verification_command(checks)
+      commands = Array(checks).filter_map do |check|
+        command = check[:verification_command] || check[:test_command] || check[:command]
+        command if bounded_command?(command)
+      end.uniq
+      commands.one? ? commands.first : nil
     end
 
     # An absent summary cannot establish a change. Older receipts used the
@@ -28,5 +40,10 @@ module Ci
         digest.blank? || digest == EMPTY_OUTPUT_DIGEST || digest == previous["output_digest"]
       end
     end
+
+    def self.bounded_command?(command)
+      command.is_a?(String) && command.present? && command.length <= 500 && !command.match?(/[\r\n\x00]/)
+    end
+    private_class_method :bounded_command?
   end
 end

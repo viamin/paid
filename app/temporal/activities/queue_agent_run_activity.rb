@@ -5,7 +5,7 @@ module Activities
     activity_name "QueueAgentRun"
     GOALS_REQUIRING_TRUSTED_ISSUE = %w[create_pr].freeze
 
-    # @spec TEMPORAL-ORCHESTRATION-022
+    # @spec TEMPORAL-ORCHESTRATION-022 FOCUSED-RUN-023 AUTO-MERGE-026
     def execute(input)
       project_id = input[:project_id]
       issue_id = input[:issue_id]
@@ -191,7 +191,8 @@ module Activities
                 ci_validation_context: ci_validation_context
               ).merge(pr_admission_metadata(issue, source_pull_request_number, admission_key))
                 .merge({ review_recovery_key => review_recovery }.compact)
-                .merge(focus == "ci_fix" ? focus_evidence.slice(Ci::RepairEvidence::KEY, "ci_repair_check_runs") : {}),
+                .merge(focus == "ci_fix" ? focus_evidence.slice(Ci::RepairEvidence::KEY, "ci_repair_head_sha",
+                  "ci_repair_check_runs", "ci_repair_verification_command") : {}),
               auto_pick: auto_pick,
               count_toward_draft_review_round: count_toward_draft_review_round,
               expected_draft_review_count: expected_draft_review_count,
