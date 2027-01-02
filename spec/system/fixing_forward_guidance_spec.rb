@@ -45,6 +45,7 @@ RSpec.describe "Fixing-forward guidance reaches every Paid agent", system_driver
       expect(prompt).to include("You may repair a defect in this run")
     end
 
+    # @spec PROMPT-ASSEMBLY-034
     it "records the guidance as a trusted required section" do
       run = create(:agent_run, project: project, issue: issue, goal: "create_pr")
 

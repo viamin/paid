@@ -259,7 +259,9 @@
   *Code:* `PromptAssembly::Sections::FixingForward`,
   `PromptAssembly::BuildIssuePrompt`, `PromptAssembly::BuildCustomPrompt`.
   *Test:* `spec/services/prompt_assembly/sections/fixing_forward_spec.rb`,
-  `spec/services/prompt_assembly/build_custom_prompt_spec.rb`.
+  `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
+  `spec/services/prompt_assembly/build_custom_prompt_spec.rb`,
+  `spec/system/fixing_forward_guidance_spec.rb`.
 
 - [x] **PROMPT-ASSEMBLY-025** — When a create_pr issue-implementation or
   custom-prompt run is assembled, it SHALL include a required trusted section
