@@ -464,6 +464,10 @@
   It SHALL use nonblocking public capsule shutdown, preserve all admitted jobs
   until complete shutdown acknowledgement, revalidate source, and replace its
   process image without overlapping fetching workers or signal watchdogs.
+  The preflight and replacement child environments SHALL clear inherited
+  Bundler gemfile and lockfile selections so the child pairs the target Gemfile
+  with the lockfile beside it, including when the parent pins different locked
+  dependencies, without altering either checkout or the parent environment.
   Startup SHALL verify source identity across Rails boot and preserve preflight
   database and queue/thread identity before fetching. The updater SHALL verify
   fresh, process-bound target GoodJob readiness before updating primary source
