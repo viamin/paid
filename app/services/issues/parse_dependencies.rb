@@ -6,6 +6,13 @@ module Issues
   # below is reachable only through explicit migration preview/reconciliation;
   # ordinary synchronization never scans unbounded prose or old comments.
   class ParseDependencies
+    PENDING_SYNC = "Waiting for dependency sync"
+    MISSING_TARGET_PREFIX = "Waiting for local prerequisite sync: "
+
+    def self.pending_sync?(diagnostic)
+      diagnostic == PENDING_SYNC || diagnostic.to_s.start_with?(MISSING_TARGET_PREFIX)
+    end
+
     INLINE_DEPENDS_PATTERN = /
       \b(?:depends?\s+on|blocked?\s+by)\b   # Keyword
       :?\s*                                 # Optional colon
@@ -137,9 +144,13 @@ module Issues
     def call
       raise ArgumentError, "issue is required" if issue.nil?
 
-      IssueDependency.transaction do
+      issue.with_lock do
+        # A newer import may have committed while the comments were in flight.
+        next false unless issue.body == @source_body && issue.github_updated_at == @source_updated_at
+
+        @missing_numbers = []
         changed = synchronize_dependencies
-        record_declaration_error(nil) unless @legacy
+        record_declaration_error(missing_target_error) unless @legacy
         changed
       end
     rescue DependencyBlock::Invalid => error
@@ -150,6 +161,13 @@ module Issues
     private
 
     attr_reader :declared_local_references, :declared_cross_references
+
+    def missing_target_error
+      return if @missing_numbers.blank?
+
+      numbers = @missing_numbers.map { |number| "##{number}" }.join(", ")
+      "#{MISSING_TARGET_PREFIX}#{numbers}".truncate(500)
+    end
 
     # Errors are a technical gate, independent of labels and human holds.
     # A stale parser may not change the status of a newer source revision.
@@ -744,10 +762,10 @@ module Issues
 
       existing_by_reference = dependencies_by_reference(current_local_by_id.values)
       source_key = [ issue.project.account_id, *issue_repository_key(issue.project) ]
-      missing_numbers = referenced_numbers.reject do |number|
+      @missing_numbers = referenced_numbers.reject do |number|
         project_issues.key?(number) || existing_by_reference.key?([ *source_key, number ])
       end
-      DependencyBackfillJob.perform_later(issue.project_id, missing_numbers) if missing_numbers.any?
+      DependencyBackfillJob.perform_later(issue.project_id, @missing_numbers) if @missing_numbers.any?
 
       adj = adjacency || IssueDependency.account_adjacency(issue.project.account)
 

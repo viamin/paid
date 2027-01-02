@@ -319,7 +319,7 @@ module Activities
 
     def sync_issue(project, github_issue, client: nil, eager_queue_enabled: false, eligible_issues: nil)
       creator_login = github_issue.user&.login || "unknown"
-      trusted = project.upstream_pr_target? ? project.trusted_upstream_issue_author?(creator_login) : project.trusted_github_author?(creator_login)
+      trusted = Issues::UpsertFromGithub.trusted_author?(project, creator_login)
       existing_issue = project.issues.find_by(github_issue_id: github_issue.id)
       previous_labels = Array(existing_issue&.labels)
       rounds_before_reset = existing_issue&.enhance_issue_rounds.to_i
@@ -1081,7 +1081,7 @@ module Activities
           break
         end
 
-        parsed_before = issue.relationships_parsed_at
+        revision = issue.attributes.slice("body", "github_updated_at", "relationships_parsed_at")
         check_rate_budget!(client)
 
         github_comments = comments_by_number[issue.github_number]
@@ -1095,12 +1095,16 @@ module Activities
         dependency_changed |= Issues::ParseDependencies.call(
           issue: issue, adjacency: adjacency, comments: trusted_comments, reconcile: false
         )
+        next unless issue.body == revision["body"] && issue.github_updated_at == revision["github_updated_at"]
+
         parent_child_changed |= Issues::ParseParentChild.call(
           issue: issue, comments: trusted_comments.map { |comment| comment.body.to_s }
         )
 
-        stamp_relationships_parsed(issue, parsed_before)
-        parsed_issue_numbers << issue.github_number
+        # A backfill can arrive without changing the dependent's GitHub revision.
+        next if issue.dependency_declaration_error.present?
+
+        parsed_issue_numbers << issue.github_number if stamp_relationships_parsed(issue, revision)
       rescue GithubClient::RateLimitError
         # Always re-raise reactive rate-limit errors.
         raise
@@ -1136,6 +1140,7 @@ module Activities
         .where(github_state: "open", is_pull_request: false)
         .where.not(github_updated_at: nil)
         .where("relationships_parsed_at IS NULL OR relationships_parsed_at < github_updated_at")
+        .order(Arel.sql("dependency_declaration_error LIKE ? ASC NULLS FIRST", "#{Issues::ParseDependencies::MISSING_TARGET_PREFIX}%"))
         .order(:relationships_parsed_at, :github_updated_at, :id)
     end
 
@@ -1858,19 +1863,10 @@ module Activities
       [ numbers.uniq, truncated ]
     end
 
-    # Stamp relationships_parsed_at only if a concurrent trust-policy change
-    # has not cleared it (see Project#invalidate_relationship_parsing_on_trust_change).
-    # Uses a conditional UPDATE keyed on the value we observed when entering
-    # the loop: if the column was NULLed by a concurrent invalidation, the
-    # WHERE won't match and the next sync will re-parse under the new trust list.
-    def stamp_relationships_parsed(issue, parsed_before)
-      scope = Issue.where(id: issue.id)
-      scope = if parsed_before.nil?
-        scope.where(relationships_parsed_at: nil)
-      else
-        scope.where(relationships_parsed_at: parsed_before)
-      end
-      scope.update_all(relationships_parsed_at: issue.github_updated_at)
+    # A concurrent import or trust-policy change can invalidate this parse.
+    def stamp_relationships_parsed(issue, revision)
+      Issue.where(id: issue.id, dependency_declaration_error: nil).where(revision)
+        .update_all(relationships_parsed_at: revision.fetch("github_updated_at")).positive?
     end
   end
 end

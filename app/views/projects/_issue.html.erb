@@ -18,7 +18,7 @@
       <% if issue.dependency_declaration_error.present? %>
         <span class="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20"
               data-testid="dependency-declaration-error" title="<%= issue.dependency_declaration_error %>">
-          Fix dependency declaration
+          <%= Issues::ParseDependencies.pending_sync?(issue.dependency_declaration_error) ? "Waiting for dependency sync" : "Fix dependency declaration" %>
         </span>
       <% end %>
       <% if issue.runner_retry_abandoned? %>

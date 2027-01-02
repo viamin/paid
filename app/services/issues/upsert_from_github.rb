@@ -11,6 +11,10 @@ module Issues
   UNRESOLVED_DESIGN_PULL_REQUEST = Object.new.freeze
 
   class UpsertFromGithub
+    def self.trusted_author?(project, login)
+      project.upstream_pr_target? ? project.trusted_upstream_issue_author?(login) : project.trusted_github_author?(login)
+    end
+
     def self.call(project:, github_issue:, github_pull_request: nil, design_pull_request: UNRESOLVED_DESIGN_PULL_REQUEST, body: github_issue.body, source: Issue::GITHUB_SOURCE, sync_implementation_priority: true)
       issue = project.issues.find_or_initialize_by(github_issue_id: github_issue.id)
       was_open = issue.github_state == "open"
@@ -20,7 +24,7 @@ module Issues
       development_issue_references = development_issue_references(project, github_issue)
 
       new_labels = extract_labels(github_issue)
-      issue.update!(
+      issue.assign_attributes(
         github_number: github_issue.number,
         title: github_issue.title,
         body: body,
@@ -33,6 +37,12 @@ module Issues
         github_html_url: github_html_url(github_issue),
         source: source
       )
+      # Queue callbacks and reconciliation can run before the relationship pass.
+      if !issue.is_pull_request? && issue.will_save_change_to_body? && body.to_s.each_line.any? { |line| line.lstrip.match?(DependencyBlock::MARKER_PATTERN) }
+        issue.dependency_declaration_error = ParseDependencies::PENDING_SYNC
+        issue.relationships_parsed_at = nil
+      end
+      issue.save!
 
       if issue.is_pull_request?
         ReconcilePullRequestSource.call(
