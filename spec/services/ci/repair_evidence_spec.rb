@@ -44,4 +44,26 @@ RSpec.describe Ci::RepairEvidence do
     expect(described_class.bounded_command?("bundle exec rspec\nrm -rf /")).to be(false)
     expect(described_class.bounded_command?("bundle exec rspec")).to be(true)
   end
+
+  # @spec FOCUSED-RUN-023
+  # GithubClient#check_runs_for_ref does not expose a per-check command under
+  # `:verification_command`; the production scanner path therefore records no
+  # provider command and the prompt relies on the documented labeled fallback.
+  it "records no verification command for the production GitHub checks mapping" do
+    production_shape_checks = [
+      { id: 7, head_sha: "abc", app_slug: "github-actions", name: "rspec", status: "completed",
+        conclusion: "failure", html_url: "https://github.com/o/r/runs/7",
+        details_url: "https://github.com/o/r/actions/runs/1/job/2",
+        workflow_run_id: 1, job_id: 2, output_text: "boom",
+        started_at: nil, completed_at: nil },
+      { id: 8, head_sha: "abc", app_slug: "github-actions", name: "rubocop", status: "completed",
+        conclusion: "failure", html_url: "https://github.com/o/r/runs/8",
+        details_url: "https://github.com/o/r/actions/runs/1/job/3",
+        workflow_run_id: 1, job_id: 3, output_text: "style error",
+        started_at: nil, completed_at: nil }
+    ]
+
+    expect(described_class.verification_command(production_shape_checks)).to be_nil
+    expect(described_class.call(production_shape_checks).map { |e| e["verification_command"] }).to all(be_nil)
+  end
 end

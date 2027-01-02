@@ -28,7 +28,12 @@ module Ci
       commands.one? ? commands.first : nil
     end
 
-    # The provider names the command for a check under this key.
+    # The provider names the command for a check under this key. The GitHub
+    # checks REST API exposes no per-check command, so `GithubClient#check_runs_for_ref`
+    # does not populate it on the production scanner path; callers that have
+    # derived the exact command from a trusted workflow source set this key
+    # explicitly. When absent, callers rely on the labeled repository
+    # test-command fallback documented in FOCUSED-RUN-023.
     def self.command_for(check)
       check[:verification_command]
     end

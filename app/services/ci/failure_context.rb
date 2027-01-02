@@ -51,10 +51,13 @@ module Ci
 
     # Whether the observed failure can be read as a setup failure rather than a
     # proven repository defect. A missing log is incomplete evidence, so it
-    # never rules the repository out.
+    # never rules the repository out. When one failed check has ordinary output
+    # but another has none, the check without evidence keeps the
+    # repository-vs-environment diagnosis open.
     # @spec AUTO-MERGE-026
     def setup_failure?
       return true if output.blank?
+      return true if checks_with_missing_output.any?
       return true if checks.any? { |check| SETUP_FAILURE_CONCLUSIONS.include?(check[:conclusion].to_s) }
 
       failure_types.intersect?(SETUP_FAILURE_TYPES)
@@ -92,26 +95,31 @@ module Ci
       remaining = max_chars
       sections = []
       @single_check_output = nil
+      @checks_with_missing_output = []
 
       checks.each do |check|
-        extracted = extract_check_output(check, remaining)
+        raw = raw_check_output(check)
+        if raw.blank?
+          @checks_with_missing_output << check
+          next
+        end
+
+        next unless remaining.positive?
+
+        extracted = LogExtractor.call(redact(raw), max_chars: remaining)
         next if extracted.blank?
 
         @single_check_output = extracted if checks.one?
         section = "## #{check[:name]}\n\n#{extracted.strip}"
         sections << section
         remaining = max_chars - sections.join("\n\n").length
-        break unless remaining.positive?
       end
 
       sections.join("\n\n")
     end
 
-    def extract_check_output(check, remaining)
-      raw = raw_check_output(check)
-      return "" if raw.blank?
-
-      LogExtractor.call(redact(raw), max_chars: remaining)
+    def checks_with_missing_output
+      @checks_with_missing_output ||= []
     end
 
     def classify_failure_types

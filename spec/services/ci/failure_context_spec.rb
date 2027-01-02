@@ -177,6 +177,32 @@ RSpec.describe Ci::FailureContext do
 
       expect(context).not_to be_setup_failure
     end
+
+    # @spec AUTO-MERGE-026
+    it "preserves the diagnosis when one failed check has output and another has none" do
+      with_output = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+      without_output = { id: 2, name: "rubocop", conclusion: "failure", output_text: "" }
+      allow(github_client).to receive(:check_run_log).with(repo, without_output).and_return("")
+
+      context = described_class.call(repo: repo, checks: [ with_output, without_output ], github_client: github_client)
+
+      expect(context.output).to include("Expected 2 to equal 3")
+      expect(context).to be_setup_failure
+    end
+
+    # @spec AUTO-MERGE-026
+    it "preserves the diagnosis when one failed check has output and another's log fetch fails" do
+      with_output = { id: 1, name: "rspec", conclusion: "failure", output_text: "Expected 2 to equal 3" }
+      without_output = { id: 2, name: "rubocop", conclusion: "failure", output_text: "" }
+      allow(github_client).to receive(:check_run_log).with(repo, without_output)
+        .and_raise(GithubClient::ApiError.new("Actions job log download failed (status 403)", status: 403))
+      allow(Rails.logger).to receive(:warn)
+
+      context = described_class.call(repo: repo, checks: [ with_output, without_output ], github_client: github_client)
+
+      expect(context.output).to include("Expected 2 to equal 3")
+      expect(context).to be_setup_failure
+    end
   end
 
   describe "workflow file fetching" do
