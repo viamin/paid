@@ -357,7 +357,15 @@ RSpec.describe ReviewThreads::RetryVerificationJob do # @spec FOCUSED-RUN-020
       run.update!(runner: primary, external_metadata: run.external_metadata.merge("runner_selection_mode" => "selected_only"))
       expect(described_class.retry_at(run)).to be_nil
 
-      run.update!(external_metadata: run.external_metadata.except("runner_selection_mode"))
+      used_runner = primary.routing_key
+      stable_requests = requests.map do |request|
+        request.deep_dup.tap do |copy|
+          copy.fetch("trace").fetch("attempts").each { |attempt| attempt["runner"] = used_runner }
+        end
+      end
+      run.update!(external_metadata: run.external_metadata.except("runner_selection_mode").merge(
+        "review_thread_assessment" => state.merge("requests" => stable_requests)
+      ))
       described_class.perform_now(run.id)
       expect(Llm::Request).to have_received(:call).with(hash_including(runner: alternate.routing_key)).once
     end
