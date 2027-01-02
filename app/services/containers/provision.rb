@@ -163,6 +163,10 @@ module Containers
       keyword_init: true
     )
 
+    # Path of the project workspace inside the container. A run that records
+    # this path owns its checkout in the container, not on the control plane.
+    WORKSPACE_MOUNT = "/workspace"
+
     # Default resource limits (per issue #23 requirements)
     DEFAULTS = {
       memory_bytes: 4 * 1024 * 1024 * 1024, # Fallback when no workload, host, or user memory request is configured
@@ -174,7 +178,7 @@ module Containers
       tmpfs_codex_size: 256 * 1024 * 1024,       # 256MB for /home/agent/.codex
       image: Containers::ImageResolver::BASE_IMAGE,
       user: "agent",
-      workspace_mount: "/workspace"
+      workspace_mount: WORKSPACE_MOUNT
     }.freeze
 
     attr_reader :agent_run, :project, :worktree_path, :container, :workspace_volume, :pool_entry, :heartbeat_dir_host, :backend
@@ -268,7 +272,8 @@ module Containers
     #   existing fallback behavior.
     def initialize(agent_run: nil, project: nil, worktree_path: nil, pool_entry: nil, workspace_volume: nil,
       backend: Containers.backend, networking_policy: nil,
-      egress_gateway_url: nil, **options)
+      egress_gateway_url: nil, provider_credentials: true, **options)
+      @provider_credentials = provider_credentials
       raise ArgumentError, "agent_run or project is required" if agent_run.nil? && project.nil?
 
       if options.key?(:network)
@@ -370,14 +375,7 @@ module Containers
       @container = create_container
       start_container
       fix_all_ownership!
-      seed_opencode_database!
-      seed_kilo_database!
-      seed_codex_credentials! if agent_run
-      seed_gemini_credentials!
-      seed_copilot_credentials!
-      seed_claude_credentials! if agent_run
-      seed_omp_credentials! if agent_run
-      seed_opencode_credentials! if agent_run
+      seed_runner_credentials! if @provider_credentials
       seed_preview_tunnel_config!
       apply_network_restrictions!
 
@@ -1838,6 +1836,18 @@ module Containers
       # Container was already removed between running? check and stop
     end
 
+    # @spec QUALITY-LOOPS-014
+    def seed_runner_credentials!
+      seed_opencode_database!
+      seed_kilo_database!
+      seed_codex_credentials! if agent_run
+      seed_gemini_credentials!
+      seed_copilot_credentials!
+      seed_claude_credentials! if agent_run
+      seed_omp_credentials! if agent_run
+      seed_opencode_credentials! if agent_run
+    end
+
     # Seeds only the account's managed credential into the private config tmpfs.
     def seed_claude_credentials!
       return unless claude_subscription_auth?
@@ -2926,6 +2936,7 @@ module Containers
     end
 
     def direct_outbound_runner?
+      return false unless @provider_credentials
       return @direct_outbound_runner if instance_variable_defined?(:@direct_outbound_runner)
 
       @direct_outbound_runner = compute_direct_outbound_runner?
@@ -3050,28 +3061,10 @@ module Containers
         "YARN_CACHE_FOLDER=/workspace/.yarn-cache"
       ]
 
-      env.concat(run_scoped_environment(proxy_base)) if agent_run.present?
+      env.concat(run_scoped_environment(proxy_base)) if agent_run.present? && @provider_credentials
       env.concat(preview_tunnel_environment) if preview_tunnel?
 
-      env << "PAID_COPILOT_SUBSCRIPTION_AUTH=#{copilot_subscription_auth? ? 1 : 0}"
-
-      env << "PAID_CLAUDE_SUBSCRIPTION_AUTH=#{claude_subscription_auth? ? 1 : 0}"
-
-      if claude_subscription_auth?
-        claude_oauth_token = claude_managed_oauth_token
-        env << "CLAUDE_CODE_OAUTH_TOKEN=#{claude_oauth_token}" if claude_oauth_token.present?
-        # Claude subscription mode: let Claude Code use its native auth from
-        # ~/.claude while other providers can still use proxy credentials.
-        log_system("container.auth_mode", mode: "subscription")
-      elsif agent_run.present?
-        # Route Anthropic calls through the secrets proxy when managed Claude auth
-        # is not available, even if other providers have subscription auth.
-        env.concat([
-          "ANTHROPIC_BASE_URL=#{proxy_base}/api/proxy/anthropic",
-          "ANTHROPIC_HEADER_X_AGENT_RUN_ID=#{agent_run.id}",
-          "ANTHROPIC_HEADER_X_PROXY_TOKEN=#{agent_run.proxy_token}"
-        ])
-      end
+      append_provider_environment(env, proxy_base) if @provider_credentials
 
       # Append service container environment variables (DATABASE_URL, REDIS_URL, etc.)
       if agent_run&.service_environment.present?
@@ -3096,10 +3089,34 @@ module Containers
       env
     end
 
+    def append_provider_environment(env, proxy_base)
+      env << "PAID_COPILOT_SUBSCRIPTION_AUTH=#{copilot_subscription_auth? ? 1 : 0}"
+
+      env << "PAID_CLAUDE_SUBSCRIPTION_AUTH=#{claude_subscription_auth? ? 1 : 0}"
+
+      if claude_subscription_auth?
+        claude_oauth_token = claude_managed_oauth_token
+        env << "CLAUDE_CODE_OAUTH_TOKEN=#{claude_oauth_token}" if claude_oauth_token.present?
+        # Claude subscription mode: let Claude Code use its native auth from
+        # ~/.claude while other providers can still use proxy credentials.
+        log_system("container.auth_mode", mode: "subscription")
+      elsif agent_run.present?
+        # Route Anthropic calls through the secrets proxy when managed Claude auth
+        # is not available, even if other providers have subscription auth.
+        env.concat([
+          "ANTHROPIC_BASE_URL=#{proxy_base}/api/proxy/anthropic",
+          "ANTHROPIC_HEADER_X_AGENT_RUN_ID=#{agent_run.id}",
+          "ANTHROPIC_HEADER_X_PROXY_TOKEN=#{agent_run.proxy_token}"
+        ])
+      end
+    end
+
     def run_scoped_environment(proxy_base)
       env = [
         "AGENT_RUN_ID=#{agent_run.id}",
-        "PROXY_TOKEN=#{agent_run.proxy_token}",
+        "PROXY_TOKEN=#{agent_run.proxy_token}"
+      ]
+      env.concat([
         "OPENAI_BASE_URL=#{proxy_base}/api/proxy/openai",
         "OPENAI_HEADER_X_AGENT_RUN_ID=#{agent_run.id}",
         "OPENAI_HEADER_X_PROXY_TOKEN=#{agent_run.proxy_token}",
@@ -3121,7 +3138,7 @@ module Containers
         "GEMINI_CLI_CUSTOM_HEADERS=X-Agent-Run-Id: #{agent_run.id}, X-Proxy-Token: #{agent_run.proxy_token}",
         "GEMINI_API_KEY=paid-run:#{agent_run.id}:#{agent_run.proxy_token}",
         "PAID_GEMINI_SUBSCRIPTION_AUTH=#{gemini_subscription_auth? ? 1 : 0}"
-      ]
+      ])
 
       # Append runner-specific CLI settings (e.g. sandbox flags, retry config)
       # from agent-harness so the gem is the single source of truth.
@@ -3211,6 +3228,8 @@ module Containers
 
     # Whether a managed subscription credential is available for this run.
     def subscription_auth?
+      return false unless @provider_credentials
+
       claude_subscription_auth? ||
         codex_subscription_auth? ||
         gemini_subscription_auth? ||
@@ -3323,6 +3342,7 @@ module Containers
     end
 
     def subscription_auth_eligibility_results
+      return [] unless @provider_credentials
       return [] unless agent_run&.runner&.subscription?
 
       runner_key = agent_run.runner.runner_key
@@ -4762,7 +4782,7 @@ module Containers
       # in dev/test/CI would block local development on hosts without iptables
       # (e.g., macOS Docker Desktop, some CI runners). Remote backends and
       # production always fail closed.
-      raise ProvisionError, "Firewall setup failed: #{e.message}" if Rails.env.production? || backend.remote?
+      raise ProvisionError, "Firewall setup failed: #{e.message}" if !@provider_credentials || Rails.env.production? || backend.remote?
     end
 
     def fetch_exit_code

@@ -4,6 +4,19 @@ require "rails_helper"
 
 RSpec.describe QualityMetrics::CollectMutationScore do
   describe ".call" do
+    it "uses recorded container results without reading the host workspace" do # @spec QUALITY-LOOPS-014
+      agent_run = build(:agent_run, worktree_path: "/workspace",
+        external_metadata: { "mutation_result" => { "total_mutations" => 10, "killed" => 6 } })
+      expect(MutantResultsReader).not_to receive(:read)
+      expect(described_class.call(agent_run:)).to eq(0.6)
+    end
+
+    it "keeps a recorded score after the worktree reference is cleared" do # @spec QUALITY-LOOPS-014
+      agent_run = build(:agent_run, worktree_path: nil,
+        external_metadata: { "mutation_result" => { "total_mutations" => 10, "killed" => 6 } })
+      expect(described_class.call(agent_run:)).to eq(0.6)
+    end
+
     it "returns nil when mutant results are absent" do
       Dir.mktmpdir("mutation-score") do |worktree_path|
         agent_run = build(:agent_run, worktree_path: worktree_path)
