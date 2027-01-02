@@ -242,6 +242,40 @@ RSpec.describe Ci::FailureContext do
       expect(context.workflow_content).to include("```yaml")
     end
 
+    # @spec FOCUSED-RUN-023
+    it "exposes the fetched workflow file for verification command derivation" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
+      allow(github_client).to receive(:check_run_log).with(repo, check).and_return("")
+
+      run_response = double(path: ".github/workflows/test.yml@main")
+      allow(github_client).to receive(:actions_run).with(repo, "12345").and_return(run_response)
+
+      workflow_yaml = "name: Test\non: push\njobs:\n  rspec:\n    steps:\n      - run: bundle exec rspec"
+      allow(github_client).to receive(:file_content)
+        .with(repo, path: ".github/workflows/test.yml", ref: "abc123")
+        .and_return(workflow_yaml)
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client, ref: "abc123")
+
+      expect(context.workflow_files).to contain_exactly(
+        hash_including(path: ".github/workflows/test.yml", content: workflow_yaml)
+      )
+    end
+
+    # @spec FOCUSED-RUN-023
+    it "records the attempt number the observed Actions run reports" do
+      check = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/12345/job/67890" }
+      allow(github_client).to receive(:check_run_log).with(repo, check).and_return("")
+      allow(github_client).to receive(:actions_run).with(repo, "12345")
+        .and_return(double(path: ".github/workflows/test.yml@main", run_attempt: 2))
+      allow(github_client).to receive(:file_content).and_return("name: Test\non: push")
+
+      context = described_class.call(repo: repo, checks: [ check ], github_client: github_client)
+
+      expect(context.run_attempt("12345")).to eq(2)
+      expect(context.run_attempt("999")).to be_nil
+    end
+
     it "deduplicates workflow files across multiple checks" do
       check1 = { id: 1, name: "rspec", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/111/job/1" }
       check2 = { id: 2, name: "rubocop", conclusion: "failure", output_text: "failed", details_url: "https://github.com/owner/repo/actions/runs/111/job/2" }

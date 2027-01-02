@@ -36,11 +36,15 @@ behavior; manual/quick runs keep it. The column is non-null with a
 
 When a current-head required check fails during setup, the normal scanner may
 admit one existing-PR `ci_fix` run. The admission packet is immutable for that
-attempt and carries the current head, check identity, bounded failure evidence,
-and the exact verification command when the check provider supplied one. The
-repair prompt also carries a safe repository test-command fallback when no
-provider command was recorded, but requires the agent to recover and name the
-exact workflow command before claiming verification.
+attempt and carries the current head, the failing check's identity (check run
+id, workflow run id, and the attempt the Actions run reports), bounded failure
+evidence, and the exact verification command when the check provider supplied
+one. The GitHub Checks API exposes no per-check command, so when the provider
+records none the prompt derives the failing check's own workflow commands from
+the repository's CI workflow file at that head — the trusted source for what the
+check runs — and requires the agent to name the failing step's exact command.
+The repository test command appears only as a labeled last-resort fallback for
+the case where no workflow command is available.
 
 The agent owns the semantic distinction between a repository defect and an
 unavailable execution image. A missing or unreadable log is incomplete

@@ -582,13 +582,11 @@ module Prompts
       metadata = ci_repair_metadata
       head = ci_repair_head(metadata)
       check_runs = ci_repair_check_runs(metadata)
-      command = ci_provider_verification_command(metadata)
       parts = [
         "## Focused CI Repair Packet",
         "Current PR head: `#{head}`",
         ci_repair_identities(check_runs).join("\n"),
-        ci_repair_command_line(command),
-        ci_repair_command_note(command),
+        ci_repair_command_section(metadata, check_runs),
         ci_setup_failure_section(check_runs),
         ci_repair_instructions(head)
       ].reject(&:blank?)
@@ -618,15 +616,43 @@ module Prompts
 
         check_id = check["id"] || check[:id]
         run_id = check["workflow_run_id"] || check[:workflow_run_id]
-        run = run_id.present? ? ", run `#{run_id}`" : ""
         identity = check_id.present? ? "`#{check_id}`/`#{name}`" : "`#{name}`"
-        "- Check identity: #{identity}#{run}"
+        "- Check identity: #{identity}#{ci_repair_run_reference(run_id, check)}"
       end
     end
 
-    # The provider command is the exact command for the failing check. Without
-    # one, the repository test command is only a fallback and the agent has to
-    # recover the exact command from the workflow before claiming verification.
+    # The Checks API reports no attempt number, so the attempt comes from the
+    # recorded check run or from the observed Actions run.
+    def ci_repair_run_reference(run_id, check)
+      return "" unless run_id.present?
+
+      attempt = ci_repair_run_attempt(run_id, check)
+      attempt.present? ? ", run `#{run_id}`, attempt #{attempt}" : ", run `#{run_id}`"
+    end
+
+    def ci_repair_run_attempt(run_id, check)
+      check["run_attempt"] || check[:run_attempt] || ci_failure_context.run_attempt(run_id)
+    end
+
+    # The exact command for the failing check comes from the check provider
+    # when it records one. Otherwise the failing check's own workflow job —
+    # the repository's trusted CI configuration at this head — names the
+    # commands it runs, and the agent identifies the failing step's command.
+    # The repository test command is the last resort and is never the failing
+    # check's command.
+    # @spec FOCUSED-RUN-023
+    def ci_repair_command_section(metadata, check_runs)
+      command = ci_provider_verification_command(metadata)
+      return "Verification command: `#{command}`" if command.present?
+
+      sources = ci_workflow_command_sources(check_runs)
+      return ci_workflow_command_section(sources) if sources.any?
+
+      ci_repair_command_fallback
+    end
+
+    # The provider command is the exact command for the failing check when the
+    # check provider recorded one.
     # @spec FOCUSED-RUN-023
     def ci_provider_verification_command(metadata)
       recorded = metadata["ci_repair_verification_command"]
@@ -635,17 +661,37 @@ module Prompts
       Ci::RepairEvidence.verification_command(ci_failure_context.checks)
     end
 
-    def ci_repair_command_line(command)
-      return "Verification command: `#{command}`" if command.present?
-
-      "Repository test-command fallback: `#{test_command}`"
+    def ci_repair_command_fallback
+      "Repository test-command fallback: `#{test_command}`\n\n" \
+        "The failing check's exact command was not recorded. Recover it from the failing check's CI workflow " \
+        "configuration and name it before claiming verification."
     end
 
-    def ci_repair_command_note(command)
-      return "" if command.present?
+    def ci_workflow_command_sources(check_runs)
+      names = check_runs.filter_map { |check| (check["name"] || check[:name]).to_s.presence }.uniq
+      resolved = Ci::WorkflowCommands.call(check_names: names, workflow_files: ci_failure_context.workflow_files)
 
-      "The failing check's exact command was not recorded. Recover it from the failing check's CI workflow " \
-        "configuration and name it before claiming verification."
+      check_runs.filter_map do |check|
+        name = (check["name"] || check[:name]).to_s
+        source = resolved[name]
+        next if source.nil? || source[:commands].empty?
+
+        { name:, path: source[:path], commands: source[:commands] }
+      end
+    end
+
+    def ci_workflow_command_section(sources)
+      lines = sources.map do |source|
+        commands = source[:commands].map { |command| "`#{command}`" }.join(", ")
+        "- `#{source[:name]}` runs in `#{source[:path]}`: #{commands}"
+      end
+
+      [
+        "Failing check workflow commands (from the repository's CI workflow at this head):",
+        lines.join("\n"),
+        "The failing check's job may run several commands. Name the failing step's exact command " \
+          "before claiming verification."
+      ].join("\n\n")
     end
 
     # @spec AUTO-MERGE-026
@@ -669,7 +715,7 @@ module Prompts
         parts = [ "check_run_id: #{check_id}" ]
         run_id = check["workflow_run_id"] || check[:workflow_run_id]
         parts << "workflow_run_id: #{run_id}" if run_id.present?
-        attempt = check["run_attempt"] || check[:run_attempt]
+        attempt = ci_repair_run_attempt(run_id, check)
         parts << "run_attempt: #{attempt}" if attempt.present?
         "- #{parts.join(', ')}"
       end.join("\n")

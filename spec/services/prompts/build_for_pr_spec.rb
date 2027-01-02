@@ -887,6 +887,54 @@ RSpec.describe Prompts::BuildForPr do
       expect(prompt).not_to include("Verification command: `bundle exec rspec`")
     end
 
+    # @spec FOCUSED-RUN-023
+    it "names the failing check's own workflow command instead of the generic repository test command" do
+      check = failing_lint_check
+      stub_lint_workflow(check)
+
+      prompt = described_class.call(project:, pr_number: 42, github_client:, rebase_succeeded: true,
+        focus: "ci_fix", agent_run: ci_repair_run(check))
+
+      expect(prompt).to include("Failing check workflow commands", "`lint` runs in `.github/workflows/ci.yml`",
+        "`bin/lint`", "Name the failing step's exact command", "run `39214`, attempt 2")
+      expect(prompt).not_to include("Repository test-command fallback")
+    end
+
+    def failing_lint_check
+      { id: 7, name: "lint", app_slug: "github-actions", status: "completed", conclusion: "failure",
+        details_url: "https://github.com/o/r/actions/runs/39214/job/9001",
+        workflow_run_id: 39214, run_attempt: 1, output_text: "Layout/LineLength offense" }
+    end
+
+    def stub_lint_workflow(check)
+      allow(github_client).to receive(:check_runs_for_ref).with(project.full_name, "abc123").and_return([ check ])
+      allow(github_client).to receive(:check_run_log).with(project.full_name, check).and_return("")
+      allow(github_client).to receive(:actions_run).with(project.full_name, "39214")
+        .and_return(double(path: ".github/workflows/ci.yml@refs/heads/main", run_attempt: 2))
+      allow(github_client).to receive(:file_content)
+        .with(project.full_name, path: ".github/workflows/ci.yml", ref: "abc123")
+        .and_return(<<~YAML)
+          name: CI
+          on: pull_request
+          jobs:
+            lint:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: bin/lint
+        YAML
+    end
+
+    def ci_repair_run(check)
+      # The production check mapping carries no attempt number; the observed
+      # Actions run supplies it.
+      create(:agent_run, project: project, external_metadata: {
+        "ci_repair_head_sha" => "abc123",
+        "ci_repair_check_runs" => [ { "id" => check[:id], "name" => check[:name],
+          "workflow_run_id" => check[:workflow_run_id] } ]
+      })
+    end
+
     it "includes pre-processed failure output" do
       prompt = described_class.call(
         project: project,

@@ -30,11 +30,12 @@ module Ci
 
     # The provider names the command for a check under this key. The GitHub
     # checks REST API exposes no per-check command, so the production scanner
-    # path never populates it, and no current caller sets it: choosing which
+    # path never populates it, and no current caller sets it. Choosing which
     # workflow run-step is the failing check's command is a semantic judgment
-    # the repair agent makes from the workflow content in its prompt. Absent
-    # this key, callers rely on the labeled repository test-command fallback
-    # documented in FOCUSED-RUN-023.
+    # the repair agent makes: when the provider records no command, the prompt
+    # derives the failing check's own job commands from the repository's CI
+    # workflow file (Ci::WorkflowCommands) and uses the labeled repository
+    # test-command fallback only when that source is unavailable.
     def self.command_for(check)
       check[:verification_command]
     end

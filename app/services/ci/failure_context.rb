@@ -5,6 +5,7 @@ module Ci
     GREEN_CONCLUSIONS = %w[success skipped neutral].freeze
     DEFAULT_MAX_CHARS = LogExtractor::DEFAULT_MAX_CHARS
     DEFAULT_MAX_WORKFLOW_CHARS = 6_000
+    MAX_WORKFLOW_FILES = 3
 
     FAILURE_TYPE_PATTERNS = {
       database: /NoDatabaseError|database.*does not exist|PG::ConnectionBad|Mysql2::Error::ConnectionError/i,
@@ -19,7 +20,7 @@ module Ci
     SETUP_FAILURE_CONCLUSIONS = %w[startup_failure].freeze
     SETUP_FAILURE_TYPES = %i[database dependency environment service].freeze
 
-    attr_reader :checks, :output, :failure_types, :workflow_content
+    attr_reader :checks, :output, :failure_types, :workflow_content, :workflow_files
 
     def self.call(...)
       new(...).build
@@ -35,6 +36,8 @@ module Ci
       @output = ""
       @failure_types = []
       @workflow_content = ""
+      @workflow_files = []
+      @run_attempts = {}
     end
 
     def build
@@ -61,6 +64,11 @@ module Ci
       return true if checks.any? { |check| SETUP_FAILURE_CONCLUSIONS.include?(check[:conclusion].to_s) }
 
       failure_types.intersect?(SETUP_FAILURE_TYPES)
+    end
+
+    # The attempt number of the observed Actions run, when the run reported one.
+    def run_attempt(run_id)
+      @run_attempts[run_id.to_s]
     end
 
     # @spec FOCUSED-RUN-019
@@ -158,23 +166,34 @@ module Ci
 
     def workflow_path_for_run(run_id)
       run = github_client.actions_run(repo, run_id)
+      record_run_attempt(run_id, run)
       run&.path&.split("@", 2)&.first
     rescue GithubClient::Error
       nil
     end
 
+    # The Checks API reports no attempt number, so the Actions run carries it.
+    def record_run_attempt(run_id, run)
+      attempt = run.run_attempt if run.respond_to?(:run_attempt)
+      @run_attempts[run_id.to_s] = attempt if attempt.present?
+    end
+
+    # The whole workflow file is kept for command derivation; only the prompt
+    # excerpt stays inside the workflow character budget.
     def fetch_and_combine_workflow_files(paths)
       remaining = DEFAULT_MAX_WORKFLOW_CHARS
       sections = []
 
-      paths.each do |path|
+      paths.first(MAX_WORKFLOW_FILES).each do |path|
         content = github_client.file_content(repo, path: path, ref: ref)
         next if content.blank?
+
+        @workflow_files << { path:, content: }
+        next if remaining <= 0
 
         section = "### #{path}\n\n```yaml\n#{content.strip}\n```"
         sections << section
         remaining -= section.length
-        break if remaining <= 0
       end
 
       sections.join("\n\n")
