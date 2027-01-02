@@ -1671,6 +1671,7 @@ RSpec.describe Prompts::BuildForPr do
           expect(prompt).to include("bundle exec rspec")
           expect(prompt).to include("update_technical_merge_blocker")
           expect(prompt).to include(PullRequests::RepeatedRepairFailure::ENVIRONMENT_UNAVAILABLE_KEY)
+          expect(prompt).to include("head_sha `abc123`")
         end
       end
 

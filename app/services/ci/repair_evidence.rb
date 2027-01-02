@@ -13,7 +13,7 @@ module Ci
       checks.map do |check|
         evidence = { "name" => check[:name], "app_slug" => check[:app_slug], "conclusion" => check[:conclusion],
           "output_digest" => check[:output_text].presence && Digest::SHA256.hexdigest(check[:output_text]) }
-        command = check[:verification_command] || check[:test_command] || check[:command]
+        command = command_for(check)
         evidence["verification_command"] = command if bounded_command?(command)
         evidence
       end.uniq { |evidence| evidence.except("verification_command") }
@@ -22,10 +22,15 @@ module Ci
 
     def self.verification_command(checks)
       commands = Array(checks).filter_map do |check|
-        command = check[:verification_command] || check[:test_command] || check[:command]
+        command = command_for(check)
         command if bounded_command?(command)
       end.uniq
       commands.one? ? commands.first : nil
+    end
+
+    # The provider names the command for a check; the first populated key wins.
+    def self.command_for(check)
+      check[:verification_command] || check[:test_command] || check[:command]
     end
 
     # An absent summary cannot establish a change. Older receipts used the

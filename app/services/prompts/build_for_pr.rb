@@ -681,7 +681,7 @@ module Prompts
         Distinguish a repository defect from an unavailable execution environment.
         If the environment is unavailable, do not change source code to work around it:
         record the stop with `update_technical_merge_blocker`
-        (action `record`, key `#{PullRequests::RepeatedRepairFailure::ENVIRONMENT_UNAVAILABLE_KEY}`, head `#{head}`)
+        (action `record`, key `#{PullRequests::RepeatedRepairFailure::ENVIRONMENT_UNAVAILABLE_KEY}`, head_sha `#{head}`)
         naming the issue that owns the environment and the evidence needed to resume.
         If the repository is defective, make the smallest repair, rerun the verification command for the failing check,
         and report the resulting head.
