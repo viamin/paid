@@ -305,6 +305,26 @@ extracted from the DB-stored template into
 `PromptAssembly::Sections::SafetyRules`; a migration syncs the seeded template
 so the rules are no longer embedded (and therefore never duplicated).
 
+## Fixing Forward Guidance (#6633)
+
+`PromptAssembly::Sections::FixingForward` contributes the factory-wide
+fixing-forward operating guidance as a trusted, required `fixing_forward`
+section. `BuildIssuePrompt` contributes it for issue-implementation runs and
+`BuildCustomPrompt` contributes it for custom-prompt runs, which is also the
+path a prepared PR follow-up prompt takes at execution. A profile cannot
+suppress it, and a task template that already carries it keeps exactly one
+copy.
+
+The review goal and the report-only assessment goals are not assembled through
+these builders, so their guidance is appended to the rendered prompt:
+`Activities::RunAgentActivity#augment_prompt_for_review_goal` and
+`AgentRun#prompt_for_analyze_issue` /
+`AgentRun#prompt_for_layered_verification_audit`.
+
+The guidance is scoped to the run's role, and the roles, the delivery points,
+and the decision tie-breaker are owned by the
+[fixing-forward intent](../fixing-forward/fixing-forward-design.md).
+
 ## Criterion-Level Verification Instructions (#4786)
 
 Both the fallback/legacy issue-task template and the PromptAssembly issue-task

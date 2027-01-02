@@ -98,9 +98,10 @@ module Llm
       if @runner_identifier
         [ Runner.for_identifier(@user, @runner_identifier) ].compact
       elsif agent_run&.effective_runner_record
-        [ agent_run.effective_runner_record, *Array(@fallback_runner_identifiers).filter_map { |identifier|
+        @fallback_runners = Array(@fallback_runner_identifiers).filter_map { |identifier|
           Runner.for_identifier(@user, identifier)
-        } ].uniq
+        }
+        [ agent_run.effective_runner_record, *@fallback_runners ].uniq
       else
         selected_runners
       end
@@ -118,7 +119,6 @@ module Llm
       return skipped(attempt, "privacy_policy") unless policy.eligible
 
       @eligible_route = true
-      @required_zdr = candidate_required_zdr
       # A candidate that cannot serve this request at all is skipped, not
       # failed: it must never mask another runner's failure (#5002 review).
       return skipped(attempt, "unavailable") unless runner_available?(runner)
@@ -127,7 +127,9 @@ module Llm
         return skipped(attempt, "missing_managed_credential")
       end
 
-      response = perform_request(runner, timeout:, deadline: candidate_deadline, attempt:)
+      response = perform_request(runner, timeout:, deadline: candidate_deadline, attempt:, required_zdr: candidate_required_zdr)
+      return if attempt[:outcome] == "skipped"
+
       if !response.respond_to?(:success?) || response.success?
         if valid_response?(response)
           finish_attempt(attempt, "success")
@@ -223,18 +225,21 @@ module Llm
       Runners::ManagedCredentialLifecycle.credential_for(account: runner.user.account, runner_key: runner.runner_key).present?
     end
 
-    def perform_request(runner, timeout:, deadline:, attempt:)
+    def perform_request(runner, timeout:, deadline:, attempt:, required_zdr:)
       attempt[:phase] = "setup"
       phase_started = monotonic_now
       if runner.api_key? && runner.effective_api_secret.blank?
         raise AgentHarness::ConfigurationError, "Selected runner is missing its API credential"
       end
+      optional = attempt[:ordinal] > 1 && @fallback_runners&.include?(runner)
+      runtime = runtime_for(runner, required_zdr:, optional:)
+      return skipped(attempt, "missing_model") unless runtime
+
       key = RunnerSupport.harness_runner_key_for(runner.runner_key).to_sym
       config = AgentHarness.build_config(key)
       config.externally_sandboxed = true
       executor = executor_for(runner, timeout: timeout, deadline: deadline)
       provider = AgentHarness.provider_class(key).new(config: config, executor: executor)
-      runtime = runtime_for(runner)
       runtime = subscription_runtime(provider, runtime) unless runner.api_key?
       attempt[:provider] = runtime.api_provider.presence || runner.runner_key
       attempt[:model] = runtime.model
@@ -246,6 +251,8 @@ module Llm
       finish_request_phase(attempt, phase_started)
       attempt[:phase] = "provider"
       phase_started = monotonic_now
+      # Only a route that actually receives the prompt can raise the floor for later attempts.
+      @required_zdr = required_zdr
       response = provider.send_message(prompt: @prompt, timeout: timeout, mode: :text, tools: :none, dangerous_mode: false,
         mcp_servers: [], provider_runtime: runtime, **text_transport_options)
       raise AgentHarness::TimeoutError, "LLM request timeout exhausted during provider work" if monotonic_now >= deadline
@@ -257,7 +264,7 @@ module Llm
       if executor&.respond_to?(:diagnostics)
         attempt.merge!(executor.diagnostics.to_h.slice(*Containers::StandaloneTextExecutor::DIAGNOSTIC_FIELDS))
       end
-      failed_phase = attempt[:phase] if original_error
+      failed_phase = attempt[:phase] if original_error || attempt[:outcome] == "skipped"
       finish_request_phase(attempt, phase_started) if phase_started
       attempt[:phase] = "cleanup"
       cleanup_started = monotonic_now
@@ -405,7 +412,7 @@ module Llm
         flags: runtime.flags, metadata: runtime.metadata, privacy_routing: runtime.privacy_routing)
     end
 
-    def runtime_for(runner)
+    def runtime_for(runner, required_zdr:, optional:)
       tier = agent_run&.model_selection&.tier.presence || "mid"
       resolved = Runners::ResolveTierModel.call(runner: runner, tier: tier,
         user: runner.user, project: @project, goal: agent_run&.goal)
@@ -416,16 +423,19 @@ module Llm
         end
         resolved = Runners::ResolveTierModel::Result.new(model_id: @model)
       end
-      configured = runner.agent_harness_runner_runtime(project: @project, required_zdr: @required_zdr) unless runner.free_model_policy?
+      configured = runner.agent_harness_runner_runtime(project: @project, required_zdr:) unless runner.free_model_policy?
       if configured && resolved.failure? && resolved.error_type == :missing_model
         @policy_model_id = runner.direct_outbound_model_id.presence || configured.model
         return configured
       end
+      # Only an optional route with no model can be skipped. Primary and policy failures remain explicit.
+      return if optional && resolved.error_type == :missing_model
       raise AgentHarness::ConfigurationError, "No permitted model for this LLM request: #{resolved.error}" if resolved.failure?
+
       @policy_model_id = resolved.model_id
       if runner.free_model_policy?
         return runner.free_model_policy_runner_runtime(
-          project: @project, model_id: resolved.model_id, required_zdr: @required_zdr
+          project: @project, model_id: resolved.model_id, required_zdr:
         )
       end
 

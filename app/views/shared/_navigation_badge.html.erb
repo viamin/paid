@@ -1,0 +1,13 @@
+<%# @spec OPERATOR-INBOX-010 NOTIFICATION-SEVERITY-004 %>
+<% if count.positive? %>
+  <%= link_to url, aria: { label: }, title: label, data: { turbo_frame: "_top", badge: true },
+    class: "inline-flex min-h-6 min-w-6 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-indigo-600" do %>
+    <span class="flex h-4 min-w-4 items-center justify-center rounded-full bg-red-700 px-1 text-[10px] font-bold text-white">
+      <% if count <= 99 %>
+        <%= count %>
+      <% else %>
+        <span class="size-1.5 rounded-full bg-white"></span>
+      <% end %>
+    </span>
+  <% end %>
+<% end %>

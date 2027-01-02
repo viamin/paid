@@ -53,7 +53,7 @@ class InboxController < ApplicationController
   # renders never build the full Inbox::Queue.
   # @spec OPERATOR-INBOX-010
   def count
-    @inbox_count = Inbox::Count.call(user: current_user)
+    @inbox_count = current_user.settings.show_navigation_badges? ? Inbox::Count.call(user: current_user) : 0
   end
 
   # @spec OPERATOR-INBOX-017

@@ -33,8 +33,13 @@ queue_as :within_5_minutes
     issue_numbers.each do |number|
       next if existing_numbers.include?(number)
 
-      github_issue = client.issue(project.full_name, number)
-      record = Issues::UpsertFromGithub.call(project: project, github_issue: github_issue)
+      github_issue = client.issue(project.issue_target_repository, number)
+      trusted = Issues::UpsertFromGithub.trusted_author?(project, github_issue.user&.login)
+      if project.upstream_pr_target? && !trusted
+        Rails.logger.info(message: "github_sync.untrusted_upstream_issue_skipped", project_id:, github_number: number)
+        next
+      end
+      record = Issues::UpsertFromGithub.call(project:, github_issue:, body: trusted ? github_issue.body : nil)
       backfilled_ids << record.id
     rescue GithubClient::RateLimitError
       raise # let GoodJob retry after rate-limit resets

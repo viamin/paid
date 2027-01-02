@@ -6,10 +6,14 @@ require "net/http"
 require "open3"
 require "socket"
 require_relative "worker_admission_cohort"
+require_relative "rolling_worker_identity"
+require_relative "rolling_worker_handoff"
 
 module Paid
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
   class DevWorkerSupervisor < WorkerAdmission::Cohort
+    include WorkerAdmission::RollingWorkerIdentity
+
     Error = WorkerAdmission::AdmissionError
     SIGNING_VARIABLES = %w[SECRET_KEY_BASE SECRET_KEY_BASE_DUMMY RAILS_MASTER_KEY].freeze
     SERVICES = %w[overmind tmux bin/jobs bin/temporal_worker bin/dev- puma bin/rails].freeze
@@ -46,7 +50,11 @@ module Paid
     end
 
     def signing_environment
-      primary_supervisors.first&.last&.slice(*SIGNING_VARIABLES)
+      supervisors = primary_supervisors
+      return supervisors.first.last.slice(*SIGNING_VARIABLES) if supervisors.one?
+      return if supervisors.any?
+
+      orphan_signing_environment
     end
 
     def primary_socket
@@ -213,6 +221,116 @@ module Paid
       bounded_bytes(File.join(directory, "cmdline")).split("\0").reject(&:empty?)
     end
 
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011 DEVELOPMENT-ENVIRONMENT-UPDATE-014
+    def orphan_signing_environment
+      journal = File.join(@workspace, "tmp/dev-worker-generations/current.json")
+      return unless File.exist?(journal)
+
+      state = WorkerAdmission.read_json(journal, private_file: true)
+      return unless %w[bootstrap_starting starting].include?(state["phase"])
+      return unless primary_socket_absent?
+
+      paths = WorkerAdmission::RollingWorkerHandoff.readiness_paths(state.fetch("old_readiness"))
+      workers = WorkerAdmission::RollingWorkerIdentity.snapshot(paths)
+      server = verified_orphan_server(state, workers)
+      return unless server
+      verify_coverage(workers.values)
+      web = orphan_web_processes(Integer(File.basename(server), 10))
+      return unless web
+
+      processes = [ server, *web ] + workers.values.map { |worker| File.join(@proc_root, worker.fetch("pid").to_s) }
+      settings = processes.map { |directory| signing_variables(directory) }
+      return unless settings.uniq.one? && WorkerAdmission::RollingWorkerIdentity.snapshot(paths) == workers
+      return unless verified_orphan_server(state, workers) == server
+      return unless orphan_web_processes(Integer(File.basename(server), 10)) == web
+
+      settings.first
+    rescue Error, SystemCallError, KeyError, TypeError, ArgumentError, JSON::ParserError
+      nil
+    end
+
+    def verified_orphan_server(state, workers)
+      if state["phase"] == "bootstrap_starting"
+        return unless workers == state.fetch("bootstrap_originals") && orphan_can_retire?(workers)
+
+        return tmux_server(workers.fetch("agent").fetch("pid"), "agent")
+      end
+
+      previous = state.fetch("previous_source")
+      return unless previous.fetch("signing_digest").to_s.match?(/\A[0-9a-f]{64}\z/)
+
+      workers.each_value do |worker|
+        return unless worker.fetch("workspace") == previous.fetch("source") && worker.fetch("revision") == state.fetch("old_revision")
+
+        check_source(worker, observation_deadline)
+      end
+      servers = []
+      each_owned_process do |directory|
+        next unless File.read(File.join(directory, "comm")).start_with?("tmux")
+        next unless File.realpath(File.join(directory, "cwd")) == @workspace
+        next unless File.basename(File.realpath(File.join(directory, "exe"))) == "tmux"
+
+        servers << directory
+      end
+      return unless servers.one? && primary_socket_absent? && primary_supervisors.empty?
+
+      server = servers.first
+      workers.each do |role, worker|
+        return unless tmux_server(worker.fetch("pid"), role) == server
+      end
+      server
+    end
+
+    def orphan_web_processes(server_pid)
+      records = process_snapshot(observation_deadline)
+      pane = unique_child(records, server_pid) do |directory|
+        args = arguments(directory)
+        args.size == 2 && args.first == "sh" && args.last.start_with?("/tmp/overmind-") && File.basename(args.last) == "web"
+      end
+      launcher = unique_child(records, pane) { |directory| arguments(directory) == %w[bash bin/dev-web] }
+      listener = unique_child(records, launcher) do |directory|
+        File.basename(File.realpath(File.join(directory, "exe"))).match?(/\Aruby(?:\d+(?:\.\d+)*)?\z/)
+      end
+      verify_listeners(listener)
+      paths = [ pane, launcher, listener ].map { |pid| File.join(@proc_root, pid.to_s) }
+      # Puma overwrites its process title and can erase the original environment.
+      # In that case the verified web launcher supplies the web-side evidence.
+      paths.pop unless bounded_bytes(File.join(paths.last, "environ")).include?("=")
+      paths
+    end
+
+    def unique_child(records, parent)
+      children = records.keys.select do |pid|
+        next unless records.fetch(pid).fetch("parent") == parent
+
+        directory = File.join(@proc_root, pid.to_s)
+        File.stat(directory).uid == Process.uid && File.realpath(File.join(directory, "cwd")) == @workspace &&
+          yield(directory) && process_stat(directory) == records.fetch(pid).slice("parent", "start_ticks")
+      end
+      raise Error, "primary web process identity is unknown" unless children.one?
+
+      children.first
+    end
+
+    def signing_variables(directory)
+      before = process_stat(directory)
+      environment = process_environment(directory)
+      raise Error, "signing process environment is unavailable" if environment.empty?
+      raise Error, "signing process changed during observation" unless process_stat(directory) == before
+
+      environment.slice(*SIGNING_VARIABLES)
+    end
+
+    def process_environment(directory)
+      bounded_bytes(File.join(directory, "environ")).split("\0").each_with_object({}) do |entry, environment|
+        name, value = entry.split("=", 2)
+        next unless value
+        raise Error, "ambiguous signing environment" if SIGNING_VARIABLES.include?(name) && environment.key?(name)
+
+        environment[name] = value
+      end
+    end
+
     def primary_supervisors
       expected = socket_path(@environment.fetch("OVERMIND_SOCKET", ".overmind.sock"))
       sources = [ @workspace ]
@@ -230,9 +348,7 @@ module Paid
         args = arguments(directory)
         next unless args[1] == "start" && File.basename(args.first) == "overmind"
 
-        environment = bounded_bytes(File.join(directory, "environ")).split("\0").filter_map do |entry|
-          entry.split("=", 2) if entry.include?("=")
-        end.to_h
+        environment = process_environment(directory)
         socket = environment.fetch("OVERMIND_SOCKET", ".overmind.sock")
         args.each_cons(2) { |option, value| socket = value if %w[--socket -s].include?(option) }
         matches << [ args, environment ] if socket_path(socket) == expected

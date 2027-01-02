@@ -21,7 +21,7 @@ module ReviewThreads
 
       retry_state = run.external_metadata[RETRY_KEY] || {}
       return unless retry_state.is_a?(Hash)
-      return if retry_state["oom_runner"].present?
+      return if retry_state["oom_runner"].present? && state["status"] == "pending"
       attempts = retry_state.fetch("attempts", 0)
       return unless attempts.is_a?(Integer) && attempts.between?(0, DELAYS.length - 1)
       delay = retry_delay(state, attempts)
@@ -29,9 +29,11 @@ module ReviewThreads
 
       times = [ state["recorded_at"], retry_state["attempted_at"] ].compact.map { |value| Time.iso8601(value) }
       return if times.empty?
+      return if state["recorded_at"].present? && retry_state["attempted_at"].present? &&
+        Time.iso8601(retry_state["attempted_at"]) > Time.iso8601(state["recorded_at"])
 
       if state["reason"] == "provider_unsuccessful"
-        runner = FollowupAssessment.oom_retry_runner(run, state)
+        runner = FollowupAssessment.oom_retry_runner(run, state, retry_state)
         return unless runner
       end
       { due_at: times.max + delay, runner: runner }
@@ -57,7 +59,10 @@ module ReviewThreads
     def self.recovery_message(run)
       state = run.external_metadata.fetch(FollowupAssessment::KEY)
       retry_state = run.external_metadata[RETRY_KEY]
-      if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized"
+      oom_due = if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized"
+        retry_at(run)
+      end
+      if retry_state.is_a?(Hash) && retry_state["oom_runner"] && state["status"] != "authorized" && oom_due.nil?
         return oom_recovery_message(state, retry_state)
       end
       if state["status"] == "authorized"
@@ -65,7 +70,7 @@ module ReviewThreads
           return
         end
         "Review verification authorized a resolution, but the threads are still open. Inspect the result before retrying."
-      elsif (due = retry_at(run))
+      elsif (due = oom_due || retry_at(run))
         perform_later(run.id) if due <= Time.current
         nil
       else
@@ -77,7 +82,8 @@ module ReviewThreads
     private_class_method :recovery_message
 
     def self.oom_recovery_message(state, retry_state)
-      if state["status"] == "pending" || state["requests"] == retry_state["oom_requests"]
+      current_claim_requests = retry_state["oom_claim_requests"] || retry_state["oom_requests"]
+      if state["status"] == "pending" || state["requests"] == current_claim_requests
         return if Time.iso8601(retry_state.fetch("attempted_at")) + PENDING_GRACE > Time.current
 
         return "The alternate verification did not finish. Inspect the run and use Retry to start a new follow-up."
@@ -169,10 +175,20 @@ module ReviewThreads
         end
 
         state = run.external_metadata.fetch(FollowupAssessment::KEY)
+        previous = run.external_metadata[RETRY_KEY].to_h
         attempts = run.external_metadata.dig(RETRY_KEY, "attempts").to_i + 1
-        retry_state = { "attempts" => attempts, "attempted_at" => Time.current.utc.iso8601 }
-        if plan[:runner]
-          retry_state.merge!("oom_runner" => plan[:runner], "oom_requests" => FollowupAssessment.safe_requests(state["requests"]))
+        retry_state = previous.merge("attempts" => attempts, "attempted_at" => Time.current.utc.iso8601)
+        if plan[:runner] || previous["oom_runner"].present? || previous["oom_runners"].present? || previous["oom_requests"].present?
+          oom_runners = FollowupAssessment.oom_attempted_runners(state, previous) + [ plan[:runner] ]
+          oom_requests = FollowupAssessment.oom_request_history(state, previous)
+          next unless oom_requests
+
+          retry_state.merge!(
+            "oom_runner" => plan[:runner] || previous["oom_runner"],
+            "oom_runners" => oom_runners.compact.uniq.first(3),
+            "oom_requests" => oom_requests
+          )
+          retry_state["oom_claim_requests"] = state["requests"] if plan[:runner]
         end
         run.update!(external_metadata: run.external_metadata.merge(RETRY_KEY => retry_state))
         state

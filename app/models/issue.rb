@@ -1031,6 +1031,8 @@ class Issue < ApplicationRecord
 
   def inbox_count_cache_invalidation_needed?
     saved_change_to_needs_input_since? ||
+      (paid_state == "needs_input" && (saved_change_to_needs_input_questions? || saved_change_to_body?)) ||
+      inbox_cycle_membership_changed? ||
       saved_change_to_manual_review_started_at? ||
       saved_change_to_runner_retry_abandoned_at? ||
       saved_change_to_closeout_resolved_at? ||
@@ -1039,6 +1041,16 @@ class Issue < ApplicationRecord
       retry_limited_issue_github_state_changed? ||
       merge_approval_candidate_state_changed? ||
       test_review_label_state_changed?
+  end
+
+  # @spec OPERATOR-INBOX-010
+  def inbox_cycle_membership_changed?
+    return false if previously_new_record? || destroyed?
+
+    state_changed = saved_change_to_paid_state? && saved_change_to_paid_state.intersect?(NON_BLOCKING_OPEN_DEPENDENCY_STATES)
+    return false unless saved_change_to_parent_issue_id? || saved_change_to_github_state? || state_changed
+
+    reverse_issue_dependencies.exists? && issue_dependencies.where.not(depends_on_issue_id: nil).exists?
   end
 
   def bump_inbox_cache_version

@@ -206,14 +206,20 @@ normal rolling protocol; `--rollback` remains available before retirement.
 
 The snapshot commit remains local and is never merged into main. Later edits
 are input to the next snapshot, even while an admitted handoff is pending.
-Automatic updates can capture compatible local changes when upstream is already
-integrated; an uncaptured upstream revision defers explicitly. This preserves
-the source being tested rather than reporting a different revision adopted.
+An automatic upstream update on a clean managed checkout follows main through
+the rolling handoff. With local snapshots enabled, a dirty checkout can adopt
+compatible local changes once upstream is integrated. The watcher uses local
+source and the local origin/main ref.
 
-Local snapshot ownership defers ordinary `--drained` maintenance before stopping
-workers. Schema or dependency changes need coordinated primary-source integration
-and maintenance; the updater does not reopen retired primary launch fences as
-an incidental fallback.
+For dependency changes with an active local snapshot, integrate upstream on
+clean main and prepare the frozen bundle and Yarn dependencies before running
+`bin/dev-update --drained`. The primary web supervisor must be available.
+The automatic updater and enabled watcher can also adopt this prepared
+revision. The watcher checks the local origin/main ref without fetching.
+Automatic updates defer when dependencies are missing.
+The replacement waits for the old workers to exit before taking work. Resume
+a pending handoff with `bin/dev-update --recover`. Schema, workflow and
+configuration changes require separate maintenance.
 
 Untracked session notes and auto-pick working reports stay in the primary
 checkout. Snapshot receipts list these exclusions; tracked docs and new source

@@ -268,6 +268,11 @@ RSpec.describe Inbox::Availability do
       availability = described_class.call(user: user, kind: Inbox::Queue::DEPENDENCY_CYCLE_KIND)
 
       expect(availability.available_projects).to contain_exactly(project_a, project_b)
+      expect(availability.total_count).to eq(1)
+      expect(Inbox::Count.call(user:)).to eq(1)
+      expect(availability.kind_counts[Inbox::Queue::DEPENDENCY_CYCLE_KIND]).to eq(1)
+      both_projects = described_class.call(user:, projects: [ project_a, project_b ])
+      expect(both_projects.kind_counts[Inbox::Queue::DEPENDENCY_CYCLE_KIND]).to eq(1)
       expect(availability.project_counts.slice(project_a.id, project_b.id)).to eq(project_a.id => 1, project_b.id => 1)
       expect(described_class.call(user: user, project: project_b).available_kinds)
         .to include(Inbox::Queue::DEPENDENCY_CYCLE_KIND)

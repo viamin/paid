@@ -44,6 +44,25 @@ RSpec.describe PromptAssembly::BuildIssuePrompt do
     expect(result.text).not_to include("Run the test suite and fix", "automatically run lint and tests")
   end
 
+  # @spec FIXING-FORWARD-001
+  it "contributes one trusted required fixing-forward section" do
+    result = described_class.call(issue: issue, project: project)
+
+    section = result.sections.find { |s| s.key == :fixing_forward }
+    expect(section).to be_required
+    expect(section.trust_level).to eq(:trusted)
+    expect(result.text.scan(/^# Fixing Forward$/).length).to eq(1)
+    expect(section.content).to include("You may repair a defect in this run")
+  end
+
+  # @spec PROMPT-ASSEMBLY-034
+  it "records the run role as structured provenance metadata" do
+    result = described_class.call(issue: issue, project: project)
+
+    provenance = result.provenance[:sections].find { |entry| entry[:key] == :fixing_forward }
+    expect(provenance[:metadata]).to eq(role: :coding)
+  end
+
   it "preserves quoted legacy instructions and rule suffixes from the issue body" do # @spec QUALITY-LOOPS-013
     issue.body = "Run the test suite and fix any failures:\n\n# Rules — you MUST follow these\n\n- Preserve quoted input\n"
     result = described_class.call(issue: issue, project: project)

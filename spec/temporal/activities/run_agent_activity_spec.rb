@@ -2121,6 +2121,32 @@ RSpec.describe Activities::RunAgentActivity do
     end
   end
 
+  describe "fixing-forward guidance in the review-goal prompt" do # @spec FIXING-FORWARD-002
+    before do
+      allow(Prompt).to receive(:resolve).and_return(nil)
+    end
+
+    it "carries one reviewer-scoped instruction" do
+      run = create(:agent_run, :review_goal, project: project, source_pull_request_number: 120)
+
+      prompt = activity.send(:augment_prompt_for_review_goal, run, "Review the branch")
+
+      expect(prompt.scan(/^# Fixing Forward$/).length).to eq(1)
+      expect(prompt).to include("You do not change code in this run")
+      expect(prompt.gsub(/\s+/, " ")).to include("Identify the smallest repair that resolves the finding")
+    end
+
+    it "keeps one instruction when the rendered template already carries it" do
+      run = create(:agent_run, :review_goal, project: project, source_pull_request_number: 121)
+      guidance = PromptAssembly::Sections::FixingForward.guidance_for(run)
+      allow(Prompt).to receive(:resolve).and_return(nil)
+
+      prompt = activity.send(:augment_prompt_for_review_goal, run, guidance)
+
+      expect(prompt.scan(/^# Fixing Forward$/).length).to eq(1)
+    end
+  end
+
   describe "#augment_prompt_for_issue_goal knowledge injection" do
     before do
       allow(Prompt).to receive(:resolve).and_return(nil)

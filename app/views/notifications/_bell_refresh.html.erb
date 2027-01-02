@@ -1,0 +1,3 @@
+<%# The receiving browser supplies its own session and policy scope. %>
+<%= turbo_frame_tag "notification_bell", src: notifications_path(bell: true),
+  data: { controller: "notification-dropdown" }, class: "relative inline-flex items-center" %>

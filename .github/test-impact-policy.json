@@ -30,7 +30,8 @@
     "spec/services/apple_verification/live_validation/suite_plan_spec.rb",
     "spec/services/review_dependency_images/prepare_spec.rb",
     "spec/services/staged_closeout_adoption/mappings*_spec.rb",
-    "spec/services/trusted_measurements/**/*_spec.rb"
+    "spec/services/trusted_measurements/**/*_spec.rb",
+    "spec/system/fixing_forward_guidance_spec.rb"
   ],
   "source_inspection_audit_complete": true,
   "selective_acceptance": {

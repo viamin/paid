@@ -440,7 +440,17 @@ the updater never stops their supervisor to perform a rolling handoff.
 
 `--drained` requests exclusive maintenance. Managed workers use the existing
 SDK drain protocol and instance-bound retirement before the ordinary full
-update can run. Durable stop intent prevents repeated termination signals;
+update can run. An active local snapshot can instead move to a clean, already
+integrated main with prepared dependencies. The updater checks the frozen
+Ruby bundle, the installed Yarn tree and primary web control before preparing
+a standby. It repeats the checks under exclusive admission before retiring
+the original workers. The acknowledgement belongs to the original immutable
+source. The replacement stays fenced until the original processes exit.
+GoodJob adoption and the primary web restart then use the ordinary main path.
+Changes to workflow commands, database or runtime configuration still require
+separate maintenance.
+
+For ordinary managed maintenance, durable stop intent prevents repeated termination signals;
 unknown process visibility and incomplete maintenance require recovery. A
 verified stopped receipt is required to bypass the ordinary primary-cohort
 drain, and remains pending until target readiness is verified. Migrations
@@ -507,11 +517,28 @@ supervisor runs `bin/dev-local-updates --watch` through
 `bin/lib/dev_local_updates.rb`; an existing environment can
 start that watcher independently without restarting its services.
 
-With this opt-in, normal automatic upstream updates may enter the existing
-snapshot controller after upstream integration. The watcher also detects local
+On a clean managed checkout, a post-merge update follows upstream main even
+when a local snapshot owns the workers. It checks the cumulative diff against
+both the checkout and the loaded workers. If the snapshot has the same files
+as the target but a different commit, the handoff still adopts the exact
+upstream revision. It verifies primary web supervisor availability before
+launch because the final step requires a web restart. Rollback restores the
+prior snapshot identity and receipt.
+The watcher recognizes a completed main update when the clean primary and
+worker source both match the adopted revision and GoodJob has adopted it.
+An edit during verification remains eligible for a later local snapshot.
+
+With the opt-in, an automatic update on a dirty checkout may enter the
+snapshot controller after upstream integration. Without it, local edits defer
+the update. The watcher also detects local
 HEAD, index and source-content changes through the bounded snapshot input
 fingerprint, coalescing edits until ten seconds of quiet. It invokes the same
 snapshot updater without fetching or claiming adoption of absent upstream code.
+When the watcher sees an active local snapshot and clean main already matches
+the local origin/main ref, the controller selects that exact commit. Explicit
+snapshots still freeze local inputs. The automatic main path can use the
+exclusive dependency handoff for an already prepared checkout. It never
+installs dependencies or widens compatibility to workflow or schema changes.
 Known incompatible initial baselines defer before capture or commit hooks, and
 compatibility is checked again against the captured commit. Only development on
 main is eligible. Executor pins, ambiguous input, source races, incompatible
@@ -571,8 +598,21 @@ it is still empty. The updater neither generates a replacement primary key nor
 copies secret values into Git, launch arguments, metadata or logs.
 
 The primary web application boots under Overmind, so the running supervisor's
-environment decides which key the primary resolves. If that environment cannot
-be observed, defer before sharing configuration or starting a replacement.
+environment decides which key the primary resolves. During initial snapshot
+conversion after Overmind exits, the verified tmux server still owns the
+original service panes. Use its signing variables only when the captured
+worker identities still match live readiness, both verified worker chains
+share that server and its web listener and both workers agree with it.
+For a later rolling update, the primary web pane remains on the original
+tmux server while the worker roles run in the previous immutable generation.
+Verify that generation's live readiness and source, require agreement with
+the primary server and web listener, and match its recorded signing digest
+before launching. Bind the listener to the exact Overmind web pane and
+`bin/dev-web` parent. Puma can overwrite the environment when it changes
+its process title. In that case, verify the Ruby listener and use the live
+web launcher's environment as the web-side observation.
+If the supervisor environment cannot be verified, defer before sharing
+configuration or starting a replacement.
 The replacement worker
 resolves the key with the same environment variables, and the updater compares a
 digest of the key both workspaces resolve before either role starts. A worker
@@ -646,6 +686,13 @@ against the current database and unchanged queue/thread configuration. It then
 uses GoodJob's public `Capsule#shutdown(timeout: nil)` to stop fetching and cron
 without interrupting admitted work. It replaces its own process image only
 after `Capsule#shutdown?` acknowledges completion and source is revalidated.
+Both the preflight and the process image replacement build the child
+environment from the target checkout: inherited Bundler gemfile and lockfile
+selections — including the `BUNDLE_LOCKFILE` Bundler 4 sets for the parent
+checkout — are cleared for the child, so Bundler pairs the target Gemfile with
+the lockfile beside it even when the two checkouts pin different locked
+dependencies. The parent worker keeps its own environment, and neither
+checkout is modified.
 The existing supervisor retains ownership; there is no second fetching worker,
 job rewrite, retry reset, additional concurrency, or timed signal escalation.
 A pending drain remains pending across updater observation timeouts.

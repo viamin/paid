@@ -15,6 +15,7 @@ module Paid
 
     Error = WorkerAdmission::AdmissionError
     Handoff = WorkerAdmission::RollingWorkerHandoff
+    DEPENDENCY_FILES = %w[Gemfile Gemfile.lock package.json yarn.lock].freeze
     MODES = %w[auto snapshot recover drained rollback verify-stopped finish-drained startup].freeze
     STATUS = { 0 => "complete", 2 => "pending", 3 => "unmanaged", 4 => "stopped" }.freeze
     ENVIRONMENT_OVERRIDES = %w[BUNDLE_BIN_PATH BUNDLE_GEMFILE BUNDLER_SETUP BUNDLER_VERSION RUBYLIB
@@ -71,14 +72,17 @@ module Paid
       end
       if phase.start_with?("bootstrap_")
         raise Error, "a pinned source revision requires an active immutable local generation" if revision
-        unless %w[auto snapshot recover].include?(mode)
+        unless %w[auto snapshot recover].include?(mode) || (mode == "drained" && state["coordinated_maintenance"])
           raise Error, "initial snapshot conversion must finish its recorded drain and activation"
         end
         return resume_snapshot(state)
       end
       raise Error, "unknown generation phase" unless %w[starting handoff adopted active maintenance stopped].include?(phase)
       if mode == "drained" && state["local_snapshot"]
-        raise Error, "local snapshot maintenance requires coordinated source integration; current workers are preserved"
+        raise Error, "finish the pending handoff before maintenance" unless phase == "active"
+        raise Error, "finish GoodJob adoption before maintenance" unless state.dig("good_job_adoption", "status") == "adopted" &&
+          state.dig("good_job_adoption", "target") == state["target"]
+        return prepare(state, drained: true)
       end
       return @maintenance.finish_drained(state) if mode == "finish-drained"
       if mode == "verify-stopped"
@@ -113,12 +117,17 @@ module Paid
         return adopt_jobs(state)
       end
       if mode == "snapshot"
+        if !revision && state["local_snapshot"] && ENV["DEV_UPDATE_TRIGGER_SOURCE"] == "local_source_watcher" &&
+            DevLocalUpdates.enabled?(@root) && primary_clean?
+          head = primary_git("rev-parse", "HEAD")
+          upstream = primary_git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main")
+          return prepare(state, integrated: head) if head == upstream
+        end
         return prepare_snapshot(state, local_only: true, revision:)
       end
-      if DevLocalUpdates.enabled?(@root)
+      if DevLocalUpdates.enabled?(@root) && !primary_clean?
         return prepare_snapshot(state, local_only: false, revision: nil)
       end
-      raise Error, "automatic local snapshots are disabled; use an explicit snapshot update" if state["local_snapshot"]
 
       prepare(state)
     end
@@ -156,11 +165,13 @@ module Paid
 
     def resume_snapshot(state)
       launcher(state).start if state.fetch("phase") == "bootstrap_starting"
-      active = @snapshotter.recover(state)
+      active = @snapshotter.recover(state) { verify_maintenance_target(state.fetch("target")) }
+      return resume(active) if active && active["phase"] == "adopted"
+
       active ? adopt_jobs(active) : 2
     end
 
-    def prepare(previous)
+    def prepare(previous, drained: false, integrated: nil)
       raise Error, "rolling dev updates require the development environment" unless development?
       raise Error, "rolling updates require the primary checkout on main" unless primary_git("rev-parse", "--abbrev-ref", "HEAD") == "main"
       raise Error, "managed updates require a clean primary checkout; local edits are preserved" unless primary_clean?
@@ -177,23 +188,45 @@ module Paid
       end
       return 3 unless previous || @supervisor.primary_can_retire?
 
-      primary_git("fetch", "origin", "main")
-      target = primary_git("rev-parse", "FETCH_HEAD")
+      unless integrated
+        primary_git("fetch", "origin", "main")
+      end
+      target = integrated || primary_git("rev-parse", "FETCH_HEAD")
       current = primary_git("rev-parse", "HEAD")
       primary_git("merge-base", "--is-ancestor", current, target)
-      changes = ([ current ] + old.values.map { |worker| worker.fetch("revision") }).uniq.flat_map do |revision|
+      raise Error, "integrate upstream main before drained maintenance" if drained && current != target
+      raise Error, "primary moved during watcher preflight" if integrated && current != target
+
+      revisions = ([ current ] + old.values.map { |worker| worker.fetch("revision") }).uniq
+      changes = revisions.flat_map do |revision|
         primary_git("diff", "--name-only", "-z", revision, target).split("\0")
       end
-      unless DevWorkerGenerationSnapshot.compatible?(changes)
+      incompatible = changes.uniq.reject { |path| DevWorkerGenerationSnapshot.compatible?([ path ]) }
+      leaving_snapshot = previous && previous["local_snapshot"]
+      drained ||= leaving_snapshot && current == target && incompatible.any? && (incompatible - DEPENDENCY_FILES).empty?
+      incompatible -= DEPENDENCY_FILES if drained
+      if incompatible.any?
         return 3 unless previous
 
+        if previous["local_snapshot"]
+          paths = incompatible.first(5).map(&:inspect).join(", ")
+          raise Error, "local snapshot requires coordinated maintenance for #{paths}; current workers are preserved"
+        end
         raise Error, "cumulative changes require bin/dev-update --drained"
       end
-      if changes.empty?
+      if changes.empty? && !leaving_snapshot
         return 3 unless previous
 
         command("bin/rails", "prompts:sync_defaults", timeout: 60)
         return 0
+      end
+      if drained
+        unless old.values.all? { |worker| worker["workspace"] == previous["source"] && worker["revision"] == previous["target"] }
+          raise Error, "worker identity differs from the active snapshot"
+        end
+        verify_maintenance_target(target)
+      elsif leaving_snapshot
+        verify_primary_web
       end
       check_capacity(old)
       pool = old.fetch("agent").fetch("slot_pool").fetch("directory")
@@ -206,10 +239,29 @@ module Paid
                 "old_readiness" => old_directory, "new_readiness" => directory, "source" => File.join(directory, "source"),
                 "handoff" => File.join(directory, "handoff"), "pool" => pool, "generation" => File.basename(directory) }
       if previous
-        state["previous_source"] = previous.slice("source", "generation", "signing_digest")
+        state["previous_source"] = previous.slice("source", "generation", "signing_digest", "local_snapshot", "snapshot")
       end
-      save(state, "starting")
-      resume(state)
+      if drained
+        state.merge!("phase" => "bootstrap_starting", "coordinated_maintenance" => true, "bootstrap_originals" => old)
+      end
+      save(state, state.fetch("phase"))
+      drained ? resume_snapshot(state) : resume(state)
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def verify_maintenance_target(target)
+      unless development? && primary_git("rev-parse", "--abbrev-ref", "HEAD") == "main" &&
+          primary_git("rev-parse", "HEAD") == target && primary_clean?
+        raise Error, "maintenance requires the integrated clean main revision"
+      end
+      command("env", "BUNDLE_FROZEN=true", "bundle", "check", timeout: 60)
+      command("yarn", "check", "--integrity", "--ignore-scripts", timeout: 60)
+      verify_primary_web
+    end
+
+    def verify_primary_web
+      status = supervisor_status(@supervisor.primary_socket, @root)
+      raise Error, "primary web supervisor is unavailable; preserve the active snapshot" unless status && @supervisor.web_running?(status)
     end
 
     def check_capacity(old)

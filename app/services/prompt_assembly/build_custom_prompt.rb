@@ -62,6 +62,7 @@ class PromptAssembly::BuildCustomPrompt
   def sections_for(context)
     sections = [
       task_custom_section,
+      PromptAssembly::Sections::FixingForward.call(context),
       PromptAssembly::Sections::ContinuationContext.call(context),
       required_service_environment(context),
       PromptAssembly::Sections::StyleGuides.call(context),
@@ -70,7 +71,7 @@ class PromptAssembly::BuildCustomPrompt
       PromptAssembly::Sections::MarketplaceAttachments.call(context),
       PromptAssembly::Sections::SafetyRules.call(context)
     ]
-    sections.insert(1, PromptAssembly::Sections::EffectiveMergeReviewPosture.call(context)) if create_pr_run?
+    sections.insert(2, PromptAssembly::Sections::EffectiveMergeReviewPosture.call(context)) if create_pr_run?
     sections << PromptAssembly::Sections::TddBoundaries.call(context) if agent_run&.tdd_governed?
     sections
   end

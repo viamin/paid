@@ -336,6 +336,13 @@
   Explicit drained maintenance SHALL verify SDK
   quiescence and original-process exit before ordinary setup, and SHALL
   preserve migration ordering, recovery and instance-bound stop intent.
+  When an active local snapshot needs a dependency update, explicit drained
+  maintenance SHALL require clean integrated main, installed locked dependencies
+  and a controllable primary web service. It SHALL recheck them before stop,
+  leave replacements fenced until the original instances exit and verify the
+  original source's acknowledgement. It SHALL finish GoodJob and web adoption
+  through the main path. Workflow, schema and runtime configuration changes
+  SHALL defer this transition.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.rb`, `bin/dev`,
   `bin/lib/dev_worker_supervisor.rb`, `bin/lib/dev_worker_capacity.rb`,
@@ -402,7 +409,18 @@
   fallback signing file into the ignored snapshot configuration. The replacement
   worker SHALL resolve the same signing key as the primary application: the
   worker environment SHALL mirror the running primary supervisor's signing
-  variables. An unobservable primary supervisor environment SHALL defer before
+  variables. During initial orphan conversion, Paid SHALL verify the
+  recorded original workers against live readiness and the orphan retirement
+  checks. The owned tmux server, both workers and its primary web listener
+  SHALL agree on all signing variables, including absence. For later rolling
+  updates with the same orphaned primary, Paid SHALL verify the previous
+  generation's live worker identities and source, require the same agreement,
+  and retain the previous signing digest as a launch prerequisite. The web
+  listener SHALL belong to the owned web pane and its `bin/dev-web` launcher.
+  When Puma has erased the environment, Paid SHALL require the verified Ruby
+  listener's launcher to agree with the tmux server and both workers.
+  Ambiguous signing variables SHALL defer. An unobservable
+  or inconsistent primary supervisor environment SHALL defer before
   sharing configuration and again before launch. No dotenv file SHALL contribute
   a key, and a differing resolved key
   digest SHALL defer. Explicit environment or encrypted-credential signing
@@ -446,6 +464,10 @@
   It SHALL use nonblocking public capsule shutdown, preserve all admitted jobs
   until complete shutdown acknowledgement, revalidate source, and replace its
   process image without overlapping fetching workers or signal watchdogs.
+  The preflight and replacement child environments SHALL clear inherited
+  Bundler gemfile and lockfile selections so the child pairs the target Gemfile
+  with the lockfile beside it, including when the parent pins different locked
+  dependencies, without altering either checkout or the parent environment.
   Startup SHALL verify source identity across Rails boot and preserve preflight
   database and queue/thread identity before fetching. The updater SHALL verify
   fresh, process-bound target GoodJob readiness before updating primary source
@@ -469,9 +491,17 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   review readiness, or re-enable a disabled automatic prepared-image flag.
   *Tests:* `spec/services/review_dependency_images/prewarm_spec.rb`.
 
-- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-024** — When the repository-local
-  `paid.autoLocalSnapshots` setting is true, automatic development updates on
-  main SHALL use the existing snapshot controller, preserving upstream
+- [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-024** — When an automatic upstream update
+  runs on clean managed main, Paid SHALL use the rolling main path even when
+  workers run a local snapshot. It SHALL verify the primary web supervisor
+  before leaving a local snapshot, adopt the exact upstream commit even for
+  identical trees, and restore snapshot identity on rollback. Incompatible
+  changes SHALL defer before launch. Dependency-only exceptions for an active
+  local snapshot SHALL require already integrated main and the exclusive
+  preflight and drain in DEVELOPMENT-ENVIRONMENT-UPDATE-008. Automatic
+  updates SHALL NOT install dependencies. When the repository-local
+  `paid.autoLocalSnapshots` setting is true, automatic updates on dirty main
+  SHALL use the existing snapshot controller, preserving upstream
   integration requirements, executor pins, compatibility checks, pending-target
   ownership, safe admission, retirement, readiness and primary source. Missing
   or false settings SHALL NOT authorize automatic local capture; explicit
@@ -486,7 +516,9 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
 
 - [x] **DEVELOPMENT-ENVIRONMENT-UPDATE-025** — While automatic local adoption is
   enabled in development on main, one workspace watcher SHALL coalesce source
-  changes for ten seconds before invoking the existing snapshot updater. It
+  changes for ten seconds before invoking the existing snapshot updater.
+  For an active local snapshot on clean main matching origin/main, the
+  watcher SHALL use the integrated main path without fetching. It
   SHALL preserve edits arriving during a handoff, suppress successful unchanged
   inputs across restarts, retry deferred inputs no more than every five minutes,
   and resume pending updates no more than every thirty seconds. Disabling or
@@ -495,7 +527,10 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   malformed input and unsupported maintenance SHALL remain visible and deferred.
   Verified status and unchanged-input suppression SHALL bind to the active
   controller journal's full-workspace snapshot signature and revision, never
-  an attempted signature or updater exit alone. A rollback, missing evidence
+  an attempted signature or updater exit alone. For a managed main update,
+  the watcher SHALL verify the clean primary and immutable source at the
+  exact adopted revision with completed GoodJob adoption before suppressing
+  another capture. A rollback, missing evidence
   or partial pinned snapshot SHALL invalidate cached full-workspace adoption.
   Status SHALL expose watcher liveness, and disabling SHALL remain available
   when observation metadata is malformed.

@@ -22,6 +22,15 @@ RSpec.describe "Dependency declaration errors" do
     expect(response.body).not_to include('<script>alert("unexpected")</script>')
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-017
+  it "shows a sync wait for a valid declaration awaiting a target" do
+    create(:issue, project:, dependency_declaration_error: "Waiting for local prerequisite sync: #6633")
+    get project_path(project)
+    badge = Nokogiri::HTML(response.body).at_css('[data-testid="dependency-declaration-error"]')
+    expect(badge.text).to include("Waiting for dependency sync")
+    expect(badge["title"]).to include("#6633")
+  end
+
   # @spec DEPENDENCY-DECLARATIONS-014
   it "does not show the error badge for a valid issue" do
     create(:issue, project:)

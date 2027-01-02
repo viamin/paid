@@ -54,14 +54,14 @@ RSpec.describe Notifications::Resolve do
     end
 
     # @spec NOTIFICATION-SEVERITY-004
-    it "broadcasts a badge count that excludes remaining info notifications" do
+    it "refreshes the bell under the viewer's session after resolution" do
       create(:notification, :info, account: account, source: "info_rule", subject: project)
       create(:notification, :warning, account: account, source: "test_rule", subject: project)
 
       described_class.call(account: account, source: "test_rule", subject: project)
 
       expect(Turbo::StreamsChannel).to have_received(:broadcast_replace_to)
-        .with(account, :notification_updates, hash_including(locals: hash_including(unread_count: 0)))
+        .with(account, :notification_updates, target: "notification_bell", partial: "notifications/bell_refresh")
     end
 
     it "does not broadcast when no matching notification exists" do

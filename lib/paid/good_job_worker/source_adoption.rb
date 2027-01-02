@@ -14,7 +14,9 @@ module Paid
       PREFLIGHT_TIMEOUT = 60
       PREFLIGHT_RETRY_INTERVAL = 60
       CLEAN_DIGEST = Digest::SHA256.hexdigest("")
-      BUNDLE_KEYS = %w[BUNDLE_BIN_PATH BUNDLE_GEMFILE BUNDLER_SETUP BUNDLER_VERSION RUBYLIB RUBYOPT RUBYGEMS_GEMDEPS].freeze
+      # Bundler sets BUNDLE_GEMFILE and BUNDLE_LOCKFILE for the parent checkout; an inherited
+      # lockfile makes frozen boots resolve the target Gemfile against the parent's lockfile.
+      BUNDLE_KEYS = %w[BUNDLE_BIN_PATH BUNDLE_GEMFILE BUNDLE_LOCKFILE BUNDLER_SETUP BUNDLER_VERSION RUBYLIB RUBYOPT RUBYGEMS_GEMDEPS].freeze
 
       attr_reader :error
 

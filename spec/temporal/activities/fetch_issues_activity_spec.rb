@@ -25,6 +25,58 @@ RSpec.describe Activities::FetchIssuesActivity do
     allow(github_client).to receive(:remove_labels_from_issue).and_return({ removed: [], failed: [] })
   end
 
+  # @spec DEPENDENCY-DECLARATIONS-017
+  it "blocks a missing local prerequisite and resolves it on the next sync without a source edit" do
+    source = create(:issue, project:, github_number: 6635, github_updated_at: 1.hour.ago,
+      body: "<!-- paid:dependencies:start -->\n- Implementation of #6633\n<!-- paid:dependencies:end -->")
+    allow(DependencyBackfillJob).to receive(:perform_later)
+
+    activity.send(:parse_issue_relationships, project, [])
+
+    expect(DependencyBackfillJob).to have_received(:perform_later).with(project.id, [ 6633 ])
+    expect(source.reload.dependency_declaration_error).to include("#6633")
+    expect(Issue.ready_for_work(project)).not_to include(source)
+    expect(source.relationships_parsed_at).to be_nil
+
+    target = create(:issue, project:, github_number: 6633, github_state: "open")
+    activity.send(:parse_issue_relationships, project, [])
+
+    expect(source.reload.dependency_declaration_error).to be_nil
+    expect(source.relationships_parsed_at).to eq(source.github_updated_at)
+    expect(source.dependencies).to contain_exactly(target)
+    expect(Issue.ready_for_work(project)).not_to include(source)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-017
+  it "defers admission before parsing and prioritizes fresh work over a missing prerequisite" do
+    payload = github_issue(70)
+    payload.body = "## Dependencies\n<!-- paid:dependencies:start -->\n- Implementation of #71\n<!-- paid:dependencies:end -->"
+    source = Issues::UpsertFromGithub.call(project:, github_issue: payload)
+    expect(Issue.ready_for_work(project)).not_to include(source)
+
+    allow(DependencyBackfillJob).to receive(:perform_later)
+    allow(activity).to receive(:relationship_parse_issue_limit).and_return(1)
+    activity.send(:parse_issue_relationships, project, [])
+    fresh = create(:issue, project:, github_number: 72, github_updated_at: Time.current)
+    activity.send(:parse_issue_relationships, project, [])
+
+    expect(fresh.reload.relationships_parsed_at).to eq(fresh.github_updated_at)
+    expect(source.reload.ready_to_work?).to be(false)
+  end
+
+  # @spec DEPENDENCY-DECLARATIONS-017
+  it "does not stamp a newer revision with comments fetched for an older one" do
+    source = create(:issue, project:, github_number: 70, github_updated_at: 1.hour.ago)
+    allow(github_client).to receive(:issue_comments_batch) do
+      source.update!(body: "New revision", github_updated_at: Time.current)
+      {}
+    end
+
+    activity.send(:parse_issue_relationships, project, [])
+
+    expect(source.reload.relationships_parsed_at).to be_nil
+  end
+
   # @spec STAGED-CLOSEOUT-ADOPTION-010
   it "retains the merge target when incremental issue sync observes closure before PR reconciliation" do
     configure_merge_observation

@@ -23,6 +23,8 @@
       <p class="mt-1 text-sm text-gray-500">
         <% if @scoped_projects.one? %>
           Human-actionable work waiting in <strong><%= @scoped_projects.first.full_name %></strong>.
+        <% elsif @selected_kinds.empty? && @scoped_projects.empty? && @inbox_query.empty? && @selected_scope == Inbox::Queue::ACTIONABLE_SCOPE %>
+          <%= pluralize(@inbox_entries.size, "actionable item") %> across your accessible projects.
         <% else %>
           Human-actionable work across your accessible projects.
         <% end %>

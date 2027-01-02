@@ -84,6 +84,7 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
       "bootstrap_admission_generation" => "ack-fixture")
     Paid::WorkerAdmission.write_json(File.join(root, "tmp/worker-admission.json"),
       { "phase" => "acknowledged", "update_phase" => "stopped", "generation" => "ack-fixture",
+        "workspace" => state["coordinated_maintenance"] ? originals.fetch("poll").fetch("workspace") : root,
         "target_revision" => head, "snapshots" => originals })
     allow(controller).to receive(:original_present?).and_return(false)
     prepare_standby
@@ -165,6 +166,22 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
+  it "checks the replacement checkout with the bounded worker Git reader before draining" do
+    prepare_standby
+    git("worktree", "add", "--detach", state.fetch("source"), head)
+    replacement.each_value do |worker|
+      worker["deployment_revision"] = "development:#{head}:#{Digest::SHA256.hexdigest("")}"
+    end
+    allow(controller).to receive(:check_source).and_call_original
+    allow(controller).to receive(:stop_originals).and_return(false)
+
+    expect(controller.recover(state)).to be_nil
+    expect(JSON.parse(File.read(journal)).fetch("phase")).to eq("bootstrap_draining")
+    File.write(File.join(state.fetch("source"), "unexpected"), "dirty")
+    expect { controller.recover(state) }.to raise_error(Paid::WorkerAdmission::AdmissionError, /clean, fixed revision/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
   it "keeps a verified standby recorded through drain failure and refuses a changed boot" do
     prepare_standby
     allow(controller).to receive(:stop_originals).and_raise(Paid::WorkerAdmission::AdmissionError, "still active")
@@ -204,6 +221,31 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
       "bootstrap_stop_requested" => [ "100:100" ])
     expect(controller).not_to receive(:stop_process)
     expect { controller.recover(state) }.to raise_error(Paid::WorkerAdmission::AdmissionError, /uncertain/)
+  end
+
+  it "verifies coordinated maintenance against the immutable original source" do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    state["coordinated_maintenance"] = true
+    acknowledge
+    expect { controller.recover(state) }.to raise_error(Errno::ENOENT)
+    old = originals.fetch("poll").fetch("workspace")
+    FileUtils.mkdir_p(File.join(old, "tmp"))
+    FileUtils.cp(File.join(root, "tmp/worker-admission.json"), File.join(old, "tmp/worker-admission.json"))
+    expect(controller.recover(state).fetch("phase")).to eq("adopted")
+    expect(request_paths).to be_empty
+  end
+
+  it "aborts an exclusive drain when the target changes before stop" do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    prepare_standby
+    state.merge!("phase" => "bootstrap_draining", "coordinated_maintenance" => true, "bootstrap_replacement" => replacement)
+    allow(controller).to receive(:snapshot).and_return(replacement, originals)
+    drain = instance_double(Paid::WorkerAdmission::Drain, acquire: nil, close: nil)
+    expect(Paid::WorkerAdmission::Drain).to receive(:new).with(originals.fetch("poll").fetch("workspace"), anything,
+      head, anything, gate_paths: anything).and_return(drain)
+    expect(drain).to receive(:abort)
+    expect(controller).not_to receive(:stop_process)
+    expect { controller.recover(state) { raise Paid::WorkerAdmission::AdmissionError, "source changed" } }
+      .to raise_error(Paid::WorkerAdmission::AdmissionError, /source changed/)
+    expect(request_paths.size).to eq(2)
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-011
@@ -251,7 +293,7 @@ RSpec.describe Paid::DevWorkerGenerationSnapshot do
     allow(controller).to receive(:original_present?).and_return(false)
     Paid::WorkerAdmission.write_json(File.join(root, "tmp/worker-admission.json"),
       { "phase" => "acknowledged", "update_phase" => "stopped", "generation" => "ack-fixture",
-        "target_revision" => head, "snapshots" => originals })
+        "workspace" => root, "target_revision" => head, "snapshots" => originals })
     expect(controller.recover(state).fetch("phase")).to eq("active")
   end
 

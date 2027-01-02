@@ -89,6 +89,27 @@ RSpec.describe Paid::DevWorkerLaunch do
   end
 
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+  it "refuses a signing digest different from the previous generation" do
+    state["previous_source"] = { "signing_digest" => "a" * 64 }
+    expect(launcher).not_to receive(:launch_supervisor)
+    expect { launcher.start }.to raise_error(error, /signing configuration changed/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+  it "refuses a later handoff without a signing digest from the previous generation" do
+    state["previous_source"] = {}
+    expect(launcher).not_to receive(:launch_supervisor)
+    expect { launcher.start }.to raise_error(error, /signing configuration is unavailable/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
+  it "refuses a later handoff with an invalid signing digest from the previous generation" do
+    state["previous_source"] = { "signing_digest" => "not-a-digest" }
+    expect(launcher).not_to receive(:launch_supervisor)
+    expect { launcher.start }.to raise_error(error, /signing configuration is unavailable/)
+  end
+
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-014
   it "refuses to launch when the key changes during setup" do
     allow(signing).to receive(:verify).and_raise(error, "signing configuration changed")
     expect(launcher).not_to receive(:launch_supervisor)

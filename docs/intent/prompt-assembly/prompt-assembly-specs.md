@@ -249,6 +249,20 @@
   *Test:* `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
   `spec/services/prompts/build_for_issue_spec.rb`.
 
+- [x] **PROMPT-ASSEMBLY-034** — When the assembler contributes the
+  factory-wide fixing-forward guidance, it SHALL contribute it as a
+  `required: true` trusted section whose provenance records the role the run
+  received, so a profile cannot suppress it and an operator can audit which
+  authority the run was given. The operating principle itself, the role
+  boundaries, and the decision tie-breaker are owned by the
+  [fixing-forward intent](../fixing-forward/fixing-forward-specs.md).
+  *Code:* `PromptAssembly::Sections::FixingForward`,
+  `PromptAssembly::BuildIssuePrompt`, `PromptAssembly::BuildCustomPrompt`.
+  *Test:* `spec/services/prompt_assembly/sections/fixing_forward_spec.rb`,
+  `spec/services/prompt_assembly/build_issue_prompt_spec.rb`,
+  `spec/services/prompt_assembly/build_custom_prompt_spec.rb`,
+  `spec/system/fixing_forward_guidance_spec.rb`.
+
 - [x] **PROMPT-ASSEMBLY-025** — When a create_pr issue-implementation or
   custom-prompt run is assembled, it SHALL include a required trusted section
   that renders the

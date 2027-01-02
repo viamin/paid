@@ -9,6 +9,39 @@ RSpec.describe "Navigation" do
 
   before { sign_in user }
 
+  # @spec NOTIFICATION-SEVERITY-020
+  it "hides both badges across requests while preserving access and unread state" do
+    alert = create(:notification, :error, account:, blocking: true)
+    patch user_settings_path, params: { user_setting: { show_navigation_badges: "0" } }
+    expect(response).to redirect_to(edit_user_settings_path)
+    follow_redirect!
+
+    page = Nokogiri::HTML(response.body)
+    expect(page.at_css("input[type=checkbox][name='user_setting[show_navigation_badges]']")).to be_present
+    expect(page.at_css("turbo-frame#inbox_nav_badge_desktop")).to be_nil
+    expect(page.at_css("#notification_bell a[data-badge]")).to be_nil
+    expect(page.at_css("a[href='#{inbox_path}']")).to be_present
+    expect(page.at_css("#notification_bell button")).to be_present
+    expect(alert.reload.read_at).to be_nil
+
+    patch user_settings_path, params: { user_setting: { show_navigation_badges: "1" } }
+    follow_redirect!
+    page = Nokogiri::HTML(response.body)
+    expect(page.at_css("turbo-frame#inbox_nav_badge_desktop")).to be_present
+    expect(page.at_css("#notification_bell a[data-badge]")).to be_present
+  end
+
+  # @spec NOTIFICATION-SEVERITY-020
+  it "keeps hidden counts out of independently refreshed frames" do
+    user.settings.update!(show_navigation_badges: false)
+    create(:notification, :error, account:, blocking: true)
+    get notifications_path(bell: true), headers: { "Turbo-Frame" => "notification_bell" }
+    expect(Nokogiri::HTML(response.body).at_css("#notification_bell a[data-badge]")).to be_nil
+    expect(Inbox::Count).not_to receive(:call)
+    get inbox_count_path
+    expect(Nokogiri::HTML(response.body).at_css("a[data-badge]")).to be_nil
+  end
+
   # @spec CONTAINER-RUNTIME-057
   it "lets an authorized account member reach Docker Hosts from Operations on desktop and mobile" do
     get dashboard_path

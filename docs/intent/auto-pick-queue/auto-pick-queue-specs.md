@@ -106,7 +106,7 @@
   failure SHALL be reported as unavailable rather than as zero cycles; cache
   invalidation SHALL occur only after successful reconciliation; each page
   SHALL log duration and allocations; and an acyclic graph scan SHALL not
-  hydrate project or parent presentation associations for every graph node.
+  hydrate full issue records or project or parent presentation associations.
   Presentation associations SHALL instead be batch-loaded only for cycles that
   survive graph analysis. *Tests:*
   `spec/services/issues/dependency_cycles_spec.rb`,

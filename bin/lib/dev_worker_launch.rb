@@ -45,7 +45,14 @@ module Paid
       environment = ENV.to_h.merge(settings).merge("OVERMIND_AUTO_RESTART" => "")
       command("bundle", "check", cwd: @source, environment:, timeout: 60)
       digest = @signing.prepare(@source, environment)
-      if @state.fetch("signing_digest", digest) != digest
+      has_previous_source = @state.key?("previous_source")
+      previous_source = @state["previous_source"]
+      previous_digest = previous_source.is_a?(Hash) && previous_source["signing_digest"]
+      if has_previous_source && !previous_digest.to_s.match?(/\A[0-9a-f]{64}\z/)
+        raise Error, "recorded previous development signing configuration is unavailable"
+      end
+      expected = has_previous_source ? previous_digest : @state.fetch("signing_digest", digest)
+      if expected != digest
         raise Error, "recorded development signing configuration changed; preserve existing workers"
       end
       @state["signing_digest"] = digest

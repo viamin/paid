@@ -29,6 +29,39 @@ RSpec.describe Inbox::Count do
   end
 
   describe ".call" do
+    # @spec OPERATOR-INBOX-010 AUTO-PICK-QUEUE-015
+    it "invalidates a warm count when a cycle appears, stops blocking or is repaired" do
+      first = create(:issue, project:)
+      second = create(:issue, project:)
+      create(:issue_dependency, issue: first, depends_on_issue: second)
+      expect(described_class.call(user:)).to eq(0)
+
+      edge = create_legacy_issue_dependency(issue: second, depends_on_issue: first)
+      expect(described_class.call(user:)).to eq(1)
+      second.update!(paid_state: "completed")
+      expect(described_class.call(user:)).to eq(0)
+      second.update!(paid_state: "new")
+      expect(described_class.call(user:)).to eq(1)
+      first.update!(github_state: "closed")
+      expect(described_class.call(user:)).to eq(0)
+      first.update!(github_state: "open")
+      expect(described_class.call(user:)).to eq(1)
+      edge.destroy!
+      expect(described_class.call(user:)).to eq(0)
+    end
+
+    # @spec OPERATOR-INBOX-010 INBOX-FOUNDATION-010
+    it "excludes questionless rows and refreshes when questions change without a state transition" do
+      issue = create(:issue, :needs_input, project:, needs_input_questions: [])
+      expect(described_class.call(user:)).to eq(0)
+
+      issue.update!(needs_input_questions: [ "Which option?" ])
+      expect(described_class.call(user:)).to eq(1)
+
+      issue.update!(needs_input_questions: [])
+      expect(described_class.call(user:)).to eq(0)
+    end
+
     # @spec INBOX-PHASE-RELEVANCE-009
     it "excludes personally removed requests while the phase rollout is off" do
       allow(GithubClient).to receive(:new).and_return(instance_double(GithubClient, issue_comments: []))
@@ -43,7 +76,7 @@ RSpec.describe Inbox::Count do
     end
 
     # @spec INBOX-PHASE-RELEVANCE-009
-    it "resolves only removed requests when the phase rollout is off" do
+    it "reads only affected entry lanes for personal removals when the phase rollout is off" do
       allow(GithubClient).to receive(:new).and_return(instance_double(GithubClient, issue_comments: []))
       removed = create(:issue, :needs_input, project:, github_state: "open",
         needs_input_questions: [ "Which behavior?" ])
@@ -53,7 +86,9 @@ RSpec.describe Inbox::Count do
         user:, entry_id: "#{Inbox::Queue::CLARIFYING_QUESTIONS_KIND}:#{removed.id}"
       ), user:)
 
+      allow(Inbox::Queue).to receive(:call).and_call_original
       expect(described_class.call(user:)).to eq(1)
+      expect(Inbox::Queue).not_to have_received(:call).with(user:, scope: Inbox::Queue::ACTIONABLE_SCOPE)
     end
 
     # @spec INBOX-PHASE-RELEVANCE-009 @spec FEATURE-APPROVAL-013
@@ -101,8 +136,8 @@ RSpec.describe Inbox::Count do
     end
 
     it "counts needs_input candidates, merge approvals, and open plan reviews" do
-      create(:issue, :needs_input, project: project)
-      create(:issue, :needs_input, project: project)
+      create(:issue, :needs_input, project: project, needs_input_questions: [ "Which option?" ])
+      create(:issue, :needs_input, project: project, needs_input_questions: [ "Which option?" ])
       create_merge_approval_pr
       create(:decomposition_decision, project: project, workflow_id: "wf-1", decision_key: "wf-1:pending", decision_type: "planning_outcome", outcome: "plan_pending_review")
       create(:notification, :error, account: account, subject: project, blocking: true)
@@ -371,8 +406,8 @@ RSpec.describe Inbox::Count do
     end
 
     it "excludes closed needs_input issues" do
-      create(:issue, :needs_input, project: project)
-      create(:issue, :closed, :needs_input, project: project)
+      create(:issue, :needs_input, project: project, needs_input_questions: [ "Which option?" ])
+      create(:issue, :closed, :needs_input, project: project, needs_input_questions: [ "Which option?" ])
 
       expect(described_class.call(user: user)).to eq(1)
     end
@@ -382,9 +417,9 @@ RSpec.describe Inbox::Count do
       auto_pick_off_project = create(:project, account: account, created_by: user, auto_pick_enabled: false, active: true, owner: "acme", repo: "beta")
       other_user = create(:user, account: create(:account))
       other_account_project = create(:project, account: other_user.account, created_by: other_user, active: true, owner: "acme", repo: "gamma")
-      create(:issue, :needs_input, project: project)
-      create(:issue, :needs_input, project: auto_pick_off_project)
-      create(:issue, :needs_input, project: other_account_project)
+      create(:issue, :needs_input, project: project, needs_input_questions: [ "Which option?" ])
+      create(:issue, :needs_input, project: auto_pick_off_project, needs_input_questions: [ "Which option?" ])
+      create(:issue, :needs_input, project: other_account_project, needs_input_questions: [ "Which option?" ])
 
       expect(described_class.call(user: user)).to eq(2)
     end
@@ -415,7 +450,7 @@ RSpec.describe Inbox::Count do
       issue = create(:issue, project: project)
       first = described_class.call(user: user)
 
-      issue.update!(paid_state: "needs_input")
+      issue.update!(paid_state: "needs_input", needs_input_questions: [ "Which option?" ])
       refreshed = described_class.call(user: user)
 
       expect(first).to eq(0)
@@ -439,7 +474,7 @@ RSpec.describe Inbox::Count do
     end
 
     it "refreshes the cached count when a needs_input issue closes and reopens on GitHub" do
-      issue = create(:issue, :needs_input, project: project)
+      issue = create(:issue, :needs_input, project: project, needs_input_questions: [ "Which option?" ])
       first = described_class.call(user: user)
 
       issue.update!(github_state: "closed")
