@@ -160,6 +160,24 @@
   `spec/temporal/activities/run_acceptance_audit_activity_spec.rb`,
   `spec/services/issues/auto_resolve_closeout_spec.rb`.
 
+- [x] **PARTIAL-CLOSEOUT-080** — When a current source criterion inventory is
+  available for an assessment request, Paid SHALL provide a short unique
+  request-local reference alongside each authoritative inventory entry and the
+  semantic assessor SHALL return exactly one verdict for every reference. Paid
+  SHALL resolve each reference to the original inventory ID and criterion text
+  before applying existing validation and persistence rules, preserving the
+  verdict's evidence, gap, and prerequisite fields. Missing, duplicate,
+  unknown, or conflicting references SHALL reject the assessment without
+  authorizing closure; stale inventory SHALL NOT authorize a changed intent.
+  Assessments without an inventory, inventory extraction, reviewed required
+  criteria, and previously stored assessments SHALL retain their existing
+  paths. Failure diagnostics SHALL contain only bounded categories and counts,
+  never raw model text.
+  *Code:* `app/services/llm/analyze_partial_closeout.rb`.
+  *Test:* `spec/services/llm/analyze_partial_closeout_required_criteria_spec.rb`,
+  `spec/services/partial_closeouts/auto_audit_spec.rb`,
+  `spec/services/issues/request_acceptance_audit_spec.rb`.
+
 - [x] **PARTIAL-CLOSEOUT-063** — When an authorized operator records a durable shared-delivery association from an open source issue to one same-account, same-project merged pull request, Paid SHALL bind the association to that pull request's canonical URL and immutable merged revision without changing its original parent or producer history. Only while that exact PR remains merged at that revision and the association is unrevoked SHALL `Issues::CloseoutEvidence` admit it as terminal delivery evidence and the eager queue suppress replacement implementation work; a changed, revoked, unmerged, cross-project, or otherwise mismatched association SHALL fail closed. SQL admission SHALL bind both referenced issue rows to the association project, including same-account cross-project attempts; freshness and evidence consumption SHALL independently reject legacy project mismatches. The association SHALL admit only the ordinary, bounded report-only acceptance-audit path; it SHALL not satisfy acceptance criteria, bypass closure gates, or infer authority from dependencies or issue text.
   *Code:* `app/mcp/tools/manage_shared_delivery_evidence.rb`,
   `app/models/shared_delivery_evidence_association.rb`,

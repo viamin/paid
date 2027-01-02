@@ -153,6 +153,19 @@ computes a digest of each PR description in PostgreSQL, returning only the
 digest for Inbox freshness checks. The audit separately loads bounded text for
 its selected PRs.
 
+### Request-local criterion references
+
+When a current criterion inventory is available, the assessment request gives
+each authoritative inventory entry a short, request-local `criterion_ref`
+(`c1`, `c2`, and so on). The semantic assessor returns exactly one verdict per
+reference. Paid resolves each reference back to the inventory's original ID
+and criterion text before applying the existing assessment validation and
+persistence rules. Missing, duplicate, unknown, or conflicting references fail
+the assessment closed; the diagnostic records only bounded categories and
+counts. The references are regenerated for every request and are never a
+persisted identity, so a changed intent or stale inventory cannot authorize a
+verdict.
+
 ### Source-closure publication
 
 The closeout assessor receives the current source issue's title and bounded body

@@ -60,7 +60,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     expect(run.reconciliation).not_to have_key("assessment")
     expect(PartialCloseouts::Assessment.recorded_scope_for(issue)).to eq([ criterion ])
 
-    stub_closeout_responses(criterion:, inventory:)
+    stub_closeout_responses(criterion:)
     repeat_run = create(:agent_run, :queued, project:, issue:, goal: "analyze_issue")
     described_class.new.execute(agent_run_id: repeat_run.id)
 
@@ -78,7 +78,7 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     issue.update!(body: criterion)
     intent_revision = PartialCloseouts::Assessment.intent_revision_for(issue)
     inventory = inventory_for(criterion)
-    stub_closeout_responses(criterion:, inventory:)
+    stub_closeout_responses(criterion:)
 
     described_class.new.execute(agent_run_id: run.id)
     repeat_run = create(:agent_run, :queued, project:, issue:, goal: "analyze_issue")
@@ -87,6 +87,8 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
     assessment = repeat_run.reload.reconciliation.fetch("assessment")
     expect(assessment).to include("criterion_inventory" => inventory,
       "criterion_inventory_source_revision" => intent_revision)
+    expect(assessment.fetch("criteria").first).to include(
+      "criterion" => criterion, "criterion_id" => inventory.first.fetch("id"))
     expect(PartialCloseouts::Assessment.inventory_complete?(assessment)).to be(true)
     expect(PartialCloseouts::Assessment.current_inventory_for(issue)).to eq(inventory)
     expect(Llm::Request).to have_received(:call).with(hash_including(
@@ -284,13 +286,14 @@ RSpec.describe Activities::RunAcceptanceAuditActivity do
         "criterion" => criterion } ]
   end
 
-  def stub_closeout_responses(criterion:, inventory:)
+  def stub_closeout_responses(criterion:)
     allow(Llm::Request).to receive(:call) do |prompt:, **|
       payload = if prompt.start_with?("Inventory source criteria")
         { "criteria" => [ criterion ] }
       else
-        { "gaps" => [], "criteria" => [ { "criterion" => criterion,
-          "criterion_id" => inventory.first.fetch("id"), "state" => "satisfied" } ] }
+        # The verdict answers the request-local reference the request advertised;
+        # Paid resolves it back to the authoritative inventory identity.
+        { "gaps" => [], "criteria" => [ { "criterion_ref" => "c1", "state" => "satisfied" } ] }
       end
       Struct.new(:output).new(payload.to_json)
     end
