@@ -35,6 +35,18 @@ RSpec.describe Paid::DevWorkerSupervisor do
     File.symlink(File.join(root, "tmux"), File.join(directory, "exe"))
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+  it "requires both service rows to be dead and checks for surviving web and job processes" do
+    stopped = "PROCESS PID STATUS\nweb 10 dead\njobs 11 dead\n"
+    expect(supervisor.control_plane_stopped?(stopped.sub("11 dead", "11 running"), source)).to be(false)
+    expect(supervisor.control_plane_stopped?(stopped, source)).to be(true)
+    process(12, 1, [ "ruby", File.join(source, "bin/jobs") ], cwd: source)
+    expect(supervisor.control_plane_stopped?(stopped, source)).to be(false)
+    FileUtils.remove_entry(File.join(proc_root, "12"))
+    process(13, 1, [ "puma 7.0.0" ])
+    expect(supervisor.control_plane_stopped?(stopped, source)).to be(false)
+  end
+
   # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-014
   it "recognizes a recorded operating source and returns only signing variables" do
     Paid::WorkerAdmission.write_json(File.join(root, "tmp/dev-worker-generations/current.json"), { "source" => source })

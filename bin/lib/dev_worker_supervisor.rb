@@ -88,6 +88,25 @@ module Paid
       supervisor_rows(status).dig("web", 1) == "running"
     end
 
+    def jobs_running?(status)
+      supervisor_rows(status).dig("jobs", 1) == "running"
+    end
+
+    # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008
+    def control_plane_stopped?(status, source)
+      rows = supervisor_rows(status)
+      return false unless %w[web jobs].all? { |role| rows.dig(role, 1) == "dead" }
+
+      each_owned_process do |directory|
+        cwd = File.realpath(File.join(directory, "cwd"))
+        next unless cwd == @workspace || cwd == source
+
+        arguments = bounded_bytes(File.join(directory, "cmdline")).split("\0")
+        return false if arguments.any? { |argument| argument.end_with?("bin/jobs") || argument.start_with?("puma ") }
+      end
+      true
+    end
+
     def verify_status(path, status)
       rows = supervisor_rows(status)
       rows = rows.except(*WORKERS) if path == File.join(@workspace, ".overmind.sock")

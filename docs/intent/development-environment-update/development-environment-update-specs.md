@@ -341,12 +341,30 @@
   and a controllable primary web service. It SHALL recheck them before stop,
   leave replacements fenced until the original instances exit and verify the
   original source's acknowledgement. It SHALL finish GoodJob and web adoption
-  through the main path. Workflow, schema and runtime configuration changes
+  through the main path. Workflow and runtime configuration changes
   SHALL defer this transition.
+  When clean managed main advances with new Rails migrations and no other
+  incompatible changes, automatic updates SHALL pin the target and drain
+  the serving cohort, including a local snapshot. Paid SHALL verify original
+  process exit, stop web and GoodJob, fast-forward to that target and run
+  migrations with schema dumping disabled before starting the replacement.
+  It SHALL keep admission closed until GoodJob and web have adopted the target.
+  A failed migration SHALL retain the stopped state for recovery without
+  launching replacements. Recovery SHALL preserve the target and skip
+  completed migration steps. Modified historical migrations, unrelated
+  database files and mixed incompatible changes SHALL defer.
+  For a managed main update, one new reversible column-comment migration
+  with a matching comment-only schema diff SHALL use the rolling path.
+  Paid SHALL inspect the committed migration without executing it, apply only
+  that version from the immutable target with schema dumping disabled and
+  preserve the primary checkout until retirement. Extra statements, structural
+  changes, other migrations or an unmatched diff SHALL NOT use this rolling
+  exception.
   Rollback SHALL retain the existing handoff's admission and retirement checks.
   *Code:* `bin/dev-update`, `bin/lib/dev_worker_generations.rb`, `bin/dev`,
   `bin/lib/dev_worker_supervisor.rb`, `bin/lib/dev_worker_capacity.rb`,
   `bin/lib/dev_worker_launch.rb`,
+  `bin/lib/dev_worker_comment_migration.rb`,
   `bin/lib/dev_worker_adoption.rb`,
   `bin/lib/dev_worker_maintenance.rb`,
   `app/temporal/activities/trigger_dev_environment_update_activity.rb`,
@@ -496,7 +514,8 @@ Tracking for DEVELOPMENT-ENVIRONMENT-UPDATE-021: [#6101](https://github.com/viam
   workers run a local snapshot. It SHALL verify the primary web supervisor
   before leaving a local snapshot, adopt the exact upstream commit even for
   identical trees, and restore snapshot identity on rollback. Incompatible
-  changes SHALL defer before launch. Dependency-only exceptions for an active
+  changes SHALL defer before launch unless the managed migration rules in
+  DEVELOPMENT-ENVIRONMENT-UPDATE-008 apply. Dependency-only exceptions for an active
   local snapshot SHALL require already integrated main and the exclusive
   preflight and drain in DEVELOPMENT-ENVIRONMENT-UPDATE-008. Automatic
   updates SHALL NOT install dependencies. When the repository-local

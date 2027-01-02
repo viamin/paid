@@ -21,7 +21,14 @@ handoff. An uncertain launch is not repeated automatically; inspect the
 recorded supervisor and standby processes before recovery. Generation source and journals remain under
 `tmp/dev-worker-generations` for diagnosis.
 
-Use `bin/dev-update --drained` for incompatible changes such as migrations,
+One new reversible column-comment migration with a matching comment-only
+schema diff can roll from a managed checkout. The updater applies that
+version from the immutable replacement before starting its workers.
+For other new migrations on clean managed main, Paid drains workers and stops
+web and GoodJob before advancing the checkout and migrating. The replacement
+waits for both services to adopt the target. Use `bin/dev-update --recover`
+to resume a pending migration update.
+Use `bin/dev-update --drained` for incompatible changes such as
 workflow changes, dependencies, configuration or worker infrastructure.
 Managed workers must finish their admitted tasks before the full update runs.
 Use `bin/dev-update --rollback` to reverse an unfinished handoff before
@@ -218,7 +225,7 @@ The automatic updater and enabled watcher can also adopt this prepared
 revision. The watcher checks the local origin/main ref without fetching.
 Automatic updates defer when dependencies are missing.
 The replacement waits for the old workers to exit before taking work. Resume
-a pending handoff with `bin/dev-update --recover`. Schema, workflow and
+a pending handoff with `bin/dev-update --recover`. Workflow and
 configuration changes require separate maintenance.
 
 Untracked session notes and auto-pick working reports stay in the primary

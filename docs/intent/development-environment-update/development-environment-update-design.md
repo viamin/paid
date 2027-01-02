@@ -367,7 +367,7 @@ activity continues to invoke the same standalone updater.
 Compatibility is conservative and cumulative: compare each loaded worker
 revision and the control-plane checkout with the fetched target. Only activity,
 service, model, job, presentation, documentation and test changes can roll
-automatically. Workflow commands, configuration, schemas, dependencies,
+automatically. Workflow commands, configuration, structural migrations, dependencies,
 worker infrastructure and unknown paths require drained maintenance. The updater
 and its snapshot/generation controller scripts run outside worker execution
 and may overlap; worker entrypoints, SDK/admission code and other bin/lib files
@@ -447,8 +447,28 @@ a standby. It repeats the checks under exclusive admission before retiring
 the original workers. The acknowledgement belongs to the original immutable
 source. The replacement stays fenced until the original processes exit.
 GoodJob adoption and the primary web restart then use the ordinary main path.
-Changes to workflow commands, database or runtime configuration still require
-separate maintenance.
+Changes to workflow commands or runtime configuration still require separate
+maintenance.
+
+When clean managed main advances with new Rails migrations, the updater
+pins the target before it drains. The old workers may own a local snapshot.
+The controller verifies their stop receipt, stops web and GoodJob through
+the primary supervisor, fast-forwards the primary checkout and runs the
+ordinary migration task. The replacement starts in standby only after the
+migration succeeds. GoodJob adopts the replacement source and web restarts
+before the controller opens worker admission. Recovery uses the recorded
+target and never repeats a completed migration step or replaces the target
+with a later fetch. Dirty source, modified historical migrations, other
+database files and mixed incompatible changes defer before drain.
+
+A managed main update can roll a new, reversible column-comment migration
+when the migration contains only literal comments and the matching schema
+diff changes only that column's comment. The controller checks the committed
+source without executing it to classify the change. It applies the single
+version from the immutable target against the operating development database
+before starting the standby, with automatic schema dumping disabled. No
+primary checkout move is needed before retirement. A structural change, an
+additional migration or an unrecognized Ruby expression still defers.
 
 For ordinary managed maintenance, durable stop intent prevents repeated termination signals;
 unknown process visibility and incomplete maintenance require recovery. A
@@ -538,7 +558,7 @@ When the watcher sees an active local snapshot and clean main already matches
 the local origin/main ref, the controller selects that exact commit. Explicit
 snapshots still freeze local inputs. The automatic main path can use the
 exclusive dependency handoff for an already prepared checkout. It never
-installs dependencies or widens compatibility to workflow or schema changes.
+installs dependencies or widens rolling compatibility to workflow or structural schema changes.
 Known incompatible initial baselines defer before capture or commit hooks, and
 compatibility is checked again against the captured commit. Only development on
 main is eligible. Executor pins, ambiguous input, source races, incompatible

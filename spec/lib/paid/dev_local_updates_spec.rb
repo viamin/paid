@@ -211,6 +211,14 @@ RSpec.describe Paid::DevLocalUpdates do # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-0
     expect(watcher.status.fetch("reason")).to include("explicit operator recovery")
   end
 
+  # @spec DEVELOPMENT-ENVIRONMENT-UPDATE-008 DEVELOPMENT-ENVIRONMENT-UPDATE-025
+  it "resumes a recorded automatic migration after the workers stop" do
+    watcher.configure(true)
+    write_metadata(journal_path, phase: "stopped", schema_update: { target: "b" * 40 })
+    watcher.tick(0)
+    expect(watcher).to have_received(:launch).with("--recover")
+  end
+
   it "reports malformed settings without enabling the watcher" do
     git("config", "--local", "paid.autoLocalSnapshots", "invalid")
     watcher.tick(0)
