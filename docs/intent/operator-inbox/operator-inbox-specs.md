@@ -704,13 +704,18 @@
   build `Inbox::Queue`. The cached count SHALL invalidate when an issue enters
   or leaves the needs_input queue, when a needs_input issue closes or reopens
   on GitHub, and on decomposition-decision writes (plan review creation and
-  resolution), and SHALL render capped at `99+` and hidden at zero, matching
-  the bell's badge markup classes.
+  resolution). The badge SHALL count distinct actionable requests, exclude
+  questionless rows, link to the unfiltered Inbox and expose the exact
+  count in its accessible name. It SHALL hide at zero and use a compact
+  indicator above 99. The unfiltered Inbox SHALL show its rendered total.
+  Committed changes to cycle edges and membership SHALL invalidate the
+  cached Inbox projection before the next badge or filter read.
   *Code:* `app/views/layouts/application.html.erb`,
   `app/controllers/inbox_controller.rb`, `app/services/inbox/count.rb`,
   `app/services/dashboard/cache_version.rb`, `app/models/issue.rb`,
   `app/services/orchestration/decomposition_decisions/log.rb`,
-  `app/views/inbox/count.html.erb`, `app/views/inbox/_count_badge.html.erb`.
+  `app/views/inbox/count.html.erb`, `app/views/inbox/_count_badge.html.erb`,
+  `app/views/shared/_navigation_badge.html.erb`.
   *Test:* `spec/requests/navigation_spec.rb`, `spec/requests/inbox_spec.rb`,
   `spec/services/inbox/count_spec.rb`.
 

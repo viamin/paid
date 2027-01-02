@@ -45,6 +45,24 @@ RSpec.describe "Inbox member navigation", system_driver: :paid_cuprite, type: :s
 
   after { Warden.test_reset! }
 
+  # @spec OPERATOR-INBOX-010 NOTIFICATION-SEVERITY-004
+  it "opens the counted collections directly and clears read alerts without resolving the work" do
+    alert = create(:notification, :error, account:, subject: project, blocking: true, title: "Needs a decision")
+    visit dashboard_path
+    find("#inbox_nav_badge_desktop a[data-badge]").click
+    expect(page).to have_current_path(inbox_path)
+    expect(page).to have_content("2 actionable items")
+
+    find("#notification_bell a[data-badge]").click
+    expect(page).to have_current_path(notifications_path(filter: "blocking"))
+    expect(page).to have_content("1 unread blocking notification")
+    click_button "Mark blocking notifications read"
+    expect(page).to have_content("0 unread blocking notifications")
+    expect(page).to have_no_css("#notification_bell a[data-badge]")
+    expect(alert.reload.resolved_at).to be_nil
+    expect(page).to have_css("#inbox_nav_badge_desktop a[data-badge]", text: "2")
+  end
+
   def member_path(issue)
     inbox_entry_path("#{Inbox::Queue::CLARIFYING_QUESTIONS_KIND}:#{issue.id}",
       project_id: project.id, kind: Inbox::Queue::CLARIFYING_QUESTIONS_KIND)

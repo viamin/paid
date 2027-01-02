@@ -20,30 +20,31 @@ RSpec.describe NotificationsHelper, :db do
     end
 
     # @spec NOTIFICATION-SEVERITY-004
-    it "counts unread warning and error notifications" do
+    it "counts only unread blocking notifications" do
       create(:notification, :warning, account: account)
       create(:notification, :error, account: account)
+      create(:notification, :error, account: account, blocking: true)
 
-      expect(helper.unread_notification_count).to eq(2)
+      expect(helper.unread_notification_count).to eq(1)
     end
 
     # @spec NOTIFICATION-SEVERITY-004
     it "excludes unread info notifications from the count" do
       create(:notification, :info, account: account)
-      create(:notification, :warning, account: account)
+      create(:notification, :error, blocking: true, account: account)
 
       expect(helper.unread_notification_count).to eq(1)
     end
 
     it "excludes read notifications" do
-      create(:notification, :warning, :read, account: account)
+      create(:notification, :error, :read, account: account, blocking: true)
 
       expect(helper.unread_notification_count).to eq(0)
     end
 
     it "excludes dismissed and resolved notifications" do
-      create(:notification, :warning, :dismissed, account: account)
-      create(:notification, :error, :resolved, account: account)
+      create(:notification, :error, :dismissed, account: account, blocking: true)
+      create(:notification, :error, :resolved, account: account, blocking: true)
 
       expect(helper.unread_notification_count).to eq(0)
     end

@@ -48,6 +48,11 @@
             </div>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Select Light or Dark, or choose System to follow your browser/OS preference.</p>
           </div>
+          <%# @spec NOTIFICATION-SEVERITY-020 %>
+          <%= form.label :show_navigation_badges, class: "flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100" do %>
+            <%= form.check_box :show_navigation_badges, class: "size-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600" %>
+            Show Inbox and notification badges
+          <% end %>
         </fieldset>
 
         <hr class="my-8 border-gray-200 dark:border-gray-600">

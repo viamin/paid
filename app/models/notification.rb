@@ -43,7 +43,7 @@ class Notification < ApplicationRecord
   scope :blocking, -> { where(blocking: true) }
   scope :visible, -> { undismissed }
   # @spec NOTIFICATION-SEVERITY-004
-  scope :badging, -> { active.unread.where(severity: %i[warning error]) }
+  scope :badging, -> { active.unread.blocking.where(severity: :error) }
   scope :for_nav_section, ->(section) { where(nav_section: section) }
   scope :recent, -> { order(created_at: :desc) }
 

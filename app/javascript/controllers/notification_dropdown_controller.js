@@ -25,13 +25,13 @@ export default class extends Controller {
   }
 
   closeOnOutsideClick(event) {
-    if (this.element.contains(event.target)) return
+    if (!this.hasMenuTarget || this.element.contains(event.target)) return
 
     this.menuTarget.classList.add("hidden")
   }
 
   closeOnEscape(event) {
-    if (event.key !== "Escape") return
+    if (!this.hasMenuTarget || event.key !== "Escape") return
 
     this.menuTarget.classList.add("hidden")
   }

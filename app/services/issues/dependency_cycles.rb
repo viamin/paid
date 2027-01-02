@@ -67,9 +67,17 @@ module Issues
     end
 
     def call
-      return [] if nodes.empty?
+      return [] if node_ids.empty?
 
-      cycles = components.filter_map { |component| cycle_for(component) }
+      groups = components
+      return [] if groups.empty?
+
+      downstream = groups.map { |component| downstream_ids_for(component.to_set) }
+      relevant_ids = (groups.flatten + downstream.flatten).uniq
+      nodes = eligible_issues.where(id: relevant_ids).index_by(&:id)
+      raise CoverageUnavailable, "Dependency graph changed during discovery" unless nodes.size == relevant_ids.size
+
+      cycles = groups.zip(downstream).map { |component, held_ids| cycle_for(component, held_ids, nodes) }
       preload_presentation_associations(cycles)
       cycles
     rescue ActiveRecord::StatementInvalid => error
@@ -80,10 +88,13 @@ module Issues
 
     attr_reader :account
 
-    def nodes
-      @nodes ||= Issue.joins(:project).where(projects: { account_id: account.id }, github_state: "open")
+    def eligible_issues
+      Issue.joins(:project).where(projects: { account_id: account.id }, github_state: "open")
         .where("is_pull_request = TRUE OR paid_state NOT IN (?)", Issue::NON_BLOCKING_OPEN_DEPENDENCY_STATES)
-        .index_by(&:id)
+    end
+
+    def node_ids
+      @node_ids ||= eligible_issues.pluck(:id).to_set
     end
 
     # Project and parent context only render on a surviving cycle. Loading it
@@ -104,7 +115,7 @@ module Issues
         .excluding_parent_references
         .pluck(:id, :issue_id, :depends_on_issue_id, :declaration_source, :declaration_url)
         .filter_map do |id, from, to, source, url|
-          Edge.new(id:, from_id: from, to_id: to, declaration_source: source, declaration_url: url) if nodes.key?(from) && nodes.key?(to)
+          Edge.new(id:, from_id: from, to_id: to, declaration_source: source, declaration_url: url) if node_ids.include?(from) && node_ids.include?(to)
         end
     end
 
@@ -116,12 +127,12 @@ module Issues
     # import must not consume the Ruby stack while producing an operator alert.
     def components
       self.class.cyclic_components(
-        node_ids: nodes.keys,
+        node_ids:,
         edges: edges.map { |edge| [ edge.from_id, edge.to_id ] }
       )
     end
 
-    def cycle_for(component)
+    def cycle_for(component, held_ids, nodes)
       ids = component.to_set
       path_ids = cycle_path(component.first, ids)
       effective_edges = edges.select { |edge| ids.include?(edge.from_id) && ids.include?(edge.to_id) }
@@ -129,7 +140,7 @@ module Issues
         path: path_ids.map { |id| nodes.fetch(id) },
         path_edges: path_ids.each_cons(2).map { |from, to| edge_between(from, to) },
         effective_edges:,
-        downstream_issues: downstream_for(ids), detected_at: component.map { |id| nodes.fetch(id).updated_at }.min,
+        downstream_issues: held_ids.map { |id| nodes.fetch(id) }, detected_at: component.map { |id| nodes.fetch(id).updated_at }.min,
         occurrence: cycle_occurrence(effective_edges), visible_parent_project_ids: nil)
     end
 
@@ -161,8 +172,8 @@ module Issues
       [ start, start ]
     end
 
-    def downstream_for(cycle_ids)
-      reverse = edges.group_by(&:to_id).transform_values { |group| group.map(&:from_id) }
+    def downstream_ids_for(cycle_ids)
+      reverse = @reverse ||= edges.group_by(&:to_id).transform_values { |group| group.map(&:from_id) }
       seen = cycle_ids.dup
       stack = cycle_ids.flat_map { |id| reverse.fetch(id, []) }
       until stack.empty?
@@ -171,7 +182,7 @@ module Issues
 
         stack.concat(reverse.fetch(id, []))
       end
-      (seen - cycle_ids).filter_map { |id| nodes[id] }
+      (seen - cycle_ids).to_a
     end
 
     class GraphComponents

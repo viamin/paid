@@ -9,6 +9,28 @@ RSpec.describe "Notifications" do
   before { sign_in user }
 
   describe "GET /notifications" do
+    # @spec NOTIFICATION-SEVERITY-004
+    it "links the viewer's exact blocking count to the matching collection and clears only that count" do
+      shared = create(:notification, :error, blocking: true, account:, title: "Shared stop")
+      personal = create(:notification, :error, blocking: true, account:, user:, title: "My stop")
+      other = create(:notification, :error, blocking: true, account:, user: create(:user, account:), title: "Other stop")
+      warning = create(:notification, :warning, account:, title: "Background warning")
+
+      get notifications_path(bell: true), headers: { "Turbo-Frame" => "notification_bell" }
+      badge = Nokogiri::HTML(response.body).at_css("#notification_bell a[data-badge]")
+      expect(badge["aria-label"]).to eq("2 unread blocking notifications")
+      get badge["href"]
+      expect(response.body).to include(shared.title, personal.title)
+      expect(response.body).not_to include(other.title, warning.title)
+      expect(response.body).to include("2 unread blocking notifications")
+
+      post mark_all_read_notifications_path, params: { filter: "blocking" }
+      expect([ shared, personal ].map { |alert| alert.reload.read_at }).to all(be_present)
+      expect([ other, warning ].map { |alert| alert.reload.read_at }).to all(be_nil)
+      get notifications_path(bell: true), headers: { "Turbo-Frame" => "notification_bell" }
+      expect(Nokogiri::HTML(response.body).at_css("#notification_bell a[data-badge]")).to be_nil
+    end
+
     it "renders the notifications index" do
       create(:notification, account: account, title: "Test alert")
 
@@ -169,6 +191,20 @@ RSpec.describe "Notifications" do
   end
 
   describe "POST /notifications/mark_all_read" do
+    # @spec NOTIFICATION-SEVERITY-004
+    it "refreshes only the recipient when the blocking collection contains personal alerts alone" do
+      create(:notification, :error, account:, user:, blocking: true)
+      create(:notification, :warning, account:)
+      allow(Turbo::StreamsChannel).to receive(:broadcast_replace_to)
+
+      post mark_all_read_notifications_path, params: { filter: "blocking" }
+
+      expect(Turbo::StreamsChannel).to have_received(:broadcast_replace_to)
+        .with(user, :notification_updates, hash_including(target: "notification_bell"))
+      expect(Turbo::StreamsChannel).not_to have_received(:broadcast_replace_to)
+        .with(account, :notification_updates, anything)
+    end
+
     it "marks all unread notifications as read" do
       n1 = create(:notification, account: account)
       n2 = create(:notification, account: account)

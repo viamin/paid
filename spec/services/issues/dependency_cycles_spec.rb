@@ -42,12 +42,14 @@ RSpec.describe Issues::DependencyCycles do
   end
 
   # @spec AUTO-PICK-QUEUE-014
-  it "does not eager-load presentation associations when the account graph is acyclic" do
-    graph((1..40).to_a)
+  it "does not hydrate full issues or presentation associations when the graph is acyclic" do
+    issues = graph((1..40).to_a)
+    connect(issues, [ [ 0, 1 ], [ 1, 2 ] ])
 
     queries = capture_queries { expect(described_class.call(account:)).to be_empty }
 
     expect(queries).not_to include(a_string_matching(/LEFT OUTER JOIN/))
+    expect(queries).not_to include(a_string_matching(/SELECT "issues"\.\*/))
   end
 
   # @spec AUTO-PICK-QUEUE-015

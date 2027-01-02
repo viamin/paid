@@ -152,7 +152,7 @@
   `needs_input_questions`, because `Inbox::Queue` cannot render them. Each
   offered option SHALL display its item count. Availability SHALL be computed
   from per-kind lane scopes corresponding to `Inbox::Count` without building
-  full queue entries; unlike the badge's bounded approximation, the matrix
+  full queue entries. The badge and the matrix
   SHALL apply each lane's renderability predicate. The per-user-and-scope
   matrix SHALL be cached behind the same dashboard cache version and
   short TTL the badge uses — every inbox render (`index`, `show`, and

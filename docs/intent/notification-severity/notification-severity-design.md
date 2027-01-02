@@ -59,8 +59,8 @@ the system does next will change the outcome.
 | Test result | Severity | Badges bell | Inbox |
 |---|---|---|---|
 | Event/telemetry, nothing halted | `info` | No | No |
-| Degraded, work continues | `warning` | Yes | No |
-| Halted, self-resolves (retry/quota window/escalation) | `error` | Yes | No |
+| Degraded, work continues | `warning` | No | No |
+| Halted, self-resolves (retry/quota window/escalation) | `error` | No | No |
 | Halted, cannot self-resolve | `error` + `blocking: true` | Yes | Yes |
 
 ## Blocking flag and inbox bridge
@@ -84,31 +84,24 @@ also render ordered `remediation_steps` plus small structured
 
 ## Badge semantics
 
-The bell badge counts unread notifications the user has not already
-dismissed or had auto-resolved, restricted to `warning` and `error`
-severities. The rule is defined once in the `Notification.badging` scope
-(`app/models/notification.rb`) and consumed by both badge-count call sites,
-so a full render and a Turbo-stream bell replacement can never disagree:
+The bell counts active, unread blocking notifications. Severity alone
+describes impact. The blocking flag identifies required operator action.
+The badge links to the matching paginated collection, with its exact total
+and a single action to mark the counted notifications read. Reading leaves
+the underlying work intact. Account and user streams invalidate the bell
+after changes. Each viewer reloads it under their own policy scope and
+appearance preference, preserving personal notifications in the total.
+Bulk reads update shared and personal rows atomically. Personal-only reads
+refresh the recipient's stream. A shared change refreshes all account viewers.
 
-- `NotificationsHelper#unread_notification_count` — full page renders
-- `Notifications::Broadcasting` — Turbo-stream `broadcast_replace_to`
-  updates pushed after `Notifications::Publish` / `Notifications::Resolve`
-
-```ruby
-scope :badging, -> { active.unread.where(severity: %i[warning error]) }
-```
-
-`info` notifications remain fully visible and filterable on the notifications
-index page (`app/views/notifications/index.html.erb` already exposes an
-`info` filter option) — this segment changes what the *badge counts*, not
-what the page *lists*.
+`info` notifications remain visible and filterable on the notifications
+index page. The blocking filter uses the same scope as the badge.
 
 The bell dropdown lists all active, unread notifications regardless of
 severity (`NotificationsController#index` under `dropdown: "true"`), so the
 "Mark all read" button's visibility cannot reuse the badge count — an
 account with only unread `info` notifications would show dropdown items with
-no way to bulk-clear them. `NotificationsHelper#unread_notifications?` (and
-the `any_unread` local threaded through `Notifications::Broadcasting`) tracks
+no way to bulk-clear them. `NotificationsHelper#unread_notifications?` tracks
 this separately from `unread_notification_count`, using `active.unread` with
 no severity filter.
 
@@ -153,5 +146,5 @@ without an action are already correctly classified.
   boundary (`Provider < Runner`); `agent_run_pattern_detector`'s two call
   sites compute severity differently. Both are pre-existing and out of scope
   here — flagged for a future cleanup, not part of this taxonomy change.
-- **Not a change to the notifications index page.** `info` notifications stay
-  listed and filterable there; only the bell badge count changes.
+- The notifications index retains the `info` filter and adds the blocking
+  collection reached from the bell badge.

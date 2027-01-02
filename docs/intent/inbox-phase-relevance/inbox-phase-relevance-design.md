@@ -73,10 +73,10 @@ Hiding never resolves, clears, comments, or changes readiness.
 reuses `Inbox::Availability`'s versioned per-user matrix so lists, counts,
 badges, and indicators share grants, manual-action state, and record-specific
 ownership without independently rebuilding every queue lane when the matrix is
-already warm. With rollout disabled, the badge keeps its bounded SQL
-approximation and applies personal suppression by resolving only active removal
-keys through their targeted queue lanes; it never rebuilds all entry payloads
-merely because a user has a removal.
+already warm. With rollout disabled, the shared projection uses per-lane
+queries and applies the same personal suppression as the actionable list.
+An active personal removal requires entry construction only for the affected
+lanes, leaving unrelated lanes on their lightweight count paths.
 
 ## Personal removal
 

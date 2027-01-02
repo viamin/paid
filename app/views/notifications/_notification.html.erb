@@ -37,9 +37,9 @@
               form: { data: { turbo_confirm: "Revert this remediation?" } } %>
       <% end %>
       <% unless notification.read_at? %>
-        <%= button_to "Read", read_notification_path(notification), method: :patch, class: "text-indigo-600 hover:text-indigo-900 text-xs font-medium", form: { data: { turbo_stream: true } } %>
+        <%= button_to "Read", read_notification_path(notification), method: :patch, class: "text-indigo-600 hover:text-indigo-900 text-xs font-medium", form: { data: { turbo: params[:filter] != "blocking", turbo_stream: true } } %>
       <% end %>
-      <%= button_to "Dismiss", dismiss_notification_path(notification), method: :patch, class: "text-gray-600 hover:text-gray-900 text-xs font-medium", form: { data: { turbo_stream: true } } %>
+      <%= button_to "Dismiss", dismiss_notification_path(notification), method: :patch, class: "text-gray-600 hover:text-gray-900 text-xs font-medium", form: { data: { turbo: params[:filter] != "blocking", turbo_stream: true } } %>
     </div>
   </td>
 <% end %>

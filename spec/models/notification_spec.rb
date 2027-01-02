@@ -118,19 +118,21 @@ RSpec.describe Notification do
 
     describe ".badging" do
       # @spec NOTIFICATION-SEVERITY-004
-      it "returns active, unread warning and error notifications" do
+      it "returns only active, unread blocking notifications" do
         warning = create(:notification, :warning, account: account)
-        error = create(:notification, :error, account: account)
+        error = create(:notification, :error, account: account, blocking: true)
+        create(:notification, :error, account: account)
 
-        expect(described_class.badging).to contain_exactly(warning, error)
+        expect(described_class.badging).to contain_exactly(error)
+        expect(described_class.active).to include(warning)
       end
 
       # @spec NOTIFICATION-SEVERITY-004
       it "excludes info, read, dismissed, and resolved notifications" do
         create(:notification, :info, account: account)
-        create(:notification, :warning, :read, account: account)
-        create(:notification, :warning, :dismissed, account: account)
-        create(:notification, :warning, :resolved, account: account)
+        create(:notification, :error, :read, account: account, blocking: true)
+        create(:notification, :error, :dismissed, account: account, blocking: true)
+        create(:notification, :error, :resolved, account: account, blocking: true)
 
         expect(described_class.badging).to be_empty
       end
