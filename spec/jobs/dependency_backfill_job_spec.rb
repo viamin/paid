@@ -32,6 +32,26 @@ RSpec.describe DependencyBackfillJob do
   end
 
   describe "#perform" do
+    # @spec UPSTREAM-ISSUE-001, UPSTREAM-ISSUE-002, DEPENDENCY-DECLARATIONS-017
+    it "reads the upstream issue tracker and skips untrusted authors" do
+      upstream = create(:project, :upstream_pr_target, account:, allowed_github_usernames: [ "viamin" ])
+      trusted = github_issue(42)
+      trusted.user.login = "viamin"
+      allow(github_client).to receive(:issue).with(upstream.issue_target_repository, 42).and_return(trusted)
+      allow(github_client).to receive(:issue).with(upstream.issue_target_repository, 43).and_return(github_issue(43))
+
+      described_class.perform_now(upstream.id, [ 42, 43 ])
+
+      expect(upstream.issues.pluck(:github_number)).to eq([ 42 ])
+    end
+
+    # @spec DEPENDENCY-DECLARATIONS-017
+    it "keeps untrusted local issue bodies out of Paid" do
+      allow(github_client).to receive(:issue).with(project.full_name, 42).and_return(github_issue(42))
+      described_class.perform_now(project.id, [ 42 ])
+      expect(project.issues.find_by!(github_number: 42).body).to be_nil
+    end
+
     it "fetches missing issues from GitHub and upserts them" do
       allow(github_client).to receive(:issue).with(project.full_name, 42).and_return(github_issue(42))
 

@@ -6,6 +6,7 @@ module Issues
   class DependencyBlock
     START_MARKER = "<!-- paid:dependencies:start -->"
     END_MARKER = "<!-- paid:dependencies:end -->"
+    MARKER_PATTERN = /\A<!--\s*paid:dependencies\b/i
     REFERENCE = "(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9][0-9]*"
     ACTION = /\A(?<action>Implementation of|Acceptance of|Deployment of|Awaits deployment of|Depends on deployment of|Blocked by deployment of|Depends on:?|Blocked by:?|No longer depends on deployment of|No longer blocked by deployment of|No longer awaits deployment of|No longer depends on|No longer blocked by|Remove deployment dependency(?: on)?|Remove dependency(?: on)?|Unblocked by)\s+/i
     REFERENCES = /\A(?<references>#{REFERENCE}(?:\s*,\s*#{REFERENCE})*)(?:\s*[—–]\s*(?<scope>.+))?\z/
@@ -69,7 +70,7 @@ module Issues
           inside = false
           @block_range = @block_start...offset
         else
-          if stripped.match?(/\A<!--\s*paid:dependencies\b/i)
+          if stripped.match?(MARKER_PATTERN)
             raise Invalid, "Invalid dependency block marker"
           end
           content << line if inside

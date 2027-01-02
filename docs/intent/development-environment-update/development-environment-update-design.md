@@ -686,6 +686,13 @@ against the current database and unchanged queue/thread configuration. It then
 uses GoodJob's public `Capsule#shutdown(timeout: nil)` to stop fetching and cron
 without interrupting admitted work. It replaces its own process image only
 after `Capsule#shutdown?` acknowledges completion and source is revalidated.
+Both the preflight and the process image replacement build the child
+environment from the target checkout: inherited Bundler gemfile and lockfile
+selections — including the `BUNDLE_LOCKFILE` Bundler 4 sets for the parent
+checkout — are cleared for the child, so Bundler pairs the target Gemfile with
+the lockfile beside it even when the two checkouts pin different locked
+dependencies. The parent worker keeps its own environment, and neither
+checkout is modified.
 The existing supervisor retains ownership; there is no second fetching worker,
 job rewrite, retry reset, additional concurrency, or timed signal escalation.
 A pending drain remains pending across updater observation timeouts.

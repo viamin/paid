@@ -70,6 +70,14 @@ Auto-Pick edges when an issue is synchronized and is also called directly by
 comment bodies. This prevents a stale association from bypassing an unresolved
 live declaration.
 
+An imported dependency block must be checked before automatic admission,
+including when comment retrieval fails or the parse budget is exhausted.
+Backfill reads the configured issue repository under the same author policy
+as polling. A missing local target keeps the dependent blocked and retryable.
+The next sync uses the current body and trusted comments, even when the source
+revision is unchanged. Prioritize fresh work over repeated missing-target
+checks and distinguish a sync wait from a declaration that needs correction.
+
 When reconciliation republishes persisted dependency declarations, it retains
 their repository identity. Targets in the source Paid project render as local
 references; tracked targets in another project and unresolved external targets
